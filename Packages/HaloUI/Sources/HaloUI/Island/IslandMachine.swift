@@ -174,10 +174,10 @@ public struct IslandMachine: Sendable, Equatable {
                 return enterListening(token: .none, announce: true)
             }
             if !mic {
-                return enterFault(.microphone, token: .wingsLead, announcement: nil)
+                return fault(.microphone, token: .wingsLead, IslandAnnouncer.microphoneUnavailable)
             }
             if !trusted {
-                return enterFault(.accessibility, token: .wingsLead, announcement: nil)
+                return fault(.accessibility, token: .wingsLead, IslandAnnouncer.cannotType)
             }
             if capture == .processing {
                 return enterListening(token: .none, announce: false)
@@ -209,7 +209,7 @@ public struct IslandMachine: Sendable, Equatable {
             return beginStrike(latency: nil, app: appName)
         case .pasteDispatched(let latency, let name):
             if destination == .tray || capture == .fault(.noField) {
-                return enterFault(.noField, token: .none, announcement: nil)
+                return fault(.noField, token: .none, IslandAnnouncer.noTextField(saved: savesToDictations))
             }
             guard capture == .processing || capture == .listening || capture == .strike else {
                 return current(token: .none)
@@ -221,7 +221,7 @@ public struct IslandMachine: Sendable, Equatable {
             let said = IslandAnnouncer.couldNotType(app: name)
             return enterFault(.couldNotType, token: .none, announcement: said.text, priority: said.highPriority)
         case .noTextField:
-            return enterFault(.noField, token: .none, announcement: nil, latencyFigure: false)
+            return fault(.noField, token: .none, IslandAnnouncer.noTextField(saved: savesToDictations))
         case .cancel:
             guard capture == .listening || capture == .paused || capture == .warming else {
                 return current(token: .none)
@@ -231,13 +231,13 @@ public struct IslandMachine: Sendable, Equatable {
             return apply(
                 .rest, token: shape(.retract), destination: .empty, announce: said.text, wings: (0, 0))
         case .nothingHeard:
-            return enterFault(.heardNothing, token: .none, announcement: nil)
+            return fault(.heardNothing, token: .none, IslandAnnouncer.heardNothing)
         case .microphoneLost:
-            return enterFault(.microphone, token: .none, announcement: nil)
+            return fault(.microphone, token: .none, IslandAnnouncer.microphoneUnavailable)
         case .modelFailed:
-            return enterFault(.model, token: .none, announcement: nil)
+            return fault(.model, token: .none, IslandAnnouncer.modelNotReady)
         case .transcriptionFailed:
-            return enterFault(.transcriptionFailed, token: .none, announcement: nil)
+            return fault(.transcriptionFailed, token: .none, IslandAnnouncer.transcriptionFailed)
         case .noticeEnded:
             guard case .fault = capture else { return current(token: .none) }
             destination = .empty
@@ -341,6 +341,11 @@ public struct IslandMachine: Sendable, Equatable {
     private mutating func retargetListening() -> IslandStep {
         destination = .pending
         return apply(.listening, token: shape(.morph), destination: .pending, announce: nil)
+    }
+
+    /// A failure notice, spoken: VoiceOver hears every notice the island shows.
+    private mutating func fault(_ fault: IslandFault, token: IslandMotionToken, _ said: IslandUtterance) -> IslandStep {
+        enterFault(fault, token: token, announcement: said.text, priority: said.highPriority)
     }
 
     private mutating func enterFault(
@@ -480,6 +485,31 @@ public enum IslandAnnouncer {
 
     public static func couldNotType(app: String) -> IslandUtterance {
         IslandUtterance(text: "Couldn't type into \(app), copied instead", highPriority: true)
+    }
+
+    public static var microphoneUnavailable: IslandUtterance {
+        IslandUtterance(text: FloatingBarNotice.microphoneUnavailable.message, highPriority: true)
+    }
+
+    public static var modelNotReady: IslandUtterance {
+        IslandUtterance(text: FloatingBarNotice.noSpeechEngine.message, highPriority: true)
+    }
+
+    public static var transcriptionFailed: IslandUtterance {
+        IslandUtterance(text: FloatingBarNotice.transcriptionFailed.message, highPriority: true)
+    }
+
+    public static var heardNothing: IslandUtterance {
+        IslandUtterance(text: "Halo heard nothing.", highPriority: true)
+    }
+
+    public static var cannotType: IslandUtterance {
+        IslandUtterance(text: "Halo can't type into apps yet.", highPriority: true)
+    }
+
+    /// The no-field notice's words (add-dictation-history D13).
+    public static func noTextField(saved: Bool) -> IslandUtterance {
+        IslandUtterance(text: FloatingBarNotice.noTextField(saved: saved).message)
     }
 
     public static var cancelled: IslandUtterance {

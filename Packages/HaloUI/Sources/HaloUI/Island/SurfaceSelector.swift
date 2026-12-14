@@ -40,6 +40,12 @@ public struct SurfaceSelector: Sendable, Equatable {
         self.longRunningCaptureActive = longRunningCaptureActive
     }
 
+    /// Whether this Mac can show the island at all: a known notched model whose built-in display allows it. Settings
+    /// shows its Notch section only then.
+    public static func islandAvailable(modelIdentifier: String, builtInGeometry: NotchGeometry?) -> Bool {
+        notchedModelAllowlist.contains(modelIdentifier) && builtInGeometry?.allowsIsland == true
+    }
+
     public func surface(
         pointerGeometry: NotchGeometry?, builtInGeometry: NotchGeometry?,
         pointerIsBuiltIn: Bool, clamshell: Bool

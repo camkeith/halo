@@ -520,7 +520,7 @@ private struct DictationHost: View {
             ultraDownloading: sources.ultraDownloading(),
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
-            lowPower: sources.lowPower.isOn)
+            lowPower: sources.lowPower.isOn, notchAvailable: IslandHost.islandAvailable())
         DictationSettingsView(
             state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,
             appIcon: SettingsInputs.appIcon)

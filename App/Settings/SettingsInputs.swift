@@ -34,6 +34,8 @@ struct SettingsInputs: Equatable {
     var showHaloIn = "automatic"
     var showLatency = true
     var showLastDictation = true
+    /// The Mac can show the notch island (`IslandHost.islandAvailable()`); fixtures keep the section.
+    var notchAvailable = true
     // Cleanup (add-dictation-cleanup D10).
     var cleanupEnabled = true
     var cleanupStyle: CleanupStyle = .standard
@@ -59,8 +61,9 @@ struct SettingsInputs: Equatable {
         listener: ListenerState = .listening, backgroundDelivery: BackgroundDelivery = .unknown,
         inactiveSeconds: TimeInterval = 0, speech: SpeechServiceStatus? = nil, ultraDownloading: Bool = false,
         level: Double = MicrophoneCapture.floor, cleanup: CleanupSettings? = nil, apps: AppLookup = .live,
-        cleanupModel: ModelReadiness? = nil, lowPower: Bool = false
+        cleanupModel: ModelReadiness? = nil, lowPower: Bool = false, notchAvailable: Bool = true
     ) {
+        self.notchAvailable = notchAvailable
         self.report = report
         self.environment = environment
         self.listener = listener
@@ -148,6 +151,7 @@ struct SettingsInputs: Equatable {
             showHaloIn: DictationSettingsViewState.HaloIn(rawValue: inputs.showHaloIn) ?? .automatic,
             showLatency: inputs.showLatency,
             showLastDictation: inputs.showLastDictation,
+            notchAvailable: inputs.notchAvailable,
             cleanup: cleanup(inputs, locale: locale),
             learn: inputs.learn,
             screenNames: inputs.screenNames

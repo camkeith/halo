@@ -56,6 +56,48 @@ import Testing
         #expect(gate.phase == .open)
     }
 
+    /// A pointer that glides in and stops sends no more samples; re-sampling at each deadline still peeks and then
+    /// opens the dial (QA F10).
+    @Test func pointerAtRestOpensWhenTheHostSamplesAtEachDeadline() {
+        var gate = HoverGate()
+        let point = CGPoint(x: 100, y: 8)
+        func sample(_ time: Double) {
+            gate.handle(HoverGate.Sample(time: time, location: point, insideSensor: true, insideKeepZone: true))
+        }
+        // Glide in: the last motion sample arrives 10 ms after entering, then nothing.
+        sample(0)
+        sample(0.010)
+        #expect(gate.phase == .rest)
+        var now = 0.010
+        var steps = 0
+        while gate.phase != .open, let next = gate.nextDeadline(after: now), steps < 10 {
+            now = next + 0.001
+            sample(now)
+            steps += 1
+        }
+        #expect(gate.phase == .open)
+        #expect(now < 0.35)
+    }
+
+    @Test func nothingIsDueOutsideTheSensorOrOnceTheDialHolds() {
+        var gate = HoverGate()
+        #expect(gate.nextDeadline(after: 0) == nil)
+        gate.click(at: 0)
+        gate.handle(
+            HoverGate.Sample(time: 0.01, location: CGPoint(x: 100, y: 8), insideSensor: true, insideKeepZone: true))
+        #expect(gate.nextDeadline(after: 0.01) == nil)
+        // Leaving the keep zone and stopping still closes after the exit grace.
+        gate.handle(
+            HoverGate.Sample(time: 0.02, location: CGPoint(x: 600, y: 300), insideSensor: false, insideKeepZone: false))
+        let due = gate.nextDeadline(after: 0.02) ?? 0
+        #expect(abs(due - 0.26) < 0.001)
+        gate.handle(
+            HoverGate.Sample(
+                time: due + 0.001, location: CGPoint(x: 600, y: 300), insideSensor: false,
+                insideKeepZone: false))
+        #expect(gate.phase == .rest)
+    }
+
     @Test func clickOpensFromRest() {
         var gate = HoverGate()
         gate.click(at: 0)

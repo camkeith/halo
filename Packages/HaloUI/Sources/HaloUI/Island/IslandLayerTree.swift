@@ -100,9 +100,6 @@ public final class IslandLayerTree {
         hull.opacity = picture == .rest ? 0 : 1
         clearContent()
         guard picture != .rest else { return }
-        var shift = CGAffineTransform(translationX: -island.bounds.minX, y: -island.bounds.minY)
-        if let path = island.path.copy(using: &shift) { hull.path = path }
-        if let mask = island.contentMask.copy(using: &shift) { contentMaskLayer.path = mask }
         if picture == .peekClickOnly || picture == .dialRest || picture == .dialListening || picture == .notice {
             addPolish(size: root.bounds.size, picture: picture)
         }
@@ -358,10 +355,12 @@ public final class IslandLayerTree {
         from + (to - from) * t
     }
 
-    /// Applies a settled island silhouette to the hull and content mask.
+    /// Applies a settled island silhouette to the hull and content mask. The path is centred on x = 0, so it is
+    /// moved by the bounds' origin into the layers' own space, as every animation keyframe is.
     public func apply(island: IslandPath) {
-        hull.path = island.path
-        contentMaskLayer.path = island.contentMask
+        var shift = CGAffineTransform(translationX: -island.bounds.minX, y: -island.bounds.minY)
+        hull.path = island.path.copy(using: &shift) ?? island.path
+        contentMaskLayer.path = island.contentMask.copy(using: &shift) ?? island.contentMask
         let size = CGSize(width: max(island.bounds.width, 1), height: max(island.bounds.height, 1))
         root.bounds = CGRect(origin: .zero, size: size)
         for layer in [hull, contentRoot, contentMaskLayer] {

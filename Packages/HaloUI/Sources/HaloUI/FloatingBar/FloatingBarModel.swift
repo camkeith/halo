@@ -228,7 +228,13 @@ public struct FloatingBarModel: Equatable, Sendable {
 
     public static let hidden = FloatingBarModel()
 
+    /// The state's size before any timer passes an hour.
     public var size: CGSize { FloatingBarFrame.size(for: kind) }
+
+    /// The bar's size at `date`: a labeled bar widens once its timer reads h:mm:ss.
+    public func size(at date: Date) -> CGSize {
+        FloatingBarFrame.size(for: kind, pastAnHour: elapsed(at: date) >= FloatingBarFrame.hour)
+    }
 
     public func elapsed(at date: Date) -> TimeInterval {
         if let frozenElapsed { return max(0, frozenElapsed) }
@@ -298,6 +304,14 @@ public struct FloatingBarModel: Equatable, Sendable {
 
     public var hideAccessibilityLabel: String { "Hide bar" }
 
+    /// The Pause or Resume tag, with the recorded chord when there is one.
+    public func pauseHelp(shortcut: String?) -> String {
+        guard let shortcut, !shortcut.isEmpty else { return pauseAccessibilityLabel }
+        return "\(pauseAccessibilityLabel) (\(shortcut))"
+    }
+
+    public var hideHelp: String { "Hide the bar for this dictation" }
+
     public func timerText(at date: Date) -> String {
         FloatingBarReducer.timerText(elapsed(at: date))
     }
@@ -344,21 +358,31 @@ public enum FloatingBarFrame {
     public static let barHeight: CGFloat = 36
     public static let narrowWidth: CGFloat = 112
     public static let labeledWidth: CGFloat = 236
+    /// A labeled bar whose timer reads h:mm:ss, so the label and the timer both fit whole.
+    public static let labeledHourWidth: CGFloat = 256
+    /// From here the timer reads h:mm:ss.
+    public static let hour: TimeInterval = 3_600
     public static let noticeSize = CGSize(width: 320, height: 56)
+    /// A confirmation holds Cancel and an action beside its words, so it is wider: the phrase it asks about is read
+    /// whole, up to Teach Halo's three words.
+    public static let confirmationSize = CGSize(width: 440, height: 56)
     public static let edgeMargin = HaloTokens.Spacing.md
     /// Room so the bar's shadow is not clipped by the panel.
     public static let shadowMargin: CGFloat = 16
 
-    public static func size(for kind: FloatingBarKind) -> CGSize {
+    public static func size(for kind: FloatingBarKind, pastAnHour: Bool = false) -> CGSize {
+        let labeled = pastAnHour ? labeledHourWidth : labeledWidth
         switch kind {
         case .hidden:
-            .zero
-        case .listening(let labeled), .writing(let labeled), .ready(let labeled):
-            CGSize(width: labeled ? labeledWidth : narrowWidth, height: barHeight)
+            return .zero
+        case .listening(let isLabeled):
+            return CGSize(width: isLabeled ? labeled : narrowWidth, height: barHeight)
+        case .writing(let isLabeled), .ready(let isLabeled):
+            return CGSize(width: isLabeled ? labeledWidth : narrowWidth, height: barHeight)
         case .paused:
-            CGSize(width: labeledWidth, height: barHeight)
-        case .notice:
-            noticeSize
+            return CGSize(width: labeled, height: barHeight)
+        case .notice(let notice):
+            return notice.cancelTitle == nil ? noticeSize : confirmationSize
         }
     }
 
@@ -408,11 +432,15 @@ public enum FloatingBarReducer {
         return CGFloat((clamped - floor) / -floor)
     }
 
+    /// `m:ss`, then `h:mm:ss` from an hour.
     public static func timerText(_ elapsed: TimeInterval) -> String {
-        let total = Int(elapsed.rounded(.down))
-        let minutes = total / 60
+        let total = max(0, Int(elapsed.rounded(.down)))
+        let hours = total / 3_600
+        let minutes = (total % 3_600) / 60
         let seconds = total % 60
-        return "\(minutes):" + (seconds < 10 ? "0" : "") + "\(seconds)"
+        let tail = (seconds < 10 ? "0" : "") + "\(seconds)"
+        guard hours > 0 else { return "\(minutes):" + tail }
+        return "\(hours):" + (minutes < 10 ? "0" : "") + "\(minutes):" + tail
     }
 
     public static func step(_ model: FloatingBarModel, _ input: FloatingBarInput) -> FloatingBarModel {

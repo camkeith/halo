@@ -816,6 +816,12 @@ public struct InputEnvironment: Sendable, Equatable {
             announcer.announce("Couldn't type here. Copied instead.")
         case .failed(.notInserted(.pasteboardRejected, _)):
             announcer.announce("Couldn't write to the clipboard. Use Paste Last Transcript.")
+        case .failed(.microphoneUnavailable):
+            announcer.announce("Microphone unavailable.")
+        case .failed(.noSpeechEngine):
+            announcer.announce("The speech model isn't ready yet.")
+        case .failed(.transcriptionFailed):
+            announcer.announce("Couldn't transcribe that.")
         case .idle, .finalizing, .failed:
             break
         }

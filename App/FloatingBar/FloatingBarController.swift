@@ -92,6 +92,8 @@ enum FloatingBarStateMap {
     private let keepsDictations: @MainActor () -> Bool
     /// Opens the main window on Dictations, selecting the given dictation.
     private let openDictations: @MainActor (String?) -> Void
+    /// The recorded pause chord as macOS writes it, for the Pause tag; nil when none is recorded.
+    private let pauseShortcut: @MainActor () -> String?
     /// A notice shown while dictation is idle or has just inserted (the recovered notice, D4; learning and Teach
     /// Halo, add-personalization D17). A dictation that starts replaces it.
     private var ownNotice: OwnNotice?
@@ -102,15 +104,19 @@ enum FloatingBarStateMap {
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?
+    /// Syncs once when a running timer reaches an hour, so the bar widens for h:mm:ss.
+    private var hourTask: Task<Void, Never>?
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
 
     init(
         dictation: DictationController, keepsDictations: @escaping @MainActor () -> Bool = { false },
-        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
+        openDictations: @escaping @MainActor (String?) -> Void = { _ in },
+        pauseShortcut: @escaping @MainActor () -> String? = { nil }
     ) {
         self.dictation = dictation
         self.keepsDictations = keepsDictations
         self.openDictations = openDictations
+        self.pauseShortcut = pauseShortcut
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: NSWorkspace.shared, queue: .main
@@ -185,6 +191,7 @@ enum FloatingBarStateMap {
     private func observe() {
         withObservationTracking {
             _ = dictation.state
+            _ = dictation.hideState
             sync()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
@@ -198,6 +205,14 @@ enum FloatingBarStateMap {
         }
         let state = dictation.state
         if Self.quiet(state) { presentPending() } else { ownNotice = nil }
+        // Hide Halo hides dictation on the bar as on the island, until Show Halo; a learning or Teach Halo notice the
+        // user asked for still shows.
+        if dictation.hideState != .shown, ownNotice == nil {
+            var hidden = FloatingBarModel.hidden
+            hidden.reduceMotion = model.reduceMotion
+            present(hidden)
+            return
+        }
         let kind: FloatingBarInput.Kind =
             if let ownNotice { .failed(ownNotice.notice) } else {
                 FloatingBarStateMap.inputKind(state, saved: keepsDictations())
@@ -217,6 +232,7 @@ enum FloatingBarStateMap {
             writingTask?.cancel()
             writingTask = nil
         }
+        scheduleHourCheck()
         let suppressed = hide.note(session: FloatingBarStateMap.sessionID(state))
         if suppressed {
             var hidden = FloatingBarModel.hidden
@@ -224,6 +240,19 @@ enum FloatingBarStateMap {
             present(hidden)
         } else {
             present(model)
+        }
+    }
+
+    private func scheduleHourCheck() {
+        hourTask?.cancel()
+        hourTask = nil
+        guard case .listening = model.kind, model.frozenElapsed == nil else { return }
+        let remaining = FloatingBarFrame.hour - model.elapsed(at: Date())
+        guard remaining > 0 else { return }
+        hourTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(remaining + 0.05))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.sync() }
         }
     }
 
@@ -243,7 +272,8 @@ enum FloatingBarStateMap {
                 level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
                 pause: { [weak self] in self?.dictation.togglePause() },
                 hide: { [weak self] in self?.hideCurrent() },
-                open: { [weak self] in self?.openFromNotice() }, cancel: { [weak self] in self?.cancelNotice() })
+                open: { [weak self] in self?.openFromNotice() }, cancel: { [weak self] in self?.cancelNotice() },
+                pauseShortcut: pauseShortcut())
             panel?.dismiss(reduceMotion: model.reduceMotion)
             return
         }
@@ -254,7 +284,8 @@ enum FloatingBarStateMap {
             level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
-            open: { [weak self] in self?.openFromNotice() }, cancel: { [weak self] in self?.cancelNotice() })
+            open: { [weak self] in self?.openFromNotice() }, cancel: { [weak self] in self?.cancelNotice() },
+            pauseShortcut: pauseShortcut())
         panel.place(model: model)
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion)
@@ -350,16 +381,18 @@ enum FloatingBarStateMap {
 
     func update(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
-        hide: @escaping () -> Void, open: @escaping () -> Void, cancel: @escaping () -> Void
+        hide: @escaping () -> Void, open: @escaping () -> Void, cancel: @escaping () -> Void,
+        pauseShortcut: String? = nil
     ) {
         hosting.rootView = FloatingBarView(
-            model: model, level: level, pause: pause, hide: hide, open: open, cancel: cancel)
+            model: model, level: level, pause: pause, hide: hide, open: open, cancel: cancel,
+            pauseShortcut: pauseShortcut)
     }
 
     /// Puts the visible bar at the bottom center of the pointer's screen, the first time and whenever the
     /// state's size changes. A later loudness change does not move it.
     func place(model: FloatingBarModel) {
-        let size = model.size
+        let size = model.size(at: Date())
         guard size != placedSize || !isVisible else { return }
         placedSize = size
         let bar = FloatingBarFrame.frame(usable: usableFrame(), size: size, avoiding: nil)

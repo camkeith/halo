@@ -7,6 +7,8 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
+            /// Listening past an hour: the timer reads h:mm:ss.
+            case listeningHour
             /// A learning or Teach Halo notice (add-personalization D17).
             case personal(FloatingBarNotice)
         }
@@ -15,6 +17,7 @@
         static let personalNotices: [(name: String, notice: FloatingBarNotice)] = [
             ("learned", .learned(term: "Siobhan", alias: "Shivon")),
             ("teach-confirm", .teachHaloConfirm(text: "Mairéad")),
+            ("teach-confirm-long", .teachHaloConfirm(text: "Kubernetes Operator Framework")),
             ("teach-needs-selection", .teachHaloNeedsSelection),
             ("teach-needs-copy", .teachHaloNeedsCopy),
             ("teach-too-long", .teachHaloTooLong),
@@ -27,8 +30,9 @@
         static func window(_ sample: Sample) -> NSWindow {
             let model = model(sample)
             let view = FloatingBarView(model: model, level: { level(sample) }, pause: {}, hide: {})
+            let size = model.size(at: Date())
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: model.size.width + 80, height: model.size.height + 80),
+                contentRect: NSRect(x: 0, y: 0, width: size.width + 80, height: size.height + 80),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Halo"
             window.contentView = NSHostingView(
@@ -44,6 +48,9 @@
             switch sample {
             case .listening:
                 return FloatingBarModel(kind: .listening(labeled: true), fill: 0.72, startedAt: started)
+            case .listeningHour:
+                return FloatingBarModel(
+                    kind: .listening(labeled: true), fill: 0.72, startedAt: Date().addingTimeInterval(-3_730))
             case .writing:
                 return FloatingBarModel(
                     kind: .writing(labeled: true), fill: 0.72, showStreak: true, startedAt: started)
@@ -66,7 +73,7 @@
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
-            case .listening: -16
+            case .listening, .listeningHour: -16
             case .paused: -36
             default: -60
             }

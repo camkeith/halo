@@ -120,6 +120,11 @@ public final class LiveShortcuts {
             chord: { action in KeyboardShortcuts.getShortcut(for: action.name).map(SessionHotkey.init) })
     }
 
+    /// An action's recorded chord as macOS writes it ("⌃⇧Space"), for a control's help tag; nil when none is recorded.
+    public func displayName(_ action: ShortcutAction) -> String? {
+        KeyboardShortcuts.getShortcut(for: action.name)?.description
+    }
+
     /// The other actions' shortcuts, for the duplicate check.
     fileprivate func chords(except action: ShortcutAction) -> [ShortcutAction: SessionHotkey] {
         let lookup = lookup

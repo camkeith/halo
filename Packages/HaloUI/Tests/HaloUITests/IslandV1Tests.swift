@@ -36,6 +36,27 @@ enum IslandFixtures {
         #expect(failedRetry.highPriority)
     }
 
+    /// VoiceOver hears every failure notice the island shows (QA F8).
+    @Test func everyFailureNoticeIsAnnounced() {
+        let events: [(IslandEvent, String)] = [
+            (.microphoneLost, "Microphone unavailable."),
+            (.modelFailed, "The speech model isn't ready yet."),
+            (.transcriptionFailed, "Couldn't transcribe that."),
+            (.nothingHeard, "Halo heard nothing."),
+            (.noTextField, "No text field. Saved to Dictations."),
+        ]
+        for (event, words) in events {
+            var machine = listening()
+            let step = machine.handle(event)
+            #expect(step.announcement == words)
+            if case .fault = step.capture {} else { Issue.record("\(event) shows no notice") }
+        }
+        var cold = IslandMachine()
+        let refused = cold.handle(
+            .hotkey(modelCold: false, microphoneReady: false, accessibilityTrusted: true, appName: nil))
+        #expect(refused.announcement == "Microphone unavailable.")
+    }
+
     @Test func captureRows() {
         expect(.listening, 56, .morph) {
             $0.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Slack"))
@@ -362,6 +383,27 @@ enum IslandFixtures {
     }
 }
 
+/// The pointer moving to another display mid-dictation does not move capture (QA F7).
+@Suite struct SurfaceLatchTests {
+    @Test func surfaceHoldsUntilTheDictationEnds() {
+        var latch = SurfaceLatch()
+        #expect(latch.resolve(live: .island, capturing: true) == .island)
+        #expect(latch.resolve(live: .floatingBar, capturing: true) == .island)
+        #expect(latch.resolve(live: .floatingBar, capturing: true) == .island)
+        #expect(latch.resolve(live: .floatingBar, capturing: false) == .floatingBar)
+        #expect(latch.latched == nil)
+        #expect(latch.resolve(live: .floatingBar, capturing: true) == .floatingBar)
+        #expect(latch.resolve(live: .island, capturing: true) == .floatingBar)
+    }
+
+    @Test func atRestTheLiveSurfaceWins() {
+        var latch = SurfaceLatch()
+        #expect(latch.resolve(live: .island, capturing: false) == .island)
+        #expect(latch.resolve(live: .floatingBar, capturing: false) == .floatingBar)
+        #expect(latch.latched == nil)
+    }
+}
+
 @Suite struct FullScreenDetectionTests {
     @Test func clickOnlyCases() {
         #expect(IslandFullScreen.clickOnly(.attributeTrue, menuBarAutoHides: false))
@@ -467,6 +509,47 @@ enum IslandFixtures {
         let done = DialSwap.noticeReplacing(at: 0.5, m: m, pointer: .inNoticeRows, shrinkAge: 0.22)
         #expect(done.noticeContentY == early.noticeContentY)
         #expect(done.panelHeight == BodyWidth.noticeHeight)
+    }
+}
+
+/// The dial shows short labels or glyphs, no control for an unshipped feature, and content that fits its state
+/// (QA F3, F5, F16).
+@Suite struct DialContentTests {
+    @Test func controlsAreShortLabelsOrGlyphsWithTheSentenceAsTheirTag() {
+        let rest = DialCatalog.rest(chord: "Fn")
+        #expect(rest.map(\.id) == ["dictate", "repaste", "copy", "mode", "hide"])
+        for control in DialCatalog.all(chord: "Fn") + DialCatalog.capturing(paused: true) {
+            if control.labelled {
+                #expect(control.title.split(separator: " ").count == 1, "\(control.title) is one word")
+                #expect(control.title != control.help)
+            } else {
+                #expect(control.symbol != nil)
+            }
+        }
+        let symbols = Dictionary(uniqueKeysWithValues: rest.compactMap { c in c.symbol.map { (c.id, $0) } })
+        #expect(symbols == ["repaste": "text.insert", "copy": "doc.on.doc"])
+        #expect(DialCatalog.capturing(paused: true).first?.title == "Resume")
+    }
+
+    @Test func restHeaderAndHintFollowTheLastDictationAndKeyBehavior() {
+        let none = DialModel(hasLastDictation: false, chord: "Fn")
+        #expect(none.header == "")
+        #expect(none.hint == "Hold Fn to dictate")
+        let tap = DialModel(hasLastDictation: false, chord: "Fn", tapToToggle: true)
+        #expect(tap.hint == "Press Fn to start and stop dictating")
+        let last = DialModel(hasLastDictation: true, lastText: "words")
+        #expect(last.header == "Last dictation")
+        let hidden = DialModel(showLastDictation: false, hasLastDictation: true)
+        #expect(hidden.header == "")
+    }
+
+    @Test func capturingShowsTheStateAndWhereTheWordsGo() {
+        let model = DialModel(layout: .capturing, stateLabel: "Listening", destination: "Into Notes")
+        #expect(model.header == "Listening")
+        #expect(model.capturingText == "Into Notes")
+        var live = model
+        live.transcriptWords = ["hello", "there"]
+        #expect(live.capturingText == "hello there")
     }
 }
 

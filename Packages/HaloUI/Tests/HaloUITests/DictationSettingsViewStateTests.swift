@@ -17,6 +17,30 @@ import Testing
         return state
     }
 
+    /// No Notch controls where they can do nothing (QA F15).
+    @Test func notchSectionNeedsAnIslandAndItsTogglesNeedTheNotchChosen() {
+        #expect(state().showsNotchSection)
+        #expect(state().showsNotchToggles)
+        #expect(!state { $0.notchAvailable = false }.showsNotchSection)
+        #expect(!state { $0.notchAvailable = false }.showsNotchToggles)
+        #expect(state { $0.showHaloIn = .floatingBar }.showsNotchSection)
+        #expect(!state { $0.showHaloIn = .floatingBar }.showsNotchToggles)
+        #expect(state { $0.showHaloIn = .notch }.showsNotchToggles)
+    }
+
+    @Test func islandAvailabilityNeedsAKnownNotchedModel() throws {
+        let geometry = try #require(
+            NotchGeometry.make(
+                NotchScreenMetrics(
+                    frame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+                    visibleFrame: CGRect(x: 0, y: 0, width: 1728, height: 1083), safeAreaTop: 32,
+                    auxiliaryTopLeft: CGRect(x: 0, y: 0, width: 771, height: 32),
+                    auxiliaryTopRight: CGRect(x: 956, y: 0, width: 772, height: 32))))
+        #expect(SurfaceSelector.islandAvailable(modelIdentifier: "Mac16,5", builtInGeometry: geometry))
+        #expect(!SurfaceSelector.islandAvailable(modelIdentifier: "Mac16,5", builtInGeometry: nil))
+        #expect(!SurfaceSelector.islandAvailable(modelIdentifier: "Mac99,1", builtInGeometry: geometry))
+    }
+
     @Test func statusHiddenWhenNothingNeedsAttention() {
         #expect(state().statusRows.isEmpty)
         #expect(

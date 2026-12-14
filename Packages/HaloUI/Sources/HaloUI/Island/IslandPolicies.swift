@@ -43,6 +43,25 @@ public struct IslandSettingsApply: Sendable, Equatable {
     }
 }
 
+/// Holds the surface a dictation started on until it ends, so moving the pointer to another display never moves
+/// capture mid-utterance (spec "Surface switches wait for a state boundary").
+public struct SurfaceLatch: Sendable, Equatable {
+    public private(set) var latched: HaloSurface?
+
+    public init() { latched = nil }
+
+    /// The surface to draw: the one latched while `capturing`, otherwise `live`, which a new capture latches.
+    public mutating func resolve(live: HaloSurface, capturing: Bool) -> HaloSurface {
+        guard capturing else {
+            latched = nil
+            return live
+        }
+        if let latched { return latched }
+        latched = live
+        return live
+    }
+}
+
 // MARK: - Energy
 
 public enum IslandEnergyRow: String, Sendable, Equatable, CaseIterable {

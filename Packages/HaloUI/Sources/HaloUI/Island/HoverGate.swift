@@ -159,6 +159,31 @@ public struct HoverGate: Sendable {
         return phase
     }
 
+    /// The next time a sample at the same place could change the phase, or nil when none can. Gates are judged
+    /// only when a sample arrives, so the host samples again at this time: a pointer that comes to rest still peeks,
+    /// opens after its dwell, or closes after it left (design.md 9.2).
+    public func nextDeadline(after now: TimeInterval) -> TimeInterval? {
+        var candidates: [TimeInterval] = []
+        switch phase {
+        case .rest:
+            if let enterTime {
+                candidates.append(enterTime + HaloTokens.Island.gatePeekDwellMs / 1000)
+                candidates.append(enterTime + HaloTokens.Island.gatePeekContinuousMs / 1000)
+            }
+        case .peek:
+            if let leftKeepAt { candidates.append(leftKeepAt + HaloTokens.Island.peekExitGraceMs / 1000) }
+            if !clickOnly {
+                if let enterTime { candidates.append(enterTime + HaloTokens.Island.gateOpenDwellMs / 1000) }
+                if let peekTime { candidates.append(peekTime + HaloTokens.Island.gateOpenRestAfterPeekMs / 1000) }
+                if let restSlowSince { candidates.append(restSlowSince + HaloTokens.Island.gateOpenRestMs / 1000) }
+                candidates.append(cooldownUntil)
+            }
+        case .open:
+            if let leftKeepAt { candidates.append(leftKeepAt + HaloTokens.Island.openExitGraceMs / 1000) }
+        }
+        return candidates.filter { $0 > now }.min()
+    }
+
     /// Click in the sensor / wings: open from rest/peek, or toggle closed when open.
     public mutating func click(at time: TimeInterval) {
         switch phase {

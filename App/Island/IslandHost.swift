@@ -23,6 +23,7 @@ final class IslandPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         ignoresMouseEvents = false
+        title = "Halo"
     }
 }
 
@@ -46,6 +47,13 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     var onClick: (() -> Void)?
     var onEnter: (() -> Void)?
     var onExit: (() -> Void)?
+    /// The island's state for VoiceOver ("Listening"), the value of the one "Halo" group.
+    var stateValue = "Rest"
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Halo" }
+    override func accessibilityValue() -> Any? { stateValue }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -93,6 +101,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
     private let keepsDictations: @MainActor () -> Bool
     private let openDictations: @MainActor (String?) -> Void
+    /// Opens Settings › Dictation, where the key behavior is chosen (the dial's Mode).
+    private let chooseListening: @MainActor () -> Void
     /// Whether the current no-field notice's dictation was saved, read when the notice appears.
     private var noFieldSaved = false
     /// The recovered notice's count and the dictation its Open selects (D4).
@@ -105,6 +115,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private var hover = HoverGate()
     private var strike = StrikeDirector()
     private var applyGate = IslandSettingsApply()
+    private var surfaceLatch = SurfaceLatch()
     private var clickGate = BodyClickGate()
     private var lowFollower = MeterFollower()
     private var highFollower = MeterFollower()
@@ -136,19 +147,23 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private var focusTask: Task<Void, Never>?
     private var elapsedTask: Task<Void, Never>?
     private var silenceCheck: Task<Void, Never>?
+    /// Samples the pointer again when a hover gate falls due, so a pointer at rest still peeks, opens and closes.
+    private var dwellTask: Task<Void, Never>?
     private var lastMeterTick: TimeInterval?
     private var observers: [NSObjectProtocol] = []
 
     init(
         dictation: DictationController, settings: DictationSettings, bar: FloatingBarController,
         keepsDictations: @escaping @MainActor () -> Bool = { false },
-        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
+        openDictations: @escaping @MainActor (String?) -> Void = { _ in },
+        chooseListening: @escaping @MainActor () -> Void = {}
     ) {
         self.dictation = dictation
         self.settings = settings
         self.bar = bar
         self.keepsDictations = keepsDictations
         self.openDictations = openDictations
+        self.chooseListening = chooseListening
     }
 
     /// Shows the recovered notice once, from rest only (D4); the machine ignores it during a dictation.
@@ -186,6 +201,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         sensor = makePanel(frame)
         body = makePanel(frame)
         canvas?.ignoresMouseEvents = IslandPanelSpec.canvasIgnoresMouse
+        // The canvas only paints the hull; VoiceOver reads the island from the sensor's "Halo" group.
+        canvas?.setAccessibilityElement(false)
         canvas?.contentView?.wantsLayer = true
         canvas?.contentView?.layer?.isGeometryFlipped = true
         sensor?.ignoresMouseEvents = false
@@ -225,7 +242,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     /// Hotkey path: the wing animation is committed and flushed before capture starts (D4).
     private func commitListeningFrame() {
-        let show = currentSurface() == .island && dictation.hideState == .shown && !locked
+        let surface = surfaceLatch.resolve(live: currentSurface(), capturing: true)
+        let show = surface == .island && dictation.hideState == .shown && !locked
         dictation.islandOwnsAnnouncements = show
         guard show else { return }
         if machine.capture == .listening || machine.capture == .warming { return }
@@ -235,8 +253,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             .hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: name))
         post(step)
         microphone = InputDevice.current()?.name ?? "Microphone"
-        guard let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen), geometry.allowsIsland
-        else { return }
+        guard case (let screen, let geometry)? = islandPlacement() else { return }
         layout(geometry, on: screen, spring: .morph)
         IslandMachine.commitHotkey(flush: { CATransaction.flush() }, capture: {})
         armFocus()
@@ -257,6 +274,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             _ = settings.showHaloIn
             _ = settings.showLatency
             _ = settings.showLastDictation
+            _ = settings.keyBehavior
             refresh()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
@@ -318,7 +336,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         live = applyGate.live
         machine.showLatency = live.showLatency
         machine.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let surface = currentSurface()
+        // The surface a dictation started on holds until it ends (spec "Surface switches wait for a state boundary").
+        let surface = surfaceLatch.resolve(live: currentSurface(), capturing: capturing)
         let showIsland = surface == .island && dictation.hideState == .shown && !locked
         dictation.islandOwnsAnnouncements = showIsland
         bar.setYieldsToIsland(showIsland)
@@ -328,8 +347,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         }
         drive(dictation.state)
         flushPersonal()
-        guard let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen), geometry.allowsIsland
-        else {
+        guard case (let screen, let geometry)? = islandPlacement() else {
             hidePanels()
             return
         }
@@ -338,6 +356,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     }
 
     private func hidePanels() {
+        dwellTask?.cancel()
+        dwellTask = nil
         for panel in [canvas, sensor, body] { panel?.orderOut(nil) }
         removeMonitors()
         meterLink.pause()
@@ -481,6 +501,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             picture, geometry: geometry, shape: shape, spring: machine.reduceMotion ? nil : spring,
             reduceMotion: machine.reduceMotion)
         caption()
+        sensorView?.stateValue = machine.accessibilityValue
         let clicks = clickGate.accepts(at: now, reveal: reveal == .notice ? .notice : (bodyVisible ? .open : .closed))
         hostView?.acceptsClicks = clicks
         body?.ignoresMouseEvents = !bodyVisible
@@ -598,7 +619,16 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             hasLastDictation: dictation.lastTranscript != nil, increaseContrast: increaseContrast,
             chord: Self.chord(settings.key), stateLabel: machine.accessibilityValue,
             accessibilityValue: machine.accessibilityValue, lastText: dictation.lastTranscript?.text ?? "",
-            hallmark: hallmarkText(), paused: machine.capture == .paused)
+            hallmark: hallmarkText(), paused: machine.capture == .paused, tapToToggle: settings.keyBehavior == .tap,
+            destination: destinationLine())
+    }
+
+    /// Where the words will go, for the capturing dial: the app, the tray, or the silent microphone.
+    private func destinationLine() -> String {
+        if machine.destination == .noInput { return "No input from \(microphone)" }
+        guard let focus = dictation.hotkeyFocus else { return "" }
+        if focus.hasTextField, !focus.isSecure { return focus.appName.map { "Into \($0)" } ?? "" }
+        return NoticeKind.noFieldNotice(saved: noFieldSaved).title
     }
 
     private func hallmarkText() -> String {
@@ -647,6 +677,25 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             pointerIsBuiltIn: pointer?.frame == builtIn?.frame, clamshell: ClamshellState.read() == .closed)
     }
 
+    /// The screen and notch the island draws on: the pointer's display when it has the notch, otherwise the built-in
+    /// display, where a Notch setting or a latched dictation keeps the island (spec "Notch setting with the pointer on
+    /// an external display").
+    private func islandPlacement() -> (NSScreen, NotchGeometry)? {
+        if let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen), geometry.allowsIsland {
+            return (screen, geometry)
+        }
+        for screen in NSScreen.screens {
+            if let geometry = NotchGeometry.live(screen: screen), geometry.allowsIsland { return (screen, geometry) }
+        }
+        return nil
+    }
+
+    /// Whether this Mac can show the island at all, for Settings' Notch section.
+    static func islandAvailable() -> Bool {
+        let builtIn = NSScreen.screens.lazy.compactMap { NotchGeometry.live(screen: $0) }.first { $0.allowsIsland }
+        return SurfaceSelector.islandAvailable(modelIdentifier: modelIdentifier(), builtInGeometry: builtIn)
+    }
+
     private func pointerScreen() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
@@ -654,7 +703,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func pointerEnteredSensor() {
         menuIsOpen = Self.menuLayerOpen()
-        if let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {
+        if case (let screen, let geometry)? = islandPlacement() {
             refreshClickOnly(geometry, screen: screen)
         }
         samplePointer(NSEvent.mouseLocation, buttons: NSEvent.pressedMouseButtons)
@@ -662,13 +711,13 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func sensorClicked() {
         hover.click(at: Date().timeIntervalSinceReferenceDate)
-        if let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {
+        if case (let screen, let geometry)? = islandPlacement() {
             layout(geometry, on: screen, spring: hover.phase == .open ? .settle : .retract)
         }
     }
 
     private func samplePointer(_ mouse: NSPoint, buttons: Int) {
-        guard let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen) else { return }
+        guard case (let screen, let geometry)? = islandPlacement() else { return }
         let yFromTop = screen.frame.maxY - mouse.y
         let menuBottom = screen.frame.maxY - geometry.m
         let insideSensor = sensorFrame.contains(mouse)
@@ -680,12 +729,27 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             menuOpen: menuIsOpen, yBelowNotch: menuBottom - mouse.y)
         let before = hover.phase
         hover.handle(sample)
+        scheduleDwell(after: sample.time)
         if hover.phase != before {
             layout(geometry, on: screen, spring: spring(for: token))
         } else if bodyVisible {
             let inside = bodyFrame.contains(mouse)
             if inside, !noticeHovering { pointerEnteredNotice() }
             if !inside, noticeHovering { pointerLeftNotice() }
+        }
+    }
+
+    /// Gates are judged on pointer samples, and a pointer at rest sends none, so the next gate gets a one-shot sample
+    /// at its time (spec "Opening the dial": the dial opens after 300 ms of presence, or when the pointer rests).
+    private func scheduleDwell(after now: TimeInterval) {
+        dwellTask?.cancel()
+        dwellTask = nil
+        guard let due = hover.nextDeadline(after: now) else { return }
+        let milliseconds = max(1, Int(((due - now) * 1_000).rounded(.up)) + 1)
+        dwellTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            guard !Task.isCancelled, let self else { return }
+            self.samplePointer(NSEvent.mouseLocation, buttons: NSEvent.pressedMouseButtons)
         }
     }
 
@@ -712,7 +776,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             }
             let click = IslandFullScreen.clickOnly(fact, menuBarAutoHides: false)
             self.hover.setClickOnly(click)
-            if let screen = self.pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {
+            if case (let screen, let geometry)? = self.islandPlacement() {
                 self.layout(geometry, on: screen, spring: nil)
             }
         }
@@ -768,8 +832,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private func armNotice() {
         noticeTask?.cancel()
         noticeHovering = false
+        // A confirmation waits as long as the bar's, so there is time to read it and choose its action.
+        let confirming = machine.capture == .fault(.personal) && personal?.notice.cancelTitle != nil
+        let lifetime = confirming ? FloatingBarController.confirmSeconds : FloatingBarController.noticeSeconds
         noticeTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: lifetime)
             guard !Task.isCancelled, !self.noticeHovering else { return }
             self.dismissNotice()
         }
@@ -919,8 +986,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case "dictate": dictation.startFromMenu()
         case "repaste": dictation.pasteLast()
         case "copy": dictation.copyLast()
-        case "record": break
-        case "mode": settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold
+        case "mode": chooseListening()
         case "hide": dictation.setHideState(.hiddenUntilNextLaunch)
         case "pause": dictation.togglePause()
         case "insert": dictation.stop()
@@ -952,7 +1018,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         }
     }
 
-    private static func modelIdentifier() -> String {
+    static func modelIdentifier() -> String {
         var size = 0
         sysctlbyname("hw.model", nil, &size, nil, 0)
         guard size > 1 else { return "" }

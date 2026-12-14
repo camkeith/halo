@@ -11,7 +11,33 @@
             // The island's mapping of a learning or Teach Halo notice (`IslandHost.currentNotice`).
             let body = IslandBodyView(
                 content: .notice(.noField, notice.message, notice.actionTitle ?? "OK"))
-            let size = CGSize(width: BodyWidth.noticeFloor, height: BodyWidth.noticeHeight)
+            return window(body, size: CGSize(width: BodyWidth.noticeFloor, height: BodyWidth.noticeHeight))
+        }
+
+        /// The dial states a first open shows: no dictation yet, the last dictation, capturing, and a hovered Copy.
+        enum Dial: CaseIterable {
+            case rest, restLast, capturing, hover
+        }
+
+        static func window(_ dial: Dial) -> NSWindow {
+            let model: DialModel =
+                switch dial {
+                case .rest: DialModel(hasLastDictation: false)
+                case .restLast:
+                    DialModel(
+                        lastText: "Send the revised deck to Priya before Thursday's review.",
+                        hallmark: "on this Mac · Parakeet · 0.38 s")
+                case .capturing:
+                    DialModel(layout: .capturing, stateLabel: "Listening", destination: "Into Notes")
+                case .hover:
+                    DialModel(hoveredID: "copy", lastText: "Lunch at noon works.", hallmark: "on this Mac · Parakeet")
+                }
+            return window(
+                IslandBodyView(content: .dial(model)), size: CGSize(width: BodyWidth.dialNeed, height: model.bodyHeight)
+            )
+        }
+
+        private static func window<Body: View>(_ body: Body, size: CGSize) -> NSWindow {
             let radius = HaloTokens.Island.bodyRadiusOpen
             let host = NSHostingView(
                 rootView:

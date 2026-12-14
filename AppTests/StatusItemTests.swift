@@ -50,8 +50,8 @@ import Testing
             Self.titles(menu)
                 == [
                     "Start Dictation", "Paste Last Transcript", "Copy Last Transcript",
-                    "Teach Halo the Selected Word", "Record a meeting", "Choose how Halo listens", "Hide Halo",
-                    "Insert now", "Cancel dictation", "Parakeet Ultra · On this Mac",
+                    "Teach Halo the Selected Word", "Choose how Halo listens", "Hide Halo",
+                    "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(Dictation(), now: Self.now)
         #expect(content.imageName == "halo-menubar-18")
@@ -64,7 +64,7 @@ import Testing
             Self.titles(Self.menu(dictation))
                 == [
                     "Stop Dictation", "Pause Dictation", "Paste Last Transcript", "Copy Last Transcript",
-                    "Teach Halo the Selected Word", "Record a meeting", "Choose how Halo listens", "Hide Halo",
+                    "Teach Halo the Selected Word", "Choose how Halo listens", "Hide Halo",
                     "Insert now", "Cancel dictation", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(dictation, now: Self.now)
@@ -266,7 +266,7 @@ import Testing
     @Test func dialActionsMatchMenuLabels() {
         let menu = Self.menu(Dictation(speech: Self.ultraReady))
         let labels = [
-            menu.dictationItem, menu.pauseItem, menu.pasteItem, menu.copyItem, menu.recordItem, menu.modeItem,
+            menu.dictationItem, menu.pauseItem, menu.pasteItem, menu.copyItem, menu.modeItem,
             menu.hideItem, menu.insertItem, menu.cancelItem,
         ].compactMap { $0.accessibilityLabel() }
         let helps = DialCatalog.all(chord: "Fn").map(\.help)
@@ -274,6 +274,55 @@ import Testing
             #expect(labels.contains(help))
             #expect(!help.isEmpty)
         }
+    }
+
+    /// Hide Halo has its counterpart, and the menu sends which one was chosen (QA F2).
+    @Test func hideHaloOffersShowHaloWhileHidden() {
+        var hidden: [Bool] = []
+        let shown = Self.menu(Dictation(speech: Self.ultraReady))
+        shown.actions?.setHidden = { hidden.append($0) }
+        #expect(shown.hideItem.title == "Hide Halo")
+        shown.menu.performActionForItem(at: shown.menu.index(of: shown.hideItem))
+        let menu = Self.menu(Dictation(speech: Self.ultraReady, hidden: true))
+        menu.actions?.setHidden = { hidden.append($0) }
+        #expect(menu.hideItem.title == "Show Halo")
+        #expect(menu.hideItem.accessibilityLabel() == "Show Halo")
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.hideItem))
+        #expect(hidden == [true, false])
+    }
+
+    /// Choose how Halo listens is a visible choice with the current behavior checked, never a silent flip (QA F6).
+    @Test func listeningModeIsACheckedChoice() throws {
+        var chosen: [DictationKeyBehavior] = []
+        let menu = Self.menu(Dictation(speech: Self.ultraReady, keyBehavior: .tap))
+        menu.actions?.setKeyBehavior = { chosen.append($0) }
+        let modes = try #require(menu.modeItem.submenu)
+        #expect(modes.items.map(\.title) == ["Hold to talk, double-tap to lock", "Tap to start, tap again to stop"])
+        #expect(modes.items.map(\.state) == [.off, .on])
+        modes.performActionForItem(at: 0)
+        #expect(chosen == [.hold])
+    }
+
+    /// No meeting control before meeting capture ships, and the capturing controls only while capturing (QA F3).
+    @Test func noDeadControlsAtRest() {
+        let idle = Self.menu(Dictation(speech: Self.ultraReady))
+        #expect(!Self.titles(idle).contains("Record a meeting"))
+        #expect(idle.insertItem.isHidden)
+        #expect(idle.cancelItem.isHidden)
+        let listening = Self.menu(
+            Dictation(state: .listening(.handsFree, sessionID: Self.session), speech: Self.ultraReady))
+        #expect(!listening.insertItem.isHidden)
+        #expect(!listening.cancelItem.isHidden)
+    }
+
+    /// The engine line asks again while Parakeet still loads behind Apple Speech (QA F9).
+    @Test func engineLineRefreshesWhileAnEngineLoads() {
+        let loading = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.en])
+        #expect(Content.make(Dictation(speech: loading), now: Self.now).engineLine.hasPrefix("Apple"))
+        #expect(AppDelegate.speechStatusNeedsRefresh(loading, language: .en))
+        #expect(!AppDelegate.speechStatusNeedsRefresh(Self.ultraReady, language: .en))
+        let none = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
+        #expect(AppDelegate.speechStatusNeedsRefresh(none, language: .en))
     }
 
     @Test func withoutDictationOnlyTheLayoutShows() {

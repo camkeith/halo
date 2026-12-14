@@ -41,7 +41,7 @@ public struct DictationSettingsView: View {
                 CleanupSettingsSection(state: state.cleanup, actions: actions, appIcon: appIcon)
                 microphone
                 learning
-                notch
+                if state.showsNotchSection { notch }
             }
             .task {
                 guard let scrollTarget else { return }
@@ -72,10 +72,13 @@ public struct DictationSettingsView: View {
             Picker("Show Halo in", selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
                 ForEach(DictationSettingsViewState.HaloIn.allCases) { Text($0.title).tag($0) }
             }
-            Toggle("Show the latency after each dictation", isOn: binding(state.showLatency, actions.setShowLatency))
-            Toggle(
-                "Show last dictation in the notch", isOn: binding(state.showLastDictation, actions.setShowLastDictation)
-            )
+            if state.showsNotchToggles {
+                Toggle(
+                    "Show the latency after each dictation", isOn: binding(state.showLatency, actions.setShowLatency))
+                Toggle(
+                    "Show last dictation in the notch",
+                    isOn: binding(state.showLastDictation, actions.setShowLastDictation))
+            }
         }
     }
 

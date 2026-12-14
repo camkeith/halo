@@ -721,9 +721,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 copyLast: { controller.copyLast() },
                 pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
                 copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
-                recordMeeting: {},
-                chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
-                hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
+                setKeyBehavior: { settings.keyBehavior = $0 },
+                setHidden: { controller.setHideState($0 ? .hiddenUntilNextLaunch : .shown) },
                 insertNow: { controller.stop() },
                 cancelDictation: { controller.cancelFromMenu() },
                 teachHalo: { Self.teach(teach, unless: controller) },
@@ -731,10 +730,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
         let open: @MainActor (String?) -> Void = { [weak self] id in self?.openDictations(selecting: id) }
-        let bar = FloatingBarController(dictation: controller, keepsDictations: keeps, openDictations: open)
+        let bar = FloatingBarController(
+            dictation: controller, keepsDictations: keeps, openDictations: open,
+            pauseShortcut: { DictationShortcuts.live.displayName(.pauseDictation) })
         floatingBar = bar
         let island = IslandHost(
-            dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
+            dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open,
+            chooseListening: { [weak self] in self?.showSettings(tab: "Dictation") })
         self.island = island
         bar.start()
         island.start()
@@ -785,7 +787,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
-                keepsDictations: history?.isKeeping ?? false))
+                keepsDictations: history?.isKeeping ?? false, hidden: controller.hideState != .shown,
+                keyBehavior: dictation.settings.keyBehavior))
     }
 
     /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so
@@ -812,6 +815,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Whether the engine line may still change: no engine serves the language yet, or an engine is loading.
+    static func speechStatusNeedsRefresh(_ status: SpeechServiceStatus, language: DictationLanguage) -> Bool {
+        status.engine(for: language) == nil || status.engines.values.contains(.loading)
+    }
+
     static func isReady(_ readiness: ModelReadiness?) -> Bool {
         if case .ready = readiness { true } else { false }
     }
@@ -822,11 +830,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isReady && wasReady == false
     }
 
-    /// When the launch status has no engine for the dictation language (a model still loading), asks the service
-    /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
+    /// When the launch status has no engine for the dictation language, or an engine is still loading (Apple Speech
+    /// serves while Parakeet loads), asks the service again as the menu opens, so the engine line catches up. Nothing
+    /// is asked before the launch `prepare` answered.
     private func refreshSpeechStatusIfNotReady() {
         guard let speechClient, let dictation, let speechStatus,
-            speechStatus.engine(for: dictation.settings.language) == nil
+            Self.speechStatusNeedsRefresh(speechStatus, language: dictation.settings.language)
         else { return }
         Task {
             guard let status = try? await speechClient.prepare() else { return }

@@ -200,6 +200,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showHaloIn: HaloIn
     public var showLatency: Bool
     public var showLastDictation: Bool
+    /// The Mac can show the notch island; without it there is nothing for the Notch section to set.
+    public var notchAvailable: Bool
     /// The Cleanup section (add-dictation-cleanup D10).
     public var cleanup: CleanupRowsState
     /// Learn from my corrections (add-personalization D16).
@@ -233,6 +235,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         showHaloIn: HaloIn = .automatic,
         showLatency: Bool = true,
         showLastDictation: Bool = true,
+        notchAvailable: Bool = true,
         cleanup: CleanupRowsState = CleanupRowsState(),
         learn: Bool = true,
         screenNames: Bool = true
@@ -262,6 +265,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.showHaloIn = showHaloIn
         self.showLatency = showLatency
         self.showLastDictation = showLastDictation
+        self.notchAvailable = notchAvailable
         self.cleanup = cleanup
         self.learn = learn
         self.screenNames = screenNames
@@ -350,6 +354,12 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
     /// "Fn key": the behavior picker's label.
     public var keyBehaviorTitle: String { "\(key.name) key" }
+
+    /// The Notch section shows only on a Mac that can show the island.
+    public var showsNotchSection: Bool { notchAvailable }
+
+    /// The latency and last-dictation switches act only on the notch, so they hide while the floating bar is chosen.
+    public var showsNotchToggles: Bool { notchAvailable && showHaloIn != .floatingBar }
 
     /// Fn + Space is offered only when the key is Fn (D4).
     public var showsKeySpace: Bool { key == .fn }

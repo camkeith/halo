@@ -28,7 +28,7 @@ public struct DialView: View {
 
     private var status: some View {
         HStack {
-            Text(model.layout == .rest ? "Last dictation" : model.stateLabel)
+            Text(model.header)
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
             Spacer()
@@ -38,9 +38,9 @@ public struct DialView: View {
 
     @ViewBuilder private var textBlock: some View {
         if model.layout == .capturing {
-            Text(model.transcript(maxWords: 12))
+            Text(model.capturingText)
                 .haloTextStyle(HaloTokens.Typography.readingHuman)
-                .foregroundStyle(HaloTokens.Color.ink.color)
+                .foregroundStyle((model.transcriptWords.isEmpty ? HaloTokens.Color.ink2 : HaloTokens.Color.ink).color)
                 .lineLimit(2)
                 .frame(height: 40, alignment: .topLeading)
         } else if model.showsLastText {
@@ -50,7 +50,7 @@ public struct DialView: View {
                 .lineLimit(2)
                 .frame(height: 40, alignment: .topLeading)
         } else {
-            Text("Hold \(model.chord) to dictate")
+            Text(model.hint)
                 .haloTextStyle(HaloTokens.Typography.readingHuman)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .frame(height: 40, alignment: .topLeading)
@@ -60,34 +60,62 @@ public struct DialView: View {
     private var controls: some View {
         HStack(spacing: HaloTokens.Spacing.xs) {
             ForEach(model.controls) { control in
-                button(control)
+                DialButton(
+                    control: control, forcedHover: model.hoveredID == control.id,
+                    increaseContrast: model.increaseContrast
+                ) { onAction(control.id) }
             }
         }
         .frame(height: 28, alignment: .center)
     }
+}
 
-    private func button(_ control: DialControl) -> some View {
-        let hovered = model.hoveredID == control.id
-        return Button(control.help) { onAction(control.id) }
-            .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle((hovered && !control.labelled ? HaloTokens.Color.ink : HaloTokens.Color.ink2).color)
-            .padding(.horizontal, control.labelled ? HaloTokens.Spacing.sm : HaloTokens.Spacing.xs)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
-                    .fill(
-                        (hovered && !control.labelled ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken)
-                            .color)
-            )
-            .overlay {
-                if model.increaseContrast && !control.labelled {
-                    RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
-                        .strokeBorder(HaloTokens.Color.border.color, lineWidth: 1)
+/// One dial control: an icon button with its glyph, or a short word, with the help sentence as its tag and VoiceOver
+/// label. Hover steps the fill and turns the label ink, never gold and never scaled (spec "Dial button hover").
+struct DialButton: View {
+    let control: DialControl
+    /// A hover fixed by the model, for snapshots.
+    let forcedHover: Bool
+    let increaseContrast: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pointerInside = false
+
+    private var hovered: Bool { forcedHover || pointerInside }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+        Button(action: action) {
+            label
+                .foregroundStyle((hovered ? HaloTokens.Color.ink : HaloTokens.Color.ink2).color)
+                .padding(.horizontal, control.labelled ? HaloTokens.Spacing.sm : 0)
+                .frame(minWidth: 28, minHeight: 28, maxHeight: 28)
+                .background(shape.fill((hovered ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken).color))
+                .overlay {
+                    if increaseContrast { shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1) }
                 }
-            }
-            .help(control.help)
-            .accessibilityLabel(control.help)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.easeOut(duration: reduceMotion ? 0 : HaloTokens.Motion.quick)) { pointerInside = inside }
+        }
+        .help(control.help)
+        .accessibilityLabel(control.help)
+    }
+
+    @ViewBuilder private var label: some View {
+        if !control.labelled, let symbol = control.symbol {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .accessibilityHidden(true)
+        } else {
+            Text(control.title)
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
+        }
     }
 }
 
@@ -120,10 +148,7 @@ public struct IslandNoticeView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: HaloTokens.Spacing.sm)
-            Button(actionTitle, action: onAction)
-                .buttonStyle(.plain)
-                .haloTextStyle(HaloTokens.Typography.caption)
-                .foregroundStyle(HaloTokens.Color.ink.color)
+            NoticeActionButton(title: actionTitle, action: onAction)
         }
         .padding(HaloTokens.Spacing.md)
         .frame(width: width, height: BodyWidth.noticeHeight, alignment: .leading)
@@ -148,6 +173,34 @@ public struct IslandNoticeView: View {
         case .couldNotType, .microphone, .heardNothing: HaloTokens.Color.warning.color
         case .transcriptionFailed: HaloTokens.Color.error.color
         case .noField, .accessibility: HaloTokens.Color.info.color
+        }
+    }
+}
+
+/// A notice's one action: ink on the hull, with the dial's quiet fill step on hover.
+private struct NoticeActionButton: View {
+    let title: String
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+        Button(action: action) {
+            Text(title)
+                .haloTextStyle(HaloTokens.Typography.caption)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, HaloTokens.Spacing.sm)
+                .frame(minHeight: 22)
+                .background(shape.fill(hovering ? HaloTokens.Color.sidebarSelection.color : .clear))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.easeOut(duration: reduceMotion ? 0 : HaloTokens.Motion.quick)) { hovering = inside }
         }
     }
 }

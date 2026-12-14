@@ -173,6 +173,7 @@
                 { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
+            ("floating-bar-listening-hour", { FloatingBarFixtures.window(.listeningHour) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
@@ -245,6 +246,7 @@
             ("dictations-corrected", { D.window(.corrected) }),
             ("floating-bar-learned", { B.window(.personal(B.personal("learned"))) }),
             ("floating-bar-teach-confirm", { B.window(.personal(B.personal("teach-confirm"))) }),
+            ("floating-bar-teach-confirm-long", { B.window(.personal(B.personal("teach-confirm-long"))) }),
             ("floating-bar-teach-needs-selection", { B.window(.personal(B.personal("teach-needs-selection"))) }),
             ("floating-bar-teach-needs-copy", { B.window(.personal(B.personal("teach-needs-copy"))) }),
             ("floating-bar-teach-too-long", { B.window(.personal(B.personal("teach-too-long"))) }),
@@ -253,6 +255,10 @@
             ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
             ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
+            ("island-dial-rest", { IslandFixtures.window(IslandFixtures.Dial.rest) }),
+            ("island-dial-rest-last", { IslandFixtures.window(IslandFixtures.Dial.restLast) }),
+            ("island-dial-capturing", { IslandFixtures.window(IslandFixtures.Dial.capturing) }),
+            ("island-dial-hover", { IslandFixtures.window(IslandFixtures.Dial.hover) }),
         ]
 
         private static func legal(_ name: String) -> String {

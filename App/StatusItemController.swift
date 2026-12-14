@@ -42,6 +42,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Whether a dictation is kept in Dictations now (history on and the library open), which words the
         /// no-field notice (add-dictation-history D13).
         var keepsDictations = false
+        /// Hide Halo is on: dictation shows on neither the island nor the bar until Show Halo.
+        var hidden = false
+        /// How the dictation key listens, checked in Choose how Halo listens.
+        var keyBehavior: DictationKeyBehavior = .hold
     }
 
     /// What the button and the dictation items show, from `Dictation` (D11, D14).
@@ -66,6 +70,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var engineLine = "Speech model not ready"
         /// The dictation "Recovered Dictations" selects; nil hides the item.
         var recoveredID: String?
+        /// Hide Halo is on, so the item offers Show Halo.
+        var hidden = false
+        var keyBehavior: DictationKeyBehavior = .hold
+        /// "Hide Halo", or "Show Halo" while hidden.
+        var hideTitle: String { hidden ? "Show Halo" : "Hide Halo" }
 
         static func make(_ dictation: Dictation, now: Date) -> Content {
             var content = Content()
@@ -89,6 +98,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             }
             content.hasTranscript = dictation.transcript != nil
             content.recoveredID = dictation.recoveredID
+            content.hidden = dictation.hidden
+            content.keyBehavior = dictation.keyBehavior
             if let engine = dictation.speech?.engine(for: dictation.language) {
                 content.engineLine = "\(engine.displayName) · On this Mac"
             }
@@ -126,9 +137,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// The Option alternates: the raw words, before cleanup (`LastTranscript.rawText`).
         var pasteLastAsSpoken: () -> Void = {}
         var copyLastAsSpoken: () -> Void = {}
-        var recordMeeting: () -> Void = {}
-        var chooseListening: () -> Void = {}
-        var hideHalo: () -> Void = {}
+        /// Sets how the dictation key listens (Choose how Halo listens).
+        var setKeyBehavior: (DictationKeyBehavior) -> Void = { _ in }
+        /// Hides Halo's dictation surfaces (true) or shows them again (false).
+        var setHidden: (Bool) -> Void = { _ in }
         var insertNow: () -> Void = {}
         var cancelDictation: () -> Void = {}
         /// Teach Halo the selected word (add-personalization D13), and whether there is an app to read it from.
@@ -155,9 +167,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             title: "Paste Last Transcript as Spoken", action: #selector(pasteLastAsSpoken), keyEquivalent: "")
         let copySpokenItem = NSMenuItem(
             title: "Copy Last Transcript as Spoken", action: #selector(copyLastAsSpoken), keyEquivalent: "")
-        let recordItem = NSMenuItem(title: "Record a meeting", action: #selector(recordMeeting), keyEquivalent: "")
-        let modeItem = NSMenuItem(
-            title: "Choose how Halo listens", action: #selector(chooseListening), keyEquivalent: "")
+        /// A submenu of the key behaviors, the current one checked. No meeting item until meeting capture ships.
+        let modeItem = NSMenuItem(title: "Choose how Halo listens", action: nil, keyEquivalent: "")
+        let holdItem = NSMenuItem(
+            title: DictationSettingsViewState.KeyBehavior.hold.title, action: #selector(chooseHold), keyEquivalent: "")
+        let tapItem = NSMenuItem(
+            title: DictationSettingsViewState.KeyBehavior.tap.title, action: #selector(chooseTap), keyEquivalent: "")
         let hideItem = NSMenuItem(title: "Hide Halo", action: #selector(hideHalo), keyEquivalent: "")
         let insertItem = NSMenuItem(title: "Insert now", action: #selector(insertNow), keyEquivalent: "")
         let cancelItem = NSMenuItem(title: "Cancel dictation", action: #selector(cancelDictation), keyEquivalent: "")
@@ -183,7 +198,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             super.init()
             let dictationItems = [
                 dictationItem, pauseItem, noticeItem, pasteItem, pasteSpokenItem, copyItem, copySpokenItem, teachItem,
-                recordItem, modeItem, hideItem, insertItem, cancelItem, engineItem,
+                modeItem, hideItem, insertItem, cancelItem, engineItem,
             ]
             teachItem.toolTip = "In apps Halo can't read, copy the word first."
             for item in [pasteSpokenItem, copySpokenItem] {
@@ -191,8 +206,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 item.keyEquivalentModifierMask = .option
                 item.setAccessibilityLabel(item.title)
             }
-            recordItem.setAccessibilityLabel(recordItem.title)
             modeItem.setAccessibilityLabel(modeItem.title)
+            let modes = NSMenu(title: modeItem.title)
+            for item in [holdItem, tapItem] {
+                item.target = self
+                modes.addItem(item)
+            }
+            modeItem.submenu = modes
             hideItem.setAccessibilityLabel(hideItem.title)
             insertItem.setAccessibilityLabel(insertItem.title)
             cancelItem.setAccessibilityLabel(cancelItem.title)
@@ -231,7 +251,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
             pauseItem.setAccessibilityLabel(
                 content.pauseTitle == "Resume Dictation" ? "Resume dictation" : "Pause dictation")
-            for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }
+            for item in [modeItem, hideItem] { item.isHidden = !dictation }
+            // Insert and Cancel act on a running dictation only.
+            for item in [insertItem, cancelItem] { item.isHidden = !dictation || !content.sessionActive }
+            hideItem.title = content.hideTitle
+            hideItem.setAccessibilityLabel(content.hideTitle)
+            holdItem.state = content.keyBehavior == .hold ? .on : .off
+            tapItem.state = content.keyBehavior == .tap ? .on : .off
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
             DictationShortcuts.apply(shortcuts.menuKey(.teachHalo), to: teachItem)
@@ -270,9 +296,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func teachHalo() { actions?.teachHalo() }
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
         @objc private func copyLastAsSpoken() { actions?.copyLastAsSpoken() }
-        @objc private func recordMeeting() { actions?.recordMeeting() }
-        @objc private func chooseListening() { actions?.chooseListening() }
-        @objc private func hideHalo() { actions?.hideHalo() }
+        @objc private func chooseHold() { actions?.setKeyBehavior(.hold) }
+        @objc private func chooseTap() { actions?.setKeyBehavior(.tap) }
+        @objc private func hideHalo() { actions?.setHidden(!content.hidden) }
         @objc private func insertNow() { actions?.insertNow() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
         @objc private func openMain() { openWindow() }

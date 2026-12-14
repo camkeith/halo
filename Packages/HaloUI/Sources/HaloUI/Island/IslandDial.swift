@@ -67,39 +67,46 @@ public struct RevealMotion: Sendable, Equatable {
 
 public struct DialControl: Sendable, Equatable, Identifiable {
     public var id: String
+    /// The verb sentence: the help tag, the VoiceOver label and the menu item's accessibility label.
     public var help: String
+    /// The glyph of an icon button (`labelled` false).
     public var symbol: String?
     public var labelled: Bool
+    /// The short word a labelled button shows; the help tag carries the full sentence.
+    public var title: String
 
     public var menuTitle: String { help }
 
-    public init(id: String, help: String, symbol: String?, labelled: Bool) {
+    public init(id: String, help: String, symbol: String?, labelled: Bool, title: String? = nil) {
         self.id = id
         self.help = help
         self.symbol = symbol
         self.labelled = labelled
+        self.title = title ?? help
     }
 }
 
+/// The dial's controls. A meeting control arrives with meeting capture, so none is shown before it ships.
 public enum DialCatalog {
     public static func rest(chord: String) -> [DialControl] {
         [
-            DialControl(id: "dictate", help: "Start dictation, \(chord)", symbol: nil, labelled: true),
+            DialControl(
+                id: "dictate", help: "Start dictation, \(chord)", symbol: nil, labelled: true, title: "Dictate"),
             DialControl(id: "repaste", help: "Paste last dictation again", symbol: "text.insert", labelled: false),
             DialControl(id: "copy", help: "Copy last dictation", symbol: "doc.on.doc", labelled: false),
-            DialControl(id: "record", help: "Record a meeting", symbol: "record.circle", labelled: false),
-            DialControl(id: "mode", help: "Choose how Halo listens", symbol: nil, labelled: true),
-            DialControl(id: "hide", help: "Hide Halo", symbol: nil, labelled: true),
+            DialControl(id: "mode", help: "Choose how Halo listens", symbol: nil, labelled: true, title: "Mode"),
+            DialControl(id: "hide", help: "Hide Halo", symbol: nil, labelled: true, title: "Hide"),
         ]
     }
 
     public static func capturing(paused: Bool) -> [DialControl] {
         [
             DialControl(
-                id: "pause", help: paused ? "Resume dictation" : "Pause dictation", symbol: nil, labelled: true),
-            DialControl(id: "insert", help: "Insert now", symbol: nil, labelled: true),
-            DialControl(id: "cancel", help: "Cancel dictation", symbol: nil, labelled: true),
-            DialControl(id: "hide", help: "Hide Halo", symbol: nil, labelled: true),
+                id: "pause", help: paused ? "Resume dictation" : "Pause dictation", symbol: nil, labelled: true,
+                title: paused ? "Resume" : "Pause"),
+            DialControl(id: "insert", help: "Insert now", symbol: nil, labelled: true, title: "Insert"),
+            DialControl(id: "cancel", help: "Cancel dictation", symbol: nil, labelled: true, title: "Cancel"),
+            DialControl(id: "hide", help: "Hide Halo", symbol: nil, labelled: true, title: "Hide"),
         ]
     }
 
@@ -142,12 +149,17 @@ public struct DialModel: Sendable, Equatable {
     public var lastText: String
     public var hallmark: String
     public var paused: Bool
+    /// Tap to start and stop, rather than hold to talk: the chord hint says which.
+    public var tapToToggle: Bool
+    /// Where the words will go while capturing ("Into Notes"), shown until live words arrive.
+    public var destination: String
 
     public init(
         layout: Layout = .rest, showLastDictation: Bool = true, hasLastDictation: Bool = true,
         hoveredID: String? = nil, increaseContrast: Bool = false, chord: String = "Fn",
         transcriptWords: [String] = [], stateLabel: String = "Listening", accessibilityValue: String = "Rest",
-        lastText: String = "", hallmark: String = "on this Mac", paused: Bool = false
+        lastText: String = "", hallmark: String = "on this Mac", paused: Bool = false, tapToToggle: Bool = false,
+        destination: String = ""
     ) {
         self.layout = layout
         self.showLastDictation = showLastDictation
@@ -161,6 +173,8 @@ public struct DialModel: Sendable, Equatable {
         self.lastText = lastText
         self.hallmark = hallmark
         self.paused = paused
+        self.tapToToggle = tapToToggle
+        self.destination = destination
     }
 
     public var controls: [DialControl] {
@@ -181,6 +195,22 @@ public struct DialModel: Sendable, Equatable {
 
     public func transcript(maxWords: Int) -> String {
         TranscriptBlock.headTruncate(words: transcriptWords, maxWords: maxWords)
+    }
+
+    /// The status line: the state while capturing, "Last dictation" above one, and nothing above the chord hint.
+    public var header: String {
+        if layout == .capturing { return stateLabel }
+        return showsLastText ? "Last dictation" : ""
+    }
+
+    /// The chord hint at rest, worded for the key behavior.
+    public var hint: String {
+        tapToToggle ? "Press \(chord) to start and stop dictating" : "Hold \(chord) to dictate"
+    }
+
+    /// The capturing text block: the live words, or where they will go until there are any.
+    public var capturingText: String {
+        transcriptWords.isEmpty ? destination : transcript(maxWords: 12)
     }
 }
 

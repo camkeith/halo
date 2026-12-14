@@ -348,6 +348,8 @@ struct DictationControllerTests {
         #expect(await rig.waitForHandled(2))
         #expect(rig.microphone.calls == 0)
         #expect(await eventually { log.settled.map(\.outcome) == [.failed(.microphoneUnavailable)] })
+        // VoiceOver hears the failure on the floating bar too (QA F8).
+        #expect(rig.announcements == ["Microphone unavailable."])
     }
 
     @Test func aDefaultDeviceChangeAtIdleReprepares() async {

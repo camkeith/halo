@@ -10,6 +10,8 @@ public struct FloatingBarView: View {
     private let hide: () -> Void
     private let open: () -> Void
     private let cancel: () -> Void
+    /// The recorded pause chord as macOS writes it ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
+    private let pauseShortcut: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -21,7 +23,8 @@ public struct FloatingBarView: View {
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
         open: @escaping () -> Void = {},
-        cancel: @escaping () -> Void = {}
+        cancel: @escaping () -> Void = {},
+        pauseShortcut: String? = nil
     ) {
         self.model = model
         self.level = level
@@ -29,12 +32,14 @@ public struct FloatingBarView: View {
         self.hide = hide
         self.open = open
         self.cancel = cancel
+        self.pauseShortcut = pauseShortcut
     }
 
     private var motionReduced: Bool { reduceMotion || model.reduceMotion }
     private var badgeAnimation: Animation {
         .easeOut(duration: motionReduced ? FloatingBarMotion.reduceMotion : FloatingBarMotion.pausedSettle)
     }
+    private var barSize: CGSize { model.size(at: Date()) }
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
     }
@@ -75,13 +80,15 @@ public struct FloatingBarView: View {
                         .lineLimit(1)
                 }
                 if model.showsPause(hovering: hovering) {
-                    iconButton(
-                        model.pauseAccessibilityLabel,
-                        systemName: pauseSymbol,
-                        action: pause)
+                    BarIconButton(
+                        label: model.pauseAccessibilityLabel,
+                        help: model.pauseHelp(shortcut: pauseShortcut),
+                        systemName: pauseSymbol, reduceMotion: motionReduced, action: pause)
                 }
                 if model.showsHide(hovering: hovering) {
-                    iconButton(model.hideAccessibilityLabel, systemName: "eye.slash", action: hide)
+                    BarIconButton(
+                        label: model.hideAccessibilityLabel, help: model.hideHelp, systemName: "eye.slash",
+                        reduceMotion: motionReduced, action: hide)
                 }
             }
             .accessibilityElement(children: .contain)
@@ -160,25 +167,11 @@ public struct FloatingBarView: View {
         .accessibilityLabel(notice.message)
     }
 
-    private func iconButton(_ label: String, systemName: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .frame(width: 28, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
-                        .fill(HaloTokens.Color.surface.color))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
     @ViewBuilder private var plate: some View {
         let foreground =
             content
             .padding(HaloTokens.Spacing.xs)
-            .frame(width: model.size.width, height: model.size.height)
+            .frame(width: barSize.width, height: barSize.height)
         if reduceTransparency {
             foreground.background {
                 shape.fill(HaloTokens.Color.barTint.color)
@@ -190,6 +183,48 @@ public struct FloatingBarView: View {
                     .regular.tint(HaloTokens.Color.barTint.color.opacity(0.92)).interactive(),
                     in: shape)
         }
+    }
+}
+
+/// Pause, Resume and Hide: a glyph on the surface well. Hover steps the fill to sunken, pressing one step deeper; a
+/// tag names the action and its shortcut. Never gold, never scaled.
+private struct BarIconButton: View {
+    let label: String
+    let help: String
+    let systemName: String
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .frame(width: 28, height: 28)
+        }
+        .buttonStyle(BarIconButtonStyle(hovering: hovering))
+        .onHover { inside in
+            let duration = reduceMotion ? 0 : (inside ? HaloTokens.Motion.wind : HaloTokens.Motion.quick)
+            withAnimation(.easeOut(duration: duration)) { hovering = inside }
+        }
+        .help(help)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct BarIconButtonStyle: ButtonStyle {
+    let hovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
+        let fill =
+            configuration.isPressed
+            ? HaloTokens.Color.controlPressed : hovering ? HaloTokens.Color.sunken : HaloTokens.Color.surface
+        configuration.label
+            .background(shape.fill(fill.color))
+            .contentShape(shape)
     }
 }
 
