@@ -24,7 +24,7 @@ struct OpenJournal {
 
 /// How a journal ended: a finished file in `Audio/`, no audio to keep, or a failed write (mostly a full disk) that
 /// left the file in `Staging/` with `frames` complete frames and perhaps a partly written one after them. A meeting
-/// track treats a failed write as no audio, as before (add-meeting-capture).
+/// track keeps those complete frames, as crash recovery does (add-meeting-capture).
 enum JournalEnd {
     case audio(recordingID: String, frames: Int, bytes: Int, relativePath: String, samples: Int)
     case noAudio(recordingID: String, relativePath: String)

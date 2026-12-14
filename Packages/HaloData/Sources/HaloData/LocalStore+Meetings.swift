@@ -74,14 +74,37 @@ extension LocalStore {
     }
 
     /// Seals the tail and moves the file to `Audio/` in one durable commit. A track with no audio keeps no recording.
+    /// A track whose write failed (mostly a full disk) keeps every complete frame written before the failure, as
+    /// crash recovery does: the torn tail is cut and the file moves to `Audio/`. It keeps no recording only when no
+    /// complete frame is left. If a file step fails here too, the recording stays with no frame count and the next
+    /// open salvages it.
     public func finishMeetingJournal(id: String, track: MeetingTrack) async throws {
         try await exclusive {
             let end = try self.endJournal(Self.journalKey(meetingID: id, track: track), log: "meeting")
+            // With no complete frame it ends like a track with no audio (a half-written first frame would read
+            // as unverified evidence and be kept).
+            if case .failed(let recordingID, let relativePath, let frames) = end, frames > 0 {
+                try await self.salvageTrack(recordingID: recordingID, relativePath: relativePath)
+                return
+            }
             try await self.durableWrite { db in
                 try Self.storeEnd(db, end)
             }
             try await self.settleNoAudio(end)
         }
+    }
+
+    /// Keeps the complete frames of a track whose journal is no longer open (`recoverTrack`).
+    private func salvageTrack(recordingID: String, relativePath: String) async throws {
+        guard let audioKey else { throw StoreError.notOpen }
+        let wrapped = try await read { db in
+            try Data.fetchOne(
+                db, sql: "SELECT wrapped_file_key FROM recording WHERE id = ?", arguments: [recordingID])
+        }
+        guard let wrapped else { throw StoreError.invalidJournal }
+        try await recoverTrack(
+            InterruptedTrack(recordingID: recordingID, relativePath: relativePath, wrappedKey: wrapped),
+            audioKey: audioKey)
     }
 
     /// Stores confirmed live captions as `live` segments. `onSpeakers` is the fallback for drafts without a route.
@@ -577,6 +600,31 @@ extension LocalStore {
                 HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
             }
         }
+        // A stopped meeting whose failed track could not be salvaged at its finish (a file step failed too) keeps
+        // that recording with no frame count; nothing journals at open, so salvage it now. Its state stays.
+        let leftover = try await read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT r.id, r.relative_path, r.wrapped_file_key FROM recording r
+                    JOIN meeting m ON r.subject_kind = 'meeting' AND m.id = r.subject_id
+                    WHERE r.frame_count = 0 AND m.state NOT IN ('recording', 'paused')
+                    """
+            ).map { row in
+                InterruptedTrack(
+                    recordingID: row["id"], relativePath: row["relative_path"], wrappedKey: row["wrapped_file_key"])
+            }
+        }
+        if let audioKey {
+            for track in leftover {
+                do {
+                    try await recoverTrack(track, audioKey: audioKey)
+                } catch {
+                    let reason = (error as? StoreError)?.reason ?? "other"
+                    HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
+                }
+            }
+        }
         return newestID.map { MeetingRecoveryBatch(count: count, newestID: $0) }
     }
 
@@ -652,17 +700,17 @@ extension LocalStore {
             }
             return
         }
-        let frames: (samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool)?
+        let frames: (samples: Int, validLength: Int, tornTail: Bool, corrupt: Bool)?
         do {
             var fileKey = try unwrap(track.wrappedKey, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            frames = try AudioFile.readCompleteFrames(
+            frames = try AudioFile.countCompleteFrames(
                 from: url, fileKey: SymmetricKey(data: fileKey), context: .meeting)
         } catch {
             frames = nil
         }
         guard let frames, !frames.corrupt else { return }
-        if frames.samples.isEmpty {
+        if frames.samples == 0 {
             try await shred(pathsSQL: "SELECT relative_path FROM recording WHERE id = ?", arguments: [recordingID]) {
                 db in
                 try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [recordingID])
@@ -680,7 +728,7 @@ extension LocalStore {
                 throw StoreError.fileSystem
             }
         }
-        let frameCount = (frames.samples.count + AudioFile.samplesPerFrame - 1) / AudioFile.samplesPerFrame
+        let frameCount = (frames.samples + AudioFile.samplesPerFrame - 1) / AudioFile.samplesPerFrame
         let bytes = frames.validLength
         try await durableWrite { db in
             try db.execute(

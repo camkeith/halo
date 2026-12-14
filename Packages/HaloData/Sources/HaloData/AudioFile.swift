@@ -129,11 +129,30 @@ enum AudioFile {
     ) throws -> (
         samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool
     ) {
-        let file = try Data(contentsOf: url)
+        var samples: [Float] = []
+        let scan = try scanCompleteFrames(Data(contentsOf: url), fileKey: fileKey, context: context) {
+            samples.append(contentsOf: $0)
+        }
+        return (samples, scan.validLength, scan.tornTail, scan.corrupt)
+    }
+
+    /// `readCompleteFrames` without keeping the samples, so salvaging a long meeting track holds one frame at a time:
+    /// the file is mapped, and only the count of samples in its complete frames is returned.
+    static func countCompleteFrames(
+        from url: URL, fileKey: SymmetricKey, context: ReadContext = .recording
+    ) throws -> (samples: Int, validLength: Int, tornTail: Bool, corrupt: Bool) {
+        try scanCompleteFrames(Data(contentsOf: url, options: .alwaysMapped), fileKey: fileKey, context: context) {
+            _ in
+        }
+    }
+
+    private static func scanCompleteFrames(
+        _ file: Data, fileKey: SymmetricKey, context: ReadContext, frame body: ([Float]) -> Void
+    ) throws -> (samples: Int, validLength: Int, tornTail: Bool, corrupt: Bool) {
         let (uuid, noncePrefix, format, version) = try parseHeader(file, context: context)
         let legacyMeeting = context == .meeting && version == 1
         var offset = headerLength
-        var samples: [Float] = []
+        var samples = 0
         var expected: UInt32 = 0
         func open(at offset: Int, index: UInt32) -> (plain: Data, end: Int)? {
             openFrame(
@@ -157,28 +176,82 @@ enum AudioFile {
                 return (samples, offset, true, false)
             }
             if expected == 0, legacyMeeting {
-                // In v1 both representations used the same AAD. A second authenticated frame proves that the
-                // first held a full second. Otherwise only a length impossible in the other format is decisive.
-                let bytes = frame.plain.count
-                let fullPCM = samplesPerFrame * SampleFormat.int16.bytesPerSample
-                let inferred: SampleFormat
-                if bytes > fullPCM {
-                    inferred = .float32
-                } else if !bytes.isMultiple(of: SampleFormat.float32.bytesPerSample)
-                    || (bytes == fullPCM && open(at: frame.end, index: 1) != nil)
-                {
-                    inferred = .int16
-                } else {
-                    throw StoreError.invalidAudio
+                try checkLegacyFormat(firstFrameBytes: frame.plain.count, format: format) {
+                    open(at: frame.end, index: 1) != nil
                 }
-                guard inferred == format else { throw StoreError.invalidAudio }
             }
-            samples.append(contentsOf: decoded)
+            body(decoded)
+            samples += decoded.count
             offset = frame.end
             expected += 1
         }
-        if legacyMeeting && samples.isEmpty { throw StoreError.invalidAudio }
+        if legacyMeeting && samples == 0 { throw StoreError.invalidAudio }
         return (samples, offset, false, false)
+    }
+
+    /// In a v1 meeting file both representations used the same AAD. A second authenticated frame proves that the
+    /// first held a full second. Otherwise only a length impossible in the other format is decisive.
+    private static func checkLegacyFormat(
+        firstFrameBytes bytes: Int, format: SampleFormat, secondFrameOpens: () -> Bool
+    ) throws {
+        let fullPCM = samplesPerFrame * SampleFormat.int16.bytesPerSample
+        let inferred: SampleFormat
+        if bytes > fullPCM {
+            inferred = .float32
+        } else if !bytes.isMultiple(of: SampleFormat.float32.bytesPerSample) || (bytes == fullPCM && secondFrameOpens())
+        {
+            inferred = .int16
+        } else {
+            throw StoreError.invalidAudio
+        }
+        guard inferred == format else { throw StoreError.invalidAudio }
+    }
+
+    /// Frames `first..<first + count` of a finished file of `total` frames, decrypted, reading only those frames, so
+    /// a long recording can be streamed a few seconds at a time. Every frame before the last holds a full second, so
+    /// frame `k` starts `k` full frames after the header. Throws `invalidAudio`, as `readSamples` does, when a frame
+    /// fails, a frame before the last is short, or the last frame does not end the file.
+    static func readFrames(
+        from url: URL, fileKey: SymmetricKey, context: ReadContext, first: Int, count: Int, total: Int
+    ) throws -> [Float] {
+        let end = min(first + count, total)
+        guard first >= 0, first < end else { throw StoreError.invalidAudio }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let (uuid, noncePrefix, format, version) = try parseHeader(
+            try handle.read(upToCount: headerLength) ?? Data(), context: context)
+        let full = frameLength(samples: samplesPerFrame, format: format)
+        func bytes(from frame: Int, frames: Int) throws -> Data {
+            try handle.seek(toOffset: UInt64(headerLength + frame * full))
+            return try handle.read(upToCount: frames * full) ?? Data()
+        }
+        func open(_ data: Data, at offset: Int, index: Int) -> (plain: Data, end: Int)? {
+            openFrame(
+                data, at: offset, index: UInt32(index), recordingID: uuid, noncePrefix: noncePrefix,
+                fileKey: fileKey, format: format, version: version)
+        }
+        if context == .meeting, version == 1 {
+            let start = try bytes(from: 0, frames: 2)
+            guard let frame = open(start, at: 0, index: 0) else { throw StoreError.invalidAudio }
+            try checkLegacyFormat(firstFrameBytes: frame.plain.count, format: format) {
+                open(start, at: frame.end, index: 1) != nil
+            }
+        }
+        let data = try bytes(from: first, frames: end - first)
+        var samples: [Float] = []
+        samples.reserveCapacity((end - first) * samplesPerFrame)
+        var offset = 0
+        for index in first..<end {
+            guard let frame = open(data, at: offset, index: index), let decoded = decode(frame.plain, format: format),
+                index == total - 1 || decoded.count == samplesPerFrame
+            else { throw StoreError.invalidAudio }
+            samples.append(contentsOf: decoded)
+            offset = frame.end
+        }
+        if end == total, try handle.seekToEnd() != UInt64(headerLength + first * full + offset) {
+            throw StoreError.invalidAudio
+        }
+        return samples
     }
 
     /// Frame `index` at `offset`, decrypted, and the offset after it; nil when its header, length or tag fails.

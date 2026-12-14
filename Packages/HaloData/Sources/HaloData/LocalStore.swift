@@ -603,6 +603,37 @@ public actor LocalStore {
         }
     }
 
+    /// Up to `count` one-second frames of a finished recording from frame `first` (0-based), decrypted. Only those
+    /// frames are read, and the store is free between calls, so a long meeting track streams with a few seconds in
+    /// memory. Throws `invalidAudio` for a recording with no finished frames or a `first` past its last frame.
+    public func readFrames(recordingID: String, first: Int, count: Int) async throws -> [Float] {
+        try await exclusive {
+            guard let audioKey = self.audioKey else { throw StoreError.notOpen }
+            let row = try await self.read { db -> (path: String, wrapped: Data, subject: String, frames: Int)? in
+                guard
+                    let fetched = try Row.fetchOne(
+                        db,
+                        sql: """
+                            SELECT relative_path, wrapped_file_key, subject_kind, frame_count FROM recording
+                            WHERE id = ?
+                            """,
+                        arguments: [recordingID])
+                else { return nil }
+                return (
+                    fetched["relative_path"], fetched["wrapped_file_key"], fetched["subject_kind"],
+                    fetched["frame_count"]
+                )
+            }
+            guard let row, row.frames > 0 else { throw StoreError.invalidAudio }
+            var fileKey = try self.unwrap(row.wrapped, audioKey: audioKey)
+            defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+            return try AudioFile.readFrames(
+                from: try self.fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
+                context: row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation, first: first,
+                count: count, total: row.frames)
+        }
+    }
+
     public func runRetention(at instant: Date) async throws {
         try await exclusive {
             try await self.retainNow(at: instant)
