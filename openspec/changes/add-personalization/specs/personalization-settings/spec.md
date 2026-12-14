@@ -150,11 +150,11 @@ Settings › Models SHALL list the word-boosting model with its size, revision a
 - **THEN** its row is labelled "Word boosting (Parakeet CTC 110M)" and its checkbox is unchecked
 
 ### Requirement: Every Settings tab fits the window
-The Settings window SHALL be wide enough to show all nine toolbar tabs (General, Dictation, Dictionary, Snippets, Always-on, Models, Privacy, Advanced, About) without an overflow menu, with its width taken from the design tokens.
+The Settings window SHALL be wide enough to show every toolbar tab without an overflow menu, with its width taken from the design tokens. Today it shows eight tabs (General, Dictation, Dictionary, Snippets, Models, Privacy, Advanced, About); Always-on gets its pane only when its feature ships (QA DIAG-7), and the 720 point width still fits that ninth tab.
 
 #### Scenario: Toolbar
 - **WHEN** the Settings window opens
-- **THEN** all nine tabs are visible in the toolbar
+- **THEN** every tab is visible in the toolbar
 
 ### Requirement: New screens render for review in light and dark
 Every new pane, sheet, alert, state, marker and notice of this change SHALL be registered as a whole-window snapshot entry, with sheets and alerts attached to their parent window, and render in light and dark through `make snapshots`, with the ground running under the toolbar with no band, no hairline the system would not draw, generous side insets, and nothing gold except a verified hallmark.
