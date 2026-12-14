@@ -107,8 +107,13 @@ private struct OnboardingColumn: View {
         case .microphone: MicrophoneStepBody(state: state, actions: actions)
         case .typing, .hotkey: PermissionStepBody(state: state, actions: actions)
         case .tryIt: TryItStepBody(state: state, actions: actions)
+        case .shortcuts:
+            if let step = state.shortcuts { ShortcutsStepBody(step: step, actions: actions.shortcuts) }
         case .anywhere: AnywhereStepBody(state: state, actions: actions)
-        case .complete: CompleteStepBody(rows: state.completion)
+        case .complete:
+            CompleteStepBody(
+                rows: state.completion, summary: state.shortcutsSummary,
+                showKeyboardShortcuts: actions.shortcuts.showKeyboardShortcuts)
         }
     }
 }
