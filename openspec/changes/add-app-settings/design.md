@@ -42,6 +42,14 @@ Run Setup Again clears onboarding completion, the saved step and skipped steps, 
 
 The Settings window stays 600 by 620, toolbar tabs, not resizable, ground under the toolbar, grouped forms. New snapshot names: `settings-models`, `settings-privacy`, `settings-advanced`, `settings-about`, `legal-privacy`, `legal-terms`. This change does not run `make snapshots`.
 
+### D8. Destructive confirmations and the Advanced confirmation (QA round 1 tail, #177, #181)
+
+- The system dialog's destructive label measured 2.152:1 in Aqua and 2.833:1 in Dark Aqua (#119). Every destructive confirmation now uses `HaloDestructiveConfirmation`: Remove and Discard in Models, Delete in Dictations (list and detail), and the library's Delete Now and Empty Trash, besides the Privacy, Advanced and Dictionary ones. Re-download, Run Setup Again, Delete Folder and Delete Tag keep the system dialog, because their buttons are not destructive.
+- Lint guard 16 (`destructiveDialogs`) rejects `.destructive` in the actions of a system `.alert` or `.confirmationDialog`, so a later change cannot bring the dialog back.
+- Delete in Dictations keeps its confirmation here. `add-trash-everywhere` replaces it with Move to Trash and Undo, and removes the two sheets with it.
+- Advanced keeps its own "Copied" flag in `SettingsLive`, not the Diagnostics window's. That window's controller is created by the first copy, so Settings has nothing to observe before it.
+- The Reset Settings question no longer names Always-on, which this build does not have. The reset still clears the stored Always-on choice, so a value written by an earlier build does not survive it. `docs/legal/privacy.md` still names it and belongs to `update-legal-terms`.
+
 ## Risks
 
 - Removing a model while `HaloSpeech.xpc` has it mapped deletes the directory. macOS keeps the open mapping until the service reloads. The next session follows the routing table. Parakeet Ultra and S1-mini cannot be removed from the row. Delete Downloaded Models can still remove them, and the confirmation says dictation needs Parakeet Ultra.

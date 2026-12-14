@@ -25,7 +25,8 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
-            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil, acknowledgementsRequest: Int = 0
+            language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
+            scrollTo offset: CGFloat? = nil, acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -45,7 +46,7 @@
                     ?? modelsState(
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
-                actions: ModelsSettingsActions(), languageModels: language?.input)
+                actions: ModelsSettingsActions(), languageModels: language?.input, opening: modelsOpening)
             let privacy = PrivacySettingsView(
                 state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
@@ -157,6 +158,11 @@
             return paneWindow(5, privacy: state)
         }
 
+        /// Advanced just after Copy Report: the button reads "Copied" (issue #181).
+        static func advancedCopiedWindow() -> NSWindow {
+            paneWindow(6, advanced: AdvancedSettingsViewState(reportCopied: true))
+        }
+
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
             paneWindow(6, advanced: AdvancedSettingsViewState(showFineness: false))
@@ -168,12 +174,14 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil, startsAtBottom: Bool = false,
-            down: CGFloat? = nil, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil,
+            down: CGFloat? = nil, language: LanguageModelFacts? = nil,
+            modelsOpening: ModelsSettingsView.Opening? = nil, scrollTo offset: CGFloat? = nil,
             acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let window = SettingsFixtures.window(
                 dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
-                opening: opening, editor: editor, models: models, language: language, scrollTo: offset,
+                opening: opening, editor: editor, models: models, language: language,
+                modelsOpening: modelsOpening, scrollTo: offset,
                 acknowledgementsRequest: acknowledgementsRequest)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
@@ -207,6 +215,19 @@
             let state = ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
             return paneWindow(4, models: state, down: installed ? 380 : 300)
+        }
+
+        /// Remove on the installed word-boosting model, the pane's confirmation for a speech or cleanup model.
+        static func modelsRemoveSpeechWindow() -> NSWindow {
+            let state = ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .ready)))
+            return paneWindow(4, models: state, modelsOpening: .remove(ModelRegistry.parakeetCtc110m.id))
+        }
+
+        /// Remove… or Discard on a language model.
+        static func modelsWindow(
+            language: LanguageModelFacts, opening: ModelsSettingsView.Opening
+        ) -> NSWindow {
+            paneWindow(4, language: language, modelsOpening: opening)
         }
 
         /// Models with Parakeet Ultra failing its check and the English fallback paused on a nearly full disk, each
@@ -930,24 +951,16 @@
             return contentWindow(view, size: CatalogListView.size, title: LanguageModelsViewState.catalogTitle)
         }
 
-        /// Remove... on the main model, as the pane's confirmation presents it (an alert).
+        /// Remove… on the main model.
         static func removeWindow() -> NSWindow {
             var facts = installed
             facts.specs = ModelRegistry.languageModels
-            let state = LanguageModelsViewState.make(facts.input)
-            let confirm = state.rows.first { $0.id == large.id }?.confirmRemove
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = confirm?.title ?? ""
-            alert.informativeText = confirm?.message ?? ""
-            alert.addButton(withTitle: confirm?.confirm ?? "Remove").hasDestructiveAction = true
-            alert.addButton(withTitle: LanguageModelsViewState.cancelTitle)
-            alert.layout()
-            alerts.append(alert)
-            return alert.window
+            return SettingsFixtures.modelsWindow(language: facts, opening: .removeLanguageModel(large.id))
         }
 
-        /// Keeps each alert alive while the snapshot run holds its window.
-        private static var alerts: [NSAlert] = []
+        /// Discard on the paused Qwen3-8B download.
+        static func discardWindow() -> NSWindow {
+            SettingsFixtures.modelsWindow(language: downloading, opening: .discard(eight.id))
+        }
     }
 #endif

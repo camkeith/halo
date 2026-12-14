@@ -1,19 +1,25 @@
 import SwiftUI
 
-/// What the Advanced pane shows besides its fixed rows: the fineness line switch (add-dictation-history D6).
+/// What the Advanced pane shows besides its fixed rows: the fineness line switch (add-dictation-history D6) and Copy
+/// Report's confirmation.
 public struct AdvancedSettingsViewState: Sendable, Equatable {
     public var showFineness: Bool
+    /// Copy Report just put the report on the clipboard; the button reads "Copied" for
+    /// `DiagnosticsViewState.copiedDuration`, as in Diagnostics.
+    public var reportCopied: Bool
 
-    public init(showFineness: Bool = true) {
+    public init(showFineness: Bool = true, reportCopied: Bool = false) {
         self.showFineness = showFineness
+        self.reportCopied = reportCopied
     }
+
+    public var copyReportTitle: String { reportCopied ? DiagnosticsViewState.copiedTitle : "Copy Report" }
 }
 
 /// Advanced: Diagnostics, Copy Report, what the logs contain, the fineness line, and reset of the settings that exist.
 public struct AdvancedSettingsView: View {
     public static let diagnosticsTitle = "Diagnostics"
     public static let openDiagnosticsTitle = "Open Diagnostics"
-    public static let copyReportTitle = "Copy Report"
     public static let logs =
         "Halo's logs stay on this Mac. They never contain what you said, what you wrote, or your clipboard."
     public static let dictationsTitle = "Dictations"
@@ -36,7 +42,7 @@ public struct AdvancedSettingsView: View {
         SettingsPane {
             Section {
                 Button(Self.openDiagnosticsTitle) { actions.showDiagnostics() }
-                Button(Self.copyReportTitle) { actions.copyReport() }
+                Button(state.copyReportTitle) { actions.copyReport() }
             } header: {
                 Text(Self.diagnosticsTitle)
             }

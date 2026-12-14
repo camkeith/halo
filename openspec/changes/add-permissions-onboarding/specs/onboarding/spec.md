@@ -260,7 +260,11 @@ A download, space or integrity failure, and Parakeet Ultra's engine failing or n
 
 #### Scenario: Engine does not start
 - **WHEN** Ultra reports `.failed` or is not ready 180 seconds after its install
-- **THEN** the row says "Parakeet Ultra couldn't start." and Try Again polls `prepare()` again
+- **THEN** the row says "Parakeet Ultra couldn't start." and Try Again starts the load and its polling again
+
+#### Scenario: A failed engine load is not restarted
+- **WHEN** Ultra's load fails while onboarding follows it
+- **THEN** the row shows the failure at the next poll, within about a second, and no new load starts until Try Again
 
 ### Requirement: Try it without an input device
 With the Microphone allowed but no usable input device, Try it SHALL show "Connect a microphone." with Open Sound Settings and Skip in place of the Hold to Talk control, and SHALL pick up a device connected later.

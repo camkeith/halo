@@ -21,17 +21,23 @@
             case replacements, changes, replacementPopover, clipboardMissing, correct, learned, corrected
         }
 
-        /// The window around `sample`; List draws the library's table of the same dictations.
-        static func window(_ sample: Sample, mode: LibraryViewMode = .timeline) -> NSWindow {
+        /// The window around `sample`; List draws the library's table of the same dictations. `deleting` opens the
+        /// Delete confirmation of the list's first dictation, or of the shown detail.
+        static func window(
+            _ sample: Sample, mode: LibraryViewMode = .timeline, deleting: Bool = false
+        ) -> NSWindow {
             var state = windowState(sample)
             state.modes[.dictations] = mode
-            let window = LibraryFixtures.window(state, ownerView: LibraryOwnerViews.fixed(Self.state(sample)))
+            let shown = Self.state(sample)
+            let listDeletes = deleting && state.path.isEmpty ? shown.sections.first?.rows.first?.id : nil
+            let window = LibraryFixtures.window(
+                state, ownerView: LibraryOwnerViews.fixed(shown, deleting: listDeletes))
             switch sample {
             case .changes: openDetail(window) { $0.changesExpanded = true }
             case .replacementPopover: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .clipboardMissing: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .correct: openDetail(window) { $0.correcting = true }
-            default: break
+            default: if deleting, !state.path.isEmpty { openDetail(window) { $0.confirmingDelete = true } }
             }
             return window
         }
