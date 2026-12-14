@@ -59,6 +59,8 @@ struct DiagnosticsInputs: Equatable {
     var listener: ListenerState = .off
     /// Halo's status item is parked behind the camera housing (improve-notch-island D7).
     var menuBarIconHidden = false
+    /// Copy Report just copied the report (QA DIAG-9).
+    var copied = false
 
     // MARK: View state
 
@@ -79,7 +81,7 @@ struct DiagnosticsInputs: Equatable {
                             $0
                         }),
             ],
-            checkedAt: inputs.checkedAt
+            checkedAt: inputs.checkedAt, copied: inputs.copied
         )
     }
 
@@ -340,6 +342,8 @@ struct DiagnosticsInputs: Equatable {
             "typing=\(report.scope.rawValue)",
             "hotkey=\(report.hotkeyReady ? "ready" : "off")",
             "inputMonitoring=\(report.inputMonitoring ? "granted" : "off")",
+            // The key listener's own state, which can fail while the permission reads granted (add-dictation D13).
+            "listener=\(inputs.listener.reportCode)",
             "postEvent=\(report.postEventPreflight ? "yes" : "no") (launch-cached)",
             "globe=\(report.globe.rawValue)",
             "secureInput=\(report.secureInput ? "on" : "off")",
@@ -385,6 +389,17 @@ struct DiagnosticsInputs: Equatable {
         case .notInstalled: "notInstalled"
         case .loading: "loading"
         case .ready: "ready"
+        case .failed: "failed"
+        }
+    }
+}
+
+extension ListenerState {
+    /// Copy Report's `listener=` value.
+    fileprivate var reportCode: String {
+        switch self {
+        case .off: "off"
+        case .listening: "listening"
         case .failed: "failed"
         }
     }

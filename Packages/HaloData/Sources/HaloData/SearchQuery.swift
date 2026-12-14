@@ -104,7 +104,7 @@ public struct SearchQuery: Equatable, Sendable {
             case (.title, .dictation), (.content, .meeting): return nil
             case (.title, _): return "{title} : " + quoted
             case (.content, .note): return "{body} : " + quoted
-            case (.content, _): return "{raw_text cleaned_text} : " + quoted
+            case (.content, _): return "{raw_text cleaned_text corrected_text} : " + quoted
             }
         case .and(let children):
             var parts: [String] = []

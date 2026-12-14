@@ -160,6 +160,49 @@ import Testing
         #expect(!(try await reopened.restorePreviousTranscript(id: id)))
     }
 
+    /// Retry then Restore keeps the cleanup (QA F2): the cleaned text, the cleanup model and time, and the Undo AI
+    /// Edit choice come back, not the raw words; a second Restore brings back the retry exactly.
+    @Test func retryThenRestoreKeepsTheCleanedText() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let session = UUID()
+        let id = LocalStore.key(session)
+        try await beginJournal(store, id: session)
+        try await appendInChunks(store, id: session, samples: sineSamples(16_000))
+        var cleaned = textFields("um so the meeting is at three")
+        cleaned.cleanedText = "So the meeting is at 3."
+        cleaned.cleanupModel = "s1-mini-q4km"
+        cleaned.cleanupMilliseconds = 140
+        try await store.finishDictationJournal(id: session, text: cleaned)
+        var retried = textFields("so the meeting is at three", engine: "parakeetV2")
+        retried.cleanedText = "So the meeting is at three."
+        retried.cleanupModel = "rules"
+        retried.cleanupMilliseconds = 2
+        try await store.retryDictation(id: id, fields: retried)
+        try await store.setAIEditUndone(id: id, true)
+
+        #expect(try await store.restorePreviousTranscript(id: id))
+        let restored = try #require(try await store.dictation(id: id))
+        #expect(restored.shownText == "So the meeting is at 3.")
+        #expect(restored.rawText == "um so the meeting is at three")
+        #expect(restored.cleanupModel == "s1-mini-q4km")
+        #expect(restored.cleanupMilliseconds == 140)
+        #expect(!restored.aiEditUndone)
+        #expect(restored.engine == "parakeetUltra")
+        #expect(try await store.search(.dictation, query: "3") == [id])
+
+        #expect(try await store.restorePreviousTranscript(id: id))
+        let again = try #require(try await store.dictation(id: id))
+        #expect(again.rawText == "so the meeting is at three")
+        #expect(again.cleanedText == "So the meeting is at three.")
+        #expect(again.cleanupModel == "rules")
+        #expect(again.cleanupMilliseconds == 2)
+        #expect(again.aiEditUndone)
+        #expect(again.engine == "parakeetV2")
+    }
+
     @Test func deleteAllKeepsMeetingsAndNotes() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

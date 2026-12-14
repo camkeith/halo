@@ -46,7 +46,7 @@ public struct DictationListView: View {
             list
         case .loading:
             skeleton
-        case .empty, .historyOff, .libraryLocked, .libraryOutOfSpace:
+        case .empty, .historyOff, .libraryLocked, .libraryOutOfSpace, .unavailable:
             DictationsEmptyStateView(kind: state.emptyKind, actions: actions)
         }
     }

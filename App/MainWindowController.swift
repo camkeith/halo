@@ -145,9 +145,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return model.validate(menuItem, editingText: editing)
     }
 
-    /// Playback stops when the window closes (add-dictation-history D8).
+    /// Playback stops when the window closes (add-dictation-history D8), and so does the Timeline's minute clock.
     func windowWillClose(_ notification: Notification) {
         dictations?.stopPlayback()
+        model.setWindowVisible(false)
+    }
+
+    /// The Timeline's clock moves each minute only while the window is visible (improve-timeline D13).
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        model.setWindowVisible(window.occlusionState.contains(.visible))
     }
 
     // MARK: Focus around the overlay (D10)

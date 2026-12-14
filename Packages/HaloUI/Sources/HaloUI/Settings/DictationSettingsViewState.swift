@@ -226,6 +226,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showHaloIn: HaloIn
     public var showLatency: Bool
     public var showLastDictation: Bool
+    /// The Mac can show the notch island; without it there is nothing for the Notch section to set.
+    public var notchAvailable: Bool
     public var openNotch: OpenNotch
     public var trackpadFeedback: Bool
     public var showRecentDictations: Bool
@@ -267,6 +269,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         showHaloIn: HaloIn = .automatic,
         showLatency: Bool = true,
         showLastDictation: Bool = true,
+        notchAvailable: Bool = true,
         openNotch: OpenNotch = .hover,
         trackpadFeedback: Bool = true,
         showRecentDictations: Bool = false,
@@ -302,6 +305,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.showHaloIn = showHaloIn
         self.showLatency = showLatency
         self.showLastDictation = showLastDictation
+        self.notchAvailable = notchAvailable
         self.openNotch = openNotch
         self.trackpadFeedback = trackpadFeedback
         self.showRecentDictations = showRecentDictations
@@ -399,6 +403,16 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     /// "Fn key": the behavior picker's label; "Control and Option keys" for the pair.
     public var keyBehaviorTitle: String { key == .controlOption ? "\(key.name) keys" : "\(key.name) key" }
 
+    /// Show Halo in shows only on a Mac that can show the island; elsewhere Halo always uses the floating bar.
+    public var showsShowHaloIn: Bool { notchAvailable }
+
+    /// "Notch", or "Presenting" on a Mac without the island, where Hide While Presenting is the section's only row.
+    public var notchSectionTitle: String { notchAvailable ? Self.notchTitle : Self.presentingSectionTitle }
+
+    /// The rows that act only on the island (Open the notch, Trackpad feedback, latency, last and recent
+    /// dictations) hide while Floating bar is chosen; Show Halo in and Hide While Presenting stay.
+    public var showsNotchToggles: Bool { notchAvailable && showHaloIn != .floatingBar }
+
     /// Fn + Space is offered only when the key is Fn (D4).
     public var showsKeySpace: Bool { key == .fn }
 
@@ -454,6 +468,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         "Automatic uses the notch on a notched built-in display, otherwise the "
         + "floating bar."
     public static let presentingTitle = "Hide While Presenting"
+    public static let presentingSectionTitle = "Presenting"
     public static let openNotchTitle = "Open the notch"
     public static let trackpadFeedbackTitle = "Trackpad feedback when the notch opens"
     public static let showLatencyTitle = "Show the latency after each dictation"
@@ -461,12 +476,14 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let showRecentTitle = "Show recent dictations in the notch"
     public static let showRecentOffLine = "Turn on Keep dictations in Privacy"
 
-    /// Hide While Presenting's footer: screen sharing can capture the notch, and the chord that hides Halo.
+    /// Hide While Presenting's footer: screen sharing can capture the notch (or the bar), and the chord that hides
+    /// Halo.
     public var presentingFootnote: String {
+        let surface = notchAvailable ? "the notch" : "the floating bar"
         guard let presentingChord else {
-            return "Screen sharing can capture the notch. Presenting? Choose Hide While Presenting in Halo's menu."
+            return "Screen sharing can capture \(surface). Presenting? Choose Hide While Presenting in Halo's menu."
         }
-        return "Screen sharing can capture the notch. Presenting? \(presentingChord) hides Halo."
+        return "Screen sharing can capture \(surface). Presenting? \(presentingChord) hides Halo."
     }
 
     /// Open the notch's footer: the T1 tip's words, then when the notch always waits for a click.

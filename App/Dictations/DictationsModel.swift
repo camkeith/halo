@@ -111,6 +111,8 @@ extension DictationsStore {
     private var addedTerms: Set<String> = []
     /// False until the first load ends; the store being nil after `attach` means the library is locked.
     private var loaded = false
+    /// The first load could not read the list: the section shows why, with Try Again, never a skeleton that stays.
+    private var loadFailed = false
     private var rowFineness: [String: DictationFineness] = [:]
     private var detailFineness: DictationFineness?
     /// Retry engines by "language|engine", refreshed with each load.
@@ -222,6 +224,11 @@ extension DictationsStore {
             }
         } catch {
             HaloLog.app.notice("history list failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            // A list already shown stays; a first load that fails says so instead of loading forever (QA F12).
+            if generation == loadGeneration, !loaded || loadFailed {
+                loadFailed = true
+                loaded = true
+            }
             return
         }
         // A row's text changes only through a `changed` refresh, which measures it again; known rows keep theirs.
@@ -245,6 +252,7 @@ extension DictationsStore {
         rowFineness = fineness
         retryOptions = options
         loaded = true
+        loadFailed = false
         // The detail column is never blank while rows exist: the newest is selected when nothing (or a deleted
         // row) was.
         if selection.map({ id in !all.contains { $0.id == id } }) ?? true { selection = all.first?.id }
@@ -272,10 +280,7 @@ extension DictationsStore {
             fineness = await self.fineness(of: id, store: store)
         }
         if let summary, summary.state == .done, summary.hasAudio {
-            let key = Self.optionsKey(language: summary.language, engine: summary.engine)
-            if retryOptions[key] == nil {
-                retryOptions[key] = await engineOptions(language: summary.language, engine: summary.engine)
-            }
+            await refreshRetryOptions(language: summary.language, engine: summary.engine)
         }
         guard generation == loadGeneration, reloadsInFlight == 0 else {
             await reload()
@@ -301,6 +306,23 @@ extension DictationsStore {
         await retry.retryOptions(language: Self.language(language), current: engine.flatMap(SpeechEngineID.init))
     }
 
+    /// Fills the retry engines for one language and engine when they are missing, and reads every known set again
+    /// while a speech model is still loading, so an engine that finishes loading after the list loaded is offered at
+    /// the next selection or change (QA F3).
+    private func refreshRetryOptions(language: String?, engine: String?) async {
+        let key = Self.optionsKey(language: language, engine: engine)
+        let stale = await retry.engineMayArrive()
+        guard retryOptions[key] == nil || stale else { return }
+        retryOptions[key] = await engineOptions(language: language, engine: engine)
+        guard stale else { return }
+        var read: Set<String> = [key]
+        for summary in summaries where summary.state == .done && summary.hasAudio {
+            let other = Self.optionsKey(language: summary.language, engine: summary.engine)
+            guard read.insert(other).inserted else { continue }
+            retryOptions[other] = await engineOptions(language: summary.language, engine: summary.engine)
+        }
+    }
+
     /// A retry or a transcription of `id` is running here or in launch recovery.
     private func isRunning(_ id: String) -> Bool {
         transcriptions[id] == .running || recovering.contains(id)
@@ -312,7 +334,7 @@ extension DictationsStore {
     /// shows, so Home words a dictation as this list does, and the creation instants of the rows this list shows
     /// (nil before the first load), so the toolbar counts them.
     var libraryInputs: (fineness: [String: DictationFineness], showFineness: Bool, rowDates: [Date]?) {
-        let rowDates: [Date]? = !loaded ? nil : store == nil ? [] : summaries.map(\.createdAt)
+        let rowDates: [Date]? = !loaded || loadFailed ? nil : store == nil ? [] : summaries.map(\.createdAt)
         return (rowFineness, settings.showFineness, rowDates)
     }
 
@@ -324,11 +346,17 @@ extension DictationsStore {
     func state(voiceOverRunning: Bool) -> DictationsViewState {
         let clock = environment.clock()
         let availability: DictationsAvailability =
-            if !loaded { .loading } else if store == nil {
+            if !loaded {
+                .loading
+            } else if store == nil {
                 environment.libraryOutOfSpace() ? .libraryOutOfSpace : .libraryLocked
+            } else if loadFailed {
+                .unavailable
             } else if settings.keep == .off {
                 .historyOff
-            } else { .ready }
+            } else {
+                .ready
+            }
         let rows = summaries.map(rowInput)
         return DictationsViewState.build(
             rows: rows, selection: selection, detail: record.map(detailInput), availability: availability,
@@ -351,7 +379,7 @@ extension DictationsStore {
             restorePrevious: { [weak self] id in Task { await self?.restorePrevious(id: id) } },
             openPrivacySettings: { [weak self] in self?.environment.openPrivacySettings() },
             openDictationSettings: { [weak self] in self?.environment.openDictationSettings() },
-            tryAgain: { [weak self] in self?.environment.tryAgain() },
+            tryAgain: { [weak self] in self?.tryAgain() },
             undoReplacement: { [weak self] id, ordinal in
                 Task { await self?.undoReplacement(id: id, ordinal: ordinal) }
             },
@@ -474,9 +502,8 @@ extension DictationsStore {
         if record.audioUnreadable { return .unreadable }
         if record.hasAudio { return .available }
         guard record.state == .done else { return .unreadable }
-        if settings.audio == .untilTranscribed { return .deletedWhenTranscribed }
-        let window = settings.audio == .sameAsDictations ? settings.keep.title : settings.audio.title
-        return .deletedAfter(window)
+        // The window that deleted the audio is not stored, and the current setting may differ from it (QA F8).
+        return .deleted
     }
 
     private func languageName(_ raw: String?) -> String? {
@@ -485,6 +512,13 @@ extension DictationsStore {
     }
 
     // MARK: Actions
+
+    /// The empty state's Try Again: a library that is not open is opened again by the app (QA RES-1); an open
+    /// library whose list could not be read reads it again here (QA F12).
+    func tryAgain() {
+        guard store != nil else { return environment.tryAgain() }
+        Task { await reload() }
+    }
 
     func select(id: String?) async {
         guard id != selection else { return }
@@ -1081,11 +1115,9 @@ extension DictationsStore {
             }
         guard selection == self.selection else { return }
         if let found, found.state == .done, found.hasAudio {
-            let key = Self.optionsKey(language: found.language, engine: found.engine)
-            if retryOptions[key] == nil {
-                retryOptions[key] = await retry.retryOptions(
-                    language: Self.language(found.language), current: found.engine.flatMap(SpeechEngineID.init))
-            }
+            await refreshRetryOptions(language: found.language, engine: found.engine)
+            // While a model loads, each selection asks the service again, so a newer selection can finish first.
+            guard selection == self.selection else { return }
         }
         record = found
         detailFineness = fineness

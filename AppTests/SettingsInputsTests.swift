@@ -68,7 +68,24 @@ import Testing
         let about = AboutPaneBuilder.state(version: "0.1.0", build: "1")
         let credit = about.models.first { $0.id == ModelRegistry.parakeetCtc110m.id }
         #expect(credit?.name == "Parakeet CTC 110M")
-        #expect(credit?.detail.hasPrefix("CC-BY-4.0. Parakeet CTC 110M by NVIDIA") == true)
+        #expect(credit?.detail.hasPrefix("Parakeet CTC 110M by NVIDIA") == true)
+    }
+
+    /// Each model credit states its license once: the registry's attribution already ends with it, so the license
+    /// prefix is left out; S1-mini's naming term is not in its attribution, so its license stays (QA DIAG-15).
+    @Test func modelCreditsStateTheLicenseOnce() throws {
+        let about = AboutPaneBuilder.state(version: "0.1.0", build: "1", languageModels: ModelRegistry.languageModels)
+        let ultra = try #require(about.models.first { $0.id == ModelRegistry.parakeetUltra.id })
+        #expect(ultra.detail == ModelRegistry.parakeetUltra.attribution)
+        #expect(!ultra.detail.contains("CC-BY-4.0"))
+        for spec in ModelRegistry.languageModels {
+            let detail = try #require(about.models.first { $0.id == spec.id }?.detail)
+            #expect(detail.components(separatedBy: "Apache-2.0").count == 2, "\(detail)")
+        }
+        let s1 = try #require(about.models.first { $0.id == ModelRegistry.s1MiniQ4KM.id })
+        #expect(s1.detail.hasPrefix("Apache-2.0 with an additional naming term. S1-mini by Superwhisper"))
+        #expect(
+            AboutPaneBuilder.creditDetail(license: "MIT", attribution: "Model by someone.") == "MIT. Model by someone.")
     }
 
     // MARK: Status copy

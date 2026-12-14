@@ -11,14 +11,16 @@
     enum WindowSnapshot {
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        static let windows = fixed + notch
+        typealias Entry = (name: String, make: @MainActor () -> NSWindow)
+
+        static let windows: [Entry] = fixed + notch
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
-        private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
+        private static let notch = NotchFixtures.names.map { name -> Entry in
             (name: "notch-\(name)", make: { NotchFixtures.window(name) })
         }
 
-        private static let fixed: [(name: String, make: @MainActor () -> NSWindow)] = [
+        private static let fixed: [Entry] = [
             ("main-window", { MainWindowController.makeWindow() }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
@@ -58,6 +60,16 @@
             ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
             ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
             ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
+            ("library-rail-now", { L.window(L.railNow) }),
+            ("library-rail-past", { L.window(L.railPast) }),
+            ("library-rail-gap", { L.window(L.railGap) }),
+            ("library-rail-single", { L.window(L.railSingle) }),
+            ("library-rail-today-empty", { L.window(L.railTodayEmpty) }),
+            ("library-rail-listening", { L.window(L.railListening) }),
+            ("library-rail-kinds", { L.window(L.railKinds) }),
+            ("library-rail-selected", { L.window(L.railSelected) }),
+            ("library-rail-past-range", { L.window(L.railPastRange) }),
+            ("library-calendar-week-span", { L.window(L.calendarWeekSpan) }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
@@ -126,6 +138,7 @@
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
             ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
+            ("diagnostics-copied", { F.diagnosticsWindow(F.diagnosticsCopied) }),
             ("diagnostics-hidden-icon", { F.tallDiagnosticsWindow(F.diagnosticsHiddenIcon) }),
             ("settings-general", { S.generalWindow() }),
             ("settings-general-notices", { S.generalNoticesWindow() }),
@@ -149,7 +162,6 @@
             // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
             ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
-            ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
@@ -175,6 +187,7 @@
             ("settings-about", { S.aboutWindow() }),
             ("settings-about-license", { S.aboutLicenseWindow() }),
             ("settings-about-credits", { S.aboutCreditsWindow() }),
+            ("settings-about-acknowledgements", { S.aboutAcknowledgementsWindow() }),
             (
                 "legal-privacy",
                 { LegalWindowController.makeWindow(markdown: legal("privacy"), title: "Privacy Policy") }
@@ -189,6 +202,7 @@
                 { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
+            ("floating-bar-listening-hour", { FloatingBarFixtures.window(.listeningHour) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
@@ -207,6 +221,7 @@
             ("dictations-locked", { D.window(.locked) }),
             ("dictations-out-of-space", { D.window(.outOfSpace) }),
             ("dictations-loading", { D.window(.loading) }),
+            ("dictations-unavailable", { D.window(.unavailable) }),
             ("dictations-list", { D.window(.list) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-detail", { D.window(.detail) }),
@@ -383,17 +398,85 @@
             case missingWindow
             case missingDisplay
             case missingPNG
+            case emptyFilter
+            case noMatchingEntry
+            case attachedWindowClosed
         }
 
-        /// Starts the snapshot run when launched with `-HaloSnapshotWindows <absolute folder>`; launch arguments
-        /// only, so a stored preference with the same name never starts it. The run ends the process.
+        /// One appearance of one entry whose capture still failed after every retry (issue #170).
+        struct CaptureFailure: Error {
+            let file: String
+            let attempts: Int
+            let underlying: any Error
+        }
+
+        /// The waits before the second and third capture of one appearance. ScreenCaptureKit's screenshot fails now
+        /// and then with `SCStreamErrorDomain` -3811 (`SCStreamErrorInternalError`) when the window server returns no
+        /// image, most often while other apps are capturing or taking focus in the same session; a capture moments
+        /// later succeeds (issue #170).
+        static let captureRetryDelays: [Duration] = [.milliseconds(500), .seconds(1)]
+
+        /// The prefixes from `-HaloSnapshotOnly <prefix>[,<prefix>...]`, or nil when the argument is absent. Empty
+        /// items are dropped; a filter with no prefix left throws, so a typo never renders every window.
+        static func onlyPrefixes(in arguments: [String]) throws -> [String]? {
+            guard let index = arguments.firstIndex(of: "-HaloSnapshotOnly") else { return nil }
+            let value = arguments.indices.contains(index + 1) ? arguments[index + 1] : ""
+            let prefixes = value.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            guard !prefixes.isEmpty else { throw SnapshotError.emptyFilter }
+            return prefixes
+        }
+
+        /// The entries whose name starts with one of the prefixes, in registry order; every entry for nil. Throws
+        /// when a filter matches nothing, so the run never reports done with no file written.
+        static func select(_ entries: [Entry], only prefixes: [String]?) throws -> [Entry] {
+            guard let prefixes else { return entries }
+            let selected = entries.filter { entry in prefixes.contains { entry.name.hasPrefix($0) } }
+            guard !selected.isEmpty else { throw SnapshotError.noMatchingEntry }
+            return selected
+        }
+
+        /// Runs `attempt`; after a failure calls `beforeRetry` with the number of the attempt about to run and the
+        /// error, waits the next delay and tries again. Throws the last error once the delays are used up, or at once
+        /// for an error `isFinal` accepts.
+        static func retrying<Value>(
+            delays: [Duration],
+            sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+            isFinal: (any Error) -> Bool = { _ in false },
+            beforeRetry: (_ attempt: Int, _ error: any Error) -> Void,
+            attempt: () async throws -> Value
+        ) async throws -> Value {
+            var retries = delays.makeIterator()
+            var number = 1
+            while true {
+                do {
+                    return try await attempt()
+                } catch {
+                    guard !isFinal(error), let delay = retries.next() else { throw error }
+                    number += 1
+                    beforeRetry(number, error)
+                    try await sleep(delay)
+                }
+            }
+        }
+
+        /// Starts the snapshot run when launched with `-HaloSnapshotWindows <absolute folder>`, limited to the
+        /// entries named by `-HaloSnapshotOnly <prefix>[,<prefix>...]` when given; launch arguments only, so a
+        /// stored preference with the same name never starts it. The run ends the process.
         static func runIfRequested() -> Bool {
             let arguments = ProcessInfo.processInfo.arguments
             guard let index = arguments.firstIndex(of: "-HaloSnapshotWindows") else { return false }
             let folder = arguments.indices.contains(index + 1) ? arguments[index + 1] : ""
+            let entries: [Entry]
+            do {
+                entries = try select(windows, only: onlyPrefixes(in: arguments))
+            } catch {
+                fail(describe(error))
+            }
             Task {
                 do {
-                    try await run(folder: folder)
+                    try await run(folder: folder, entries: entries)
                     // `make snapshots` launches through `open`, which hides the exit status, so it checks this line.
                     print("snapshot done")
                     exit(0)
@@ -404,7 +487,7 @@
             // A stuck capture never hangs the caller. Each window takes about 1.6 s per appearance, so the limit
             // grows with the registry.
             Task {
-                try? await Task.sleep(for: .seconds(60 + windows.count * 2 * 4))
+                try? await Task.sleep(for: .seconds(60 + entries.count * 2 * 4))
                 fail("timeout")
             }
             return true
@@ -463,22 +546,12 @@
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
 
-        /// `-HaloSnapshotOnly <prefix>[,<prefix>...]` limits a run to the entries whose names start with one of the
-        /// prefixes, for re-checking one surface; `make snapshots` never passes it, so the full run stays the gate.
-        static var selectedWindows: [(name: String, make: @MainActor () -> NSWindow)] {
-            let arguments = ProcessInfo.processInfo.arguments
-            guard let index = arguments.firstIndex(of: "-HaloSnapshotOnly"), arguments.indices.contains(index + 1)
-            else { return windows }
-            let prefixes = arguments[index + 1].split(separator: ",").map(String.init)
-            return windows.filter { entry in prefixes.contains { entry.name.hasPrefix($0) } }
-        }
-
-        private static func run(folder: String) async throws {
+        private static func run(folder: String, entries: [Entry]) async throws {
             // `open` launches with `/` as the working directory, so a relative folder is refused.
             guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
             let directory = URL(filePath: folder, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            for entry in selectedWindows {
+            for entry in entries {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
                     // No open or close animation. AppKit's window transform animation crashes
@@ -498,16 +571,10 @@
                     window.displayIfNeeded()
                     // Lets the glass and the toolbar settle (D6, K2).
                     try await Task.sleep(for: .seconds(1.5))
-                    // The Settings guide never becomes key by design (D15), so its line says so instead.
-                    let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
-                    // With a sheet or a popover open, that window is key in place of its parent.
-                    let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
-                    let isKey = window.isKeyWindow || attached.contains(where: \.isKeyWindow)
-                    let key = isGuide ? "panel" : "\(isKey)"
-                    let image = try await capture(window)
+                    let file = "\(entry.name)-\(label).png"
+                    let (key, image) = try await captureAppearance(window, file: file)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
-                    let file = "\(entry.name)-\(label).png"
                     try png.write(to: directory.appending(path: file))
                     // The file name only, never the folder.
                     let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
@@ -516,6 +583,72 @@
                     dismiss(window)
                 }
             }
+        }
+
+        /// Captures one appearance, retrying a failed capture after `captureRetryDelays`. The sheet, popover and
+        /// child windows open at the first attempt are what the entry shows: a retry that finds one of them gone (a
+        /// transient popover closes when Halo loses focus) fails the entry instead of capturing the window without it.
+        static func captureAppearance(
+            _ window: NSWindow,
+            file: String,
+            capture: @MainActor (NSWindow) async throws -> CGImage = WindowSnapshot.capture,
+            reshow: @MainActor (NSWindow) -> Void = WindowSnapshot.reshow,
+            sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        ) async throws -> (key: String, image: CGImage) {
+            let expected = attachedWindows(window)
+            let wasVisible = expected.filter(\.isVisible)
+            var attempts = 0
+            do {
+                return try await retrying(
+                    delays: captureRetryDelays,
+                    sleep: sleep,
+                    isFinal: { ($0 as? SnapshotError) == .attachedWindowClosed },
+                    beforeRetry: { attempt, error in
+                        let line = "snapshot retry \(file) attempt=\(attempt) error=\(describe(error))"
+                        HaloLog.ui.notice("\(line, privacy: .public)")
+                        print(line)
+                        reshow(window)
+                    },
+                    attempt: {
+                        attempts += 1
+                        let current = attachedWindows(window)
+                        let lost =
+                            expected.contains { old in !current.contains { $0 === old } }
+                            || wasVisible.contains { !$0.isVisible }
+                        guard !lost else { throw SnapshotError.attachedWindowClosed }
+                        return (keyState(window), try await capture(window))
+                    }
+                )
+            } catch {
+                throw CaptureFailure(file: file, attempts: attempts, underlying: error)
+            }
+        }
+
+        /// The window's `key=` value for its line, read just before each capture.
+        private static func keyState(_ window: NSWindow) -> String {
+            // The Settings guide never becomes key by design (D15), so its line says so instead.
+            if isGuide(window) { return "panel" }
+            // With a sheet or a popover open, that window is key in place of its parent.
+            return "\(window.isKeyWindow || attachedWindows(window).contains(where: \.isKeyWindow))"
+        }
+
+        private static func isGuide(_ window: NSWindow) -> Bool {
+            (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
+        }
+
+        private static func attachedWindows(_ window: NSWindow) -> [NSWindow] {
+            [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
+        }
+
+        /// Before a retry: brings Halo and the window back to the front, re-keying the window only when neither it
+        /// nor its sheet or popover is key, so an open popover or sheet stays as it is.
+        static func reshow(_ window: NSWindow) {
+            if !NSApp.isActive { NSApp.activate() }
+            let isKey = window.isKeyWindow || attachedWindows(window).contains(where: \.isKeyWindow)
+            if !window.isVisible || (!isKey && !isGuide(window)) {
+                window.makeKeyAndOrderFront(nil)
+            }
+            window.displayIfNeeded()
         }
 
         /// Hides a snapshot window and keeps it until this process exits. Releasing it here, or closing
@@ -544,6 +677,9 @@
         /// The error's type and case or code only; a description can embed a file path.
         static func describe(_ error: any Error) -> String {
             if let error = error as? SnapshotError { return "SnapshotError.\(error.rawValue)" }
+            if let failure = error as? CaptureFailure {
+                return "\(failure.file): \(describe(failure.underlying)) after \(failure.attempts) attempts"
+            }
             let nsError = error as NSError
             return "\(type(of: error)) \(nsError.domain) \(nsError.code)"
         }

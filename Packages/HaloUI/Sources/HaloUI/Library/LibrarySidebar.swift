@@ -35,6 +35,12 @@ struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
+        // Command-F with the sidebar focused focuses the toolbar search, as it does in the section's list (K9).
+        .onKeyPress(phases: .down) { press in
+            guard press.modifiers == .command, press.characters == "f" else { return .ignored }
+            state.focusSearchRequest += 1
+            return .handled
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SidebarFooter(footer: state.footer, open: actions.openModelSettings)
         }

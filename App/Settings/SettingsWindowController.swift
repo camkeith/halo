@@ -8,12 +8,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Dictionary, Snippets, Always-on, Models, Privacy, Advanced, About), opening on
-/// Dictation. Titled, closable, not resizable, full-size content, at the token size (wide enough for nine tabs,
-/// add-personalization D16). Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets tables)
+/// data today (General, Dictation, Dictionary, Snippets, Models, Privacy, Advanced, About), opening on Dictation.
+/// Titled with the selected pane's name, closable, not resizable, full-size content, at the token size
+/// (add-personalization D16). Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets tables)
 /// and paints `ground` under the toolbar. Changes write settings at once; dictionary and snippet edits are journaled
 /// and undone through the window's undo manager. The Microphone meter runs its own capture only while the window is
-/// key, Microphone is allowed and no dictation runs.
+/// key and shows the Dictation pane (the only pane that draws it), Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
@@ -26,7 +26,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         /// The common-word answers for the Dictionary pane's sounds-like note (D5).
         var commonWords: SpellCheckerCommonWords
-        var alwaysOn: AlwaysOnSettings
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
         var network: ModelEgressSettings? = nil
@@ -39,8 +38,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var dictationRunning: @MainActor () -> Bool
         var inactiveSeconds: @MainActor () -> TimeInterval
         var environment: @MainActor () -> InputEnvironment
-        /// Asks the speech service for its status.
+        /// Asks the speech service for its status and starts any load not running yet (`prepare`).
         var fetchSpeech: @MainActor () async -> SpeechServiceStatus?
+        /// Reads the speech service's status without starting a load, to follow loads already running (`status`).
+        var readSpeech: @MainActor () async -> SpeechServiceStatus?
         /// Parakeet Ultra's download or verification runs (observable through `ResourceCoordinator`).
         var ultraDownloading: @MainActor () -> Bool
         var makeCapture: @MainActor () -> any MicrophoneCapturing
@@ -148,6 +149,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// How often the meter samples the capture's level.
     private static let meterInterval: Duration = .milliseconds(33)
+    /// The pane that draws the meter.
+    static let meterPane = "Dictation"
 
     init(sources: Sources) {
         self.sources = sources
@@ -199,6 +202,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    /// Help › Acknowledgements: About, scrolled to its Acknowledgements section.
+    func showAcknowledgements() {
+        show(tab: "About")
+        live.acknowledgementsRequest += 1
     }
 
     /// The window is on screen showing the pane `label` (`NoticeCenter`'s suppression, improve-notch-island D16).
@@ -262,11 +271,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 label: "Dictionary", symbol: "character.book.closed",
                 view: AnyView(DictionaryHost(model: dictionary))),
             Tab(label: "Snippets", symbol: "text.badge.plus", view: AnyView(SnippetsHost(model: snippets))),
-            Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
-            Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
+            Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources, live: live))),
         ]
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
@@ -407,15 +415,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if environment != live.environment { live.environment = environment }
     }
 
-    /// Asks the speech service now, then once a second while Parakeet Ultra or S1-mini loads, or for up to 30 s while
-    /// the boosting model starts.
+    /// Asks the speech service now, then reads its status once a second while Parakeet Ultra or S1-mini loads, or for
+    /// up to 30 s while the boosting model starts. Only the first ask is `prepare`: it marks a model that is not
+    /// installed or failed loading again, so polling it would never end while the window is open and would restart a
+    /// failed load every second (QA DIAG-5).
     private func refreshSpeech() {
         guard speechTask == nil else { return }
         speechTask = Task { [weak self] in
             var boostingPolls = 0
+            var first = true
             while !Task.isCancelled {
-                guard let fetch = self?.sources.fetchSpeech else { return }
-                let status = await fetch()
+                guard let ask = first ? self?.sources.fetchSpeech : self?.sources.readSpeech else { return }
+                first = false
+                let status = await ask()
                 guard let self, !Task.isCancelled else { return }
                 if let status { live.speech = status }
                 let boosting = boostingStarting(status) && boostingPolls < 30
@@ -452,9 +464,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Meter
 
-    /// The meter follows the window's key state, the Microphone grant, running dictations and the chosen device.
+    /// The meter follows the window's key state, the selected pane, the Microphone grant, running dictations and the
+    /// chosen device.
     private func observeMeterConditions() {
         withObservationTracking {
+            _ = tabs?.selection.label
             _ = sources.report().microphone
             _ = sources.dictationRunning()
             _ = sources.settings.microphone
@@ -466,8 +480,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private var tabs: SettingsTabViewController? {
+        window?.contentViewController as? SettingsTabViewController
+    }
+
+    /// Only the Dictation pane draws the meter, so About, Acknowledgements and the other panes never turn the
+    /// microphone on.
     private func updateMeter() {
-        let wanted = isKey && sources.report().microphone == .granted && !sources.dictationRunning()
+        let wanted =
+            isKey && tabs?.selection.label == Self.meterPane && sources.report().microphone == .granted
+            && !sources.dictationRunning()
         guard wanted else {
             stopMeter()
             return
@@ -526,13 +548,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// What the live window holds besides the observable sources: the devices, the speech status, the login item and the
-/// meter's level.
+/// What the live window holds besides the observable sources: the devices, the speech status, the login item, the
+/// meter's level and the Acknowledgements requests.
 @Observable final class SettingsLive {
     var environment = InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
     var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
+    var acknowledgementsRequest = 0
     /// Bumped when a recorded chord changes, so the panes that name a chord draw again.
     var shortcutsRevision = 0
 }
@@ -575,7 +599,7 @@ private struct DictationHost: View {
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
             lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
-            shortcuts: sources.shortcuts())
+            shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
         let _ = live.shortcutsRevision
         DictationSettingsView(
             state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,
@@ -596,21 +620,6 @@ private struct SnippetsHost: View {
 
     var body: some View {
         SnippetsSettingsView(state: model.state, actions: model.actions)
-    }
-}
-
-private struct AlwaysOnHost: View {
-    let sources: SettingsWindowController.Sources
-
-    var body: some View {
-        AlwaysOnSettingsView(
-            state: AlwaysOnSettingsViewState(audioRetention: sources.alwaysOn.audioRetention.rawValue),
-            actions: AlwaysOnSettingsActions(
-                setAudioRetention: { id in
-                    if let value = AlwaysOnAudioRetention(rawValue: id) {
-                        sources.alwaysOn.audioRetention = value
-                    }
-                }))
     }
 }
 
@@ -720,6 +729,7 @@ private struct AdvancedHost: View {
 
 struct AboutHost: View {
     let sources: SettingsWindowController.Sources
+    var live: SettingsLive?
 
     var body: some View {
         AboutSettingsView(
@@ -727,7 +737,7 @@ struct AboutHost: View {
                 languageModels: sources.languageModels.map { llm in
                     llm.specs.filter { llm.installedIDs.contains($0.id) }
                 } ?? []),
-            actions: actions)
+            actions: actions, acknowledgementsRequest: live?.acknowledgementsRequest ?? 0)
     }
 
     var actions: AboutSettingsActions {

@@ -70,11 +70,11 @@ import Testing
         }
     }
 
-    /// A dictation's derived rows (its recording, its replacement log and its full-text entry) go with its delete and
+    /// A dictation's derived rows (its recording, its replacement logs and its full-text entry) go with its delete and
     /// with the retention sweep. The personalization tables hold library data, not a dictation's copy, and stay.
     @Test func dictationDerivedRowsGoWithTheDictation() async throws {
         try await withStore { store in
-            let derived = ["recording", "dictation_replacement"]
+            let derived = ["recording", "dictation_replacement", "dictation_previous_replacement"]
             let library = [
                 "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
             ]
@@ -84,13 +84,22 @@ import Testing
             let deleted = try await replacedDictation(store, token: token, at: Date())
             let created = try at("2026-01-01T00:00:00Z")
             let expired = try await replacedDictation(store, token: token, at: created)
-            #expect(try await counts(store, derived) == [2, 2])
+            // A retry keeps the replaced log as the previous one (v6).
+            for id in [deleted, expired] {
+                var again = textFields("Siobhan again \(token)")
+                again.replacements = [
+                    StoredReplacement(
+                        original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+                ]
+                try await store.retryDictation(id: id, fields: again)
+            }
+            #expect(try await counts(store, derived) == [2, 2, 2])
             #expect(try await store.search(.dictation, query: token).count == 2)
 
             try await store.deleteDictation(id: deleted)
             try await store.runRetention(at: created.addingTimeInterval(31 * 86_400))
             #expect(try await store.dictation(id: expired) == nil)
-            #expect(try await counts(store, derived) == [0, 0])
+            #expect(try await counts(store, derived) == [0, 0, 0])
             #expect(try await store.search(.dictation, query: token).isEmpty)
             #expect(try await counts(store, library) == kept)
         }

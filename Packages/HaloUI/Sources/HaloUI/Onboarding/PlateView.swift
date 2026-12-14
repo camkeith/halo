@@ -389,10 +389,11 @@ private struct LedgerRowView: View {
         }
     }
 
-    /// A downloaded model shows a check and a remove control. The first click asks once; the second deletes.
+    /// A downloaded model shows its state glyph and a remove control. The first click asks once; the second
+    /// deletes.
     private var removal: some View {
         HStack(spacing: HaloTokens.Spacing.xs) {
-            StatusGlyph(.ready)
+            if let status = row.removalStatus { StatusGlyph(status) }
             if confirmingRemoval {
                 Button("Remove") { actions.removeModel(row.id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
@@ -405,6 +406,7 @@ private struct LedgerRowView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .help(row.removeHelp)
                 .accessibilityLabel("Remove \(row.name)")
             }
         }

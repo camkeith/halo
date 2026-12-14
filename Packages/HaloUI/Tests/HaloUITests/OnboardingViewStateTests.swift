@@ -115,14 +115,14 @@ import Testing
                 + "leaves without asking."
         )
         #expect(
-            state(.welcome).doesLine
-                == "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. Setup "
-                + "continues while they download."
+            state(.welcome) { $0.ledger = Self.firstRunLedger }.doesLine
+                == "Get Started downloads the checked models (1.1 GB, once) from Hugging Face. Setup continues "
+                + "while they download."
         )
-        #expect(state(.welcome).secondaryButtons.map(\.title) == ["Download Later"])
+        #expect(state(.welcome) { $0.ledger = Self.firstRunLedger }.secondaryButtons.map(\.title) == ["Download Later"])
         #expect(
             state(.microphone).doesLine
-                == "Halo listens only when you ask it to: while you hold its key, test it here, or record a meeting. "
+                == "Halo listens only when you ask it to: while you hold its key or test it here. "
                 + "The audio stays on this Mac."
         )
         #expect(
@@ -352,6 +352,78 @@ import Testing
             $0.memoryKnown = false
         }
         #expect(unknown.recommendationLine == "A model recommendation is unavailable on this Mac.")
+    }
+
+    /// Parakeet Ultra and S1-mini checked, Parakeet TDT v2 not: the first-run checklist.
+    private static let firstRunLedger = [
+        LedgerRow(
+            id: "parakeet-ultra-coreml", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000),
+            role: "Dictation", checked: true),
+        LedgerRow(
+            id: "s1-mini-q4km", name: "S1-mini", phase: .notDownloaded(totalBytes: 484_200_000), role: "Cleanup",
+            checked: true),
+        LedgerRow(
+            id: "parakeet-tdt-v2-coreml", name: "Parakeet TDT v2", phase: .notDownloaded(totalBytes: 100),
+            role: "English fallback", checked: false),
+    ]
+
+    /// QA onb-4: Welcome states the checked download, and says nothing about one when every model is on this Mac.
+    @Test func welcomeFollowsTheLedger() {
+        let recommended: Set<String> = ["parakeet-ultra-coreml", "s1-mini-q4km"]
+        var oneChecked = Self.firstRunLedger
+        oneChecked[1].checked = false
+        let one = state(.welcome) { $0.ledger = oneChecked }
+        #expect(
+            one.doesLine
+                == "Get Started downloads the checked model (632.2 MB, once) from Hugging Face. Setup continues "
+                + "while it downloads.")
+        #expect(one.secondaryButtons == [.downloadLater])
+
+        var noneChecked = Self.firstRunLedger
+        noneChecked[0].checked = false
+        noneChecked[1].checked = false
+        let none = state(.welcome) { $0.ledger = noneChecked }
+        #expect(none.doesLine == nil)
+        #expect(none.secondaryButtons.isEmpty)
+        #expect(none.primaryTitle == "Get Started")
+
+        let installed = Self.firstRunLedger.map {
+            LedgerRow(id: $0.id, name: $0.name, phase: .ready(hallmark: "on this Mac · SHA-256 315ba01f"))
+        }
+        let ready = state(.welcome) {
+            $0.ledger = installed
+            $0.recommendedIDs = recommended
+        }
+        #expect(ready.doesLine == nil)
+        #expect(ready.secondaryButtons.isEmpty)
+        #expect(ready.recommendationLine == nil)
+        #expect(ready.primaryTitle == "Get Started")
+
+        var loading = installed
+        loading[0].phase = .loading
+        let loadingState = state(.tryIt) {
+            $0.ledger = loading
+            $0.recommendedIDs = recommended
+        }
+        #expect(loadingState.recommendationLine == nil)
+
+        var downloading = installed
+        downloading[1].phase = .queued(totalBytes: 484_200_000)
+        let downloadingState = state(.microphone) {
+            $0.ledger = downloading
+            $0.recommendedIDs = recommended
+        }
+        #expect(downloadingState.recommendationLine == "Recommended for this Mac.")
+    }
+
+    /// QA onb-7: a loading model does not show the ready check, and the icon-only remove control has a tooltip.
+    @Test func removalControlShowsTheRowsStateAndNamesItsAction() {
+        let ready = LedgerRow(id: "u", name: "Parakeet Ultra", phase: .ready(hallmark: "sha"))
+        let loading = LedgerRow(id: "u", name: "Parakeet Ultra", phase: .loading)
+        #expect(ready.removalStatus == .ready)
+        #expect(loading.removalStatus == .pending)
+        #expect(LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 1)).removalStatus == nil)
+        #expect(ready.removeHelp == "Remove Parakeet Ultra\u{2026}")
     }
 
     @Test func downloadedLedgerRowsOfferRemoval() {
@@ -733,6 +805,8 @@ import Testing
         #expect(early.checkedAtText(calendar: us) == "Checked at 6:02:31 AM")
         #expect(early.checkedAtText(calendar: gb) == "Checked at 06:02:31")
         #expect(state.copyReportTitle == "Copy Report")
+        // Copy Report confirms on its own button (QA DIAG-9).
+        #expect(DiagnosticsViewState(sections: [], checkedAt: date, copied: true).copyReportTitle == "Copied")
         #expect(DiagnosticsViewState.sectionTitles == ["Permissions", "Keyboard", "Models and speech", "System"])
     }
 }

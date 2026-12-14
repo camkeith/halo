@@ -44,8 +44,9 @@ import Testing
         #expect(tombstones > 0)
     }
 
-    /// The same scan for a dictation with a corrected text and a replacement log: every copy goes with the delete,
-    /// including `dictation_replacement` and the rebuilt `dictation_fts`.
+    /// The same scan for a retried dictation with a corrected text and a replacement log: every copy goes with the
+    /// delete, including `dictation_replacement`, the previous transcript and its log (v6) and the rebuilt
+    /// `dictation_fts`.
     @Test func purgedDictationTokenIsAbsentFromTablesAndPages() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -53,8 +54,8 @@ import Testing
         try await store.open()
         let tables = Set(try await applicationTables(store))
         for table in [
-            "dictation_replacement", "dictionary_entry", "dictionary_alias", "vocabulary_tombstone",
-            "learn_candidate", "snippet",
+            "dictation_replacement", "dictation_previous_replacement", "dictionary_entry", "dictionary_alias",
+            "vocabulary_tombstone", "learn_candidate", "snippet",
         ] {
             #expect(tables.contains(table), "the scan walks \(table)")
         }
@@ -69,6 +70,7 @@ import Testing
         try await store.finishDictationJournal(id: id, text: fields)
         let key = LocalStore.key(id)
         try await store.setCorrectedText(id: key, text: "corrected \(token)")
+        try await store.retryDictation(id: key, fields: textFields("retried words"))
         #expect(try await textHit(store, token: token) != nil)
 
         try await store.deleteDictation(id: key)
