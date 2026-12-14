@@ -58,7 +58,10 @@ import Observation
     @ObservationIgnored private var heard = false
     @ObservationIgnored private let sleepCenter: NotificationCenter
     @ObservationIgnored private var sleepObserver: (any NSObjectProtocol)?
+    /// The drag that is running paused the audio, so its end plays on; any other pause clears it.
     @ObservationIgnored private var resumeAfterScrub = false
+    /// Called after playback stopped by itself or by a pause, so the owner can let go of audio nobody is looking at.
+    @ObservationIgnored var stopped: @MainActor () -> Void = {}
     /// Positions of recently shown recordings, for this app session only (50 entries).
     @ObservationIgnored private var memory: [(id: String, position: Double)] = []
     /// Bumped on every schedule and unload, so a late completion of an earlier segment does nothing.
@@ -75,6 +78,8 @@ import Observation
         self.output = output
         self.clock = clock
         self.defaults = defaults
+        // The chip and Slower and Faster start from the remembered speed before anything is loaded.
+        speed = PlaybackSpeed(storedValue: defaults.object(forKey: PlaybackKind.dictation.speedDefaultsKey) as? Double)
         self.output.onInterruption = { [weak self] in self?.pause() }
         sleepObserver = sleepCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
@@ -108,6 +113,7 @@ import Observation
         ticker?.cancel()
         ticker = nil
         generation += 1
+        resumeAfterScrub = false
         if let loadedID {
             remember(loadedID, position)
             output.stop()
@@ -151,8 +157,10 @@ import Observation
         startTicker()
     }
 
-    /// Pauses, keeping the position.
+    /// Pauses, keeping the position. During a drag on the contour it also keeps the audio paused when the drag ends, so
+    /// a dictation that starts meanwhile never hears it.
     func pause() {
+        resumeAfterScrub = false
         guard isPlaying else { return }
         poll()
         output.pause()
@@ -161,6 +169,7 @@ import Observation
         ticker = nil
         generation += 1
         if let loadedID { remember(loadedID, position) }
+        stopped()
     }
 
     func toggle() {
@@ -196,8 +205,9 @@ import Observation
     /// A drag on the contour: audio pauses during it and resumes after if it was playing.
     func scrubbing(_ active: Bool) {
         if active {
-            resumeAfterScrub = isPlaying
+            let wasPlaying = isPlaying
             pause()
+            resumeAfterScrub = wasPlaying
         } else if resumeAfterScrub {
             resumeAfterScrub = false
             play()
@@ -265,6 +275,7 @@ import Observation
         isEngaged = false
         position = 0
         if let loadedID { remember(loadedID, 0) }
+        stopped()
     }
 
     private func startTicker() {

@@ -125,10 +125,14 @@ extension DictationsStore {
     @ObservationIgnored private let retry: DictationRetry
     @ObservationIgnored let player: TranscriptPlayer
     @ObservationIgnored private var timings = WordTimingCache()
-    /// The audio read, envelope and timing pass for the shown detail; cancelled when the detail changes.
+    /// The dictation whose detail the open main window shows. Only its recording, and one that is playing, are held
+    /// decrypted (add-transcript-player D9).
+    @ObservationIgnored private var shownDetail: String?
+    /// The audio read that is running, which Play joins; replaced, with a new number, by the next one.
+    @ObservationIgnored private var audioLoad: (id: String, number: Int, task: Task<Void, Never>)?
+    @ObservationIgnored private var audioLoads = 0
+    /// The shown detail's dwell and word timing pass.
     @ObservationIgnored private var playerTask: Task<Void, Never>?
-    /// The dictation whose audio is being read (the row shows its loading state).
-    private var loadingAudioID: String?
     /// The shown dictation whose audio could not be read: the detail says so instead of loading forever (D7).
     private var failedAudioID: String?
     @ObservationIgnored private let history: DictationHistory?
@@ -157,11 +161,13 @@ extension DictationsStore {
         self.settings = settings
         self.environment = environment
         self.cleanup = cleanup
+        player.stopped = { [weak self] in self?.releaseUnlessShown() }
     }
 
     isolated deinit {
         changes?.cancel()
         pressure?.cancel()
+        audioLoad?.task.cancel()
         playerTask?.cancel()
         for task in copiedTasks.values { task.cancel() }
     }
@@ -537,25 +543,18 @@ extension DictationsStore {
             if selection != id { await select(id: id) }
             await loadAudio(id: id)
         }
-        guard player.loadedID == id, !environment.isCapturing() else { return }
-        startTiming()
-        player.play()
-    }
-
-    /// A playable dictation is shown or selected (the Controls menu, add-transcript-player D13).
-    var canControlPlayback: Bool {
-        if player.loadedID != nil { return true }
-        guard let record, record.id == selection else { return false }
-        return record.hasAudio && !record.audioUnreadable && failedAudioID != record.id
-    }
-
-    /// Controls › Play or Pause.
-    func togglePlayback() {
-        if player.isPlaying {
-            player.pause()
-        } else if let id = selection {
-            Task { await play(id: id) }
+        if player.loadedID == id, !environment.isCapturing() {
+            startTiming()
+            player.play()
         }
+        // A dictation began while the audio was read, or the output failed: a row's recording is not kept.
+        releaseUnlessShown()
+    }
+
+    /// True when `id` is a listed dictation whose audio can be read (the Controls menu, add-transcript-player D13).
+    func canPlay(id: String) -> Bool {
+        guard failedAudioID != id, summaries.first(where: { $0.id == id })?.hasAudio == true else { return false }
+        return record?.id != id || record?.audioUnreadable == false
     }
 
     /// Controls › Skip Back and Skip Forward.
@@ -564,10 +563,35 @@ extension DictationsStore {
         player.skip(by: seconds)
     }
 
-    /// The window closed (D8): the recording unloads and its samples are zeroed.
+    /// The window closed (D8): the recording unloads and its samples are zeroed. Nothing is read again until
+    /// `detailShown`.
     func stopPlayback() {
+        shownDetail = nil
         unloadPlayer()
         timings.removeAll()
+    }
+
+    /// The open window shows the detail of `id`, or none (Back, another section, the window closed). The shown detail's
+    /// recording is read and decrypted; one that left the screen is zeroed, unless it plays on (add-transcript-player
+    /// D9).
+    func detailShown(_ id: String?) {
+        guard id != shownDetail else { return }
+        let left = shownDetail
+        shownDetail = id
+        if left != nil {
+            if player.isPlaying { holdTiming() } else { unloadPlayer() }
+        }
+        // Opening a dictation again tries a recording that could not be read again.
+        if id != nil { failedAudioID = nil }
+        // When the selection still has to follow, its own load prepares the player.
+        if let id, let record, record.id == id { preparePlayer(record) }
+    }
+
+    /// Playback stopped outside a shown detail (a row played in the list, or Back while playing): the recording is
+    /// zeroed at once. Its position is remembered, and Play reads it again.
+    private func releaseUnlessShown() {
+        guard let loaded = player.loadedID, loaded != shownDetail, !player.isPlaying else { return }
+        unloadPlayer()
     }
 
     /// A dictation is about to capture (the history sink's `willCapture`): playback pauses and keeps its position,
@@ -575,12 +599,17 @@ extension DictationsStore {
     /// D6, D8).
     func captureWillStart() {
         player.pause()
-        guard let running = runningTiming else { return }
+        guard runningTiming != nil else { return }
+        holdTiming()
+        timingWaitsForSettle = true
+    }
+
+    /// Cancels the dwell or the running pass and keeps it to ask for again.
+    private func holdTiming() {
         playerTask?.cancel()
         playerTask = nil
+        pendingTiming = runningTiming ?? pendingTiming
         runningTiming = nil
-        pendingTiming = running
-        timingWaitsForSettle = true
     }
 
     /// The dictation settled: a timing pass that a capture held back runs now, if its detail is still shown.
@@ -591,42 +620,62 @@ extension DictationsStore {
     }
 
     private func unloadPlayer() {
+        audioLoad?.task.cancel()
+        audioLoad = nil
         playerTask?.cancel()
         playerTask = nil
         pendingTiming = nil
         runningTiming = nil
         timingWaitsForSettle = false
-        loadingAudioID = nil
         failedAudioID = nil
         alignment = nil
         player.unload()
     }
 
-    /// Reads the shown record's audio into the player, then its envelope off the main actor, then, after a 300 ms
-    /// dwell, its word times (add-transcript-player D5, D9). A text change realigns the cached words at once.
+    /// Reads the record's audio into the player when its detail is shown, then its envelope off the main actor, then,
+    /// after a 300 ms dwell, its word times (add-transcript-player D5, D9). A selected row, or any record while the
+    /// window is closed, reads nothing. A text change realigns the cached words at once.
     private func preparePlayer(_ record: DictationRecord?) {
         guard let record, record.hasAudio, !record.audioUnreadable, record.recordingID != nil else {
-            if player.loadedID != nil || loadingAudioID != nil { unloadPlayer() }
+            if player.loadedID != nil || audioLoad != nil { unloadPlayer() }
             // Retention removed the audio: its word times go too.
             if let record, !record.hasAudio { timings.remove(record.id) }
             return
         }
         if player.loadedID == record.id {
             align(record)
+            awaitDwell()
             return
         }
         // Audio that could not be read is read again when the dictation is opened again or Play is asked for.
-        guard loadingAudioID != record.id, failedAudioID != record.id else { return }
-        playerTask?.cancel()
-        playerTask = Task { [weak self] in
-            await self?.loadAudio(id: record.id)
-        }
+        guard shownDetail == record.id, failedAudioID != record.id else { return }
+        startLoad(id: record.id)
     }
 
+    /// Reads the audio of `id` into the player, joining the read that is already running, so a recording is never
+    /// decrypted twice at once.
     private func loadAudio(id: String) async {
-        guard let store, player.loadedID != id else { return }
-        loadingAudioID = id
-        defer { if loadingAudioID == id { loadingAudioID = nil } }
+        guard player.loadedID != id else { return }
+        startLoad(id: id)
+        await audioLoad?.task.value
+    }
+
+    private func startLoad(id: String) {
+        guard audioLoad?.id != id else { return }
+        audioLoad?.task.cancel()
+        audioLoads += 1
+        let number = audioLoads
+        audioLoad = (
+            id, number,
+            Task { [weak self] in
+                await self?.readAudio(id: id, number: number)
+                if self?.audioLoad?.number == number { self?.audioLoad = nil }
+            }
+        )
+    }
+
+    private func readAudio(id: String, number: Int) async {
+        guard let store else { return }
         let found: DictationRecord
         let samples: DecryptedSamples
         do {
@@ -637,11 +686,11 @@ extension DictationsStore {
             samples = try await store.readSampleBuffer(recordingID: recordingID)
         } catch {
             HaloLog.app.error("history playback failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            if selection == id, loadingAudioID == id { failedAudioID = id }
+            if selection == id, audioLoad?.number == number { failedAudioID = id }
             return
         }
         let audio = DecryptedAudio(samples: samples)
-        guard selection == id, loadingAudioID == id, !Task.isCancelled else {
+        guard selection == id, audioLoad?.number == number else {
             audio.unload()
             return
         }
@@ -650,18 +699,28 @@ extension DictationsStore {
         // In the same main-actor turn as the load, so Play while the envelope is computed starts the pass at once.
         if !timings.contains(id) {
             pendingTiming = PendingTiming(id: id, audio: audio, language: Self.language(found.language))
-            playerTask = Task { [weak self, clock = environment.dwellClock] in
-                try? await clock.sleep(for: Self.timingDwell)
-                guard !Task.isCancelled else { return }
-                self?.startTiming()
-            }
+            awaitDwell()
         }
-        let envelope = await Task.detached(priority: .userInitiated) { audio.envelope() }.value
-        player.setEnvelope(envelope, for: id)
         align(found)
+        Task { [weak self] in
+            let envelope = await Task.detached(priority: .userInitiated) { audio.envelope() }.value
+            // Opened again meanwhile, the recording has a new owner, and this one was zeroed while it was measured.
+            guard let self, self.player.audio === audio else { return }
+            self.player.setEnvelope(envelope, for: id)
+        }
     }
 
-    /// The word timing pass waits this long on a shown detail, so arrowing through the list starts none (D6).
+    /// Starts the waiting pass once its detail has been shown for the dwell.
+    private func awaitDwell() {
+        guard let pending = pendingTiming, pending.id == shownDetail, playerTask == nil else { return }
+        playerTask = Task { [weak self, clock = environment.dwellClock] in
+            try? await clock.sleep(for: Self.timingDwell)
+            guard !Task.isCancelled else { return }
+            self?.startTiming()
+        }
+    }
+
+    /// The word timing pass waits this long on a shown detail, so moving on at once starts none (D6).
     static let timingDwell = Duration.milliseconds(300)
 
     private struct PendingTiming {
@@ -681,9 +740,10 @@ extension DictationsStore {
     /// Timing passes started, for tests (add-transcript-player D6).
     @ObservationIgnored private(set) var timingPassesStarted = 0
 
-    /// Starts the waiting timing pass now. Never while capturing: it waits for the dictation to settle.
+    /// Starts the waiting timing pass now. Never while capturing: it waits for the dictation to settle. A row played in
+    /// the list has no text to light, so its pass waits for its detail.
     func startTiming() {
-        guard let pending = pendingTiming, pending.id == selection, player.loadedID == pending.id else { return }
+        guard let pending = pendingTiming, pending.id == shownDetail, player.loadedID == pending.id else { return }
         guard !environment.isCapturing() else {
             timingWaitsForSettle = true
             return

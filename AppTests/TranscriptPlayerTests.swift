@@ -111,6 +111,37 @@ import Testing
         #expect(player.loadedID == "a")
     }
 
+    @Test func aScrubResumesOnlyWhenNothingElsePausedMeanwhile() {
+        let player = makePlayer()
+        player.load(id: "a", kind: .dictation, audio: audio(seconds: 4))
+        player.play()
+        player.scrubbing(true)
+        #expect(!player.isPlaying)
+        player.scrubbing(false)
+        #expect(player.isPlaying)
+
+        // A dictation starts during the drag: nothing plays into the microphone when the mouse is released.
+        player.scrubbing(true)
+        player.pause()
+        player.scrubbing(false)
+        #expect(!player.isPlaying)
+
+        player.play()
+        player.scrubbing(true)
+        player.load(id: "b", kind: .dictation, audio: audio(seconds: 4))
+        player.scrubbing(false)
+        #expect(!player.isPlaying)
+    }
+
+    /// Faster from the list, before any recording is loaded, steps from the remembered speed.
+    @Test func theRememberedSpeedAppliesBeforeALoad() {
+        defaults.set(PlaybackSpeed.oneAndAHalf.rate, forKey: PlaybackKind.dictation.speedDefaultsKey)
+        let player = makePlayer()
+        #expect(player.speed == .oneAndAHalf)
+        player.faster()
+        #expect(player.speed == .oneAndThreeQuarters)
+    }
+
     @Test func theSpeedIsRememberedPerKindAndAppliesLive() {
         let player = makePlayer()
         player.load(id: "a", kind: .dictation, audio: audio(seconds: 1))

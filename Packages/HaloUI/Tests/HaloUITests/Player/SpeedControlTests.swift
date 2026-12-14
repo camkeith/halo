@@ -86,6 +86,31 @@ import Testing
         #expect(chip.popover == nil)
     }
 
+    /// Esc and Return in the popover bring the focus back to the chip; the row closing it does not.
+    @Test func onlyLeavingThePopoverByKeyFocusesTheChip() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let chip = SpeedChip(frame: NSRect(x: 100, y: 100, width: 52, height: 24))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 22))
+        window.contentView?.addSubview(chip)
+        window.contentView?.addSubview(field)
+        try #require(window.makeFirstResponder(field))
+        let editing = window.firstResponder
+
+        chip.openPopover()
+        chip.closePopover()
+        #expect(chip.popover == nil)
+        #expect(window.firstResponder === editing)
+
+        chip.openPopover()
+        try #require(chip.slider).cancelOperation(nil)
+        #expect(chip.popover == nil)
+        #expect(window.firstResponder === chip)
+    }
+
     @Test func onlyFourNotchesAreLabelled() {
         #expect(PlayerSpeeds.labelledNotches.map { PlayerSpeeds.labels[$0] } == ["0.5×", "1×", "2×", "3×"])
         #expect(PlayerSpeeds.labels.count == 8)

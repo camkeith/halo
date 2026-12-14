@@ -165,7 +165,10 @@ import AppKit
         slider.haptics = haptics
         slider.setNotch(notch, animated: false)
         slider.onChange = { [weak self] notch in self?.setNotch(notch) }
-        slider.onClose = { [weak self] in self?.closePopover() }
+        slider.onClose = { [weak self] in
+            self?.closePopover()
+            self?.window?.makeFirstResponder(self)
+        }
         let controller = NSViewController()
         controller.view = slider
         let popover = NSPopover()
@@ -179,12 +182,12 @@ import AppKit
         slider.window?.makeFirstResponder(slider)
     }
 
-    /// Closes the popover and returns focus to the chip (Esc, Return, or the item unloading).
+    /// Closes the popover if it is open. The window's focus stays where it is: only Esc and Return in the popover bring
+    /// it back to the chip, because the row also closes it when its recording goes, while the user types elsewhere.
     public func closePopover() {
         popover?.close()
         popover = nil
         slider = nil
-        window?.makeFirstResponder(self)
     }
 }
 

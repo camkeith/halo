@@ -118,6 +118,27 @@ import Testing
         #expect(scroll.playerRow.isHidden)
     }
 
+    /// The detail updates on every Copy and every new dictation: typing in the search field or a selection in the text
+    /// keeps the focus, whether the dictation has audio or not.
+    @Test func updatesLeaveTheKeyboardFocusWhereItIs() throws {
+        let player = TranscriptPlayerState(id: "a", duration: 12)
+        for shown in [nil, player] {
+            let (window, scroll) = try host(Self.longText, player: shown)
+            defer { window.close() }
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+            window.contentView?.addSubview(field)
+            for target in [scroll.textView, field] as [NSView] {
+                try #require(window.makeFirstResponder(target))
+                let focused = window.firstResponder
+                #expect(focused !== scroll.playerView.speedChip)
+                scroll.update(state: state(text: Self.longText, player: nil), actions: DictationsActions())
+                #expect(window.firstResponder === focused)
+                scroll.update(state: state(text: Self.longText, player: player), actions: DictationsActions())
+                #expect(window.firstResponder === focused)
+            }
+        }
+    }
+
     @Test func voiceOverReadsThePlayerBetweenTheHeaderAndTheText() throws {
         let (window, scroll) = try host(Self.longText, player: TranscriptPlayerState(id: "a", duration: 12))
         defer { window.close() }

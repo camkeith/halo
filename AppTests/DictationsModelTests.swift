@@ -73,7 +73,7 @@ import Testing
         chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" },
         status: @escaping @Sendable () async -> SpeechServiceStatus? = { Self.status },
         libraryTryAgain: @escaping @MainActor () -> Void = {},
-        dwellClock: any Clock<Duration> = ContinuousClock()
+        dwellClock: any Clock<Duration> = ContinuousClock(), showsDetail: Bool = false
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -102,7 +102,14 @@ import Testing
                 personalization: { personal?.store }),
             cleanup: cleanup)
         await model.attach(store)
+        if showsDetail { model.detailShown(model.selection) }
         return model
+    }
+
+    /// The main window pushes the detail of `id`: it selects its dictation and is on screen.
+    func openDetail(_ model: DictationsModel, _ id: String) async {
+        model.detailShown(id)
+        await model.select(id: id)
     }
 
     /// The dictionary over the test's library (add-personalization): the store, the main-actor snapshot it publishes
@@ -709,7 +716,8 @@ import Testing
         let capturing = CaptureFlag()
         let gated = GatedReads(fixture.store)
         let model = await makeModel(
-            gated, speech: ScriptedSpeech([]).transcriber, player: player, isCapturing: { capturing.on })
+            gated, speech: ScriptedSpeech([]).transcriber, player: player, isCapturing: { capturing.on },
+            showsDetail: true)
         #expect(model.state.selection == newer)
         #expect(await eventually { player.loadedID == newer })
         #expect(model.state.detail?.player?.availability == .ready)
@@ -718,11 +726,11 @@ import Testing
 
         capturing.on = false
         await gated.close()
-        await model.select(id: older)
+        await openDetail(model, older)
         #expect(player.loadedID == nil)
         let play = Task { await model.play(id: older) }
         #expect(await eventually { gated.waiting })
-        await model.select(id: newer)
+        await openDetail(model, newer)
         await gated.open()
         await play.value
         #expect(player.loadedID != older)

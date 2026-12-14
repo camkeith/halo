@@ -75,10 +75,11 @@ extension DictationsModelTests {
         let dwell = TestClock()
         let speech = TimingSpeech(words: Self.violetHarbor)
         let player = timingPlayer()
-        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: dwell)
+        let model = await makeModel(
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: dwell, showsDetail: true)
         #expect(model.state.selection == keys[0])
         for key in keys {
-            if model.state.selection != key { await model.select(id: key) }
+            if model.state.selection != key { await openDetail(model, key) }
             #expect(await eventually { player.loadedID == key && dwell.sleepers == 1 })
             // Each detail is shown for less than the dwell before the next arrow.
             if key != keys.last { dwell.advance(by: .milliseconds(250)) }
@@ -98,7 +99,8 @@ extension DictationsModelTests {
         let dwell = TestClock()
         let speech = TimingSpeech(words: Self.violetHarbor)
         let player = timingPlayer()
-        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: dwell)
+        let model = await makeModel(
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: dwell, showsDetail: true)
         #expect(await eventually { player.loadedID == key && dwell.sleepers == 1 })
         await model.play(id: key)
         #expect(model.timingPassesStarted == 1)
@@ -116,7 +118,7 @@ extension DictationsModelTests {
         let capturing = CaptureFlag()
         let model = await makeModel(
             fixture.store, speech: speech.transcriber, player: player, isCapturing: { capturing.on },
-            dwellClock: dwell)
+            dwellClock: dwell, showsDetail: true)
         #expect(await eventually { player.loadedID == key && dwell.sleepers == 1 })
         dwell.advance(by: DictationsModel.timingDwell)
         #expect(await eventually { model.timingWaitsForSettle })
@@ -139,7 +141,7 @@ extension DictationsModelTests {
         capturing.on = false
         let model = await makeModel(
             fixture.store, speech: speech.transcriber, player: player, isCapturing: { capturing.on },
-            dwellClock: TestClock())
+            dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
         #expect(player.isPlaying)
@@ -173,11 +175,11 @@ extension DictationsModelTests {
         speech.hold(true)
         let player = timingPlayer()
         let model = await makeModel(
-            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == newer })
         await model.play(id: newer)
         #expect(await eventually { speech.timingBegins == 1 })
-        await model.select(id: older)
+        await openDetail(model, older)
         #expect(await eventually { speech.cancels >= 1 })
         speech.hold(false)
         try await Task.sleep(for: .milliseconds(50))
@@ -192,7 +194,7 @@ extension DictationsModelTests {
         let speech = TimingSpeech(words: Self.violetHarbor)
         let player = timingPlayer()
         let model = await makeModel(
-            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
         #expect(model.timingPassesStarted == 1)
@@ -210,7 +212,7 @@ extension DictationsModelTests {
         let speech = TimingSpeech(words: Self.timed([("um", 0, 200), ("violet", 300, 650), ("harbor", 700, 1_000)]))
         let player = timingPlayer()
         let model = await makeModel(
-            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
         #expect(await eventually { player.timeline?.entries.map(\.text) == ["Violet", "harbor"] })
@@ -230,15 +232,16 @@ extension DictationsModelTests {
         let gated = GatedReads(fixture.store)
         let speech = TimingSpeech(words: Self.violetHarbor)
         let player = timingPlayer()
-        let model = await makeModel(gated, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        let model = await makeModel(
+            gated, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == newer })
         await model.play(id: newer)
         await model.toggleAIEdit(id: newer)
         model.skipPlayback(by: 1)
         #expect(gated.reads == 1)
-        await model.select(id: older)
+        await openDetail(model, older)
         #expect(await eventually { player.loadedID == older })
-        await model.select(id: newer)
+        await openDetail(model, newer)
         #expect(await eventually { player.loadedID == newer })
         #expect(gated.reads == 3)
     }
@@ -254,7 +257,7 @@ extension DictationsModelTests {
         let speech = TimingSpeech(words: Self.timed([("sign", 0, 300), ("off", 320, 600)]))
         let player = timingPlayer()
         let model = await makeModel(
-            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
         #expect(await eventually { player.timeline != nil })
@@ -271,7 +274,8 @@ extension DictationsModelTests {
         let gated = GatedReads(fixture.store)
         let speech = ScriptedSpeech([.success("violent harbor")])
         let player = timingPlayer()
-        let model = await makeModel(gated, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        let model = await makeModel(
+            gated, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == key })
         #expect(gated.reads == 1)
         await model.retry(id: key, engine: SpeechEngineID.appleSpeech.rawValue)
@@ -292,14 +296,15 @@ extension DictationsModelTests {
         let speech = TimingSpeech(words: Self.violetHarbor)
         speech.hold(true)
         let player = timingPlayer()
-        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        let model = await makeModel(
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == newer })
         await model.play(id: newer)
         #expect(await eventually { speech.timingBegins == 1 })
         let lent = try #require(player.audio)
         let retry = Task { await model.retry(id: newer, engine: SpeechEngineID.appleSpeech.rawValue) }
         #expect(await eventually { model.transcriptions[newer] == .running })
-        await model.select(id: older)
+        await openDetail(model, older)
         #expect(lent.isUnloaded)
         speech.hold(false)
         await retry.value
@@ -318,17 +323,17 @@ extension DictationsModelTests {
         gated.fail(true)
         let player = timingPlayer()
         let model = await makeModel(
-            gated, speech: ScriptedSpeech([]).transcriber, player: player, dwellClock: TestClock())
+            gated, speech: ScriptedSpeech([]).transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { model.state.detail?.player == nil && model.state.detail != nil })
         #expect(model.state.detail?.id == newer)
         #expect(model.state.detail?.notices.contains(DictationsCopy.audioUnreadable) == true)
-        #expect(!model.canControlPlayback)
+        #expect(!model.canPlay(id: newer))
         let reads = gated.reads
         await model.refresh(id: newer)
         #expect(gated.reads == reads)
         gated.fail(false)
-        await model.select(id: older)
-        await model.select(id: newer)
+        await openDetail(model, older)
+        await openDetail(model, newer)
         #expect(await eventually { player.loadedID == newer })
         #expect(model.state.detail?.player?.availability == .ready)
         #expect(model.state.detail?.notices.contains(DictationsCopy.audioUnreadable) == false)
@@ -342,7 +347,8 @@ extension DictationsModelTests {
             try await dictate(fixture.store, "um violet harbor", cleaned: "Violet harbor.", minutesAgo: 5))
         let speech = TimingSpeech(words: Self.violetHarbor)
         let player = timingPlayer()
-        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        let model = await makeModel(
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
         #expect(await eventually { player.timeline?.isUsable == true })
@@ -365,9 +371,10 @@ extension DictationsModelTests {
         let newer = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 5))
         let speech = TimingSpeech(words: Self.violetHarbor)
         let player = timingPlayer()
-        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        let model = await makeModel(
+            fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock(), showsDetail: true)
         for key in [newer, older] {
-            await model.select(id: key)
+            await openDetail(model, key)
             #expect(await eventually { player.loadedID == key })
             await model.play(id: key)
             #expect(await eventually { model.hasWordTimes(id: key) })
