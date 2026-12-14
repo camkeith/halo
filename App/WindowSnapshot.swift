@@ -265,6 +265,11 @@
             ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
             ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
+            ("floating-bar-getting-ready", { B.window(.gettingReady) }),
+            ("floating-bar-model-damaged", { B.window(.personal(B.damaged(offline: false))) }),
+            ("floating-bar-model-damaged-offline", { B.window(.personal(B.damaged(offline: true))) }),
+            ("island-model-damaged", { IslandFixtures.window(B.damaged(offline: false)) }),
+            ("island-model-damaged-offline", { IslandFixtures.window(B.damaged(offline: true)) }),
         ]
 
         private static func legal(_ name: String) -> String {

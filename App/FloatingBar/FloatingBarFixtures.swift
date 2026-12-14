@@ -1,5 +1,6 @@
 #if DEBUG
     import AppKit
+    import HaloCore
     import HaloUI
     import SwiftUI
 
@@ -7,6 +8,9 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
+            /// Push-to-talk Writing after 1 s while the speech model recompiles after a macOS update
+            /// (add-model-self-test D16).
+            case gettingReady
             /// A learning or Teach Halo notice (add-personalization D17).
             case personal(FloatingBarNotice)
         }
@@ -22,6 +26,12 @@
 
         static func personal(_ name: String) -> FloatingBarNotice {
             personalNotices.first { $0.name == name }?.notice ?? .teachHaloNeedsSelection
+        }
+
+        /// Parakeet Ultra failed its SHA-256 at launch, with and without Offline (add-model-self-test D17).
+        static func damaged(offline: Bool) -> FloatingBarNotice {
+            DamagedModels.notice(for: [ModelRegistry.parakeetUltra.id], offline: offline)
+                ?? .modelDamaged(names: [], bytes: 0, offline: offline)
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -59,6 +69,10 @@
                 return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
             case .recovered:
                 return FloatingBarModel(kind: .notice(.recovered(count: 2)))
+            case .gettingReady:
+                return FloatingBarModel(
+                    kind: .writing(labeled: false), fill: 0.72, showStreak: true, startedAt: started,
+                    writingNote: .afterMacOSUpdate)
             case .personal(let notice):
                 return FloatingBarModel(kind: .notice(notice))
             }

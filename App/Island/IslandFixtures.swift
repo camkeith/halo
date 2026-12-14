@@ -10,7 +10,7 @@
         static func window(_ notice: FloatingBarNotice) -> NSWindow {
             // The island's mapping of a learning or Teach Halo notice (`IslandHost.currentNotice`).
             let body = IslandBodyView(
-                content: .notice(.noField, notice.message, notice.actionTitle ?? "OK"))
+                content: .notice(.noField, notice.fullText, notice.actionTitle ?? "OK"))
             let size = CGSize(width: BodyWidth.noticeFloor, height: BodyWidth.noticeHeight)
             let radius = HaloTokens.Island.bodyRadiusOpen
             let host = NSHostingView(
