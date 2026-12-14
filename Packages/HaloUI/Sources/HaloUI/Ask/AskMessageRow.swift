@@ -145,6 +145,8 @@ public struct AskMessageRow: View {
     let perform: (AskMessageAction) -> Void
     @State private var hover = false
     @State private var focus = false
+    /// The row's own keyboard focus, drawn as a ring that follows the bubble's radius (the system ring is a rectangle).
+    @State private var keyboardFocus = false
     @State private var anchor = AskMenuAnchor()
     @State private var copyFeedback = AskCopyFeedback()
 
@@ -167,6 +169,8 @@ public struct AskMessageRow: View {
     }
 
     var edgeWidth: CGFloat { appearance.increaseContrast ? 1 : 0 }
+    /// The ring's 2 pt width plus its 2 pt gap from the bubble.
+    static let focusRingOutset: CGFloat = 4
 
     public var body: some View {
         AskBubbleLayout {
@@ -218,6 +222,12 @@ public struct AskMessageRow: View {
                         RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble).strokeBorder(
                             AskAppearance.borderHC.color, lineWidth: edgeWidth)
                     }
+                    if keyboardFocus && editing == nil {
+                        // DESIGN.md focus-visible: a 2 pt ring at a 2 pt offset, concentric with the bubble.
+                        RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble + Self.focusRingOutset)
+                            .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                            .padding(-Self.focusRingOutset).allowsHitTesting(false).accessibilityHidden(true)
+                    }
                 }
                 if message.queued {
                     VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xs) {
@@ -255,7 +265,8 @@ public struct AskMessageRow: View {
                 }
             }
             .buttonStyle(.plain)
-            .focusable().askRowFocus().onPreferenceChange(AskRowFocusKey.self) { focus = $0 }.onHover { hover = $0 }
+            .focusable().focusEffectDisabled().askRowFocus { keyboardFocus = $0 }
+            .onPreferenceChange(AskRowFocusKey.self) { focus = $0 }.onHover { hover = $0 }
             .animation(
                 appearance.animation(hover || focus ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut),
                 value: hover || focus
@@ -332,16 +343,21 @@ struct AskRowFocusKey: PreferenceKey {
 }
 
 private struct AskRowFocus: ViewModifier {
+    let keyboardChanged: ((Bool) -> Void)?
     @FocusState private var keyboard: Bool
     @AccessibilityFocusState private var accessibility: Bool
     func body(content: Content) -> some View {
         content.focused($keyboard).accessibilityFocused($accessibility)
             .transformPreference(AskRowFocusKey.self) { $0 = $0 || keyboard || accessibility }
+            .onChange(of: keyboard) { _, now in keyboardChanged?(now) }
     }
 }
 
 extension View {
-    func askRowFocus() -> some View { modifier(AskRowFocus()) }
+    /// `keyboardChanged` hears only this view's own keyboard focus, not its focusable children's.
+    func askRowFocus(keyboardChanged: ((Bool) -> Void)? = nil) -> some View {
+        modifier(AskRowFocus(keyboardChanged: keyboardChanged))
+    }
 }
 
 /// Keeping the native buttons in their frames also keeps the hidden actions in the keyboard loop.

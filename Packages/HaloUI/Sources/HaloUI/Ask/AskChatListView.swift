@@ -54,17 +54,20 @@ public struct AskChatListView: View {
     private let chats: [AskChatRowInput]
     private let format: AskTimeFormat
     private let now: Date
+    /// False draws a writing chat's timer at `now` (fixtures with a fixed date); true ticks with the live clock.
+    private let ticks: Bool
     private let open: (String) -> Void
     private let rename: ((String) -> Void)?
     private let moveToTrash: (String) -> Void
 
     public init(
-        chats: [AskChatRowInput], format: AskTimeFormat = AskTimeFormat(), now: Date = .now,
+        chats: [AskChatRowInput], format: AskTimeFormat = AskTimeFormat(), now: Date = .now, ticks: Bool = true,
         open: @escaping (String) -> Void, rename: ((String) -> Void)? = nil, moveToTrash: @escaping (String) -> Void
     ) {
         self.chats = chats
         self.format = format
         self.now = now
+        self.ticks = ticks
         self.open = open
         self.rename = rename
         self.moveToTrash = moveToTrash
@@ -80,7 +83,7 @@ public struct AskChatListView: View {
                             date: LibraryFormat.headerDate(day.id, calendar: format.calendar, now: now)
                         )
                         ForEach(day.chats) { chat in
-                            AskChatRow(chat: chat, format: format, now: now, open: open)
+                            AskChatRow(chat: chat, format: format, now: now, ticks: ticks, open: open)
                                 .contextMenu {
                                     Button("Open") { open(chat.id) }
                                     if let rename { Button("Rename…") { rename(chat.id) } }
@@ -103,10 +106,11 @@ struct AskChatRow: View {
     let chat: AskChatRowInput
     let format: AskTimeFormat
     let now: Date
+    var ticks = true
     let open: (String) -> Void
 
     var body: some View {
-        if case .writing(let since) = chat.state {
+        if ticks, case .writing(let since) = chat.state {
             SwiftUI.TimelineView(.periodic(from: since, by: 1)) { context in row(at: context.date) }
         } else {
             row(at: now)

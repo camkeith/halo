@@ -577,7 +577,9 @@
                 ownerView: { item in
                     guard item == .section(.ask) else { return nil }
                     return AnyView(
-                        AskChatListView(chats: chats, now: now, open: { _ in }, rename: { _ in }, moveToTrash: { _ in })
+                        AskChatListView(
+                            chats: chats, now: now, ticks: false, open: { _ in }, rename: { _ in },
+                            moveToTrash: { _ in })
                     )
                 })
         }

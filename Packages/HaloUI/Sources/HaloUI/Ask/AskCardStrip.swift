@@ -48,6 +48,10 @@ public final class AskCardStripView: NSView {
     static let topInset: CGFloat = 8
     static let gap: CGFloat = 8
     static let fade: TimeInterval = 0.12
+    /// An overflowing strip fades out over this width at each edge that hides a card, so a cut card reads as more.
+    static let edgeFade: CGFloat = 16
+
+    private let edgeMask = CAGradientLayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -56,6 +60,13 @@ public final class AskCardStripView: NSView {
         scrollView.hasVerticalScroller = false
         scrollView.verticalScrollElasticity = .none
         scrollView.documentView = document
+        scrollView.wantsLayer = true
+        edgeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        edgeMask.endPoint = CGPoint(x: 1, y: 0.5)
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(clipBoundsChanged), name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView)
         addSubview(scrollView)
         setAccessibilityElement(false)
         setAccessibilityLabel("Attachments")
@@ -97,6 +108,34 @@ public final class AskCardStripView: NSView {
         super.layout()
         scrollView.frame = bounds
         document.frame.size.height = bounds.height
+        updateEdgeFade()
+    }
+
+    @objc private func clipBoundsChanged() { updateEdgeFade() }
+
+    /// The fades the strip shows now: leading when scrolled past the first card, trailing when cards lie beyond the end.
+    var edgeFades: (leading: Bool, trailing: Bool) {
+        let visible = scrollView.contentView.bounds
+        let content = document.frame.width
+        return (visible.minX > 0.5, content - visible.maxX > 0.5)
+    }
+
+    private func updateEdgeFade() {
+        let fades = edgeFades
+        guard fades.leading || fades.trailing, bounds.width > Self.edgeFade * 2 else {
+            scrollView.layer?.mask = nil
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let edge = NSNumber(value: Double(Self.edgeFade / bounds.width))
+        let opaque = NSColor.black.cgColor
+        let clear = NSColor.clear.cgColor
+        edgeMask.colors = [fades.leading ? clear : opaque, opaque, opaque, fades.trailing ? clear : opaque]
+        edgeMask.locations = [0, edge, NSNumber(value: 1 - edge.doubleValue), 1]
+        edgeMask.frame = scrollView.layer?.bounds ?? bounds
+        scrollView.layer?.mask = edgeMask
+        CATransaction.commit()
     }
 
     private func layoutCards(_ cards: [AskCardInput], removable: Bool) {
@@ -111,6 +150,7 @@ public final class AskCardStripView: NSView {
         document.frame.size = NSSize(
             width: max(x - Self.gap + Self.leadingInset, bounds.width), height: AskCardStrip.openHeight)
         if let last = cards.last, let view = views[last.id] { document.scrollToVisible(view.frame) }
+        updateEdgeFade()
     }
 
     private func fadeIn(_ view: NSView, reduceMotion: Bool) {

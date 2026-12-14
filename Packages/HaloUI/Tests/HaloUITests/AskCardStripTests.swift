@@ -45,6 +45,17 @@ import Testing
         #expect(view.cardView(id: "img") == nil)
     }
 
+    @Test func overflowFadesOnlyTheEdgesThatHideCards() {
+        let fits = strip([Self.pdf])
+        #expect(fits.edgeFades == (false, false))
+        let many = (0..<6).map { index in
+            AskCardInput(id: "f\(index)", kind: .file, name: "File \(index).pdf", typeName: "PDF", symbol: "doc")
+        }
+        let view = strip(many)
+        // Adding scrolls to the newest card, so the first ones are cut at the leading edge and fade there.
+        #expect(view.edgeFades == (true, false))
+    }
+
     @Test func cardsKeepFixedFramesInOneRow() {
         let view = strip([Self.pdf, Self.image, Self.pasted])
         let frames = ["pdf", "img", "paste"].compactMap { view.cardView(id: $0)?.frame }
