@@ -29,6 +29,8 @@ public actor LLMServiceClient {
     #endif
     /// The last connection whose peer replied. A failure on it is the running service exiting (`cancelled`).
     private var answeredTransportID: UUID?
+    /// Generations not sent yet, because their connection has not answered; true once cancelled.
+    private var waitingGenerations: [UUID: Bool] = [:]
     private var guardHeld = false
     private var guardSequence: UInt64 = 0
     private var heartbeat: Task<Void, Never>?
@@ -95,14 +97,21 @@ public actor LLMServiceClient {
     public func generate(_ generation: LLMRequest) async throws -> LLMResult {
         let data = try generation.jsonData()
         do {
-            return try await request { service, reply in service.generate(data, withReply: reply) }
+            return try await request(generationID: generation.id) { service, reply in
+                service.generate(data, withReply: reply)
+            }
         } catch LLMServiceError.cancelled {
             return .cancelled()
         }
     }
 
-    /// One way, over a live connection only: with no connection nothing is running to cancel.
+    /// One way, over a live connection only: with no connection nothing is running to cancel. The service ignores an
+    /// id it has not received, so a generation still waiting for its connection to answer is cancelled here.
     public func cancel(requestID: UUID) {
+        if waitingGenerations[requestID] != nil {
+            waitingGenerations[requestID] = true
+            return
+        }
         guard let connection else { return }
         Self.proxy(connection)?.cancel(requestID: requestID.uuidString)
     }
@@ -158,6 +167,7 @@ public actor LLMServiceClient {
     }
 
     private func request<Value: Codable & Sendable>(
+        generationID: UUID? = nil,
         _ send: (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Value {
         let reply: LLMReply<Value>
@@ -166,12 +176,15 @@ public actor LLMServiceClient {
             if authenticated, answeredTransportID != active.id {
                 // A listener refusal interrupts like a crash, so a connection proves its peer with a ping first;
                 // a later failure on it is the service exiting (add-llm-service D9), not a refusal.
+                if let generationID { waitingGenerations[generationID] = false }
+                defer { if let generationID { waitingGenerations[generationID] = nil } }
                 let _: Bool = try await XPCConnection.call(
                     on: active.connection, authenticated: true, as: (any HaloLLMServiceXPC).self
                 ) { service, finish in
                     service.ping { @Sendable _ in finish(.success(true)) }
                 }
                 answeredTransportID = active.id
+                if let generationID, waitingGenerations[generationID] == true { throw LLMServiceError.cancelled }
             }
             reply = try await XPCConnection.call(
                 on: active.connection, authenticated: authenticated, as: (any HaloLLMServiceXPC).self

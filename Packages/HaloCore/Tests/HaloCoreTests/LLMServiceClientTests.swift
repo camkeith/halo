@@ -20,6 +20,8 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
 
     let events = OSAllocatedUnfairLock(initialState: [LLMEvent]())
     let invalidateOnStatus: OSAllocatedUnfairLock<Bool>
+    /// Set to hold ping replies until the test sends them.
+    let heldPings = OSAllocatedUnfairLock<[@Sendable () -> Void]?>(initialState: nil)
 
     init(invalidateOnStatus: OSAllocatedUnfairLock<Bool>) {
         self.invalidateOnStatus = invalidateOnStatus
@@ -36,7 +38,14 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
     }
 
     func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
-        reply((try? PingReply(kind: .llm, version: "1", build: "1", processID: getpid()).jsonData()) ?? Data())
+        let answer: @Sendable () -> Void = {
+            reply((try? PingReply(kind: .llm, version: "1", build: "1", processID: getpid()).jsonData()) ?? Data())
+        }
+        let held = heldPings.withLock { pings in
+            pings?.append(answer)
+            return pings != nil
+        }
+        if !held { answer() }
     }
 
     func status(withReply reply: @escaping @Sendable (Data) -> Void) {
@@ -183,6 +192,36 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
         #expect(delegate.accepted == 3)
         #expect(delegate.events(0) == [.guardState(held: false, sequence: 0), .generate])
         #expect(delegate.events(2) == [.guardState(held: false, sequence: 0), .quickCheck])
+    }
+
+    /// The service does not know a request until its connection has answered the first ping, so a cancel that
+    /// arrives before then stops the request from being sent at all.
+    @Test func signedLaneCancelsARequestStillWaitingForAdmission() async throws {
+        let responder = RecordingLLMResponder(invalidateOnStatus: .init(initialState: false))
+        responder.heldPings.withLock { $0 = [] }
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: nil, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        let client = LLMServiceClient(signedLaneEndpoint: listener.endpoint)
+        let ask = LLMRequest(role: .agent, messages: [LLMMessage(role: .user, content: "Hi")], maxTokens: 8)
+
+        async let result = client.generate(ask)
+        #expect(await eventually { responder.heldPings.withLock { $0?.count } == 1 })
+        await client.cancel(requestID: ask.id)
+        let held = responder.heldPings.withLock { pings in
+            defer { pings = nil }
+            return pings ?? []
+        }
+        for answer in held { answer() }
+
+        #expect(try await result.finish == .cancelled)
+        #expect(await client.hasLiveConnection)
+        #expect(try await client.generate(ask).finish == .stop)
+        #expect(responder.events.withLock { $0 } == [.guardState(held: false, sequence: 0), .generate])
     }
 
     /// A listener refusal never answers, so the signed lane reports it as the content-free transport failure.
