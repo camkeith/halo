@@ -10,6 +10,7 @@ const descriptions = {
   notFound: 'Halo is a Mac app for local dictation.',
   privacy: 'How Halo handles your data: what stays on your Mac and what can leave it.',
   terms: 'The terms for using the Halo app and this website.',
+  benchmarks: 'How Halo is measured: its speech recognition scored on public test sets, with the commands to repeat it.',
 };
 
 export type Page = keyof typeof descriptions;

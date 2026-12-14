@@ -27,7 +27,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data design-contrast-check
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -136,6 +136,130 @@ g0-check:
 # The Touchstone contrast checker's own fixture suite; no app, no network (add-design-contrast-check).
 design-contrast-check:
 	$(PYTHON) -I Scripts/design-contrast/test_check.py
+
+# Downloads the pinned public test sets from huggingface.co into the shared Hugging Face cache and prepares the clips in
+# build/bench/data (add-asr-benchmarks D3). Owner-run, uses the network, never in CI; BENCH_SETS picks sets.
+bench-data:
+	@command -v uv >/dev/null 2>&1 || { echo "uv not found; install it with brew install uv" >&2; exit 1; }
+	@echo "network: downloads the benchmark sets from huggingface.co"
+	HF_HUB_DISABLE_TELEMETRY=1 BENCH_SETS="$(BENCH_SETS)" uv run --isolated --no-project --python 3.12 \
+		--with pyarrow==26.0.1 --with huggingface_hub==2.5.0 python -I Evals/asr-bench/prep.py
+
+# Regenerates the scorer's parity goldens with the real regex and kaldialign packages (add-asr-benchmarks D6).
+# Owner-run, uses the network for those two packages only, never in CI.
+bench-golden:
+	@command -v uv >/dev/null 2>&1 || { echo "uv not found; install it with brew install uv" >&2; exit 1; }
+	@echo "network: fetches regex 2026.11.30 and kaldialign 0.12.0 from pypi.org through uv"
+	uv run --isolated --no-project --python 3.12 --with regex==2026.11.30 --with kaldialign==0.12.0 \
+		python -I Evals/asr-bench/bench.py golden
+
+# The ASR benchmark (add-asr-benchmarks D4, D13): writes build/bench/plan.json, runs the opt-in AsrBenchTests on an
+# optimized Debug build over the sets prepared by make bench-data (Parakeet and s1-mini from the installed store, no
+# network), then scores the run. One set per call keeps the load low; calls with one BENCH_RUN share a run directory.
+BENCH_SETS ?= ami-cleaned earnings22-chunked monsoon-en-in voxpopuli-cleaned
+BENCH_ENGINE ?= ultra
+BENCH_VARIANT ?= default
+BENCH_LIMIT ?=
+# BENCH_CLEANUP=0 skips cleanup (the D10 experiments compare raw WER); bench-publish refuses such a run.
+BENCH_CLEANUP ?= 1
+BENCH_RUN := $(or $(BENCH_RUN),$(shell date -u +%Y%m%dT%H%M%SZ))
+bench:
+	@echo "Benchmark output: build/bench/runs/$(BENCH_RUN)"
+	TEST_RUNNER_HALO_BENCH=1 nice -n 10 $(PYTHON) -I Scripts/prepare-mlx-build.py bench "$(CONFIG)" "$(DERIVED)" \
+		"$(BENCH_SETS)" "$(BENCH_ENGINE)" "$(BENCH_VARIANT)" "$(BENCH_LIMIT)" "$(BENCH_RUN)" "$(BENCH_CLEANUP)" \
+		$(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloSpeechEngineTests/AsrBenchTests
+
+# The scorer's offline selftest: normalizer and aligner parity, scoring, comparison and publish refusals on committed
+# fixtures; standard library only, no network, models or datasets (D13). CI runs it.
+bench-check:
+	$(PYTHON) -I Evals/asr-bench/bench.py selftest
+
+# Writes docs/benchmarks/results.json from a complete default run: make bench-publish RUN=<run> [LATENCY=<file>]
+# [WER_ONLY=1] (D8).
+bench-publish:
+	@if [ -z "$(RUN)" ]; then echo "usage: make bench-publish RUN=<run> [LATENCY=<file>] [WER_ONLY=1]" >&2; exit 1; fi
+	$(PYTHON) -I Evals/asr-bench/bench.py publish build/bench/runs/$(RUN) $(if $(LATENCY),--latency $(LATENCY)) \
+		$(if $(WER_ONLY),--wer-only)
+
+# End of speech to inserted text (add-asr-benchmarks D11): an optimized Debug build, three spoken fixtures, then per
+# fixture one LaunchServices instance of this build with the add-dictation file harness inserting into TextEdit.
+# The launcher sets a 30-minute transcript deadline and returns its PID only after confirming app shutdown.
+# The recipe holds the FIFO writer and pins both ends of the PID receipt before starting the launcher.
+# LATENCY_REPEAT=1 LATENCY_INSERT=NO drives no other app.
+LATENCY_REPEAT ?= 30
+LATENCY_INSERT ?= YES
+LATENCY_DIR := build/bench/latency
+LATENCY_OUT = $(if $(filter YES,$(LATENCY_INSERT)),build/bench/latency.json,build/bench/latency-diagnostic.json)
+LATENCY_LOG_CHECK = $(if $(filter YES,$(LATENCY_INSERT)),--expect-trials $(LATENCY_REPEAT))
+LATENCY_LAUNCHER := Evals/asr-bench/launch-latency.swift
+bench-latency:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench-latency is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	xcrun swift -swift-version 6 "$(LATENCY_LAUNCHER)" check "$(APP)"
+	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
+	mkdir -p "$(LATENCY_DIR)" "$$(dirname "$(LATENCY_OUT)")"
+	rm -f "$(LATENCY_DIR)/latency-3s.wav.txt" "$(LATENCY_DIR)/latency-6s.wav.txt" "$(LATENCY_DIR)/latency-10s.wav.txt"
+	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-3s.aiff "Um, please send the final draft to Maya before lunch today."
+	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-6s.aiff \
+		"So I think we should, uh, move the design review to Thursday morning and keep the budget notes for the next team call."
+	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-10s.aiff \
+		"Okay, um, the plan for next week is to finish the onboarding copy, then test the new build on the older \
+		laptop, and, uh, send everyone a short summary on Friday afternoon."
+	for name in latency-3s latency-6s latency-10s; do \
+		afconvert -f WAVE -d LEI16@16000 -c 1 $(LATENCY_DIR)/$$name.aiff $(LATENCY_DIR)/$$name.wav || exit 1; \
+	done
+	set -o pipefail; staged="$$(mktemp "$(LATENCY_OUT).XXXXXXXX")" || exit 1; \
+	launcher_dir_id=""; launcher_id=""; lease_id=""; pid_id=""; \
+	scratch_dir_identity=""; scratch_identity=""; refusal=""; refusal_identity=""; \
+	cleanup() { \
+		exec 3>&- 4<&- 5<&- 6>&-; wait; \
+		if [ -n "$$launcher_dir_id" ]; then \
+			$(PYTHON) -I Evals/asr-bench/latency.py clean-launcher "$$launcher_dir" "$$launcher_dir_id" \
+				"$$launcher_id" "$$lease_id" "$$pid_id"; \
+		fi; \
+		rm -f "$$staged"; \
+		if [ -n "$$scratch_dir_identity" ]; then \
+			$(PYTHON) -I Evals/asr-bench/latency.py clean-scratch "$$scratch_dir" "$$scratch_dir_identity" "$$scratch_identity" \
+				"$${refusal##*/}" "$$refusal_identity"; \
+		fi; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'exit 1' HUP INT TERM; \
+	launcher_dir="$$(umask 077; mktemp -d "$(LATENCY_DIR)/launcher.XXXXXXXX")" || exit 1; \
+	launcher_dir_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir")" || exit 1; \
+	xcrun swiftc -swift-version 6 "$(LATENCY_LAUNCHER)" -o "$$launcher_dir/launch" || exit 1; \
+	launcher_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir/launch")" || exit 1; \
+	mkfifo "$$launcher_dir/lease" || exit 1; \
+	lease_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir/lease")" || exit 1; \
+	(umask 077; : > "$$launcher_dir/pid") || exit 1; \
+	pid_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir/pid")" || exit 1; \
+	$(if $(filter YES,$(LATENCY_INSERT)),scratch_dir="$$(umask 077; mktemp -d "$(LATENCY_DIR)/scratch.XXXXXXXX")" || exit 1; \
+		scratch_dir_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch_dir")" || exit 1; \
+		scratch_dir="$$(cd "$$scratch_dir" && pwd -P)" || exit 1; \
+		scratch="$$scratch_dir/scratch.txt"; \
+		(umask 077; : > "$$scratch") || exit 1; \
+		scratch_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch")" || exit 1; \
+		refusal="$$(umask 077; mktemp "$$scratch_dir/refusal.XXXXXXXX")" || exit 1; \
+		refusal_identity="$$(/usr/bin/stat -f '%d:%i' "$$refusal")" || exit 1; \
+		open -a TextEdit "$$scratch" || exit 1;) \
+	echo '{"fixtures":[]}' > "$$staged" || exit 1; \
+	for name in latency-3s latency-6s latency-10s; do \
+		wav="$(CURDIR)/$(LATENCY_DIR)/$$name.wav"; start="$$(date '+%Y-%m-%d %H:%M:%S')"; load="$$(sysctl -n vm.loadavg)"; \
+		exec 3<>"$$launcher_dir/lease" 4<"$$launcher_dir/lease" 5<"$$launcher_dir/pid" 6>"$$launcher_dir/pid"; \
+		"$$launcher_dir/launch" run "$(APP)" -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
+			-HaloTranscribeInsert $(LATENCY_INSERT) -HaloTranscribeInsertBundle com.apple.TextEdit \
+			$(if $(filter YES,$(LATENCY_INSERT)),-HaloTranscribeInsertDocument "$$scratch" \
+			-HaloTranscribeInsertDocumentIdentity "$$scratch_identity" \
+			-HaloTranscribeInsertDirectoryIdentity "$$scratch_dir_identity" \
+			-HaloTranscribeInsertRefusal "$$refusal" -HaloTranscribeInsertRefusalIdentity "$$refusal_identity") \
+			<&4 >&6 3>&- 4<&- 5<&- 6>&- & launcher_pid=$$!; \
+		exec 4<&- 6>&-; \
+		wait "$$launcher_pid"; launch_status=$$?; exec 3>&-; \
+		if [ "$$launch_status" -ne 0 ]; then echo "error: $$name: latency launch failed" >&2; exit 1; fi; \
+		read -r pid <&5 || exit 1; exec 5<&-; \
+		/usr/bin/log show --start "$$start" --predicate "subsystem == \"io.github.camkeith.halo\" AND processID == $$pid" \
+			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" \
+			--out "$$staged" $(LATENCY_LOG_CHECK) || exit 1; \
+	done; mv -f "$$staged" "$(LATENCY_OUT)"
 
 # Every check runs even after an earlier one fails; the target fails if any did.
 lint:
