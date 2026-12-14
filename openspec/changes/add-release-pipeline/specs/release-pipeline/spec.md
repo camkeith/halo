@@ -17,6 +17,22 @@ Halo SHALL archive a separate Developer ID Application distribution build for Ap
 - **WHEN** the same tag and commit are retried with the reserved build number
 - **THEN** the reservation remains unchanged and a mismatched commit or non-increasing new build is rejected.
 
+### Requirement: Local signed release
+Until the protected Distribution lane is authorized, Halo SHALL offer one maintainer command that signs a plain Release build with Developer ID, notarizes and staples it and its disk image, and publishes nothing. All Developer ID signing of Halo's bundles and all notarization SHALL go through one implementation each, and the command's output SHALL NOT be accepted for promotion.
+
+#### Scenario: The maintainer builds a signed disk image
+- **WHEN** the maintainer runs the local release command with a team, a Developer ID identity and a notary keychain profile
+- **THEN** the app and both services carry the same version and are checked for the Release layout, team, Hardened Runtime, secure timestamp and allowed entitlements before anything is uploaded
+- **AND** the app and the image are each accepted by Apple, stapled and read back mounted with the third-party notices, and the only upload is to Apple's notary service.
+
+#### Scenario: Credentials are missing
+- **WHEN** the team, the identity or the notary profile is not supplied
+- **THEN** the command stops before building or submitting, and the ordinary Release build still succeeds signed ad hoc.
+
+#### Scenario: A submission is rejected or interrupted
+- **WHEN** Apple rejects a submission, or the run stops after the app was accepted
+- **THEN** no unstapled or unverified image is presented as finished, the error names the submission without printing credentials, and a retry in the same directory does not submit the accepted app again.
+
 ### Requirement: Protected shipping storage
 Distribution Halo SHALL use profile-authorized storage without an interim fallback. The app alone SHALL open encrypted stores and use the app-only, non-synchronizable `AfterFirstUnlockThisDeviceOnly` data protection keychain access group. Services SHALL use the approved model access topology without the library-key grant.
 

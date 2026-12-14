@@ -295,11 +295,14 @@ Other targets:
 | `make g0-check` | self-test of the `make g0` report and gate (`Evals/dictation-load/g0.py selftest`), no app needed; CI runs it |
 | `make design-contrast-check` | the contrast checker's own fixture tests (`Scripts/design-contrast/test_check.py`), no app needed; CI runs it |
 | `make personalization-eval-data` | opt-in: download and prepare the Earnings-22 dev split for the term-recall harness (needs `uv`; never in CI) |
+| `make release-local` | lead only: build Release, sign it with Developer ID, notarize and staple the app and a DMG in `build/release-local/` (needs `TEAM_ID`, `SIGN_IDENTITY` and `NOTARY_PROFILE`; publishes nothing) |
 | `make clean` | remove `build/` |
 
 ### Release pipeline
 
-Debug builds are signed with the local identity once `make dev-signing` has run; every other build is signed ad hoc. Developer ID signing, notarization and publication wait for the owner's Apple Developer enrollment, signing and notary credentials and provisioning profile (`add-release-pipeline`, tasks 7.1 and 7.2). Until then every command that would sign, notarize or publish refuses before it runs a tool, and no build Halo ships has a working update feed. The credential-free parts exist:
+Debug builds are signed with the local identity once `make dev-signing` has run; `make build` signs every other build ad hoc and needs no credentials. `make release-local` is the one command that signs with Developer ID: the maintainer runs it on their own Mac, and it notarizes and staples a plain Release build and its disk image (`build/release-local/Halo-<version>.dmg`) without publishing anything. That build has no updater, so it never checks for updates.
+
+The automatic lane (`add-release-pipeline`: a Distribution build with Sparkle updates, signed in CI) waits for the owner's provisioning profiles, protected environments and feed keys (tasks 7.1 and 7.2). Until then each of its commands that would sign, notarize or publish refuses before it runs a tool. Its credential-free parts exist:
 
 - A `Distribution` scheme and configuration that archive the `HaloDistribution` app target, the only target that links Sparkle 2.10.1. `make release-lane-archive` archives it unsigned (`CODE_SIGNING_ALLOWED=NO`). A Distribution build compiles out the anonymous XPC endpoints, so the app and both services admit only each other's exact Developer ID requirement, and it exits before its window opens until the protected storage location is approved and wired.
 - Update checks: a Distribution build that carries the strict signed-feed keys asks once, before any request, whether to check GitHub for updates (Check Automatically or Turn Off). It never installs without asking, sends no system profile, downloads no release notes, and makes no request while Offline is on. Settings › General shows the choice, Check Now and the destination; **Halo › Check for Updates…** asks first if you have not chosen. Builds without the keys have none of this.

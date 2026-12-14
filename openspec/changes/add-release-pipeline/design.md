@@ -86,6 +86,18 @@ Each line is a default taken without an owner answer, with the reason.
 - **LLM keeps `cancelled` for a service exit in the signed lane.** With peer signing on, each new LLM connection answers a ping before its first call, and the client records the last connection that replied. A failed call on a connection that answered is the service exiting (for example shed under critical pressure), so it stays `LLMServiceError.cancelled` and `generate` returns finish `.cancelled`; a connection that never answered was refused or never launched and throws the content-free `connectionFailed`. Either way the signed lane retires the connection. Reason: keeps add-llm-service D9, so `LanguageModelCoordinator` retries an interrupted quick or speed check later, including on the first call after a relaunch, while a refusing peer is recorded as a failed check instead of retried in a loop. The ping costs one round trip per new connection in the Distribution lane only.
 - **Sparkle credit in About.** About lists Sparkle under Acknowledgements only when the build bundles its notice (the Distribution app), beside the Sparkle License and Notices button; `AboutSettingsViewState.software` keeps the components every build ships. Reason: credit only what this copy of Halo contains.
 
+### D10. One signing and notarizing path, and the v0.0.1 release (2026-12-14)
+
+The owner's v0.0.1 target is a Developer ID signed, notarized and stapled DMG that the lead builds on their own Mac. It is a plain Release build: the Distribution app still exits before AppKit (OD6), and Sparkle, the feed and the CI signing lane come after v0.0.1. #182 added `Scripts/release-local.sh` for this with its own copy of the checks, notarization, stapling and DMG steps that `Scripts/release_package.py` already had. This branch merges it into one path:
+
+- **One signer.** `Scripts/release-local.sh` is the only Developer ID signing code for Halo's bundles: inside-out, Hardened Runtime, secure timestamp, `App/Halo.entitlements` for the app and none for the services, never `--deep`. The authorized lane of task 7.1 extends it or uses Xcode's export; it does not add a third path.
+- **One notarizer and packager.** `Scripts/release_package.py` is the only code that submits to Apple, staples, builds and signs the DMG, and reads it back mounted. `release-local.sh` ends by calling its `release-local` stage. The Distribution commands (`release-app-notary`, `release-dmg`) use the same class and still refuse until 7.1. The fixture suite `lane-policy`, which CI runs, fails if a second file submits, staples or signs with the Hardened Runtime.
+- **Same checks, Release lane.** The local stage applies the Release lane layout (production identifiers, one version, no Sparkle, no updater keys, no Debug arguments, no extra code images) and the same per-bundle signature, team, runtime, timestamp and entitlement checks as the export verifier. Release keeps no peer requirement, as before: it is compiled into Distribution only.
+- **Never promotable.** The local stage writes no source receipt and takes no release plan, so `release-verify`, approval and promotion refuse its output. It publishes nothing.
+- **Notices in the image.** The DMG carries `ThirdPartyNotices.txt` from `make release-notices` with `NOTICES_LANE=Release`, which leaves out Sparkle. #182's image had none, and the MIT, Apache and OFL components require their notices with the binary. Counsel's approval of the text stays OD4.
+- **Requirement argument.** Running the verifier on #182's notarized app and DMG for the first time showed that `codesign -R` reads its argument as a file path unless it starts with `=`, so every real signature would have been refused. Both callers now use `requirement_argument`, with a fixture that runs the real `codesign`.
+- **Version.** `MARKETING_VERSION` is `0.0.1`, so v0.0.1 builds as `0.0.1` in the app, both services and the DMG name. `release/0.1.0` in P3 and task 7.5 stays the first release through the protected pipeline.
+
 ## Dependency pins
 
 | Input | Exact pin, license and source |
@@ -118,7 +130,7 @@ Each line is a default taken without an owner answer, with the reason.
 
 ## Owner decisions
 
-All release choices below remain open for this change. Recommendations do not authorize implementation of the dependent live path, provision credentials, schedule a device or promote a release.
+OD1's enrollment is done: the owner's Apple Developer Program membership is active (2026-12-13), and the lead signs v0.0.1 locally with it (D10). Its per-target profiles and the notarization key for the lane remain open. All other release choices below remain open for this change. Recommendations do not authorize implementation of the dependent live path, provision credentials, schedule a device or promote a release.
 
 | ID | Decision and recommended default | Waiting tasks |
 |---|---|---|

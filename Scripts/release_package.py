@@ -20,7 +20,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from release_approval import read_object, source_receipt
-from release_export import check_export, developer_id_requirement, tool_output
+from release_export import check_export, check_local_release, requirement_argument, tool_output
 from release_inputs import ReleaseInputs, check_bundle_builds, digest
 from release_lanes import HALO_BUNDLES
 from release_plan import fixture_plan
@@ -31,6 +31,7 @@ CODESIGN = "/usr/bin/codesign"
 DITTO = "/usr/bin/ditto"
 GIT = "/usr/bin/git"
 HDIUTIL = "/usr/bin/hdiutil"
+SPCTL = "/usr/sbin/spctl"
 SYSPOLICY = "/usr/bin/syspolicy_check"
 XCRUN = "/usr/bin/xcrun"
 NOTICES = "ThirdPartyNotices.txt"
@@ -95,6 +96,12 @@ def app_fingerprint(root):
 
     walk(root)
     return fingerprint.hexdigest()
+
+
+def submission_hint(output):
+    """Name the submission so its log can be read; never echo other tool output."""
+    found = re.search(rf'"id"\s*:\s*"({JOB_ID})"', output or "")
+    return f"; read Apple's log with `xcrun notarytool log {found[1]}` and the same keychain profile" if found else ""
 
 
 def read_log(receipt):
@@ -243,10 +250,14 @@ class PackageRelease:
     def notarize(self, artifact, *, different_from=None):
         submitted = sha256(artifact)
         auth = ("--keychain-profile", self.profile)
-        response = json.loads(self.run(XCRUN, "notarytool", "submit", artifact, *auth,
-                                       "--wait", "--timeout", "30m", "--output-format", "json"))
+        try:
+            output = self.run(XCRUN, "notarytool", "submit", artifact, *auth,
+                              "--wait", "--timeout", "60m", "--output-format", "json")
+        except ValueError as error:
+            raise ValueError(f"{error}{submission_hint(getattr(error.__cause__, 'stdout', None))}") from error
+        response = json.loads(output)
         if not isinstance(response, dict) or response.get("status") != "Accepted":
-            raise ValueError("notary submission not accepted")
+            raise ValueError(f"notary submission not accepted{submission_hint(output)}")
         job = response.get("id")
         if not isinstance(job, str) or not re.fullmatch(JOB_ID, job) or job == different_from:
             raise ValueError("expected a distinct notarization submission ID")
@@ -351,7 +362,7 @@ class PackageRelease:
         return receipt
 
     def check_signed_dmg(self, image):
-        self.run(CODESIGN, "--verify", "--strict", "-R", developer_id_requirement(self.team, None), image)
+        self.run(CODESIGN, "--verify", "--strict", "-R", requirement_argument(self.team, None), image)
         display = self.run(CODESIGN, "--display", "--verbose=4", image)
         if not re.search(r"^Timestamp=\S", display, re.MULTILINE):
             raise ValueError("DMG signature is missing a secure timestamp")
@@ -483,15 +494,48 @@ class PackageRelease:
                 "tag": inputs.tag, "build": inputs.build, "commit": inputs.commit, "legal_hashes": legal_hashes}
 
 
+def local_release(directory, team, profile, identity, *, tool=tool_output, check_app=check_local_release):
+    """Notarize and package the Release app that Scripts/release-local.sh signed (design D10).
+
+    The one caller that submits today: the lead runs it with their own credentials. It takes a plain Release build
+    (no Sparkle, no feed), writes no source receipt and publishes nothing, so `release-verify` and promotion refuse
+    its output. Run again in the same directory, it resumes after an accepted submission instead of repeating it.
+    """
+    release = PackageRelease(directory, team, feed_url=None, public_key=None, profile=profile, identity=identity,
+                             tool=tool, check_app=lambda app, expected, **_: check_app(app, expected))
+    version = read_object(release.app / "Contents/Info.plist", plistlib.loads)[0].get("CFBundleShortVersionString")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Halo.app has no MAJOR.MINOR.PATCH version")
+    if not os.path.lexists(release.app_receipt):
+        release.notarize_app()
+    if not os.path.lexists(release.dmg_receipt):
+        release.package_dmg()
+    receipt = read_receipt(release.dmg_receipt)
+    release.check_dmg_binding(release.dmg, receipt, release.verified_app_receipt())
+    release.run(SPCTL, "--assess", "--type", "open", "--context", "context:primary-signature", release.dmg)
+    image = release.directory / f"Halo-{version}.dmg"
+    if not os.path.lexists(image):
+        os.link(release.dmg, image)
+    if image.is_symlink() or not image.samefile(release.dmg):
+        raise ValueError(f"{image.name} is not the verified Halo.dmg")
+    return image, receipt
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("release-app-notary", "release-dmg", "release-verify"))
+    parser.add_argument("stage", choices=("release-app-notary", "release-dmg", "release-verify", "release-local"))
     args = parser.parse_args()
     try:
         directory = os.environ.get("RELEASE_DIR")
         if not directory:
             raise ValueError("RELEASE_DIR is required")
         mode = os.environ.get("MODE", "")
+        if args.stage == "release-local":
+            image, receipt = local_release(Path(directory), os.environ.get("TEAM_ID", ""),
+                                           os.environ.get("NOTARY_PROFILE"), os.environ.get("DMG_SIGN_IDENTITY"))
+            print(f"ok release-local: {image} sha256={receipt['dmg_sha256']}; signed, notarized and stapled, "
+                  "not published")
+            return
         if args.stage == "release-verify" and mode == "published":
             readback = os.environ.get("PUBLISHED_READBACK_DIR")
             if not readback:

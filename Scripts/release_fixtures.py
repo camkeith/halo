@@ -107,6 +107,7 @@ SUITES = {
         "test_release_lane_evidence.LaneEvidenceTests.test_refuses_recent_replacement_and_previous_commit",
         "test_release_lane_evidence.LaneEvidenceTests.test_dirty_build_inputs_refuse_before_build",
         "test_release_lane_evidence.LaneEvidenceTests.test_changed_source_during_build_leaves_no_receipt",
+        "test_release_fixtures.LanePolicyTests.test_one_developer_id_signing_and_notarizing_path",
         "test_release_fixtures.LanePolicyTests.test_three_clean_lanes",
         "test_release_fixtures.LanePolicyTests.test_distribution_rejects_xctest_environment_path",
         "test_release_fixtures.LanePolicyTests.test_development_retains_xctest_environment_path",
@@ -266,6 +267,8 @@ SUITES = {
     ),
     "export": (
         "test_release_fixtures.ExportTests.test_export_identity_and_layout_pass",
+        "test_release_fixtures.ExportTests.test_codesign_reads_the_requirement_as_text_not_a_file",
+        "test_release_fixtures.ExportTests.test_local_release_check_accepts_only_the_signed_release_lane",
         "test_release_fixtures.ExportTests.test_shipping_rejects_missing_wrong_type_and_unexpected_updater_metadata",
         "test_release_fixtures.ExportTests.test_shipping_rejects_offline_fixture_trust_as_expected_input",
         "test_release_fixtures.ExportTests.test_plain_and_offline_profiles_keep_their_distinct_metadata",
@@ -293,6 +296,8 @@ SUITES = {
         "test_release_fixtures.PackageTests.test_local_verify_dispatches_without_notary_authorization",
         "test_release_fixtures.PackageTests.test_make_local_verify_refuses_reservation_mismatches_before_mount",
         "test_release_fixtures.PackageTests.test_two_notarizations_and_final_stapled_digest",
+        "test_release_fixtures.PackageTests.test_local_release_packages_the_release_lane_and_resumes_without_resubmitting_the_app",
+        "test_release_fixtures.PackageTests.test_local_release_requires_credentials_and_a_version",
         "test_release_fixtures.PackageTests.test_app_retry_finishes_same_stapled_bundle_after_receipt_interruption",
         "test_release_fixtures.PackageTests.test_app_retry_refuses_same_bytes_from_another_bundle",
         "test_release_fixtures.PackageTests.test_app_retry_uses_staged_bundle_if_install_was_interrupted",
@@ -382,6 +387,7 @@ SUITES = {
     "update-policy": tuple(f"HaloCoreTests.UpdatePolicyTests/{case}" for case in UPDATE_POLICY_CASES),
     "rehearsal": (
         "test_release_rehearsal.NoticesTests.test_each_shipping_pin_and_vendored_source_appears_once",
+        "test_release_rehearsal.NoticesTests.test_release_lane_notices_leave_out_what_only_distribution_links",
         "test_release_rehearsal.NoticesTests.test_missing_license_fails_closed",
         "test_release_rehearsal.NoticesTests.test_missing_vendored_license_fails_closed",
         "test_release_rehearsal.UnsignedImageTests.test_image_holds_app_notices_and_applications_link_and_is_not_promotable",

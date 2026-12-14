@@ -24,6 +24,12 @@ IMAGE = "Halo-unsigned.dmg"
 LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "LICENCE")
 # Macro and build tooling that never ships in a bundle (D8: build-only tools are tracked separately).
 BUILD_ONLY = {"swift-syntax"}
+# Pins only the Distribution app links (project.yml); the Release app never contains them.
+DISTRIBUTION_ONLY = {"sparkle"}
+INTRODUCTIONS = {
+    "Distribution": "Draft derived from Package.resolved and the bundled sources. Counsel approves the final text (OD4).",
+    "Release": "Halo includes the software below. Each component keeps its own license.",
+}
 # Pinned copies that ship instead of a checkout file: Sparkle is a binary artifact (task 5.1).
 PINNED_LICENSES = {"sparkle": "docs/third-party/Sparkle-LICENSE.txt"}
 VENDORED = (
@@ -54,13 +60,16 @@ def checkout_for(checkouts, location):
     return path if path.is_dir() else None
 
 
-def notices(resolved, checkouts, root=ROOT):
+def notices(resolved, checkouts, root=ROOT, lane="Distribution"):
     """Return the notices text. Every shipping pin needs a license; a missing one fails closed."""
     pins = json.loads(resolved.read_bytes())["pins"]
+    if lane not in INTRODUCTIONS:
+        raise ValueError("NOTICES_LANE must be Distribution or Release")
+    skipped = BUILD_ONLY | (DISTRIBUTION_ONLY if lane == "Release" else set())
     sections, missing = [], []
     for pin in sorted(pins, key=lambda pin: pin["identity"]):
         identity = pin["identity"]
-        if identity in BUILD_ONLY:
+        if identity in skipped:
             continue
         state = pin["state"]
         if identity in PINNED_LICENSES:
@@ -82,8 +91,7 @@ def notices(resolved, checkouts, root=ROOT):
     if missing:
         raise ValueError("missing license for: " + ", ".join(missing))
     rule = "=" * 78
-    parts = ["Third-party notices for Halo", "",
-             "Draft derived from Package.resolved and the bundled sources. Counsel approves the final text (OD4).", ""]
+    parts = ["Third-party notices for Halo", "", INTRODUCTIONS[lane], ""]
     for heading, text in sections:
         parts += [rule, heading, rule, "", text.rstrip(), ""]
     return "\n".join(parts) + "\n"
@@ -159,10 +167,11 @@ def main():
         if args.stage == "release-notices":
             out = Path(os.environ.get("NOTICES_OUT") or ROOT / "build/release-notices" / NOTICES)
             checkouts = Path(os.environ["SOURCE_PACKAGES"]) if os.environ.get("SOURCE_PACKAGES") else default_checkouts()
-            text = notices(RESOLVED, checkouts)
+            lane = os.environ.get("NOTICES_LANE") or "Distribution"
+            text = notices(RESOLVED, checkouts, lane=lane)
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(text, encoding="utf-8")
-            print(f"ok release-notices: draft written to {out}; counsel approves the final text")
+            print(f"ok release-notices: {lane} notices written to {out}; counsel approves the final text")
         else:
             app, notices_file, out = (os.environ.get(key) for key in ("RELEASE_APP", "RELEASE_NOTICES", "REHEARSAL_DIR"))
             if not app or not notices_file or not out:

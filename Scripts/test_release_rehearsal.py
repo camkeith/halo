@@ -52,6 +52,17 @@ class NoticesTests(unittest.TestCase):
             self.assertEqual(text.count(f"{name} ("), 1)
         self.assertIn("Counsel approves", text)
 
+    def test_release_lane_notices_leave_out_what_only_distribution_links(self):
+        write(self.checkouts / "yyjson/LICENSE", "yyjson license\n")
+        resolved = self.resolved(("yyjson", "https://github.com/ibireme/yyjson.git"),
+                                 ("sparkle", "https://github.com/sparkle-project/Sparkle"))
+        text = release_rehearsal.notices(resolved, self.checkouts, self.root, lane="Release")
+        self.assertIn("yyjson license", text)
+        self.assertNotIn("parkle", text)
+        self.assertNotIn("Draft", text)
+        with self.assertRaisesRegex(ValueError, "NOTICES_LANE"):
+            release_rehearsal.notices(resolved, self.checkouts, self.root, lane="Debug")
+
     def test_missing_license_fails_closed(self):
         resolved = self.resolved(("yyjson", "https://github.com/ibireme/yyjson.git"))
         (self.checkouts / "yyjson").mkdir(parents=True)

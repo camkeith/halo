@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shlex
 import shutil
 import stat
@@ -638,6 +639,20 @@ class LanePolicyTests(unittest.TestCase):
         from release_lanes import lane_problems
 
         return lane_problems(lane, *fixture)
+
+    def test_one_developer_id_signing_and_notarizing_path(self):
+        """Design D10: Scripts/release-local.sh signs the app, release_package.py notarizes, staples and signs the DMG."""
+        sources = [ROOT / "Makefile", *(ROOT / ".github/workflows").glob("*.yml"),
+                   *(path for path in (ROOT / "Scripts").iterdir()
+                     if path.suffix in {".py", ".sh"} and not path.name.startswith("test_"))]
+        # Arguments as shell words or Python literals.
+        for pattern, owners in (
+            (r'notarytool"?,? "?submit\b', ["release_package.py"]),
+            (r'stapler"?,? "?staple\b', ["release_package.py"]),
+            (r"--options[ =]runtime", ["release-local.sh"]),
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertEqual([path.name for path in sources if re.search(pattern, path.read_text())], owners)
 
     def test_three_clean_lanes(self):
         for lane in ("Debug", "Release", "Distribution"):
@@ -1558,8 +1573,47 @@ class ExportTests(unittest.TestCase):
         for _, requirement in requirements:
             self.assertIn('anchor apple generic', requirement)
             self.assertIn('certificate leaf[subject.OU] = "ABCDE12345"', requirement)
-        self.assertIn(("HaloSpeech.xpc", 'identifier "io.github.camkeith.halo.speech"'),
+        self.assertIn(("HaloSpeech.xpc", '=identifier "io.github.camkeith.halo.speech"'),
                       [(name, requirement.split(" and ")[0]) for name, requirement in requirements])
+
+    def test_codesign_reads_the_requirement_as_text_not_a_file(self):
+        from release_export import requirement_argument
+
+        # Apple's own tool is not signed by this team, so codesign must parse the requirement and then refuse the code.
+        result = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "-R",
+                                 requirement_argument(self.TEAM, "io.github.camkeith.halo"), "/usr/bin/true"],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("failed to satisfy specified code requirement", result.stderr)
+
+    def test_local_release_check_accepts_only_the_signed_release_lane(self):
+        from release_export import check_local_release
+
+        app = Path("/fixture/Halo.app")
+        calls = []
+
+        def tool(executable, *args):
+            calls.append((executable, *args))
+            if "--verify" in args:
+                return ""
+            if "--entitlements" in args:
+                return plistlib.dumps({"com.apple.security.device.audio-input": True} if args[-1] == app else {}).decode()
+            return f"TeamIdentifier={self.TEAM}\nCodeDirectory v=20500 flags=0x10000(runtime)\nTimestamp=fixture\n"
+
+        def check(layout):
+            check_local_release(app, self.TEAM, inspect=lambda _: layout, tool=tool)
+
+        check(LanePolicyTests().fixture("Release"))
+        self.assertEqual([call[-1].name for call in calls if "-R" in call], ["Halo.app", "HaloSpeech.xpc", "HaloLLM.xpc"])
+        calls.clear()
+        for lane in ("Debug", "Distribution"):
+            with self.subTest(lane=lane), self.assertRaisesRegex(ValueError, "^Release layout: "):
+                check(LanePolicyTests().fixture(lane))
+        extra = LanePolicyTests().fixture("Release")
+        extra[2]["Contents/Resources/helper"] = ([], "")
+        with self.assertRaisesRegex(ValueError, "unexpected code images: Contents/Resources/helper"):
+            check(extra)
+        self.assertEqual(calls, [])
 
     def test_shipping_rejects_missing_wrong_type_and_unexpected_updater_metadata(self):
         expected = self.shipping_info()
@@ -1768,7 +1822,8 @@ class PackageTests(unittest.TestCase):
 
         build = ROOT / "build"
         build.mkdir(exist_ok=True)
-        temp = tempfile.TemporaryDirectory(dir=build)
+        # A worktree may link build/ to another volume; packaging refuses a directory reached through a link.
+        temp = tempfile.TemporaryDirectory(dir=build.resolve())
         self.addCleanup(temp.cleanup)
         path = Path(temp.name)
         app = path / "Halo.app"
@@ -1981,6 +2036,54 @@ class PackageTests(unittest.TestCase):
         self.assertEqual([call[3].suffix for call in calls if call[1:3] == ("notarytool", "submit")], [".zip", ".dmg"])
         self.assertEqual(sum(call[:2] == ("/usr/bin/hdiutil", "detach") for call in calls), 2)
 
+    def local_release(self, release, path):
+        from release_package import local_release
+
+        return local_release(path, "ABCDE12345", "fixture-profile", "fixture-identity", tool=release.tool,
+                             check_app=lambda app, team: release.check_app(app, team))
+
+    def test_local_release_packages_the_release_lane_and_resumes_without_resubmitting_the_app(self):
+        for failure, submissions in ((None, [".zip", ".dmg"]), (("rejected", self.DMG_ID), [".zip", ".dmg", ".dmg"])):
+            with self.subTest(failure=failure):
+                release, path, calls = self.fixture(failure)
+                (path / "Halo.app/Contents/Info.plist").write_bytes(
+                    plistlib.dumps({"CFBundleShortVersionString": "0.0.1"}))
+                if failure:
+                    with self.assertRaisesRegex(ValueError, f"not accepted; .*notarytool log {self.DMG_ID}"):
+                        self.local_release(release, path)
+                    self.assertTrue(release.app_receipt.is_file())
+                    self.assertFalse((path / "Halo-0.0.1.dmg").exists())
+                    tool = release.tool
+
+                    def accept(*args):
+                        output = tool(*args)
+                        # The retried image is accepted; its log answers for the bytes just submitted.
+                        return output.replace("Invalid", "Accepted") if args[1:2] == ("notarytool",) else output
+
+                    release.tool = accept
+                image, receipt = self.local_release(release, path)
+                self.assertEqual(image, release.directory / "Halo-0.0.1.dmg")
+                self.assertTrue(image.samefile(release.dmg))
+                self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(image.read_bytes()).hexdigest())
+                self.assertEqual([call[3].suffix for call in calls if call[1:3] == ("notarytool", "submit")], submissions)
+                # The Release lane has no updater trust to check.
+                self.assertTrue(all(call[3] == {} for call in calls if call[0] == "check export"))
+                self.assertEqual(sum(call[0] == "/usr/sbin/spctl" for call in calls), 1)
+                # Nothing marks the output as a promotable candidate.
+                self.assertFalse((path / "source-receipt.json").exists())
+
+    def test_local_release_requires_credentials_and_a_version(self):
+        release, path, calls = self.fixture()
+        with self.assertRaisesRegex(ValueError, "cannot read Info.plist"):
+            self.local_release(release, path)
+        (path / "Halo.app/Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.0.1"}))
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", ROOT / "Scripts/release_package.py", "release-local"],
+            env={"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345"}, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("release-local: NOTARY_PROFILE is required", result.stderr)
+        self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
+
     def test_app_retry_finishes_same_stapled_bundle_after_receipt_interruption(self):
         from release_package import PackageRelease, app_fingerprint
 
@@ -2061,8 +2164,11 @@ class PackageTests(unittest.TestCase):
         for failure, diagnostic in (("rejected", "not accepted"), ("unavailable", "notarytool submit failed")):
             with self.subTest(failure=failure):
                 release, path, calls = self.fixture((failure, self.APP_ID))
-                with self.assertRaisesRegex(ValueError, diagnostic):
+                with self.assertRaisesRegex(ValueError, diagnostic) as error:
                     release.notarize_app()
+                # Only a submission ID leaves the tool's output, so the log can be read.
+                self.assertEqual(f"notarytool log {self.APP_ID}" in str(error.exception), failure == "rejected")
+                self.assertNotIn("secret", str(error.exception))
                 self.assertFalse(any(call[1:3] == ("stapler", "staple") for call in calls))
                 self.assertFalse((path / "app-notary.json").exists())
 

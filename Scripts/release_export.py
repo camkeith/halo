@@ -96,11 +96,16 @@ def developer_id_requirement(team, identifier):
             f'certificate leaf[subject.OU] = "{team}"')
 
 
+def requirement_argument(team, identifier):
+    """codesign reads `-R` as a file path unless the requirement text starts with `=`."""
+    return "=" + developer_id_requirement(team, identifier)
+
+
 def check_signature(tool, path, name, architectures, team, identifier, *, is_app, is_sparkle):
     codesign = "/usr/bin/codesign"
     try:
         tool(codesign, "--verify", "--strict", "--all-architectures", "-R",
-             developer_id_requirement(team, identifier), path)
+             requirement_argument(team, identifier), path)
     except subprocess.CalledProcessError as error:
         raise ValueError(f"{name}: Developer ID signature or requirement check failed") from error
     for arch in architectures:
@@ -126,10 +131,33 @@ def check_signature(tool, path, name, architectures, team, identifier, *, is_app
             raise ValueError(f"{name} ({arch}): missing audio-input entitlement")
 
 
-def check_export(app, team, *, feed_url, public_key, inspect=inspect_lane, tool=tool_output):
-    """Check known layout and signing invariants, not the pending OD6 profile matrix."""
+def check_team(team):
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise ValueError("TEAM_ID must be exactly ten uppercase ASCII letters or digits")
+
+
+def check_halo_signatures(app, team, tool):
+    for name, (location, suffix) in HALO_BUNDLES.items():
+        check_signature(tool, app / location, name, ("arm64",), team, IDENTIFIER + suffix,
+                        is_app=not location, is_sparkle=False)
+
+
+def check_local_release(app, team, *, inspect=inspect_lane, tool=tool_output):
+    """Check a Developer ID signed ad hoc Release build (`make release-local`, design D10): no Sparkle, no feed."""
+    check_team(team)
+    layout = inspect(app)
+    problems = lane_problems("Release", *layout)
+    if problems:
+        raise ValueError("Release layout: " + "; ".join(problems))
+    unexpected = layout[2].keys() - HALO_BUNDLES.keys()
+    if unexpected:
+        raise ValueError("Release layout: unexpected code images: " + ", ".join(sorted(unexpected)))
+    check_halo_signatures(app, team, tool)
+
+
+def check_export(app, team, *, feed_url, public_key, inspect=inspect_lane, tool=tool_output):
+    """Check known layout and signing invariants, not the pending OD6 profile matrix."""
+    check_team(team)
     check_payload(app)
     for bundled, source in BUNDLED_NOTICES.items():
         expected = (ROOT / source).read_bytes()
@@ -151,9 +179,7 @@ def check_export(app, team, *, feed_url, public_key, inspect=inspect_lane, tool=
         if metadata[name].get("HaloXPCTeamIdentifier") != team:
             raise ValueError(f"{name}: HaloXPCTeamIdentifier must match TEAM_ID")
 
-    for name, (location, suffix) in HALO_BUNDLES.items():
-        check_signature(tool, app / location, name, ("arm64",), team, IDENTIFIER + suffix,
-                        is_app=not location, is_sparkle=False)
+    check_halo_signatures(app, team, tool)
     for path in sorted(SPARKLE_IMAGES):
         architectures = tool("/usr/bin/lipo", "-archs", app / path).split()
         if set(architectures) not in ({"arm64"}, {"arm64", "x86_64"}):
