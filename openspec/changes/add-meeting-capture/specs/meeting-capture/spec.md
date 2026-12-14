@@ -206,6 +206,10 @@ Deleting a meeting SHALL move it to Trash through the change journal (`trashed_a
 - **WHEN** the owner deletes a meeting and restores it
 - **THEN** its recordings' wrapped keys and files are still there while it is in Trash and its audio reads back, and the restored meeting shows its transcript and plays its audio
 
+#### Scenario: Restore before the final transcript
+- **WHEN** the owner deletes a meeting whose final pass is queued or running and later restores it, or undoes the delete
+- **THEN** its final pass is queued again and the restored meeting gets its final transcript
+
 #### Scenario: Undo and Redo meeting Trash changes
 - **WHEN** the owner chooses Edit › Undo after deleting a meeting from its page or restoring it from Trash
 - **THEN** Halo reverses that visibility change without modifying its transcript or audio, and Edit › Redo reapplies it
