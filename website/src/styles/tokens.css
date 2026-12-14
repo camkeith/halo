@@ -140,6 +140,15 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --live-attack: 15ms;
   --live-release: 120ms;
+  --live-surface-attack: 30ms;
+  --live-surface-cycles: 1.5;
+  --live-surface-dead-rate: 1.4;
+  --live-surface-decay: 45ms;
+  --live-surface-drift-widths-per-second: 0.3;
+  --live-surface-flat-ratio: 0.125;
+  --live-surface-full-rate: 4;
+  --live-surface-max-amplitude: 1.25;
+  --live-surface-rate-window: 30ms;
   --space-2xl: 24px;
   --space-3xl: 32px;
   --space-4xl: 48px;
