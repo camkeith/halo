@@ -96,14 +96,20 @@ final class EventLog {
 final class Recording: Sendable {
     private let collected = Locked<[Float]>([])
     private let finished = Locked(false)
+    private let endInstant = Locked<ContinuousClock.Instant?>(nil)
     private let task: Task<Void, Never>
 
     init(_ stream: AsyncStream<[Float]>) {
-        task = Task { [collected, finished] in
+        task = Task { [collected, finished, endInstant] in
             for await chunk in stream { collected.set(collected.value + chunk) }
+            endInstant.set(ContinuousClock.now)
             finished.set(true)
         }
     }
+
+    /// When the stream ended, read off the main actor. A parallel run keeps the main actor busy for up to
+    /// seconds under load, so a time read after the hop back to it measures that queue, not the capture.
+    var endedAt: ContinuousClock.Instant? { endInstant.value }
 
     var samples: [Float] { collected.value }
     var ended: Bool { finished.value }

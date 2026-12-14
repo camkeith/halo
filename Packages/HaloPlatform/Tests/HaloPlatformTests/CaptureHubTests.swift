@@ -420,10 +420,11 @@ import Testing
         let started = ContinuousClock.now
         // An instant after the last cycle that no cycle ever covers.
         await dictation.finishRecording(through: base + 6 * Self.period)
-        let elapsed = ContinuousClock.now - started
+        let samples = await recording.all()
+        let elapsed = try #require(recording.endedAt) - started
         #expect(elapsed >= .milliseconds(100))
         #expect(elapsed < timingBudget(.seconds(1)))
-        #expect(await recording.all().count >= 5 * 170 - 20)
+        #expect(samples.count >= 5 * 170 - 20)
     }
 
     @Test func aSecondFinishOnTheSameReaderReturnsTheFirst() async throws {
