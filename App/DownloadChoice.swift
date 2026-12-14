@@ -48,10 +48,18 @@ import Observation
         ModelRegistry.all.map(\.id).filter { checked.contains($0) }
     }
 
-    /// What a launch resumes with saved consent: the checked first-run models. A model only Settings offers, such
-    /// as word boosting, downloads when its Download is pressed, never on its own at launch.
-    var launchResumeOrder: [String] {
+    /// The checked first-run models: what a launch resumes with saved consent and what onboarding's ledger
+    /// downloads. A model only Settings offers, such as word boosting, downloads when Settings' Download is
+    /// pressed, never on its own at launch or from the ledger, which does not show it.
+    var firstRunOrder: [String] {
         let firstRun = Set(Self.firstRunModels.map(\.id))
         return installOrder.filter { firstRun.contains($0) }
+    }
+
+    /// The models whose absence makes the status item say "Halo Needs Attention": the checked first-run models the
+    /// user has not removed. A removed model stays out of the launch resume, so counting it would nag forever.
+    var attentionOrder: [String] {
+        let removed = progress.removedModels
+        return firstRunOrder.filter { !removed.contains($0) }
     }
 }

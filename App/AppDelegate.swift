@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await coordinator.refresh()
             llm.start()
-            producers.resumeSavedChecklist(downloadChoice.launchResumeOrder)
+            producers.resumeSavedChecklist(downloadChoice.firstRunOrder)
             #if DEBUG
                 await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
             #endif
@@ -737,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // The open onboarding model also clears a removed model that is checked and arms its engine poll.
                     // After Open Halo only the installs object remains.
                     if let onboardingModel {
-                        onboardingModel.downloadModels()
+                        onboardingModel.downloadModels(downloadChoice.installOrder)
                         return
                     }
                     let ids = downloadChoice.installOrder
@@ -854,7 +854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let attention = needsAttention(
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
             skipped: progress.skipped, downloadConsent: progress.downloadConsent,
-            selectedModelIDs: downloadChoice.installOrder)
+            selectedModelIDs: downloadChoice.attentionOrder)
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
         updateDictationStatus()
     }
@@ -1096,7 +1096,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             progress.completed
             && needsAttention(
                 report: report, readiness: readiness, skipped: progress.skipped,
-                downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.installOrder)
+                downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.attentionOrder)
         notices.health(
             NoticeMapping.Health(report: report, listener: dictation.controller.listener, skipped: progress.skipped),
             needsAttention: attention)

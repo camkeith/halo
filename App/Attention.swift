@@ -6,7 +6,7 @@ import HaloUI
 /// Whether the status item leads with "Halo Needs Attention" once onboarding is complete (design.md D11): the
 /// Microphone is not granted (skipped or not), typing is not granted and its step was not skipped, Fn listening
 /// is off where the flow needs it and its step was not skipped, or an onboarding model failed or is missing after
-/// download consent.
+/// download consent. The app passes `DownloadChoice.attentionOrder`: the checked first-run models not removed.
 func needsAttention(
     report: HealthReport, readiness: [ModelSpec.ID: ModelReadiness], skipped: Set<OnboardingStep>,
     downloadConsent: Bool, selectedModelIDs: [String] = ModelRegistry.onboarding.map(\.id)

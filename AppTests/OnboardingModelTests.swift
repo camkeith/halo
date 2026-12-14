@@ -600,6 +600,23 @@ import Testing
         #expect(!choice.installOrder.contains(boosting))
     }
 
+    /// The ledger's Download fetches only the first-run models it shows, even with a word boosting check saved
+    /// from Settings › Models; Settings' Download passes its whole checked selection (review of #184).
+    @Test func theLedgerDownloadLeavesOutAWordBoostingCheck() async {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        harness.model.actions.toggleModel(boosting)
+        #expect(harness.progress.downloadSelection?.contains(boosting) == true)
+        harness.model.actions.downloadModels()
+        #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!harness.installer.installed.contains(boosting))
+
+        harness.model.downloadModels([boosting])
+        #expect(await eventually { harness.installer.installed.contains(boosting) })
+    }
+
     @Test func anUncheckedModelIsLeftOutAndTheLineHides() async {
         let harness = Harness(step: .welcome)
         defer { harness.cleanUp() }
@@ -734,8 +751,8 @@ import Testing
         let again = DownloadChoice(progress: harness.progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
         #expect(again.contains(boosting))
         #expect(again.installOrder.contains(boosting))
-        #expect(!again.launchResumeOrder.contains(boosting))
-        #expect(again.launchResumeOrder.contains(ModelRegistry.parakeetUltra.id))
+        #expect(!again.firstRunOrder.contains(boosting))
+        #expect(again.firstRunOrder.contains(ModelRegistry.parakeetUltra.id))
     }
 
     /// Download Models while a sequence is installing one model does not start the removed model beside it.
