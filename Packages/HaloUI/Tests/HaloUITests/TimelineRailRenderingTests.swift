@@ -38,6 +38,32 @@ import Testing
         }
     }
 
+    /// Unpadded 12-hour times line up on their trailing edge in a plain ledger row too (the Dictations list and
+    /// search results), so "9:41 AM" over "10:02 AM" keeps the colons and AM or PM in one column.
+    @Test(arguments: [ColorScheme.light, .dark])
+    func plainRowsRightAlignTheTime(_ scheme: ColorScheme) throws {
+        try HaloFonts.registerBundledFonts()
+        func row(_ time: String) -> TimelineRowView {
+            TimelineRowView(
+                time: time, title: AttributedString("Item"), caption: nil, copied: false, label: "Item",
+                reduceMotion: true)
+        }
+        let shortHeight = try render(row("9:41 AM"), scheme: scheme).pixelsHigh
+        let rows = VStack(spacing: 0) {
+            row("9:41 AM")
+            row("10:02 AM")
+        }
+        let image = try render(rows, scheme: scheme)
+        let inset = Int(HaloTokens.Layout.contentInset * 2)
+        let gutter = inset..<(inset + Int(HaloTokens.Layout.transcriptTimestampGutter * 2))
+        let short = try #require(rightmostInk(image, x: gutter, y: 0..<shortHeight))
+        let long = try #require(rightmostInk(image, x: gutter, y: shortHeight..<image.pixelsHigh))
+        #expect(abs(short - long) <= 1, "time trailing edges \(short) and \(long)")
+        let shortStart = try #require(leftmostInk(image, x: gutter, y: 0..<shortHeight))
+        let longStart = try #require(leftmostInk(image, x: gutter, y: shortHeight..<image.pixelsHigh))
+        #expect(shortStart > longStart + 4, "the shorter time starts at \(shortStart), the longer at \(longStart)")
+    }
+
     /// A rail row wraps a long title in full instead of cutting it; a plain ledger row keeps one line.
     @Test func railTitlesWrapInFull() throws {
         try HaloFonts.registerBundledFonts()
@@ -63,6 +89,15 @@ import Testing
         )
         renderer.scale = 2
         return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    }
+
+    private func leftmostInk(_ image: NSBitmapImageRep, x: Range<Int>, y: Range<Int>) -> Int? {
+        let ground = image.colorAt(x: image.pixelsWide - 1, y: 0)!.redComponent
+        let inkByColumn = x.map { column in
+            y.map { abs(image.colorAt(x: column, y: $0)!.redComponent - ground) }.max() ?? 0
+        }
+        guard let strongestInk = inkByColumn.max(), strongestInk > 0.1 else { return nil }
+        return inkByColumn.firstIndex(where: { $0 > strongestInk * 0.3 }).map { x.lowerBound + $0 }
     }
 
     private func rightmostInk(_ image: NSBitmapImageRep, x: Range<Int>, y: Range<Int>) -> Int? {

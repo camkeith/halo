@@ -36,11 +36,19 @@ Day headers SHALL read "Today", "Yesterday" or the weekday, with the short date 
 
 ### Requirement: One ledger for dictations
 
-Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time in the user's locale hour format in a Martian Mono gutter, the title on one line over the caption (the kind when kinds are mixed, a note's folder, a dictation's app), and a right-aligned column with a dictation's length in Martian Mono over its marker with the status glyph, or its fineness when no marker applies and fineness is shown.
+Home, folders, tags, search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the locale-format time right-aligned in a Martian Mono gutter, the title over the caption (the kind when kinds are mixed, a note's folder or a dictation's app), and a right-aligned column with a dictation's length over its marker, or its fineness when no marker applies and it is shown. Rail rows SHALL wrap the title in full (`library-timeline-rail`); other rows SHALL keep one line.
 
 #### Scenario: Same row in Home and Dictations
 - **WHEN** a recovered dictation spoken into Safari for 7 seconds is shown in Home Timeline and in the Dictations list
 - **THEN** both rows show its time in the gutter, "Safari" under the title, and "0:07" over the info glyph and "Recovered" on the right
+
+#### Scenario: Times line up on their trailing edge
+- **WHEN** the Dictations list shows a dictation at 9:41 AM above one at 10:02 AM in en_US
+- **THEN** both times end at the same x in the gutter, so their colons and "AM" line up
+
+#### Scenario: Title lines by row kind
+- **WHEN** a dictation whose title is longer than its title column is shown in Home's Timeline and in the Dictations list
+- **THEN** the Timeline rail row shows the whole title over several lines and the Dictations list row keeps it on one line
 
 ### Requirement: Keyboard and VoiceOver
 

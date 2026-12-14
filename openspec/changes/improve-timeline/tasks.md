@@ -173,3 +173,10 @@ Conventions for every task:
 - [x] 17.4 Hosted CI (`ci.yml` build-test) passes on the pushed head. Verify: the PR's checks are green.
   Result: `build-test` passed on `3a116be9` (21m14s) and on `4dc8952e`; focused local `make test` of `LibraryWindowModelTests`, `TimelineRailWindowTests` and `LibraryAccessibilityTests` passed (53 tests).
 - [x] 17.5 Rail titles wrap in full (owner no-truncation rule); the Dictations list and search keep one line. Calendar Week and Month truncation is left to `add-calendar-views` (design.md D17). Verify: `TimelineRailRenderingTests.railTitlesWrapInFull` passes and the `library-rail-gap` snapshot shows the long 12:30 PM title on several lines.
+
+## 18. Review findings after the develop merge (2026-12-13)
+
+- [x] 18.1 Merge develop again (#152 fix-test-stability) and keep one off-Space strategy: every AX expectation runs inside `withOffSpaceKnownIssue` (now file-level in `LibraryAccessibilityTests.swift`, also used by `TimelineRailWindowTests.voiceOverStartsAtNow`), built from `timelineRail` rows; the K1a `setAccessibilityChildren` workaround is dropped (design.md K1a). CLAUDE.md section 5 keeps both develop's test stability line and this change's perf suites. Verify: no conflict markers, `make lint`, hosted CI.
+- [x] 18.2 Right-align the time in the gutter on every ledger row, so unpadded 12-hour times line up in the Dictations list and search results as well as on the rail (design.md D4). Verify: `swift test --package-path Packages/HaloUI --filter TimelineRailRenderingTests` (`plainRowsRightAlignTheTime` fails with the old leading alignment: trailing edges 14 px apart), then `make snapshots` and review the `dictations-*` and `library-*` search PNGs at 2x in light and dark.
+- [x] 18.3 Reword the `library-navigation` "One ledger for dictations" delta: rail rows wrap the title in full, rows without a rail cell keep one line, and the time is right-aligned in the gutter. Verify: `openspec validate improve-timeline --strict`.
+- [ ] 18.4 Hosted CI (`ci.yml` build-test) passes on the merged head. Verify: the PR's checks are green.

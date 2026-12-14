@@ -158,10 +158,9 @@ struct TimelineRowView: View {
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
-                .frame(
-                    minWidth: gutter, maxWidth: rail == nil ? nil : gutter,
-                    alignment: rail == nil ? .leading : .trailing
-                )
+                // Right-aligned in the gutter on every row: 12-hour times are not padded ("9:41 AM" over
+                // "10:02 AM"), so their colons and AM or PM line up only from the trailing edge.
+                .frame(minWidth: gutter, maxWidth: rail == nil ? nil : gutter, alignment: .trailing)
                 .opacity(textOpacity)
             if let rail {
                 RailMarkColumn(mark: rail.mark, lineStyle: titleStyle, shown: markShown || !inMotion, scales: scales)
