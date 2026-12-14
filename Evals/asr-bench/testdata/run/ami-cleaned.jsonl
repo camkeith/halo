@@ -1,0 +1,3 @@
+{"id": "a1", "raw": "The meeting starts at noon.", "cleaned": "The meeting starts at noon.", "route": "model", "reason": null, "trip": null, "cleanupMs": 120, "seconds": 9.0, "asrMs": 100, "finalMs": 80, "mode": "batch"}
+{"id": "a2", "raw": "We will review the budget today", "cleaned": "We will review budget.", "route": "model", "reason": null, "trip": null, "cleanupMs": 300, "seconds": 15.0, "asrMs": 150, "finalMs": 90, "mode": "batch"}
+{"id": "a3", "raw": "Please send the whitepaper to the team.", "cleaned": "Please send the whitepaper to the team.", "route": "rules", "reason": "tooLong", "trip": null, "cleanupMs": 275, "modelAttempted": false, "seconds": 16.0, "asrMs": 150, "finalMs": 70, "mode": "slidingWindow"}

@@ -303,7 +303,7 @@
         private typealias LM = LanguageModelFixtures
         private typealias B = FloatingBarFixtures
 
-        private enum SnapshotError: String, Error {
+        enum SnapshotError: String, Error {
             case relativeFolder
             case missingScreen
             case missingWindow
@@ -458,7 +458,7 @@
         }
 
         /// The error's type and case or code only; a description can embed a file path.
-        private static func describe(_ error: any Error) -> String {
+        static func describe(_ error: any Error) -> String {
             if let error = error as? SnapshotError { return "SnapshotError.\(error.rawValue)" }
             let nsError = error as NSError
             return "\(type(of: error)) \(nsError.domain) \(nsError.code)"
