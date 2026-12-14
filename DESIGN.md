@@ -59,6 +59,8 @@ colors:
   info-dark: "#7cb0e5"
   bar-tint: "#e2e7e4"
   bar-tint-dark: "#202522"
+  island-hull: "#000000"
+  island-hull-dark: "#000000"
   strata-band-a: "#e9edeb"
   strata-band-a-dark: "#101412"
   strata-band-b: "#dee3e1"
