@@ -2148,9 +2148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         performLibrary(.newFolder)
     }
 
-    @objc func moveLibraryItemsToTrash(_ sender: Any?) {
-        performLibrary(.moveToTrash)
-    }
+    /// File › Move to Trash and Delete Immediately… act only on what the key main window shows or selects
+    /// (add-trash-everywhere D15): `MainWindowController` answers them there. With the main window closed or another
+    /// window key they are disabled, so this fallback does nothing.
+    @objc func moveLibraryItemsToTrash(_ sender: Any?) {}
 
     // MARK: Note commands (add-notes-editor D7, D16)
 
@@ -2198,9 +2199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleMeeting()
     }
 
-    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {
-        performLibrary(.deleteImmediately)
-    }
+    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {}
 
     /// Edit › Correct Dictation… while the main window is not in the responder chain: the dictation it last showed.
     @objc func correctDictation(_ sender: Any?) {
@@ -2226,6 +2225,9 @@ extension AppDelegate: NSMenuItemValidation {
             return noteViews != nil
         case #selector(correctDictation(_:)):
             return mainWindowController?.correctableDictation != nil
+        case #selector(moveLibraryItemsToTrash(_:)), #selector(deleteLibraryItemsImmediately(_:)):
+            // Never the main window's item from another window, such as a Settings table row (D15).
+            return mainWindowController?.window.isKeyWindow == true
         case #selector(checkForUpdates(_:)):
             return updates.policy.canCheckNow
         default:

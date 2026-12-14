@@ -91,6 +91,44 @@ import Testing
         #expect(model.state.snapshot.notes.map(\.id) == [note])
     }
 
+    /// File › Move to Trash and Delete Immediately… never reach the main window's dictation from another window,
+    /// such as Settings with a Dictionary row selected (add-trash-everywhere D15): disabled there, and the app
+    /// delegate's fallback trashes nothing.
+    @Test func trashCommandsAreOffWhileAnotherWindowIsKey() async throws {
+        let delegate = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        delegate.libraryBack(nil)
+        let controller = try #require(delegate.mainWindowController)
+        defer { controller.window.close() }
+        controller.window.setFrameAutosaveName("")
+        try await Task.sleep(for: .milliseconds(300))
+        delegate.libraryModel.state.path = [.item(.dictation, "shown-dictation")]
+        #expect(delegate.libraryModel.deletionTargets == ["dictation:shown-dictation"])
+
+        let settings = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        settings.isReleasedWhenClosed = false
+        defer { settings.close() }
+        NSApp.activate()
+        settings.makeKeyAndOrderFront(nil)
+        try await waitUntil { settings.isKeyWindow }
+        #expect(!controller.window.isKeyWindow)
+
+        let actions = [
+            #selector(AppDelegate.moveLibraryItemsToTrash(_:)),
+            #selector(AppDelegate.deleteLibraryItemsImmediately(_:)),
+        ]
+        for action in actions {
+            let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+            #expect(!delegate.validateMenuItem(item))
+        }
+        delegate.moveLibraryItemsToTrash(nil)
+        delegate.deleteLibraryItemsImmediately(nil)
+        #expect(delegate.libraryModel.state.alert == nil)
+        #expect(delegate.libraryModel.state.path == [.item(.dictation, "shown-dictation")])
+        #expect(settings.isKeyWindow, "the fallback does not bring the main window forward")
+    }
+
     @Test(arguments: [Key.delete, .deleteForward])
     func trashDeleteConfirmsOnlyTheFocusedSingleNote(key: Key) async throws {
         let store = try await LibraryTestStore()

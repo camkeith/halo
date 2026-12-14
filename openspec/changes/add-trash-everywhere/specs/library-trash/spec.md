@@ -36,6 +36,14 @@ Delete Immediately… (⌥⌘⌫, in the File menu and the Dictations row menu) 
 - **WHEN** the owner presses ⌥⌘⌫ with a dictation selected and confirms
 - **THEN** a search for its words returns nothing, it is not in Trash, and its audio file is gone
 
+### Requirement: Trash commands act only in the main window
+
+File › Move to Trash (⌘⌫) and Delete Immediately… (⌥⌘⌫) SHALL be enabled only while the main window is the key window. With the main window closed or another window key, they SHALL be disabled and SHALL neither bring the main window forward nor change any item.
+
+#### Scenario: Another window is key
+- **WHEN** the main window shows a dictation and the owner presses ⌘⌫ in Settings › Dictionary with a table row selected
+- **THEN** File › Move to Trash is disabled, the dictation stays where it was, and Settings stays key
+
 ### Requirement: Trash keeps audio until the purge
 
 A trashed dictation's audio SHALL stay encrypted in the library until the dictation is erased. Delete Now, Empty Trash and the 30-day purge SHALL crypto-shred it with its text. Put Back SHALL return the audio with the text.
