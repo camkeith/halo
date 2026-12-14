@@ -392,7 +392,8 @@ struct AskSessionComposer: View {
     let field: AskComposerFieldHandle
     let chatID: String?
     let appearance: AskAppearance
-    let dictationKey: String
+    /// Nil while VoiceOver reserves the chosen Control and Option key.
+    let dictationKey: String?
     var host: AskComposerState.Host = .main
     var showsThreadDraft = false
     var canSendInThread = false
@@ -456,7 +457,7 @@ struct AskSessionComposer: View {
                 canSend: activeDictation == nil && pasteEditor == nil
                     && (chatID == nil ? session.canSend : canSendInThread),
                 mic: micState,
-                micTooltip: "Click or hold \(dictationKey) to dictate",
+                micTooltip: dictationKey.map { "Click or hold \($0) to dictate" } ?? "Click to dictate",
                 micPopover: micRecovery?.popover,
                 isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
                 historyHint: host == .main ? session.historyHint : nil,

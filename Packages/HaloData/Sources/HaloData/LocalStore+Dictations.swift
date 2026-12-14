@@ -20,10 +20,12 @@ struct OpenJournal {
     var failed = false
 }
 
-/// How a journal ended: a finished file in `Audio/`, or no audio to keep.
+/// How a journal ended: a finished file in `Audio/`, no audio to keep, or a failed write (mostly a full disk) that
+/// left the file in `Staging/` with `frames` complete frames and perhaps a partly written one after them.
 private enum JournalEnd {
     case audio(recordingID: String, frames: Int, bytes: Int, relativePath: String, samples: Int)
     case noAudio(recordingID: String, relativePath: String)
+    case failed(recordingID: String, relativePath: String, frames: Int)
 }
 
 /// A recording-state dictation found at open.
@@ -65,7 +67,8 @@ extension LocalStore {
     }
 
     /// Seals the last frame, moves the file to `Audio/` and stores the text with state `done`, in one durable
-    /// commit. A journal with no audio (none captured, or a failed write) keeps the text without audio.
+    /// commit. A journal with no audio (none captured, or a failed write) keeps the text without audio; after a
+    /// failed write its file is unlinked before the commit, so the words have the audio's space.
     public func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
         try await exclusive {
             try await self.finishJournalNow(id: Self.key(id), text: text)
@@ -73,7 +76,8 @@ extension LocalStore {
     }
 
     /// Finishes the file like `finishDictationJournal` and keeps the dictation `untranscribed` for a later
-    /// transcription. With no audio to keep, the dictation is deleted.
+    /// transcription. After a failed write it keeps the frames written before the failure, as recovery does. With
+    /// no audio to keep, the dictation is deleted.
     public func markUntranscribed(id: UUID) async throws {
         try await exclusive {
             try await self.markUntranscribedNow(id: Self.key(id))
@@ -137,6 +141,7 @@ extension LocalStore {
               (cleaned_text IS NOT NULL AND cleaned_text != raw_text
                 AND trim(cleaned_text, \(LibrarySearch.spacesAndLines)) != '') AS cleaned_differs,
               substr(\(shown), 1, 200) AS preview,
+              (\(shown) != '') AS has_copy_text,
               (\(shown) = raw_text) AS shown_equals_raw,
               EXISTS (
                 SELECT 1 FROM recording
@@ -171,13 +176,14 @@ extension LocalStore {
             let differs: Int = row["cleaned_differs"]
             let undone: Int = row["ai_edit_undone"]
             let corrected: Int = row["corrected"]
+            let hasCopyText: Int = row["has_copy_text"]
             return DictationSummary(
                 id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
                 audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
                 outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
                 shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
                 hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1,
-                corrected: corrected == 1)
+                corrected: corrected == 1, hasCopyText: hasCopyText == 1)
         }
     }
 
@@ -225,10 +231,11 @@ extension LocalStore {
     public func dictationCount(createdBefore date: Date) async throws -> Int {
         let stamp = StoreTime.string(from: date)
         return try await exclusive {
-            try await self.read { db in
+            let live = self.liveJournalIDs
+            return try await self.read { db in
                 try Int.fetchOne(
-                    db, sql: "SELECT COUNT(*) FROM dictation WHERE state != 'recording' AND created_at <= ?",
-                    arguments: [stamp]) ?? 0
+                    db, sql: "SELECT COUNT(*) FROM dictation WHERE created_at <= ? AND \(Self.notLive("id", live))",
+                    arguments: [stamp] + StatementArguments(live)) ?? 0
             }
         }
     }
@@ -265,6 +272,7 @@ extension LocalStore {
         let audio = untilTranscribed ? nil : audioSeconds.map { "+\(Int($0.rounded())) seconds" }
         let stamp = StoreTime.string(from: instant)
         try await exclusive {
+            let live = self.liveJournalIDs
             try await self.write { db in
                 let keepWindow = """
                     CASE WHEN ? IS NULL THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%SZ', created_at, ?) END
@@ -272,9 +280,10 @@ extension LocalStore {
                 try db.execute(
                     sql: """
                         UPDATE dictation SET expires_at = \(keepWindow)
-                        WHERE state != 'recording' AND expires_at IS NOT (\(keepWindow))
+                        WHERE expires_at IS NOT (\(keepWindow)) AND \(Self.notLive("id", live))
                         """,
-                    arguments: [keep, StoreTime.forever, keep, keep, StoreTime.forever, keep])
+                    arguments: [keep, StoreTime.forever, keep, keep, StoreTime.forever, keep]
+                        + StatementArguments(live))
                 let audioWindow = """
                     (SELECT CASE
                       WHEN d.state != 'done' THEN NULL
@@ -527,26 +536,42 @@ extension LocalStore {
             arguments: [pair.spanFold, pair.termFold]) ?? false
     }
 
-    /// Deletes every dictation and its audio except a live `recording` journal.
-    public func deleteAllDictations() async throws {
+    /// Deletes every dictation and its audio except a live `recording` journal. Publishes the exact committed IDs
+    /// before cleanup, even if a later checkpoint or unlink throws.
+    @discardableResult public func deleteAllDictations(
+        onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws -> Set<String> {
         try await exclusive {
-            try await self.shred(
+            let live = self.liveJournalIDs
+            let recordings = Self.notLive("subject_id", live)
+            let dictations = Self.notLive("id", live)
+            return try await self.shred(
                 pathsSQL: """
                     SELECT relative_path FROM recording
-                    WHERE subject_kind = 'dictation'
-                      AND subject_id NOT IN (SELECT id FROM dictation WHERE state = 'recording')
+                    WHERE subject_kind = 'dictation' AND \(recordings)
                     """,
-                arguments: []
+                arguments: StatementArguments(live), onCommit: onCommit
             ) { db in
                 try db.execute(
-                    sql: """
-                        DELETE FROM recording
-                        WHERE subject_kind = 'dictation'
-                          AND subject_id NOT IN (SELECT id FROM dictation WHERE state = 'recording')
-                        """)
-                try db.execute(sql: "DELETE FROM dictation WHERE state != 'recording'")
+                    sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND \(recordings)",
+                    arguments: StatementArguments(live))
+                let ids = try String.fetchAll(
+                    db, sql: "DELETE FROM dictation WHERE \(dictations) RETURNING id",
+                    arguments: StatementArguments(live))
+                return Set(ids)
             }
         }
+    }
+
+    /// The dictations recording right now: their journal is open in this process. Every other `recording` row is
+    /// stale, left by a recovery or a finish that could not write its file (#176), and Delete All and retention
+    /// treat it as any other dictation. `exclusive` serializes every journal operation, so the set cannot change
+    /// under a delete or a sweep.
+    var liveJournalIDs: [String] { Array(openJournals.keys) }
+
+    /// A condition true when `column` is not one of `live`, whose ids bind to its placeholders in order.
+    static func notLive(_ column: String, _ live: [String]) -> String {
+        live.isEmpty ? "1" : "\(column) NOT IN (\(Array(repeating: "?", count: live.count).joined(separator: ",")))"
     }
 
     // MARK: Journal internals
@@ -569,8 +594,7 @@ extension LocalStore {
         do {
             try header.write(to: staging, options: [.atomic])
         } catch {
-            HaloLog.store.notice("history journal failed reason=fileSystem")
-            throw StoreError.fileSystem
+            throw Self.journalFileFailure(error)
         }
         try setMode(0o600, at: staging)
         let wrapped = try wrap(fileKey: fileKey, audioKey: audioKey)
@@ -609,9 +633,9 @@ extension LocalStore {
             handle = try FileHandle(forWritingTo: staging)
             try handle.seekToEnd()
         } catch {
-            HaloLog.store.notice("history journal failed reason=fileSystem")
+            let failure = Self.journalFileFailure(error)
             try await deleteDictationNow(id: id)
-            throw StoreError.fileSystem
+            throw failure
         }
         openJournals[id] = OpenJournal(
             recordingID: recordingID, recordingUUID: recordingUUID, relativePath: relative, handle: handle,
@@ -628,19 +652,46 @@ extension LocalStore {
         journal.journaledSamples += samples.count
         do {
             while journal.pending.count >= AudioFile.samplesPerFrame {
-                try Self.writeFrame(&journal, samples: Array(journal.pending.prefix(AudioFile.samplesPerFrame)))
+                try Self.writeFrame(
+                    &journal, samples: Array(journal.pending.prefix(AudioFile.samplesPerFrame)),
+                    writer: journalFrameWriter)
                 journal.pending.removeFirst(AudioFile.samplesPerFrame)
             }
         } catch {
+            // The file stays: if the app stops before the words commit, the next open recovers the frames written
+            // before the failure (the app hands the words to history before it inserts, but history commits them
+            // later, so a cut-off journal's words may or may not have reached a text field). The finish of
+            // dictation words unlinks it before their commit (QA RES-2).
             journal.failed = true
             try? journal.handle.close()
-            HaloLog.store.notice("history journal failed reason=fileSystem")
-            throw StoreError.fileSystem
+            throw recordJournalFailure(error)
         }
+    }
+
+    /// Logs a journal frame failure through `journalFileFailure` and keeps it as `lastJournalFailure`.
+    private func recordJournalFailure(_ error: any Error) -> StoreError {
+        let failure = Self.journalFileFailure(error)
+        lastJournalFailure = failure
+        return failure
+    }
+
+    /// Logs a journal file failure and returns the error to throw: `diskFull` for a full disk, else `fileSystem`.
+    static func journalFileFailure(_ error: any Error) -> StoreError {
+        let failure: StoreError = StoreError.isDiskFull(error) ? .diskFull : .fileSystem
+        HaloLog.store.notice("history journal failed reason=\(failure.reason, privacy: .public)")
+        return failure
     }
 
     private func finishJournalNow(id: String, text: DictationTextFields) async throws {
         let end = try endJournal(id)
+        if case .failed(_, let relativePath, _) = end {
+            // A failed write is mostly a full disk: give the audio's space back before the words' commit, so they
+            // still fit (QA RES-2, #176). Unlink, because on a full APFS volume a truncate fails with ENOSPC and
+            // keeps the blocks. This is the one file unlinked before its commit; the ciphertext only goes sooner.
+            // If the commit then fails, the next open deletes the cut-off journal, as it does any journal with no
+            // audio.
+            try? removeRelative(relativePath)
+        }
         var fields = text
         if case .audio(_, _, _, _, let samples) = end, fields.audioMilliseconds == nil {
             fields.audioMilliseconds = Self.milliseconds(samples)
@@ -668,6 +719,16 @@ extension LocalStore {
 
     private func markUntranscribedNow(id: String) async throws {
         let end = try endJournal(id)
+        if case .failed(_, _, let frames) = end, frames > 0 {
+            // No words to commit, so the audio's space is not needed: keep the frames written before the failure,
+            // cutting a partly written one, as recovery would (#176). If a file step fails here too, the row stays
+            // `recording` and the next open recovers it.
+            guard let audioKey else { throw StoreError.notOpen }
+            if let item = try await interruptedJournals(dictationID: id).first {
+                _ = try await recoverJournal(item, audioKey: audioKey, recovered: false)
+            }
+            return
+        }
         guard case .audio(_, let frames, _, _, let samples) = end else {
             try await deleteDictationNow(id: id)
             return
@@ -683,17 +744,22 @@ extension LocalStore {
     }
 
     /// Ends the open journal: seals the pending samples, closes the file, moves it to `Audio/` and wipes the key.
+    /// A failed write, during the recording or here, leaves the file in `Staging/` for the caller (`failed`).
     private func endJournal(_ id: String) throws -> JournalEnd {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { journal.fileKey.resetBytes(in: 0..<journal.fileKey.count) }
-        let noAudio = JournalEnd.noAudio(recordingID: journal.recordingID, relativePath: journal.relativePath)
-        if journal.failed || journal.journaledSamples == 0 {
+        if journal.failed {
             try? journal.handle.close()
-            return noAudio
+            return .failed(
+                recordingID: journal.recordingID, relativePath: journal.relativePath, frames: Int(journal.frameIndex))
+        }
+        if journal.journaledSamples == 0 {
+            try? journal.handle.close()
+            return .noAudio(recordingID: journal.recordingID, relativePath: journal.relativePath)
         }
         do {
             if !journal.pending.isEmpty {
-                try Self.writeFrame(&journal, samples: journal.pending)
+                try Self.writeFrame(&journal, samples: journal.pending, writer: journalFrameWriter)
                 journal.pending = []
             }
             try journal.handle.close()
@@ -708,8 +774,9 @@ extension LocalStore {
                 relativePath: finished, samples: journal.journaledSamples)
         } catch {
             try? journal.handle.close()
-            HaloLog.store.notice("history journal failed reason=fileSystem")
-            return noAudio
+            _ = recordJournalFailure(error)
+            return .failed(
+                recordingID: journal.recordingID, relativePath: journal.relativePath, frames: Int(journal.frameIndex))
         }
     }
 
@@ -722,9 +789,12 @@ extension LocalStore {
 
     /// After a journal with no audio committed: truncate the WAL, then unlink its file.
     private func settleNoAudio(_ end: JournalEnd) async throws {
-        guard case .noAudio(_, let relativePath) = end else { return }
-        try await requireFullTruncate()
-        try removeRelative(relativePath)
+        switch end {
+        case .audio: return
+        case .noAudio(_, let relativePath), .failed(_, let relativePath, _):
+            try await requireFullTruncate()
+            try removeRelative(relativePath)
+        }
     }
 
     private static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
@@ -733,16 +803,18 @@ extension LocalStore {
             try db.execute(
                 sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
                 arguments: [frames, bytes, relativePath, recordingID])
-        case .noAudio(let recordingID, _):
+        case .noAudio(let recordingID, _), .failed(let recordingID, _, _):
             try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [recordingID])
         }
     }
 
-    private static func writeFrame(_ journal: inout OpenJournal, samples: [Float]) throws {
+    private static func writeFrame(
+        _ journal: inout OpenJournal, samples: [Float], writer: @Sendable (FileHandle, Data) throws -> Void
+    ) throws {
         let frame = try AudioFile.frame(
             index: journal.frameIndex, samples: samples, recordingID: journal.recordingUUID,
             noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey))
-        try journal.handle.write(contentsOf: frame)
+        try writer(journal.handle, frame)
         journal.bytes += frame.count
         journal.frameIndex += 1
         try AudioFile.synchronize(journal.handle, frameNumber: Int(journal.frameIndex))
@@ -783,22 +855,7 @@ extension LocalStore {
     /// reports `audioUnreadable`). A journal with no complete frame is deleted.
     func recoverDictationsNow() async throws -> DictationRecoveryCounts {
         guard let audioKey else { throw StoreError.notOpen }
-        let interrupted = try await read { db in
-            try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT d.id AS dictation_id, r.id AS recording_id, r.relative_path, r.wrapped_file_key
-                    FROM dictation d
-                    LEFT JOIN recording r ON r.subject_kind = 'dictation' AND r.subject_id = d.id
-                    WHERE d.state = 'recording'
-                    ORDER BY d.created_at, d.id
-                    """
-            ).map { row in
-                InterruptedJournal(
-                    dictationID: row["dictation_id"], recordingID: row["recording_id"],
-                    relativePath: row["relative_path"], wrappedKey: row["wrapped_file_key"])
-            }
-        }
+        let interrupted = try await interruptedJournals()
         var recovered = 0
         var empty = 0
         for item in interrupted {
@@ -813,8 +870,33 @@ extension LocalStore {
         return DictationRecoveryCounts(recovered: recovered, empty: empty)
     }
 
-    /// Recovers one interrupted journal: true when it was kept as a recovered dictation, false when it was deleted.
-    private func recoverJournal(_ item: InterruptedJournal, audioKey: Data) async throws -> Bool {
+    /// The `recording` dictations with their recording rows, oldest first; only `dictationID`'s when given.
+    private func interruptedJournals(dictationID: String? = nil) async throws -> [InterruptedJournal] {
+        try await read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT d.id AS dictation_id, r.id AS recording_id, r.relative_path, r.wrapped_file_key
+                    FROM dictation d
+                    LEFT JOIN recording r ON r.subject_kind = 'dictation' AND r.subject_id = d.id
+                    WHERE d.state = 'recording' AND (? IS NULL OR d.id = ?)
+                    ORDER BY d.created_at, d.id
+                    """,
+                arguments: [dictationID, dictationID]
+            ).map { row in
+                InterruptedJournal(
+                    dictationID: row["dictation_id"], recordingID: row["recording_id"],
+                    relativePath: row["relative_path"], wrappedKey: row["wrapped_file_key"])
+            }
+        }
+    }
+
+    /// Recovers one interrupted journal: true when it was kept as an untranscribed dictation, false when it was
+    /// deleted. `recovered` marks it recovered after a quit (launch recovery); a live transcription failure after a
+    /// failed write passes false.
+    private func recoverJournal(_ item: InterruptedJournal, audioKey: Data, recovered: Bool = true) async throws
+        -> Bool
+    {
         guard let recordingID = item.recordingID, let path = item.relativePath, let wrapped = item.wrappedKey,
             let url = try? fileURL(path), fileManager.fileExists(atPath: url.path)
         else {
@@ -832,8 +914,8 @@ extension LocalStore {
         guard let frames, !frames.corrupt else {
             try await write { db in
                 try db.execute(
-                    sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1 WHERE id = ?",
-                    arguments: [item.dictationID])
+                    sql: "UPDATE dictation SET state = 'untranscribed', recovered = ? WHERE id = ?",
+                    arguments: [recovered, item.dictationID])
             }
             return true
         }
@@ -863,8 +945,8 @@ extension LocalStore {
                 sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
                 arguments: [frameCount, bytes, finished, recordingID])
             try db.execute(
-                sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1, audio_ms = ? WHERE id = ?",
-                arguments: [milliseconds, dictationID])
+                sql: "UPDATE dictation SET state = 'untranscribed', recovered = ?, audio_ms = ? WHERE id = ?",
+                arguments: [recovered, milliseconds, dictationID])
         }
         return true
     }

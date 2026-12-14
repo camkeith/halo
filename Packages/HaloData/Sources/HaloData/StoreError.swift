@@ -25,6 +25,8 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidAttachment
     /// No Ask chat or version with that id, or one not on the selected path where one is required.
     case invalidChat
+    /// The volume holding the library is out of space (a journal file write failed with `ENOSPC`).
+    case diskFull
 
     var reason: String {
         switch self {
@@ -47,6 +49,7 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
         case .invalidText: "invalidText"
         case .invalidAttachment: "invalidAttachment"
         case .invalidChat: "invalidChat"
+        case .diskFull: "diskFull"
         }
     }
 

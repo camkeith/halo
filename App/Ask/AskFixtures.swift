@@ -592,5 +592,47 @@
                     )
                 })
         }
+
+        /// Ask's working ring beside the closed notch (add-ask D22): the housing and the ring wing, as
+        /// `AskRingPresenter` places it.
+        static func ringWindow(count: Int, writing: Bool) -> NSWindow {
+            let housing = CGSize(width: 180, height: 32)
+            let ring = AskWorkingRing(count: count, writing: writing, reduceMotion: true)
+            let row = HStack(spacing: 0) {
+                Rectangle().fill(HaloTokens.Color.islandHull.color)
+                    .frame(width: housing.width, height: housing.height)
+                ring.padding(.horizontal, HaloTokens.Spacing.sm)
+                    .frame(height: housing.height)
+                    .background(
+                        UnevenRoundedRectangle(bottomTrailingRadius: HaloTokens.Radius.md)
+                            .fill(HaloTokens.Color.islandHull.color))
+            }
+            let size = CGSize(width: housing.width + 48, height: housing.height)
+            let host = NSHostingView(rootView: row.frame(width: size.width, height: size.height))
+            host.appearance = NSAppearance(named: .darkAqua)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: size.width + 80, height: size.height + 80),
+                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "Halo"
+            // The ground follows the window's appearance; the notch wing stays dark.
+            let container = NSView()
+            let ground = NSHostingView(rootView: HaloTokens.Color.ground.color)
+            for view in [ground, host] as [NSView] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                container.addSubview(view)
+            }
+            NSLayoutConstraint.activate([
+                ground.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                ground.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                ground.topAnchor.constraint(equalTo: container.topAnchor),
+                ground.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                host.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+                host.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                host.widthAnchor.constraint(equalToConstant: size.width),
+                host.heightAnchor.constraint(equalToConstant: size.height),
+            ])
+            window.contentView = container
+            return window
+        }
     }
 #endif

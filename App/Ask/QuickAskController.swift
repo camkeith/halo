@@ -31,7 +31,7 @@ import SwiftUI
     let panel = QuickAskPanel()
     let field = AskComposerFieldHandle()
     let session: AskSession
-    let dictationKey: () -> String
+    let dictationKey: () -> String?
     private let currentDisplay: () -> Display?
     private let present: (QuickAskPanel) -> Void
     private let now: () -> ContinuousClock.Instant
@@ -69,7 +69,7 @@ import SwiftUI
     }
 
     convenience init(
-        session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
+        session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String?,
         present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
         now: @escaping () -> ContinuousClock.Instant = { .now },
         idleTimeout: @escaping () -> AskSettingsView.IdleTimeout = { AskSettings.defaultIdleTimeout },
@@ -81,7 +81,7 @@ import SwiftUI
     }
 
     init(
-        session: AskSession, display: @escaping () -> Display?, dictationKey: @escaping () -> String,
+        session: AskSession, display: @escaping () -> Display?, dictationKey: @escaping () -> String?,
         present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
         now: @escaping () -> ContinuousClock.Instant = { .now },
         idleTimeout: @escaping () -> AskSettingsView.IdleTimeout = { AskSettings.defaultIdleTimeout },

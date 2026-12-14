@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import Synchronization
 import Testing
 
 @testable import HaloPlatform
@@ -131,4 +132,29 @@ import Testing
                 text: "Joaquín Núñez", lastText: "ask Joaquin Nunes about it", spelling: spelling, language: .en)
                 == .aliased("Joaquín Núñez", alias: "Joaquin Nunes"))
     }
+
+    /// QA round 1 F1: the Teach Halo shortcut reads whatever app is frontmost, Halo included (only the status menu item
+    /// checks `canTeach`). macOS answers an AX call on Halo's own pid in process on the calling thread, so every such
+    /// call of the live client must run on the main thread, never on the AX queue (add-dictation D20).
+    @Test func aTeachReadOfHalosOwnWindowNeverRunsOnTheAXQueue() async {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let calls = CallLog()
+        let client = LiveAccessibilityClient { pid, onMainThread in calls.record(pid: pid, onMainThread: onMainThread) }
+        let halo = FrontmostApp(pid: own, bundleID: "io.github.camkeith.halo", name: "Halo", bundleURL: nil)
+        _ = await TeachHalo.run(
+            app: halo, readable: true, accessibility: client, pasteboard: Pasteboard(.empty).reading, lastText: nil,
+            spelling: Self.spelling, language: .en)
+        let seen = calls.entries
+        #expect(!seen.isEmpty)
+        #expect(seen.allSatisfy { $0.pid == own && $0.onMainThread })
+    }
+}
+
+/// The AX calls a `LiveAccessibilityClient` reported, from whichever thread made them.
+private final class CallLog: Sendable {
+    private let state = Mutex<[(pid: pid_t, onMainThread: Bool)]>([])
+
+    func record(pid: pid_t, onMainThread: Bool) { state.withLock { $0.append((pid, onMainThread)) } }
+
+    var entries: [(pid: pid_t, onMainThread: Bool)] { state.withLock { $0 } }
 }

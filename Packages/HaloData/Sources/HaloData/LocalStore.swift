@@ -138,6 +138,10 @@ public actor LocalStore {
     var audioKey: Data?
     /// Open dictation journals by lowercased dictation id. Key bytes are wiped when one ends.
     var openJournals: [String: OpenJournal] = [:]
+    /// Writes one sealed journal frame to its file. Tests inject a full disk's partial write and `ENOSPC`.
+    var journalFrameWriter: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    /// The last journal file failure, `diskFull` or `fileSystem`; tests read it.
+    var lastJournalFailure: StoreError?
     /// Tests only: when true, durable writes record `PRAGMA synchronous` inside and after the transaction.
     var recordsSynchronous = false
     var synchronousLevels: [Int] = []
@@ -396,9 +400,12 @@ public actor LocalStore {
         }
     }
 
-    public func deleteDictation(id: String) async throws {
+    /// Publishes only rows deleted by the committed write. A later checkpoint or unlink can still throw.
+    public func deleteDictation(
+        id: String, onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws {
         try await exclusive {
-            try await self.deleteDictationNow(id: id)
+            try await self.deleteDictationNow(id: id, includingRecording: false, onCommit: onCommit)
         }
     }
 
@@ -848,17 +855,29 @@ public actor LocalStore {
         try await requireFullTruncate()
     }
 
-    func deleteDictationNow(id: String) async throws {
-        closeJournal(id)
+    func deleteDictationNow(
+        id: String, includingRecording: Bool = true,
+        onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws {
+        if includingRecording { closeJournal(id) }
         try await shred(
-            pathsSQL: "SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
-            arguments: [id]
+            pathsSQL: """
+                SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?
+                AND (? OR NOT EXISTS (SELECT 1 FROM dictation WHERE id = ? AND state = 'recording'))
+                """,
+            arguments: [id, includingRecording, id], onCommit: onCommit
         ) { db in
             try db.execute(
-                sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
-                arguments: [id]
+                sql: """
+                    DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?
+                    AND (? OR NOT EXISTS (SELECT 1 FROM dictation WHERE id = ? AND state = 'recording'))
+                    """,
+                arguments: [id, includingRecording, id]
             )
-            try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id])
+            let ids = try String.fetchAll(
+                db, sql: "DELETE FROM dictation WHERE id = ? AND (? OR state != 'recording') RETURNING id",
+                arguments: [id, includingRecording])
+            return Set(ids)
         }
     }
 
@@ -1149,18 +1168,21 @@ public actor LocalStore {
     }
 
     /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of meetings (the
-    /// text stays; untranscribed audio stays with its dictation), and due trashed notes. A `recording` dictation and
-    /// its journal are never touched.
+    /// text stays; untranscribed audio stays with its dictation), and due trashed notes. A dictation recording now
+    /// and its journal are never touched; a stale `recording` row expires like any other (#176).
     func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
+        let live = liveJournalIDs
+        let notLive = Self.notLive("id", live)
         let handlers = derivedHandlers
         let includesAsk = includesAsk
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
             let dictationIDs = try String.fetchAll(
-                db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
+                db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND \(notLive)",
+                arguments: [stamp] + StatementArguments(live))
             var paths: [String] = []
             if !dictationIDs.isEmpty {
                 let marks = Array(repeating: "?", count: dictationIDs.count).joined(separator: ",")
@@ -1178,7 +1200,8 @@ public actor LocalStore {
                     arguments: arguments
                 )
                 try db.execute(
-                    sql: "DELETE FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
+                    sql: "DELETE FROM dictation WHERE expires_at <= ? AND \(notLive)",
+                    arguments: [stamp] + StatementArguments(live))
             }
             let dictationAudio = try String.fetchAll(
                 db,
@@ -1431,18 +1454,22 @@ public actor LocalStore {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    func shred(
-        pathsSQL: String, arguments: StatementArguments, delete: @escaping @Sendable (Database) throws -> Void
-    ) async throws {
-        let paths = try await write { db -> [String] in
+    @discardableResult func shred<Result: Sendable>(
+        pathsSQL: String, arguments: StatementArguments,
+        onCommit: (@MainActor @Sendable (Result) -> Void)? = nil,
+        delete: @escaping @Sendable (Database) throws -> Result
+    ) async throws -> Result {
+        let (paths, result) = try await write { db in
             let paths = try String.fetchAll(db, sql: pathsSQL, arguments: arguments)
-            try delete(db)
-            return paths
+            return (paths, try delete(db))
         }
+        // The database write has committed. Revoke UI actions without waiting for secure cleanup.
+        await onCommit?(result)
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
         }
+        return result
     }
 
     /// The journal handler has to be registered before retention, so a due trash purge drops versions.

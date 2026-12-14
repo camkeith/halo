@@ -54,14 +54,18 @@ public struct HomeHeader: Equatable, Sendable {
     public static let instruction = "Hold to dictate in any app"
     public static let weekTitle = "This week"
 
-    /// The configured dictation key ("Fn").
-    public let keyName: String
+    /// The available dictation key. A nil value means the selected chord is reserved by VoiceOver.
+    public let keyName: String?
     /// "7 dictations · 1:51", the count and the total length spoken this week.
     public let week: String
     public let accessibilityLabel: String
 
+    public var instructionText: String {
+        keyName == nil ? EmptyStateCopy.voiceOverDictationInstruction : Self.instruction
+    }
+
     /// This calendar week's dictations among `dictations`, counted against `now`.
-    public init(keyName: String, dictations: [LibraryItem], calendar: Calendar, now: Date) {
+    public init(keyName: String?, dictations: [LibraryItem], calendar: Calendar, now: Date) {
         self.keyName = keyName
         let week = calendar.dateInterval(of: .weekOfYear, for: now)
         let thisWeek = dictations.filter { item in
@@ -70,8 +74,11 @@ public struct HomeHeader: Equatable, Sendable {
         let milliseconds = thisWeek.reduce(0) { $0 + ($1.audioMilliseconds ?? 0) }
         let count = ItemKind.dictation.count(thisWeek.count)
         self.week = count + " \u{00B7} " + DictationsViewState.duration(milliseconds)
+        let instruction =
+            keyName.map { "Hold \($0) to dictate in any app." }
+            ?? EmptyStateCopy.voiceOverDictationInstruction
         accessibilityLabel =
-            "Hold \(keyName) to dictate in any app. This week: \(count), "
+            "\(instruction) This week: \(count), "
             + DictationsViewState.spokenDuration(milliseconds) + " spoken."
     }
 }
@@ -104,31 +111,13 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
     public var id: Self { self }
 }
 
-/// A confirmation on the main window (D6, D13), or what an Undo could not do (D12).
+/// A confirmation on the main window (D6, D13).
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
     case deleteNow(id: String, kind: ItemKind = .note)
     case emptyTrash
-    /// The store's reason the change can no longer be undone ("This change is too old to undo.").
-    case undoUnavailable(String)
-    /// Undo kept a field that changed after the change.
-    case undoKeptLaterChange
-    /// An Undo or Redo write failed, possibly after another member of the group committed.
-    case revertFailed(isRedo: Bool, hasInverse: Bool)
-    /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
-    /// sentence says why.
-    case changeNotMade(String)
-
     public var id: Self { self }
-
-    /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
-    public var isNotice: Bool {
-        switch self {
-        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade: true
-        case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
-        }
-    }
 }
 
 /// The words and buttons of a `LibraryAlert`. Undoable changes are not destructive-styled; Delete Now and Empty
@@ -162,6 +151,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// Number of Ask chats writing or waiting, supplied by the Ask owner.
     public var askWorkingCount = 0
     public var load: LibraryLoadState
+    /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
+    public var outOfSpace = false
     public var destination: LibraryDestination
     /// The last mode per section; a missing entry is the section's default (D4).
     public var modes: [LibrarySection: LibraryViewMode]
@@ -183,8 +174,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// The open palette or switcher.
     public var overlay: CommandOverlayState.Mode?
     public var footer: LibraryFooter
-    /// The configured dictation key, as the status menu names it.
-    public var dictationKeyName: String
+    /// The key available for instruction, if VoiceOver does not reserve the configured chord.
+    public var dictationKeyName: String?
     /// Dictation text by id (cleaned, else raw) for the read-only item view.
     public var texts: [String: String]
     /// Row ids whose time glyph shows the copied checkmark right now.
@@ -218,7 +209,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         selection: Set<String> = [], listSort: ListSort = ListSort(), calendarPeriod: CalendarGrid.Period = .month,
         search: SearchResultsState? = nil, searchHints: [String] = [], focusSearchRequest: Int = 0,
         overlay: CommandOverlayState.Mode? = nil, footer: LibraryFooter = LibraryFooter(),
-        dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
+        dictationKeyName: String? = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
         hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil, sheet: LibrarySheet? = nil,
         alert: LibraryAlert? = nil, calendar: Calendar = .current, fixedNow: Date? = nil,
         skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = [],
@@ -393,7 +384,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public func body(elapsed: TimeInterval) -> LibraryBody {
         if load == .loading { return elapsed >= skeletonDelay ? .skeleton : .blank }
         return LibraryBody.resolve(
-            load: load, elapsed: elapsed, content: content, empty: emptyCopy, registry: registry)
+            load: load, elapsed: elapsed, content: content, empty: emptyCopy, registry: registry,
+            outOfSpace: outOfSpace)
     }
 
     public var timelineDays: [TimelineDay] {
@@ -662,25 +654,6 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
-        case .undoUnavailable(let reason):
-            return LibraryAlertCopy(
-                title: "Nothing was undone", message: reason, confirm: "OK", isDestructive: false)
-        case .undoKeptLaterChange:
-            return LibraryAlertCopy(
-                title: "Part of this change was kept",
-                message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
-                isDestructive: false)
-        case .revertFailed(let isRedo, let hasInverse):
-            let inverse = isRedo ? "Undo" : "Redo"
-            let message =
-                hasInverse
-                ? "\(inverse) is available for the steps Halo completed."
-                : "This attempt added no \(inverse) command."
-            return LibraryAlertCopy(
-                title: isRedo ? "Redo stopped" : "Undo stopped", message: message, confirm: "OK", isDestructive: false)
-        case .changeNotMade(let reason):
-            return LibraryAlertCopy(
-                title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)
         }
     }
 }

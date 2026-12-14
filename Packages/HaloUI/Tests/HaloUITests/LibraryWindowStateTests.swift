@@ -218,10 +218,6 @@ import struct SwiftUI.Binding
                 == "A tag named 'work/halo' already exists.")
         #expect(OrganizationRules.renameTagError("home", tags: nested, except: "p") == nil)
         #expect(OrganizationRules.renameTagError("Project", tags: nested, except: "p") == nil)
-        let notice = LibraryWindowState().copy(for: .changeNotMade("Reason."))
-        #expect(notice.title == "This change wasn't made")
-        #expect(notice.confirm == "OK")
-        #expect(LibraryAlert.changeNotMade("Reason.").isNotice)
     }
 
     @Test func loadingDrawsNothingThenSkeleton() {
@@ -387,6 +383,19 @@ import struct SwiftUI.Binding
         #expect(
             header?.accessibilityLabel
                 == "Hold Right Option to dictate in any app. This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.dictationKeyName = nil
+        let blocked = state.homeHeader
+        #expect(blocked?.keyName == nil)
+        #expect(blocked?.week == header?.week)
+        #expect(
+            blocked?.instructionText == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
+        #expect(
+            blocked?.accessibilityLabel
+                == "VoiceOver uses Control and Option. Choose another key in Dictation Settings. "
+                + "This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.dictationKeyName = "Right Option"
+        #expect(state.homeHeader == header)
+
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
         #expect(state.homeHeader == nil)
         state.lens.range = nil

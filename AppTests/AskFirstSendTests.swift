@@ -701,52 +701,25 @@ import Testing
         #expect(try await fixture.store.conversation(id: chat)?.selectedPath().first?.reply?.state == .done)
     }
 
-    @Test func floatingBarOpenReopensTheQuickAskChatAfterAnUnseenReply() async throws {
-        try await checkAnswerReady(on: .floatingBar)
-    }
-
-    @Test(
-        .enabled {
-            await MainActor.run { NSScreen.screens.contains { NotchGeometry.live(screen: $0)?.allowsIsland == true } }
-        })
-    func islandOpenReopensTheQuickAskChatAfterAnUnseenReply() async throws {
-        try await checkAnswerReady(on: .notch)
-    }
-
-    private func checkAnswerReady(on preference: HaloSurfacePreference) async throws {
+    /// A Quick Ask reply that finishes after the panel hid posts the fixed toast; its Open reopens the original
+    /// Quick Ask chat and retires the toast (add-ask D25).
+    @Test func toastOpenReopensTheQuickAskChatAfterAnUnseenReply() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let release = AsyncStream<Void>.makeStream()
         defer { release.continuation.finish() }
         let service = QuickAskPanelTests.NewChatHeldReply(release: release.stream)
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        let defaults = LibraryTestStore.defaults()
-        let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
-        settings.showHaloIn = preference.rawValue
-        let dictation = makeDictation(defaults: defaults, board: board)
-        let bar = FloatingBarController(
-            dictation: dictation,
-            openDictations: { _ in
-                Issue.record("Opening an Ask answer must not open Dictations")
-            })
         let panelTarget = QuickAskNoticeTarget()
+        var toasts: [NoticeCenter.FeatureToast] = []
+        var retired: [String] = []
         let notices = AskNotices(
-            visibility: {
-                .init(mainIsActiveAndKey: false, mainChat: panelTarget.chatID, usesIsland: bar.showsOnIsland)
+            visibility: { .init(mainIsActiveAndKey: false, mainChat: panelTarget.chatID) },
+            openChat: { id, quick in quick && panelTarget.panel?.openChat(id) == true },
+            post: {
+                toasts.append($0)
+                return true
             },
-            openChat: { id, quick in quick && panelTarget.panel?.openChat(id) == true })
-        let island = IslandHost(dictation: dictation, settings: settings, bar: bar)
-        let existingIslands = Set(NSApp.windows.compactMap { ($0 as? IslandPanel)?.windowNumber })
-        bar.start(askNotices: notices)
-        island.start(askNotices: notices)
-        defer {
-            for panel in NSApp.windows.compactMap({ $0 as? IslandPanel })
-            where !existingIslands.contains(panel.windowNumber) {
-                panel.orderOut(nil)
-            }
-        }
-        #expect(bar.showsOnIsland == (preference == .notch))
+            retire: { retired.append($0) })
         let runner = AskRunner(
             store: fixture.store, service: service, tier: .essentials,
             replyCompleted: { chat, title in notices.completed(chatID: chat, title: title) })
@@ -768,45 +741,21 @@ import Testing
         panelTarget.chatID = chat
         quick.newChat()
         quick.hide()
-        let existingBars = Set(NSApp.windows.compactMap { ($0 as? FloatingBarPanel)?.windowNumber })
         release.continuation.finish()
         await runner.waitForReply(in: chat)
         let saved = try #require(try await fixture.store.conversation(id: chat))
         #expect(saved.selectedPath().last?.reply?.state == .done)
         #expect(notices.unread == [chat])
-        #expect(notices.notice?.destination == (preference == .notch ? .island : .floatingBar))
-
-        func barPanel() -> FloatingBarPanel? {
-            NSApp.windows.compactMap { $0 as? FloatingBarPanel }.first {
-                $0.isVisible && !existingBars.contains($0.windowNumber)
-            }
-        }
-        let title = "Answer ready in \(saved.title)"
-        if preference == .notch {
-            func islandBody() -> IslandHostView? {
-                NSApp.windows.compactMap { $0 as? IslandPanel }.lazy.filter {
-                    $0.isVisible && !existingIslands.contains($0.windowNumber)
-                }.compactMap { $0.contentView as? IslandHostView }.first
-            }
-            try await AskFirstSendTests.waitForAsk { islandBody() != nil }
-            let body = try #require(islandBody(), "The answer-ready notice must mount on the island")
-            #expect(body.rootView.content == .notice(.noField, title, "Open"))
-            #expect(barPanel() == nil)
-            body.rootView.onAction("notice")
-            #expect(body.window?.isVisible == false)
-        } else {
-            try await AskFirstSendTests.waitForAsk { barPanel() != nil }
-            let mountedBar = try #require(barPanel(), "The answer-ready notice must present a real floating bar")
-            defer { mountedBar.orderOut(nil) }
-            #expect(mountedBar.displayedNotice?.message == title)
-            #expect(mountedBar.displayedNotice?.actionTitle == "Open")
-            mountedBar.openNotice()
-            #expect(mountedBar.displayedNotice == nil)
-        }
+        let toast = try #require(toasts.last)
+        #expect(toast.key == AskNotices.toastKey(chat))
+        #expect(toast.title == "Answer ready")
+        #expect(!toast.title.contains(saved.title))
+        #expect(toast.primary?.perform() == true)
         #expect(quick.isPresented)
         #expect(quick.chatID == chat)
         #expect(notices.unread.isEmpty)
         #expect(notices.notice == nil)
+        #expect(retired == [AskNotices.toastKey(chat)])
     }
 
     private final class QuickAskNoticeTarget {
@@ -953,7 +902,7 @@ import Testing
                 cleaner: .passThrough, cleanupSettings: cleanup, lowPower: { false }, inserter: inserter,
                 accessibility: ax, scope: { .full }, trusted: { _ in true },
                 frontmost: { .init(pid: 100, bundleID: "test.other-app", name: "Other App", bundleURL: nil) },
-                isActive: { false }, voiceOverRunning: { false }, announcer: Announcer { _ in }, clock: clock,
+                isActive: { false }, voiceOverRunning: { false }, announcer: .silent(clock: clock), clock: clock,
                 history: history, personalization: PersonalizationSettings(defaults: defaults),
                 commonWords: SpellCheckerCommonWords()))
     }

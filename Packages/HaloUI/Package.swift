@@ -16,7 +16,6 @@ let package = Package(
         .testTarget(
             name: "HaloUITests",
             dependencies: ["HaloUI"],
-            exclude: ["IslandSnapshots"],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
     ]

@@ -157,6 +157,8 @@ actor AskRunner: AskQuitWork {
     private let beforeSavingReply: @Sendable (ReplyWrite) async throws -> Void
     private let now: @Sendable () -> Date
     private let replyCompleted: @MainActor @Sendable (String, String) -> Void
+    /// A reply ended with a saved failure (not a Stop); its chat id only (add-ask D25).
+    private let replyFailed: @MainActor @Sendable (String) -> Void
     private var admission: AskAdmission<String>
     private var streamWaiters: [String: CheckedContinuation<Void, Never>] = [:]
     private var modelWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
@@ -178,7 +180,8 @@ actor AskRunner: AskQuitWork {
         store: LocalStore, service: any AskStreamingService, tier: HardwareTier, webSearch: AskWebSearch? = nil,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
-        replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in }
+        replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
+        replyFailed: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.store = store
         self.service = service
@@ -188,6 +191,7 @@ actor AskRunner: AskQuitWork {
         self.now = now
         self.beforeSavingReply = beforeSavingReply
         self.replyCompleted = replyCompleted
+        self.replyFailed = replyFailed
         self.appendTurn =
             appendTurn ?? { chat, parent, version, attachments in
                 try await store.appendTurn(
@@ -579,6 +583,15 @@ actor AskRunner: AskQuitWork {
             // A saved reply can finish during normal use, input tracking, or AppKit's deferred quit.
             RunLoop.main.perform(inModes: [.default, .eventTracking, .modalPanel]) { [replyCompleted] in
                 MainActor.assumeIsolated { replyCompleted(chatID, title) }
+                continuation.resume()
+            }
+        }
+    }
+
+    private func notifyReplyFailed(chatID: String) async {
+        await withCheckedContinuation { continuation in
+            RunLoop.main.perform(inModes: [.default, .eventTracking, .modalPanel]) { [replyFailed] in
+                MainActor.assumeIsolated { replyFailed(chatID) }
                 continuation.resume()
             }
         }
@@ -982,7 +995,10 @@ actor AskRunner: AskQuitWork {
             if state == .done || (groundedReply != nil && publishedWebAnswer) {
                 await notifyReplyCompleted(chatID: chatID, title: thread.title)
             }
-            if let failure { log(AskLogLine.failed(failure)) }
+            if let failure {
+                log(AskLogLine.failed(failure))
+                await notifyReplyFailed(chatID: chatID)
+            }
             log(
                 AskLogLine.run(
                     state: state, passages: evidence.passages, items: evidence.items,

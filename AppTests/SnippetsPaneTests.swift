@@ -25,18 +25,100 @@ import Testing
         }
     }
 
-    private func rig() async throws -> Rig {
+    private func rig(post: @escaping @MainActor (SettingsPaneOutcome) -> Void = { _ in }) async throws -> Rig {
         let library = try await TemporaryStore()
         let store = PersonalizationStore(
             backend: library.store,
             hooks: PersonalizationStore.Hooks(publish: { _ in }, prepareBoosting: { _ in }, log: { _ in }))
         let model = SnippetsPaneModel(
-            environment: SnippetsPaneModel.Environment(store: { store }, chooseFile: { nil }, now: { Self.date }))
+            environment: SnippetsPaneModel.Environment(
+                store: { store }, chooseFile: { nil }, postOutcome: post, now: { Self.date }))
         let undo = UndoManager()
         undo.groupsByEvent = false
         model.undoManager = undo
         await model.reload()
         return Rig(library: library, model: model, undo: undo)
+    }
+
+    @Test func refusedAndEmptyImportsReleasePendingRowsAndWriteNothing() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let privateFile = folder.appending(path: "private-fixture-name")
+        let valid = Data("Private fixture,Private expansion".utf8)
+        for rejected in [Data(repeating: 65, count: VocabularyImport.maximumBytes + 1), Data([0])] {
+            rig.model.importData(valid)
+            let preview = try #require(rig.model.state.pendingImport)
+            #expect(preview.adding == 1)
+            try rejected.write(to: privateFile)
+            rig.model.importFile(at: privateFile)
+            #expect(rig.model.state.pendingImport == nil)
+            #expect(rig.model.confirmImport(preview.confirmationID) == nil)
+        }
+        rig.model.importData(valid)
+        let cancelled = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.cancelImport(cancelled)
+        #expect(rig.model.confirmImport(cancelled) == nil)
+        #expect(try await rig.snippets().isEmpty)
+        #expect(!rig.undo.canUndo)
+        #expect(
+            notices.map(\.detail) == [
+                "Halo imports files up to 3 MB.",
+                "Halo can import plain text, CSV or TSV files, and Text Replacements from System Settings.",
+            ])
+        rig.model.importData(valid)
+        let confirmed = try #require(rig.model.state.pendingImport?.confirmationID)
+        await rig.model.confirmImport(confirmed)?.value
+        rig.undo.removeAllActions()
+        let tooLong = String(repeating: "q", count: 61)
+        rig.model.importData(Data(("Private fixture,Private expansion\n" + tooLong + ",too long\n!!!,no trigger").utf8))
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(rig.model.confirmImport(confirmed) == nil)
+        #expect(try await rig.snippets().count == 1)
+        #expect(!rig.undo.canUndo)
+        #expect(notices.count == 3)
+        let empty = try #require(notices.last)
+        #expect(empty.title == "Nothing new to import.")
+        #expect(empty.detail == "1 is already in your snippets; 1 is too long; 1 is empty.")
+        #expect(!notices.contains { $0.announce.text.contains("Private") || $0.action != nil })
+    }
+
+    @Test func staleImportButtonsCannotConsumeAReplacementPreview() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.model.importData(Data("First,One".utf8))
+        let old = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.importData(Data("Second,Two".utf8))
+        let new = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.actions.confirmImport(old)
+        rig.model.actions.cancelImport(old)
+        #expect(rig.model.state.pendingImport?.confirmationID == new)
+        #expect(!rig.undo.canUndo)
+        rig.model.actions.cancelImport(new)
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(try await rig.snippets().isEmpty)
+    }
+
+    @Test func unsavedDraftKeepsFeedbackAndClosedOperationsPostOnce() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        var draft = rig.model.editor(nil)
+        draft.trigger = "!!!"
+        draft.expansion = "Private fixture text"
+        #expect(!(await rig.model.save(draft)))
+        #expect(rig.model.state.failure == SnippetsPaneModel.invalidFailure)
+        #expect(draft.expansion == "Private fixture text")
+        rig.model.actions.dismissFailure()
+        #expect(!(await rig.model.save(draft, editorIsOpen: { false })))
+        rig.model.undo("private-nonexistent-change")
+        await rig.model.undoWork?.value
+        #expect(notices.map(\.title) == [SnippetsPaneModel.writeFailure, SnippetsPaneModel.undoFailure])
+        #expect(rig.model.state.failure == nil)
+        #expect(!rig.undo.canUndo)
     }
 
     @Test func addEditAndRemoveEachUndo() async throws {
@@ -112,36 +194,22 @@ import Testing
         #expect(try await rig.snippets().isEmpty)
     }
 
-    @Test func anOversizedFileSaysWhyAndWritesNothing() async throws {
+    /// QA personalize-4: typed Text Replacements shortcuts (";email") are left out, so "email" in speech stays a word.
+    @Test func typedShortcutsAreLeftOutOfAnImport() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        let url = rig.library.support.appending(path: "snippets.txt")
-        try Data(count: VocabularyImport.maximumBytes + 1).write(to: url)
-
-        rig.model.importData(Data("First,One".utf8))
-        let oldID = try #require(rig.model.state.pendingImport?.confirmationID)
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: [
+                ["shortcut": ";email", "phrase": "me@example.com"], ["shortcut": "omw", "phrase": "On my way!"],
+            ], format: .xml, options: 0)
+        let url = rig.library.support.appending(path: "Text Substitutions.plist")
+        try plist.write(to: url)
         rig.model.importFile(at: url)
-        let firstRefusal = try #require(rig.model.state.importRefusal)
-        #expect(firstRefusal.message == "Halo imports files up to 3 MB.")
-        #expect(rig.model.state.pendingImport == nil)
-        #expect(rig.model.confirmImport(oldID) == nil)
-        #expect(try await rig.snippets().isEmpty)
-        #expect(!rig.undo.canUndo)
-
-        rig.model.importFile(at: url)
-        let secondRefusal = try #require(rig.model.state.importRefusal)
-        #expect(firstRefusal.message == secondRefusal.message)
-        #expect(firstRefusal.id != secondRefusal.id)
-        rig.model.actions.dismissImportRefusal(firstRefusal.id)
-        #expect(rig.model.state.importRefusal == secondRefusal)
-        rig.model.actions.dismissImportRefusal(secondRefusal.id)
-        #expect(rig.model.state.importRefusal == nil)
-
-        rig.model.importData(Data("Second,Two".utf8))
-        let replacement = try #require(rig.model.state.pendingImport?.confirmationID)
-        rig.model.actions.dismissImportRefusal(secondRefusal.id)
-        #expect(rig.model.state.importRefusal == nil)
-        #expect(rig.model.state.pendingImport?.confirmationID == replacement)
+        let summary = try #require(rig.model.state.pendingImport)
+        #expect(summary.title == "Import 1 snippet.")
+        #expect(summary.typedShortcuts == 1)
+        await rig.model.confirmImport(summary.confirmationID)?.value
+        #expect(try await rig.snippets().map(\.trigger) == ["omw"])
     }
 
     @Test(arguments: [false, true])

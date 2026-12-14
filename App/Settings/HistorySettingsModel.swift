@@ -32,17 +32,15 @@ extension LocalStore: HistorySettingsStore {}
         }
     }
     private var pending: Pending?
-    /// True after the last Delete All Dictations failed.
-    private var deleteAllFailed = false
+    private var deletion = DictationDeletion.finished
 
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let now: @MainActor () -> Date
-    /// True when every dictation was deleted.
-    @ObservationIgnored private let deleteAllDictations: @MainActor () async -> Bool
+    @ObservationIgnored private let deleteAllDictations: @MainActor () async -> DictationDeletion
 
     init(
         settings: DictationHistorySettings, now: @escaping @MainActor () -> Date = { Date() },
-        deleteAll: @escaping @MainActor () async -> Bool = { true }
+        deleteAll: @escaping @MainActor () async -> DictationDeletion = { .finished }
     ) {
         self.settings = settings
         self.now = now
@@ -56,7 +54,7 @@ extension LocalStore: HistorySettingsStore {}
         let audio = pending?.audio ?? (choices.contains(settings.audio) ? settings.audio : .sameAsDictations)
         return PrivacySettingsViewState.History(
             keep: keep.rawValue, audio: audio.rawValue, audioChoices: choices.map(\.rawValue),
-            confirmation: pending?.question, canDeleteAll: store != nil, deleteAllFailed: deleteAllFailed)
+            confirmation: pending?.question, canDeleteAll: store != nil, deletion: deletion)
     }
 
     var showFineness: Bool { settings.showFineness }
@@ -157,7 +155,7 @@ extension LocalStore: HistorySettingsStore {}
     /// Delete All Dictations, after the pane's confirmation.
     func deleteAll() async {
         guard store != nil else { return }
-        deleteAllFailed = !(await deleteAllDictations())
+        deletion = await deleteAllDictations()
     }
 
     /// Don't keep still keeps a dictation for the journal's 24 hours.

@@ -16,12 +16,13 @@ public struct AskLandingState: Sendable {
 
     public let kinds: Set<Kind>
     public let hasLibraryItems: Bool
-    public let dictationKey: String
+    /// The dictation key's name; nil while VoiceOver reserves the chosen Control and Option key.
+    public let dictationKey: String?
     public let starters: [String]
     public let chats: [AskChatRowInput]
 
     public init(
-        kinds: Set<Kind>, hasLibraryItems: Bool, dictationKey: String,
+        kinds: Set<Kind>, hasLibraryItems: Bool, dictationKey: String?,
         starters: [String], chats: [AskChatRowInput]
     ) {
         self.kinds = kinds
@@ -34,6 +35,9 @@ public struct AskLandingState: Sendable {
     public var introduction: String {
         let names = Kind.allCases.filter { kinds.contains($0) }.map(\.name)
         guard hasLibraryItems, let last = names.last else {
+            guard let dictationKey else {
+                return "Ask answers from what Halo keeps. Dictate anywhere, and it shows up here."
+            }
             return
                 "Ask answers from what Halo keeps. Dictate anywhere by holding \(dictationKey), and it shows up here."
         }

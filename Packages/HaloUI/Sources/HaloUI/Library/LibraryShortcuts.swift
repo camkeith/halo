@@ -90,6 +90,8 @@ public enum LibraryShortcuts {
     public static let deleteChatImmediately = KeyChord(KeyChord.deleteKey, [.option, .command])
     public static let copy = KeyChord("c", .command)
     public static let settings = KeyChord(",", .command)
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12).
+    public static let keyboardShortcuts = KeyChord("/", .command)
     /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
     /// Selection for Find does not hold the chord here.
     public static let correctDictation = KeyChord("e", .command)
@@ -134,6 +136,7 @@ public enum LibraryShortcuts {
         let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
         add(openQuickly, "Open Quickly", owner, notes)
         add(moveToTrash, "Move to Trash", owner, registry.showsMoveToTrash ? .bound : .reserved)
+        add(keyboardShortcuts, "Keyboard Shortcuts", "add-onboarding-shortcuts", .bound)
 
         // add-agent and add-graph-ask-link extend Ask About This to items and selections.
         let askOwner = "add-ask"
@@ -163,12 +166,15 @@ public enum LibraryShortcuts {
         add(KeyChord("v", .command), "Paste", "macOS", .system)
         add(KeyChord("a", .command), "Select All", "macOS", .system)
 
-        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation).
+        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation and
+        // improve-notch-island).
         add(KeyChord(KeyChord.space, [.control, .shift]), "Pause or Resume Dictation", "add-dictation", .global)
         add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
         add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
         add(KeyChord("r", [.option, .command]), "Start or Stop Recording", "add-meeting-capture", .global)
         add(KeyChord("k", [.control, .command]), "Quick Ask", askOwner, .global)
+        add(KeyChord("n", [.control, .shift, .command]), "Show Halo Controls", "improve-notch-island", .global)
+        add(KeyChord("h", [.control, .shift, .command]), "Hide While Presenting", "improve-notch-island", .global)
 
         // Reserved by planned changes (synthesis 5.5).
         add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)

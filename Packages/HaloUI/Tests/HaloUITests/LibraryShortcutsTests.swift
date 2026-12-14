@@ -54,13 +54,15 @@ import Testing
             global.map(\.chord) == [
                 KeyChord(KeyChord.space, [.control, .shift]), KeyChord("v", [.control, .command]),
                 KeyChord("c", [.control, .command]), KeyChord("r", [.option, .command]),
-                KeyChord("k", [.control, .command]),
+                KeyChord("k", [.control, .command]), KeyChord("n", [.control, .shift, .command]),
+                KeyChord("h", [.control, .shift, .command]),
             ])
         #expect(
             global.map(\.owner) == [
                 "add-dictation", "add-dictation", "add-dictation", "add-meeting-capture", "add-ask",
+                "improve-notch-island", "improve-notch-island",
             ])
-        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⌘K"])
+        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⌘K", "⌃⇧⌘N", "⌃⇧⌘H"])
         #expect(global.map(\.meaning)[1] == "Paste Last Transcript")
     }
 
@@ -99,6 +101,21 @@ import Testing
             #expect(row?.owner == "add-ask", "\(chord)")
             #expect(row?.meaning == label, "\(chord)")
         }
+    }
+
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12): one bound menu row in every build.
+    @Test func keyboardShortcutsRowExistsOnce() {
+        for table in [shipping, fixture] {
+            let rows = table.filter { $0.chord == KeyChord("/", .command) }
+            #expect(rows.count == 1)
+            #expect(rows.first?.meaning == "Keyboard Shortcuts")
+            #expect(rows.first?.owner == "add-onboarding-shortcuts")
+            #expect(rows.first?.status == .bound)
+            #expect(rows.first?.scope == .menu)
+        }
+        #expect(LibraryShortcuts.keyboardShortcuts == KeyChord("/", .command))
+        let inApp = LibraryShortcuts.inAppChords(registry: .shipping)
+        #expect(inApp[LibraryShortcuts.keyboardShortcuts] == "Keyboard Shortcuts")
     }
 
     @Test func noteChordsBindWithNotes() {

@@ -29,32 +29,40 @@ Ask SHALL let several chats write at once, up to 1 on an 8 GB Mac, 2 on 16 GB, 3
 - **THEN** both show "Paused while you dictate" within one generation step and resume after the dictation settles
 
 ### Requirement: Chat state is visible
-Each chat row in Recent, the chat list and the status item's Continue row SHALL show Writing with a Martian Mono timer, Waiting, or an unread dot when a reply finished while no view showed it. The sidebar's Ask row SHALL show the number of writing and waiting chats. When a reply finishes unseen, Halo SHALL show "Answer ready in {title}" with Open.
+Each chat row in Recent, the chat list and the status item's Continue row SHALL show Writing with a Martian Mono timer, Waiting, or an unread dot when a reply finished while no view showed it. The sidebar's Ask row SHALL show the number of writing and waiting chats. When a reply finishes unseen, Halo SHALL post an app toast "Answer ready" with Open, and when a reply ends unseen with a failure, "Ask could not finish a reply" with Open. Neither toast SHALL name the chat or show its words.
 
 #### Scenario: Unread dot
 - **WHEN** a reply finishes in a chat the owner is not viewing
-- **THEN** the chat's row gets an unread dot, the notice "Answer ready in {title}" appears with Open, and opening the chat clears the dot
+- **THEN** the chat's row gets an unread dot, the toast "Answer ready" appears with Open, and opening the chat clears the dot and retires the toast
 
 ### Requirement: Answer-ready notice goes where the owner looks
-The answer-ready notice SHALL show in the main window only when Halo is active and the main window is key, and otherwise on the surface Show Halo in chooses (the notch island or the floating bar). Open SHALL open the chat in Halo, or reopen Quick Ask on it when the chat lives in Quick Ask.
+The answer-ready notice SHALL be one app toast through Halo's toast presenter, in Halo's key window when Halo is active and otherwise in the passive toast panel, with the notch's toast cue, and never a status menu row. A chat on screen in the active, key main window or a visible Quick Ask panel SHALL get no toast. Open SHALL open the chat in Halo, or reopen Quick Ask on it when the chat lives in Quick Ask.
 
 #### Scenario: Halo in the background with the window open
 - **WHEN** the main window is open behind another app and a reply finishes unseen
-- **THEN** the notice appears on the island (or the floating bar when Show Halo in is Floating bar), not in the hidden window
+- **THEN** the toast appears in the passive toast panel, not in the hidden window, and the notch cues it
+
 
 #### Scenario: Quick Ask chat
 - **WHEN** a reply finishes in a Quick Ask chat after the panel was hidden and the owner chooses Open
 - **THEN** Quick Ask reopens on that chat over the current app
 
+### Requirement: An answer's toast retires with its chat
+Seeing, opening or deleting a chat SHALL retire its answer toast, visible or queued.
+
+#### Scenario: Chat deleted
+- **WHEN** a chat with an unseen reply's toast is moved to Trash
+- **THEN** the toast is retired
+
 ### Requirement: Notch parity for Ask
-Every Ask state shown on the floating bar or in the status item SHALL have a notch rendition or a recorded, reasoned exclusion. The answer-ready notice SHALL show on the island with Open, and the island dial SHALL offer Quick Ask, mirrored by the status item's "Ask Halo…".
+Every Ask state shown in the status item SHALL have a notch rendition or a recorded, reasoned exclusion. The notch dial at rest SHALL offer Quick Ask, mirrored by the status item's "Ask Halo…".
 
 #### Scenario: Quick Ask from the dial
 - **WHEN** the owner opens the island dial and chooses Quick Ask
 - **THEN** Quick Ask appears over the current app with its field focused
 
 #### Scenario: Parity check
-- **WHEN** the parity test enumerates Ask's bar notices and status item rows
+- **WHEN** the parity test enumerates Ask's status item rows
 - **THEN** each has a notch rendition or is listed with its reason as an exclusion
 
 ### Requirement: Working ring on the island

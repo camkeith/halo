@@ -200,8 +200,9 @@ import Testing
             "The runner still has a pending reply after publishing the completion notice.")
         try await wait(in: window) { recentValue()?.contains("Unread") == true }
         #expect(notices.unread == [chat])
-        #expect(notices.notice?.message == "Answer ready in Fixture decision")
-        #expect(notices.notice?.destination == .mainWindow)
+        // The toast's words are fixed: the chat's title never reaches it (add-ask D25).
+        #expect(notices.notice?.outcome == .ready)
+        #expect(notices.notice?.key == AskNotices.toastKey(chat))
 
         let recent = try #require(allViews(in: content).first { $0.accessibilityLabel() == title })
         visibility.value.mainChat = chat
@@ -213,14 +214,13 @@ import Testing
         #expect(notices.notice == nil)
     }
 
-    @Test(arguments: [true, false]) func unseenQuickAskNoticeReopensTheOriginalChat(usesIsland: Bool) async throws {
+    @Test func unseenQuickAskNoticeReopensTheOriginalChat() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let release = AsyncStream<Void>.makeStream()
         defer { release.continuation.finish() }
         let service = NewChatHeldReply(release: release.stream)
         let visibility = NoticeVisibility()
-        visibility.value.usesIsland = usesIsland
         let notices = AskNotices(
             visibility: { visibility.value },
             openChat: { id, quick in
@@ -263,7 +263,6 @@ import Testing
             await eventuallyAsync { await !runner.hasPendingReply(in: chat) },
             "The runner still has a pending Quick Ask reply after publishing the notice.")
         let notice = try #require(notices.notice)
-        #expect(notice.destination == (usesIsland ? .island : .floatingBar))
         #expect(notices.unread == [chat])
         notices.open(notice)
         #expect(panel.isPresented)
@@ -272,7 +271,7 @@ import Testing
         #expect(notices.notice == nil)
         try await wait(in: panel.panel) { session.transcript?.thread.selectedPath().last?.reply?.text == "Finished" }
         visibility.value.quickChat = chat
-        notices.completed(chatID: chat, title: notice.title)
+        notices.completed(chatID: chat, title: "Fixture")
         #expect(notices.unread.isEmpty)
         #expect(notices.notice == nil)
     }
