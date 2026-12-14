@@ -226,6 +226,7 @@
             ("floating-bar-notice-m4", { FloatingBarFixtures.window(.noticeM4) }),
             ("floating-bar-ptt-hidden-indicator", { FloatingBarFixtures.window(.pttHiddenIndicator) }),
             ("live-mark-family", { LiveMarkFixtures.familyWindow() }),
+            ("floating-bar-secure-field", { FloatingBarFixtures.window(.secureField) }),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),

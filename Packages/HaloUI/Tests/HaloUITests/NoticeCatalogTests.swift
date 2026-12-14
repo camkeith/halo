@@ -71,6 +71,8 @@ enum NoticeFixtures {
 
     @Test func passwordFieldNoticeNeverOffersPaste() {
         let d9 = NoticeCatalog.d9()
+        #expect(d9.title == "Not typed into a password field, and not kept.")
+        #expect(d9.announce.text == d9.title)
         #expect(d9.action == nil)
         #expect(!d9.title.localizedCaseInsensitiveContains("paste"))
         #expect(d9.detail == nil)
