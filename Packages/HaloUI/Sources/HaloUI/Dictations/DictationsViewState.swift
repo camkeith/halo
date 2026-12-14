@@ -199,6 +199,11 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var confirmingRetry: Bool
     /// Correct… was chosen from a menu for this dictation: the detail opens its sheet once (D11).
     public var opensCorrect = false
+    /// The transcript player (add-transcript-player D7); nil hides the row.
+    public var player: TranscriptPlayerState?
+    /// When retention removed the audio: the creation date plus the audio window, or the creation date for
+    /// "Until transcribed" (D7). Nil keeps the undated line.
+    public var audioRemovedOn: Date?
 
     public init(
         id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
@@ -209,8 +214,11 @@ public struct DictationDetailInput: Equatable, Sendable {
         retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
         deleteFailed: Bool = false, correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
-        learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false
+        learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false,
+        player: TranscriptPlayerState? = nil, audioRemovedOn: Date? = nil
     ) {
+        self.player = player
+        self.audioRemovedOn = audioRemovedOn
         self.id = id
         self.createdAt = createdAt
         self.rawText = rawText
@@ -489,6 +497,8 @@ public struct DictationDetailState: Equatable, Sendable {
     public let retryConfirmation: String?
     /// Correct… was chosen from a menu: the detail opens its sheet and says so with `correctOpened`.
     public var opensCorrect = false
+    /// The transcript player row between the header and the text (add-transcript-player D11); nil without audio.
+    public var player: TranscriptPlayerState?
 
     /// The retry control's title: "Retry with <name>" for one engine, "Retry" for a menu.
     public var retryTitle: String? {
@@ -664,6 +674,23 @@ public enum DictationsCopy {
     }
 
     public static func aiEditTitle(undone: Bool) -> String { undone ? "Redo AI Edit" : "Undo AI Edit" }
+
+    /// "Audio removed on December 8, after 7 days. The transcript stays." or "Audio removed after transcription on
+    /// December 1. The transcript stays." (add-transcript-player D7); the year is added when it is not this year.
+    public static func audioRemoved(_ audio: DictationAudio, on date: Date?, clock: DictationsClock) -> String? {
+        guard let date else { return audioDeleted(audio) }
+        var style = Date.FormatStyle(date: .omitted, time: .omitted, locale: clock.locale, calendar: clock.calendar)
+            .month(.wide).day()
+        if clock.calendar.component(.year, from: date) != clock.calendar.component(.year, from: clock.now) {
+            style = style.year()
+        }
+        let day = date.formatted(style)
+        switch audio {
+        case .deletedAfter(let window): return "Audio removed on \(day), after \(window). The transcript stays."
+        case .deletedWhenTranscribed: return "Audio removed after transcription on \(day). The transcript stays."
+        case .available, .unreadable: return nil
+        }
+    }
 
     public static func audioDeleted(_ audio: DictationAudio) -> String? {
         switch audio {
@@ -889,7 +916,9 @@ public struct DictationsViewState: Equatable, Sendable {
             notices.append(DictationsCopy.audioUnreadable)
         } else {
             if !done { notices.append(DictationsCopy.untranscribed) }
-            if let deleted = DictationsCopy.audioDeleted(input.audio) { notices.append(deleted) }
+            if let deleted = DictationsCopy.audioRemoved(input.audio, on: input.audioRemovedOn, clock: clock) {
+                notices.append(deleted)
+            }
         }
         let corrected = input.correctedText != nil
         if done, differs, input.aiEditUndone, !corrected, input.isLastTranscript {
@@ -915,7 +944,8 @@ public struct DictationsViewState: Equatable, Sendable {
             learnedLine: done ? DictationsCopy.learnedLine(input.learned) : nil,
             learnedPairs: input.learned.count > 1 ? input.learned.map(DictationsCopy.willWrite) : [],
             retryConfirmation: input.confirmingRetry && corrected ? DictationsCopy.retryReplacesCorrection : nil,
-            opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty)
+            opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty,
+            player: readable ? input.player : nil)
     }
 
     /// Each live replacement found in the shown text by its occurrence, in text order; a replacement whose words are
@@ -1050,6 +1080,10 @@ public struct DictationsActions: Sendable {
     public var requestCorrect: @MainActor @Sendable (String) -> Void
     /// The detail opened the sheet a menu asked for.
     public var correctOpened: @MainActor @Sendable () -> Void
+    /// The transcript player's actions (add-transcript-player D11).
+    public var player = TranscriptPlayerActions()
+    /// The app's player, read by the player row once per frame while playing.
+    public var playbackSource: @MainActor @Sendable () -> (any TranscriptPlaybackSource)? = { nil }
 
     public init(
         select: @escaping @MainActor @Sendable (String?) -> Void = { _ in },

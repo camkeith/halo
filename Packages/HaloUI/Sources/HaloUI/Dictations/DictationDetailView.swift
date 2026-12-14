@@ -57,6 +57,12 @@ public final class DictationDetailScrollView: NSScrollView {
     private let stack = FlippedStackView()
     private let header = FittingHostingView()
     private let footer = FittingHostingView()
+    /// The transcript player row between the header and the text (add-transcript-player D11).
+    public let playerView = TranscriptPlayerView()
+    /// Jump to Playing: shown while playing with following off (D12).
+    let jumpButton = NSButton(title: "Jump to Playing", target: nil, action: nil)
+    /// Whether the text follows playback; a user scroll while playing turns it off (D12).
+    public private(set) var following = true
     private var shownText: String?
     private var markers: [DictationReplacementMarker] = []
     private var detailID: String?
@@ -112,18 +118,35 @@ public final class DictationDetailScrollView: NSScrollView {
         let inset = HaloTokens.Layout.contentInset
         stack.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for view in [header, textView, footer] as [NSView] {
+        for view in [header, playerView, textView, footer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             stack.addArrangedSubview(view)
         }
+        playerView.isHidden = true
         documentView = stack
+        playerView.onFrame = { [weak self] position in self?.follow(position) }
+        reading.togglePlay = { [weak self] in self?.playerView.togglePlay() }
+        reading.wordAction = { [weak self] location, play in self?.wordClicked(location, play: play) }
+        jumpButton.bezelStyle = .glass
+        jumpButton.image = NSImage(systemSymbolName: PlayerSymbols.jumpToPlaying, accessibilityDescription: nil)
+        jumpButton.imagePosition = .imageLeading
+        jumpButton.toolTip = "Scroll back to the words being played."
+        jumpButton.target = self
+        jumpButton.action = #selector(jumpToPlaying)
+        jumpButton.isHidden = true
+        jumpButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(jumpButton)
 
         var constraints = [
             stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             stack.topAnchor.constraint(equalTo: contentView.topAnchor),
         ]
-        for view in [header, textView, footer] as [NSView] {
+        constraints += [
+            jumpButton.centerXAnchor.constraint(equalTo: centerXAnchor),
+            jumpButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -HaloTokens.Spacing.lg),
+        ]
+        for view in [header, playerView, textView, footer] as [NSView] {
             constraints.append(view.widthAnchor.constraint(lessThanOrEqualToConstant: HaloTokens.Layout.readingMeasure))
             let fill = view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * inset)
             fill.priority = .defaultHigh
@@ -138,6 +161,8 @@ public final class DictationDetailScrollView: NSScrollView {
         self.actions = actions
         if state.id != detailID {
             detailID = state.id
+            following = true
+            reading.resetHighlight()
             changesExpanded = false
             replacementPopover?.close()
             contentView.scroll(to: NSPoint(x: 0, y: -contentInsets.top))
@@ -153,6 +178,7 @@ public final class DictationDetailScrollView: NSScrollView {
             Task { @MainActor in opened() }
         }
         reading.markers = state.markers
+        updatePlayer(state.player, actions: actions)
         guard state.shownText != shownText || state.markers != markers else { return }
         if state.shownText != shownText || state.markers.isEmpty { replacementPopover?.close() }
         shownText = state.shownText
@@ -160,6 +186,80 @@ public final class DictationDetailScrollView: NSScrollView {
         textView.textStorage?.setAttributedString(Self.reading(state.shownText, markers: state.markers))
         textView.isHidden = state.shownText.isEmpty
         textView.invalidateIntrinsicContentSize()
+        reading.resetHighlight()
+        playerView.refreshPosition()
+    }
+
+    // MARK: Player (add-transcript-player D11 to D13)
+
+    private func updatePlayer(_ player: TranscriptPlayerState?, actions: DictationsActions) {
+        guard let player else {
+            playerView.isHidden = true
+            reading.timed = false
+            reading.resetHighlight()
+            jumpButton.isHidden = true
+            return
+        }
+        playerView.isHidden = false
+        playerView.source = actions.playbackSource()
+        playerView.actions = actions.player
+        reading.timed = player.timed
+        reading.isPlaying = player.isPlaying
+        reading.engaged = player.isEngaged
+        if !player.isPlaying { following = true }
+        playerView.update(state: player)
+        jumpButton.isHidden = !(player.isPlaying && !following)
+    }
+
+    /// Each frame's position: the reading text's played prefix and current word, then following (D12).
+    func follow(_ position: Double) {
+        guard let player = state?.player else { return }
+        let highlight = player.isEngaged && player.timed ? playerView.source?.readingHighlight(at: position) : nil
+        reading.apply(highlight, rate: player.rate)
+        guard player.isPlaying, following, let current = highlight?.current,
+            let rect = reading.rect(ofTextRange: current)
+        else { return }
+        let inDocument = reading.convert(rect, to: stack)
+        let visible = contentView.bounds
+        let top = visible.minY + contentInsets.top + 24
+        let bottom = visible.maxY - 64
+        guard inDocument.minY < top || inDocument.maxY > bottom else { return }
+        let textHeight = visible.height - contentInsets.top
+        let target = max(-contentInsets.top, inDocument.minY - contentInsets.top - textHeight / 3)
+        let maxY = max(stack.frame.height - visible.height, -contentInsets.top)
+        let origin = NSPoint(x: 0, y: min(target, maxY))
+        if PlayerMotion.reduceMotion {
+            contentView.scroll(to: origin)
+            reflectScrolledClipView(contentView)
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = HaloTokens.Motion.snap
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                contentView.animator().setBoundsOrigin(origin)
+            }
+            reflectScrolledClipView(contentView)
+        }
+    }
+
+    /// A user scroll while playing turns following off and shows Jump to Playing (D12).
+    public override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: event)
+        if state?.player?.isPlaying == true, following {
+            following = false
+            jumpButton.isHidden = false
+        }
+    }
+
+    @objc func jumpToPlaying() {
+        following = true
+        jumpButton.isHidden = true
+        playerView.refreshPosition()
+    }
+
+    private func wordClicked(_ location: Int, play: Bool) {
+        following = true
+        jumpButton.isHidden = true
+        actions.player.playFromText(location, play)
     }
 
     private func renderFooter(_ state: DictationDetailState) {
@@ -289,8 +389,166 @@ private final class FlippedStackView: NSStackView {
 private final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
     var markers: [DictationReplacementMarker] = []
     var openMarker: (Int) -> Void = { _ in }
+    /// The transcript has a usable word timeline: a click on a word seeks (add-transcript-player D12).
+    var timed = false
+    var isPlaying = false
+    var engaged = false
+    var togglePlay: (() -> Void)?
+    /// A word click at a UTF-16 location: seek and play (true), or move only the playhead (false).
+    var wordAction: (Int, Bool) -> Void = { _, _ in }
+    private var pendingWord: DispatchWorkItem?
+    /// The end of the played prefix the rendering attributes describe; -1 when the text is plain.
+    private(set) var appliedBound = -1
+    private(set) var currentRange: NSRange?
+    let currentFill = CALayer()
+    let contrastUnderline = CALayer()
+
+    // MARK: Following playback (add-transcript-player D12)
+
+    /// Plain ink, no current word: at rest and on a new text.
+    func resetHighlight() {
+        if appliedBound != -1, let manager = textLayoutManager {
+            manager.removeRenderingAttribute(.foregroundColor, for: manager.documentRange)
+        }
+        appliedBound = -1
+        currentRange = nil
+        currentFill.isHidden = true
+        contrastUnderline.isHidden = true
+    }
+
+    /// Played words (through the current one) in ink, the rest in ink-2, through TextKit 2 rendering attributes on the
+    /// changed range only, never the text storage; the current word on a soft `sunken` fill (never gold, no outline).
+    func apply(_ highlight: ReadingHighlight?, rate: Double) {
+        guard let highlight, let manager = textLayoutManager else {
+            if appliedBound != -1 { fadeAll() }
+            resetHighlight()
+            return
+        }
+        let length = (string as NSString).length
+        let bound = min(max(highlight.playedUpperBound, 0), length)
+        let unplayed = HaloTokens.Color.ink2.nsColor
+        if appliedBound == -1 {
+            if let range = textRange(NSRange(location: bound, length: length - bound)) {
+                manager.setRenderingAttributes([.foregroundColor: unplayed], for: range)
+            }
+            fadeAll()
+        } else if bound > appliedBound,
+            let range = textRange(NSRange(location: appliedBound, length: bound - appliedBound))
+        {
+            manager.removeRenderingAttribute(.foregroundColor, for: range)
+        } else if bound < appliedBound, let range = textRange(NSRange(location: bound, length: appliedBound - bound)) {
+            manager.setRenderingAttributes([.foregroundColor: unplayed], for: range)
+        }
+        appliedBound = bound
+        moveFill(to: highlight.current, milliseconds: highlight.currentMilliseconds, rate: rate)
+    }
+
+    /// The engage and end-of-playback change explained with motion: a short crossfade of the whole text over `quick`
+    /// (instant under Reduce Motion). Per-word steps stay instant.
+    private func fadeAll() {
+        guard !PlayerMotion.reduceMotion, let layer else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = HaloTokens.Motion.quick
+        layer.add(fade, forKey: "engage")
+    }
+
+    /// The current word's fill glides between neighbors on a line for min(140 ms, half its on-screen time), jumps
+    /// under 50 ms, across line fragments and under Reduce Motion, and hides in a pause.
+    private func moveFill(to range: NSRange?, milliseconds: Int, rate: Double) {
+        if currentFill.superlayer == nil, let layer {
+            layer.insertSublayer(currentFill, at: 0)
+            layer.addSublayer(contrastUnderline)
+            currentFill.cornerRadius = 4
+        }
+        guard let range, let rect = rect(ofTextRange: range) else {
+            currentRange = nil
+            currentFill.isHidden = true
+            contrastUnderline.isHidden = true
+            return
+        }
+        guard range != currentRange else { return }
+        let frame = rect.insetBy(dx: -2, dy: 0)
+        let sameLine = !currentFill.isHidden && abs(currentFill.frame.midY - frame.midY) < 1
+        let glide = Self.glideDuration(milliseconds: milliseconds, rate: rate, sameLine: sameLine)
+        currentRange = range
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            currentFill.backgroundColor = HaloTokens.Color.sunken.nsColor.cgColor
+            contrastUnderline.backgroundColor = HaloTokens.Color.ink.nsColor.cgColor
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(glide == nil)
+        if let glide {
+            CATransaction.setAnimationDuration(glide)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        }
+        currentFill.frame = frame
+        currentFill.isHidden = false
+        contrastUnderline.frame = CGRect(x: rect.minX, y: rect.maxY - 1.5, width: rect.width, height: 1.5)
+        contrastUnderline.isHidden = !PlayerMotion.increaseContrast
+        CATransaction.commit()
+    }
+
+    /// The glide for one step, or nil for a jump (D12).
+    static func glideDuration(milliseconds: Int, rate: Double, sameLine: Bool) -> Double? {
+        guard sameLine, !PlayerMotion.reduceMotion else { return nil }
+        let onScreen = Double(milliseconds) / 1000 / max(rate, 0.1)
+        let glide = min(0.14, onScreen / 2)
+        return glide < 0.05 ? nil : glide
+    }
+
+    func textRange(_ range: NSRange) -> NSTextRange? {
+        guard let content = textLayoutManager?.textContentManager,
+            let start = content.location(content.documentRange.location, offsetBy: range.location),
+            let end = content.location(start, offsetBy: range.length)
+        else { return nil }
+        return NSTextRange(location: start, end: end)
+    }
+
+    /// The first line fragment's frame of `range`, in this view's coordinates.
+    func rect(ofTextRange range: NSRange) -> NSRect? {
+        guard let manager = textLayoutManager, let textRange = textRange(range) else { return nil }
+        manager.ensureLayout(for: textRange)
+        var found: CGRect?
+        manager.enumerateTextSegments(in: textRange, type: .standard, options: []) { _, frame, _, _ in
+            found = frame
+            return false
+        }
+        guard let found else { return nil }
+        return found.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+            let togglePlay
+        {
+            togglePlay()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        guard timed else { return menu }
+        let point = convert(event.locationInWindow, from: nil)
+        let index = characterIndexForInsertion(at: point)
+        let item = NSMenuItem(title: "Play from Here", action: #selector(playFromHere(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = index
+        item.image = NSImage(systemSymbolName: PlayerSymbols.play, accessibilityDescription: nil)
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    @objc private func playFromHere(_ sender: NSMenuItem) {
+        wordAction(sender.tag, true)
+    }
 
     override func mouseDown(with event: NSEvent) {
+        pendingWord?.cancel()
+        pendingWord = nil
         let point = convert(event.locationInWindow, from: nil)
         let index = characterIndexForInsertion(at: point)
         // The insertion index lies after the clicked letter's midpoint, so the letter before it counts too.
@@ -302,7 +560,24 @@ private final class ReadingTextView: NSTextView, @preconcurrency NSAccessibility
             openMarker(marker.ordinal)
             return
         }
+        let plain = event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+        guard timed, event.clickCount == 1, plain else {
+            super.mouseDown(with: event)
+            return
+        }
+        // The selection loop runs until the mouse is up; a drag selects as usual and seeks nowhere.
         super.mouseDown(with: event)
+        guard selectedRange().length == 0 else { return }
+        if isPlaying {
+            wordAction(index, true)
+            return
+        }
+        // While idle or paused a click is not a request to play: wait out a double-click, then move only the
+        // playhead (D12).
+        let action = wordAction
+        let work = DispatchWorkItem { action(index, false) }
+        pendingWord = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
     }
 
     /// The marked words' first line, in this view's coordinates.
@@ -571,7 +846,7 @@ private struct DictationDetailFooter: View {
     @ViewBuilder private var actionButtons: some View {
         let id = state.id
         FlowRow(spacing: HaloTokens.Spacing.sm) {
-            if let play = state.play {
+            if let play = state.play, state.player == nil {
                 Button {
                     if play.isPlaying { actions.pause() } else { actions.play(id) }
                 } label: {
