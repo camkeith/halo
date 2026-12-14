@@ -67,6 +67,23 @@ import Testing
         #expect(AskSettingsHost.storageLine(312_000_000) == "Chats use 312 MB on this Mac")
     }
 
+    @Test func chordRefusedShowsSentenceAndRecorder() throws {
+        let defaults = LibraryTestStore.defaults()
+        let state = QuickAskChordState(defaults: defaults)
+        state.seen = true
+        state.checked = true
+        let refused = QuickAskShortcut(
+            state: state,
+            registration: QuickAskRegistration(
+                register: { _ in }, unregister: {}, hasShortcut: { true }, isEnabled: { false }),
+            onPress: {})
+        refused.apply()
+        #expect(refused.quickAskChordRefused)
+        #expect(!refused.isRegistered)
+        #expect(AskSettingsHost.refusedLine("⌃⌘K") == "macOS didn't accept ⌃⌘K. Record another shortcut.")
+        #expect(AskSettingsHost.refusedLine(nil) == "macOS didn't accept that shortcut. Record another shortcut.")
+    }
+
     @Test func askSettingsDefaultsAndReset() throws {
         let defaults = LibraryTestStore.defaults()
         let settings = AskSettings(defaults: defaults)

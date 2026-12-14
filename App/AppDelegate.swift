@@ -665,7 +665,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A recorded shortcut as menus draw it ("⌃⌘C").
-    private static func chordDisplay(_ key: MenuKeyEquivalent) -> String {
+    static func chordDisplay(_ key: MenuKeyEquivalent) -> String {
         var modifiers: KeyChord.Modifiers = []
         if key.modifierMask.contains(.control) { modifiers.insert(.control) }
         if key.modifierMask.contains(.option) { modifiers.insert(.option) }

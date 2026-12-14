@@ -957,6 +957,45 @@ import Testing
         #expect(controller.chatID == chatID)
     }
 
+    /// Settings › Ask › Start a new chat after drives the idle reset: Never keeps the chat, 5 minutes resets after 5.
+    @Test func idleResetFollowsTheSetting() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let session = AskSession(
+            store: fixture.store,
+            runner: AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials))
+        let thread = AskThread.start(
+            text: "Idle fixture", attachments: [], lookIn: AskScope(shipped: [.dictations]), at: .now)
+        try await fixture.store.createConversation(
+            id: thread.id, firstVersion: try #require(thread.selectedPath().first), attachments: [], at: .now)
+        var now = ContinuousClock.now
+        var timeout = AskSettingsView.IdleTimeout.never
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, now: { now }, idleTimeout: { timeout },
+            openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        #expect(controller.openChat(thread.id))
+        controller.hide()
+        now += .seconds(24 * 60 * 60)
+        controller.summon()
+        #expect(controller.chatID == thread.id)
+
+        timeout = .fiveMinutes
+        controller.hide()
+        now += .seconds(5 * 60 - 1)
+        controller.summon()
+        #expect(controller.chatID == thread.id)
+        controller.hide()
+        now += .seconds(5 * 60)
+        controller.summon()
+        // The idle summon checks for a running reply off the main actor before it detaches the chat.
+        let deadline = ContinuousClock.now + .seconds(3)
+        while controller.chatID != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.chatID == nil)
+    }
+
     @Test func quickAskRestoresDraggedOriginWhenReturningToADisplay() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

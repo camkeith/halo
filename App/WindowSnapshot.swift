@@ -26,6 +26,8 @@
             ("ask-not-enough-memory", { askMemoryRefusalWindow() }),
             ("ask-citation-play", { askCitationPlayWindow() }),
             ("ask-all-chats", { askAllChatsWindow() }),
+            ("ask-landing", { askLandingWindow(chats: true) }),
+            ("ask-landing-first-chat", { askLandingWindow(chats: false) }),
             (
                 "ask-delete-immediately-alert",
                 {
@@ -330,6 +332,46 @@
                     play: {}, openInHalo: {}, dismiss: {}
                 ).background(HaloTokens.Color.ground.color.ignoresSafeArea()))
             return window
+        }
+
+        /// The Ask section's landing: greeting, starters, the composer and Recent (or the first-chat state).
+        private static func askLandingWindow(chats: Bool) -> NSWindow {
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+            let recent =
+                chats
+                ? [
+                    "What did I dictate about the orchard?", "Summarize the greenhouse plan",
+                    "What changed in the planting schedule?",
+                ].enumerated().map { index, title in
+                    AskChatRowInput(
+                        id: String(index), title: title, updatedAt: now.addingTimeInterval(Double(-index) * 5_400))
+                } : []
+            let landing = AskLandingState(
+                kinds: [.dictations], hasLibraryItems: true, dictationKey: "Fn",
+                starters: chats ? ["Summarize yesterday's dictations", "What did I dictate this morning?"] : [],
+                chats: recent)
+            let composer = AskComposerState(
+                placeholder: "Ask about your dictations", shortPlaceholder: "Ask about everything",
+                lookIn: .init(
+                    label: "Everything", symbol: "square.stack", narrowed: false, menu: LookInMenuInput(sections: [])),
+                model: .init(label: "Qwen3.5 9B", family: "Qwen3.5", tooltip: "Model (⇧⌘M)", items: []),
+                micTooltip: "Dictate (hold Fn)")
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        AskLandingView(
+                            state: landing, appearance: .init(), now: now, fillStarter: { _ in }, openChat: { _ in },
+                            showAll: chats ? {} : nil
+                        ) {
+                            AskComposerView(
+                                text: .constant(""), state: composer, actions: AskComposerActions(),
+                                isLongPaste: { _ in false })
+                        })
+                })
         }
 
         private static func askAllChatsWindow() -> NSWindow {

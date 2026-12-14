@@ -677,8 +677,14 @@ struct AskSettingsHost: View {
             InAppShortcuts.recorder(.quickAsk) { shortcut.apply() }
         }
         if shortcut.quickAskChordRefused {
-            Text("macOS didn’t accept that shortcut. Record another shortcut.").font(.footnote)
+            Text(Self.refusedLine(sources.lookup().menuKey(.quickAsk).map(AppDelegate.chordDisplay)))
+                .font(.footnote)
         }
+    }
+
+    /// The sentence under the recorder when macOS did not accept the chord (add-ask D12).
+    static func refusedLine(_ chord: String?) -> String {
+        "macOS didn't accept \(chord ?? "that shortcut"). Record another shortcut."
     }
 
     private var keepChats: Binding<AskSettingsView.KeepChats> {
