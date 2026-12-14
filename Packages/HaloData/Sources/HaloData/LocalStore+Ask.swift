@@ -667,22 +667,22 @@ extension LocalStore {
     }
 
     /// Settings › Ask › Delete All Chats… (D14, TRASH FIRST): moves every chat outside Trash to Trash, each in its
-    /// own `trashed-chat` change set, in one transaction. Returns how many moved.
+    /// own `trashed-chat` change set, in one transaction. Returns the change sets, so one Undo puts every chat back
+    /// and a chat erased since does not block the others.
     @discardableResult
-    public func trashAllConversations(at time: Date) async throws -> Int {
+    public func trashAllConversations(at time: Date) async throws -> [String] {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in
                 let ids = try String.fetchAll(
                     db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NULL ORDER BY updated_at")
-                for id in ids {
+                return try ids.map { id in
                     try db.execute(
                         sql: "UPDATE ask_conversation SET trashed_at = ? WHERE id = ?", arguments: [stamp, id])
-                    _ = try AskJournal.record(
+                    return try AskJournal.record(
                         db, chatID: id, key: "trashed-chat", field: "trashed_at", before: nil, after: stamp,
                         createdAt: stamp)
                 }
-                return ids.count
             }
         }
     }
@@ -784,6 +784,7 @@ extension LocalStore {
             let duplicates = try await write { db -> [String] in
                 let ordinal = try rows(db)
                 let duplicates = try AskStore.insertBlobs(db, pending, createdAt: created)
+                try AskStore.fillBlobText(db, refs: version.attachments, drafts: drafts)
                 try AskStore.insertVersion(db, version, ordinal: ordinal, selected: selected)
                 try AskStore.insertLinks(db, versionID: version.id, refs: version.attachments)
                 if let replyID {
@@ -1032,6 +1033,24 @@ enum AskStore {
         return duplicates
     }
 
+    /// The same bytes can arrive first as a file Halo could not read (no extension, or failed text recognition) and
+    /// later as a readable card. Content stored without text takes the readable draft's.
+    static func fillBlobText(_ db: Database, refs: [AskAttachmentRef], drafts: [AskDraftAttachment]) throws {
+        let hashes = Set(refs.map(\.blobHash))
+        for draft in drafts where hashes.contains(draft.hash) && draft.extractedText?.isEmpty == false {
+            try db.execute(
+                sql: """
+                    UPDATE ask_blob SET kind = ?, uti = ?, extracted_text = ?, page_count = ?, line_count = ?,
+                      thumbnail = COALESCE(?, thumbnail)
+                    WHERE hash = ? AND COALESCE(extracted_text, '') = ''
+                    """,
+                arguments: [
+                    draft.kind, draft.uti, draft.extractedText, draft.pageCount, draft.lineCount, draft.thumbnail,
+                    draft.hash,
+                ])
+        }
+    }
+
     static func checkedSource(_ db: Database, _ source: AskSourceRecord) throws -> AskSourceRecord {
         let query: String
         switch source.kind {
@@ -1098,6 +1117,9 @@ enum AskStore {
             ? "DELETE FROM ask_conversation WHERE id = ? AND trashed_at IS NOT NULL"
             : "DELETE FROM ask_conversation WHERE id = ?"
         for id in conversationIDs {
+            // Turns and versions form one chain of cascades, and SQLite stops a delete at 1,000 nested ones (about
+            // 500 turns). Unlinked turns are all deleted from the chat's own cascade instead.
+            try db.execute(sql: "UPDATE ask_turn SET parent_version_id = NULL WHERE conversation_id = ?", arguments: [id])
             try db.execute(sql: delete, arguments: [id])
             guard db.changesCount == 1 else { throw StoreError.invalidChat }
             // Other chats can cite the owner's words in this chat. Keep the citation, not its copied content.

@@ -122,6 +122,28 @@ import Testing
         }
     }
 
+    /// The same bytes first as a file Halo can't read, then renamed or pasted as text: the stored content takes the
+    /// readable card's text, once, and a later unreadable card does not clear it.
+    @Test func contentStoredWithoutTextTakesAReadableCardsText() async throws {
+        try await withAskStore { store, fixture in
+            let bytes = Data("orchard plan".utf8)
+            let opaque = AskDraftAttachment(data: bytes, kind: "file")
+            let readable = AskDraftAttachment(
+                data: bytes, kind: "text", uti: "public.plain-text", extractedText: "orchard plan", lineCount: 1)
+            try await askChat(store, text: "opaque", drafts: [(opaque, "notes")])
+            #expect(try await store.blob(hash: opaque.hash)?.extractedText == nil)
+
+            try await askChat(store, text: "renamed", drafts: [(readable, "notes.txt")])
+            try await askChat(store, text: "opaque again", drafts: [(opaque, "notes")])
+            let blob = try #require(try await store.blob(hash: opaque.hash))
+            #expect(blob.extractedText == "orchard plan")
+            #expect(blob.kind == "text")
+            #expect(blob.lineCount == 1)
+            #expect(try await askCount(store, "ask_blob") == 1)
+            #expect(attachmentFiles(fixture).count == 1)
+        }
+    }
+
     @Test func aCardRemovedBeforeSendingLeavesNoRowAndNoFile() async throws {
         try await withAskStore { store, fixture in
             let kept = askDraft("kept")

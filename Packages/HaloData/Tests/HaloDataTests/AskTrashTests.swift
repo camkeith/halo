@@ -41,12 +41,56 @@ import Testing
             let second = try await askChat(store, text: "Second chat")
             let already = try await askChat(store, text: "Already trashed")
             try await store.trashConversation(id: already.id, at: askEpoch.addingTimeInterval(5))
-            #expect(try await store.trashAllConversations(at: askEpoch.addingTimeInterval(10)) == 2)
+            let sets = try await store.trashAllConversations(at: askEpoch.addingTimeInterval(10))
+            #expect(sets.count == 2)
             #expect(try await store.recentConversations(limit: 5).isEmpty)
             #expect(Set(try await store.trashRows().map(\.id)) == [first.id, second.id, already.id])
-            try await store.restoreConversation(id: first.id, at: askEpoch.addingTimeInterval(20))
+            // Undo of the returned sets puts back exactly the chats this call moved, even after one was erased.
+            try await store.deleteConversationNow(id: second.id)
+            for id in sets { try await store.undoChangeSet(id: id, at: askEpoch.addingTimeInterval(20)) }
             #expect(try await store.recentConversations(limit: 5).map(\.id) == [first.id])
-            #expect(try await store.trashAllConversations(at: askEpoch.addingTimeInterval(30)) == 1)
+            #expect(try await store.trashRows().map(\.id) == [already.id])
+            #expect(try await store.trashAllConversations(at: askEpoch.addingTimeInterval(30)).count == 1)
+        }
+    }
+
+    /// SQLite allows 1,000 nested cascades, and a chat's turns and versions nest two per turn.
+    @Test func chatWithHundredsOfTurnsIsErasedAndDoesNotBlockRetention() async throws {
+        try await withAskStore { store, _ in
+            func longChat(_ text: String) async throws -> String {
+                let chat = try await askChat(store, text: text)
+                let root = try #require(chat.selectedPath().first)
+                try await store.withWrite { db in
+                    var parent = root.id
+                    for index in 0..<600 {
+                        let turn = UUID().uuidString
+                        let version = UUID().uuidString
+                        try AskStore.insertTurn(
+                            db, id: turn, conversationID: chat.id, parentVersionID: parent, createdAt: askEpoch)
+                        try AskStore.insertVersion(
+                            db,
+                            AskVersion(
+                                id: version, turnID: turn, ordinal: 1, text: "Turn \(index)", sentAt: askEpoch,
+                                lookIn: askScope()), ordinal: 1, selected: true)
+                        parent = version
+                    }
+                }
+                return chat.id
+            }
+            let erased = try await longChat("Erase me")
+            try await store.deleteConversationNow(id: erased)
+            #expect(try await askCount(store, "ask_turn") == 0)
+            #expect(try await askCount(store, "ask_version") == 0)
+
+            // A due chat and an expired dictation go in the same retention transaction.
+            let due = try await longChat("Due in Trash")
+            let dictation = try await store.insertDictation(
+                rawText: "Expired words", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            try await store.trashConversation(id: due, at: askEpoch)
+            try await store.runRetention(at: askEpoch.addingTimeInterval(31 * 86_400))
+            #expect(try await askCount(store, "ask_conversation") == 0)
+            #expect(try await store.search(.dictation, query: "Expired").contains(dictation) == false)
+            #expect(try await askCount(store, "dictation") == 0)
         }
     }
 
