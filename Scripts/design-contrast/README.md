@@ -23,7 +23,9 @@ Defaults are `DESIGN.md` and `Design/System/tokens.json` in the checkout contain
 
 ## Adding a color use
 
-A new shared color, a new component color field or a changed reference needs a classification in `check.py` (`COLOR_CLASSIFICATIONS`, `COMPONENT_USES`) and its pairs declared in `contrastTests`. A text fill whose foregrounds are not in the component itself lists them in `FILL_TEXT`. Floating-bar labels and notices may use only `ink` and `ink-2` on `bar-tint`.
+A new shared color, a new component color field or a changed reference needs a classification in `check.py` (`COLOR_CLASSIFICATIONS`, `COMPONENT_USES`) and its pairs declared in `contrastTests`. A new color in `tokens.json` also needs its `DESIGN.md` front-matter counterparts (`name`, `name-dark`, and `name-hc` or `name-hc-dark` when it has a high-contrast value), or the check reports `missing-counterpart`. A text fill whose foregrounds are not in the component itself lists them in `FILL_TEXT`. Floating-bar labels and notices may use only `ink` and `ink-2` on `bar-tint`.
+
+A pair group in `contrastTests` is named `<stem>_<floor>`, for example `text_on_note_fills_4.5`. Its stem must be a key of `GROUP_POLICIES` in `check.py`, which gives the group's role (`text` or `nontext`) and appearance policy (`ordinary` measures light, dark, lightHC and darkHC; `fixed-dark` measures dark and darkHC only). Add an ordinary stem to `ORDINARY_TEXT` or `ORDINARY_NONTEXT`, and a fixed-dark one to `GROUP_POLICIES` directly. A group whose stem is not there stops the check with exit 2 (`invalid-shape: ... unknown contrast group`), so the classification, the counterparts, the group and its stem land in the same change.
 
 ## What the numbers do not prove
 
