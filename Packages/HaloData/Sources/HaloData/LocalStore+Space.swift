@@ -30,13 +30,16 @@ extension LocalStore {
 }
 
 extension StoreError {
-    /// Whether `error` is the disk running out of space: SQLite's `SQLITE_FULL` or a file write's `ENOSPC`, so a log
-    /// can say `diskFull` instead of `other` (QA RES-2).
+    /// Whether `error` is the disk running out of space: the store's `diskFull`, SQLite's `SQLITE_FULL`, or a file
+    /// write's `ENOSPC`, including one `FileHandle` wraps as an underlying error, so a log can say `diskFull` instead
+    /// of `other` (QA RES-2).
     public static func isDiskFull(_ error: any Error) -> Bool {
+        if let error = error as? StoreError { return error == .diskFull }
         if let error = error as? DatabaseError { return error.resultCode == .SQLITE_FULL }
-        if let error = error as? CocoaError { return error.code == .fileWriteOutOfSpace }
-        if let error = error as? POSIXError { return error.code == .ENOSPC }
         let error = error as NSError
-        return error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC)
+        if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return true }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOSPC) { return true }
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? any Error else { return false }
+        return isDiskFull(underlying)
     }
 }

@@ -348,8 +348,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .recoveredNotice(let count, let newestID):
                     guard let self, self.recoveredNotice.take() else { continue }
                     self.showRecovered(count: count, newestID: newestID)
-                case .notSaved:
-                    self?.showPersonal(PersonalNotice(.notSaved(outOfSpace: store.isLowOnSpace)))
+                case .notSaved(_, let diskFull):
+                    self?.showPersonal(PersonalNotice(.notSaved(outOfSpace: diskFull || store.isLowOnSpace)))
                 }
             }
         }
