@@ -678,6 +678,46 @@ import Testing
         #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
     }
 
+    /// QA MODELS-3: Settings' Remove and Delete Downloaded Models delete the files and keep the models out of the
+    /// next launch's resume, which saved consent would otherwise start again; Download asks for them again.
+    @Test func aSettingsRemovalStaysOutOfTheNextLaunch() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(step: .microphone)
+        defer { harness.cleanUp() }
+        harness.progress.downloadConsent = true
+        harness.installs.remove([ultra, s1])
+        #expect(harness.progress.removedModels == [ultra, s1])
+        #expect(await eventually { harness.installer.log.suffix(2) == ["remove \(ultra)", "remove \(s1)"] })
+
+        let launch = OnboardingInstalls(
+            installer: harness.installer, egress: ModelEgressSettings(defaults: harness.progress.defaults).policy,
+            progress: harness.progress)
+        launch.start([ultra, s1])
+        for _ in 0..<30 { await Task.yield() }
+        #expect(harness.installer.installed.isEmpty)
+
+        #expect(launch.download([ultra]))
+        #expect(await eventually { harness.installer.installed == [ultra] })
+        #expect(harness.progress.removedModels == [s1])
+    }
+
+    /// QA MODELS-7: a word boosting check made in Settings › Models is still checked at the next launch, and a
+    /// launch never downloads it on its own.
+    @Test func aWordBoostingCheckSurvivesARelaunchButDoesNotResume() {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        let choice = DownloadChoice(progress: harness.progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        #expect(!choice.contains(boosting))
+        choice.toggle(boosting)
+        let again = DownloadChoice(progress: harness.progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        #expect(again.contains(boosting))
+        #expect(again.installOrder.contains(boosting))
+        #expect(!again.launchResumeOrder.contains(boosting))
+        #expect(again.launchResumeOrder.contains(ModelRegistry.parakeetUltra.id))
+    }
+
     /// Download Models while a sequence is installing one model does not start the removed model beside it.
     @Test func downloadWhileASequenceRunsStaysInOrder() async {
         let ultra = ModelRegistry.parakeetUltra.id

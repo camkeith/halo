@@ -51,6 +51,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var downloadModels: @MainActor () -> Void
         /// Starts the download of one model, or its re-download through staging after a failed check.
         var downloadModel: @MainActor (ModelSpec.ID) -> Void
+        /// Deletes speech and cleanup models the owner removed and keeps them out of the next launch's resume
+        /// (`OnboardingInstalls.remove`).
+        var removeModels: @MainActor ([ModelSpec.ID]) -> Void
         var downloadChoice: DownloadChoice
         var coordinator: ResourceCoordinator?
         /// The language models (add-llm-service D16); nil in a test host.
@@ -591,8 +594,7 @@ private struct ModelsHost: View {
                 },
                 remove: { id in
                     guard id != ModelRegistry.parakeetUltra.id, id != ModelRegistry.s1MiniQ4KM.id else { return }
-                    let coordinator = sources.coordinator
-                    Task { await coordinator?.remove(id) }
+                    sources.removeModels([id])
                 },
                 toggle: { sources.downloadChoice.toggle($0) },
                 downloadSelected: { sources.downloadModels() }),
@@ -631,10 +633,12 @@ struct PrivacyHost: View {
                 openTerms: { sources.openLegal("terms") },
                 deleteModels: {
                     // Every model Halo downloaded, the language models included (add-llm-service D16).
+                    // The speech and cleanup models stay out of the next launch's resume until downloaded again.
+                    sources.removeModels(ModelRegistry.all.map(\.id))
                     let coordinator = sources.coordinator
                     let llm = sources.languageModels
-                    let specs = ModelRegistry.all + (llm?.specs ?? [])
-                    for spec in llm?.specs ?? [] { llm?.removing(spec.id) }
+                    let specs = llm?.specs ?? []
+                    for spec in specs { llm?.removing(spec.id) }
                     Task {
                         for spec in specs { await coordinator?.remove(spec.id) }
                     }

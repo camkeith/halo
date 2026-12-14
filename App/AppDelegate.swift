@@ -156,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await coordinator.refresh()
             llm.start()
-            producers.resumeSavedChecklist(downloadChoice.installOrder)
+            producers.resumeSavedChecklist(downloadChoice.launchResumeOrder)
             #if DEBUG
                 await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
             #endif
@@ -606,6 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     onboardingInstalls?.download([id], resumesChecklist: false)
                 },
+                removeModels: { [weak self] ids in self?.onboardingInstalls?.remove(ids) },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
                 languageModels: languageModels,

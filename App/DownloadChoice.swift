@@ -19,12 +19,16 @@ import Observation
 
     init(progress: OnboardingProgress, memoryBytes: UInt64?) {
         self.progress = progress
-        let downloadable = Self.firstRunModels.map(\.id)
-        let defaults = HardwareModelTiers.defaultSelection(memoryBytes: memoryBytes, downloadableIDs: downloadable)
+        let defaults = HardwareModelTiers.defaultSelection(
+            memoryBytes: memoryBytes, downloadableIDs: Self.firstRunModels.map(\.id))
         recommended = Set(defaults)
         memoryKnown = memoryBytes != nil
-        let resolved = HardwareModelTiers.resolvedSelection(
-            memoryBytes: memoryBytes, downloadableIDs: downloadable, saved: progress.downloadSelection)
+        // Settings › Models checks any pinned model, word boosting included, so a saved check of any of them stays.
+        let resolved =
+            progress.downloadSelection.map { saved in
+                HardwareModelTiers.resolvedSelection(
+                    memoryBytes: memoryBytes, downloadableIDs: ModelRegistry.all.map(\.id), saved: saved)
+            } ?? defaults
         checked = Set(resolved)
     }
 
@@ -42,5 +46,12 @@ import Observation
     /// Checked ids in registry order, which is the one-at-a-time install order.
     var installOrder: [String] {
         ModelRegistry.all.map(\.id).filter { checked.contains($0) }
+    }
+
+    /// What a launch resumes with saved consent: the checked first-run models. A model only Settings offers, such
+    /// as word boosting, downloads when its Download is pressed, never on its own at launch.
+    var launchResumeOrder: [String] {
+        let firstRun = Set(Self.firstRunModels.map(\.id))
+        return installOrder.filter { firstRun.contains($0) }
     }
 }

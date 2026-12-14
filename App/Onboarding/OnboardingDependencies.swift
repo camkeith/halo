@@ -102,6 +102,14 @@ extension ResourceCoordinator: ModelInstalling {}
         storeRemoved()
     }
 
+    /// Settings' Remove and Delete Downloaded Models: each model stays out of the next launch's resume until a
+    /// Download asks for it again, then the installer deletes its files one at a time.
+    func remove(_ ids: [ModelSpec.ID]) {
+        for id in ids { skip(id) }
+        let installer = installer
+        Task { for id in ids { await installer.remove(id) } }
+    }
+
     /// Retries only the failed model, without resuming an interrupted checklist or changing its consent.
     /// A refused retry must leave the model skipped, including on the next launch.
     func retry(_ id: ModelSpec.ID) -> Bool {
