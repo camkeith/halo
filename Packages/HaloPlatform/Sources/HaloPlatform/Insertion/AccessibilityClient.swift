@@ -64,8 +64,9 @@ public struct TextState: Sendable, Equatable {
     }
 }
 
-/// The AX calls insertion makes (D8). Every call runs on one dedicated queue, never on the
-/// main thread; elements stay inside the client and callers hold `ElementToken`s.
+/// The AX calls insertion makes (D8). Every call on another app runs on one dedicated queue, never on the main
+/// thread. A call on Halo's own elements runs on the main thread (`AXCallThread`, add-dictation D20), because macOS
+/// answers it in process on the calling thread. Elements stay inside the client and callers hold `ElementToken`s.
 public protocol AccessibilityClient: Sendable {
     /// The focused element of the app with this pid, read from the app's element.
     func focusedTarget(pid: pid_t) async -> FocusRead
@@ -78,8 +79,8 @@ public protocol AccessibilityClient: Sendable {
     /// Reads the app element's `AXRole` once, which makes Chromium and Electron build their
     /// AX tree. Sets no attribute.
     func readRole(pid: pid_t) async
-    /// The one context read of a dictation (add-personalization D8): one job on the AX queue, bounded by
-    /// `ContextReadWalker`. Empty when the token is unknown. Mints no tokens.
+    /// The one context read of a dictation (add-personalization D8): one job on the AX queue (on the main thread for
+    /// Halo's own element), bounded by `ContextReadWalker`. Empty when the token is unknown. Mints no tokens.
     func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead
     /// The element's `kAXSelectedTextAttribute`, for Teach Halo (add-personalization D13): one user-initiated read
     /// outside any dictation. Nil when the token is unknown or the attribute cannot be read.
@@ -142,13 +143,31 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     private let queue = DispatchSerialQueue(label: "io.github.camkeith.halo.ax")
     private var elements = ElementTokens<AXUIElement>(limit: mapLimit) { CFEqual($0, $1) }
     private let clock: any AXReaderClock = SystemAXReaderClock()
+    /// Told the target pid and whether each AX call runs on the main thread, just before it runs (tests only).
+    private let observeCall: (@Sendable (_ pid: pid_t, _ onMainThread: Bool) -> Void)?
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     /// Sets the 0.25 s messaging timeout on the system-wide element, which applies to every
     /// element this process messages. Create one client per process.
     public init() {
+        observeCall = nil
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+    }
+
+    /// A client that reports where each AX call runs, for tests that check Halo's own pid never reaches the AX queue.
+    init(observeCall: @escaping @Sendable (_ pid: pid_t, _ onMainThread: Bool) -> Void) {
+        self.observeCall = observeCall
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+    }
+
+    /// Every AX call of this client goes through here: on the main thread for Halo's own pid, else in place on the AX
+    /// queue (`AXCallThread`, add-dictation D20).
+    private nonisolated func onCallThread<T>(pid: pid_t, _ body: () -> T) -> T {
+        AXCallThread.run(pid: pid) {
+            observeCall?(pid, Thread.isMainThread)
+            return body()
+        }
     }
 
     /// One focus read before tokens are minted: the raw elements stay on the actor.
@@ -159,7 +178,7 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     }
 
     public func focusedTarget(pid: pid_t) -> FocusRead {
-        switch AXCallThread.run(pid: pid, { readFocus(pid: pid) }) {
+        switch onCallThread(pid: pid, { readFocus(pid: pid) }) {
         case .failed(let read): return read
         case .focused(let element, let window, let role, let subrole, let settable, let web):
             return .focused(
@@ -193,7 +212,7 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     ) -> Bool {
         guard proceed() else { return false }
         guard let element = element(for: token) else { return false }
-        return AXCallThread.run(pid: AXCallThread.pid(of: element)) {
+        return onCallThread(pid: AXCallThread.pid(of: element)) {
             AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
         }
     }
@@ -242,7 +261,7 @@ public actor LiveAccessibilityClient: AccessibilityClient {
 
     public func readBack(token: ElementToken) -> TextState? {
         guard let element = element(for: token) else { return nil }
-        return AXCallThread.run(pid: AXCallThread.pid(of: element)) { readState(of: element) }
+        return onCallThread(pid: AXCallThread.pid(of: element)) { readState(of: element) }
     }
 
     private nonisolated func readState(of element: AXUIElement) -> TextState? {
@@ -254,12 +273,12 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     }
 
     public func readRole(pid: pid_t) {
-        _ = AXCallThread.run(pid: pid) { stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute) }
+        _ = onCallThread(pid: pid) { stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute) }
     }
 
     public func selectedText(token: ElementToken) -> String? {
         guard let element = element(for: token) else { return nil }
-        return AXCallThread.run(pid: AXCallThread.pid(of: element)) {
+        return onCallThread(pid: AXCallThread.pid(of: element)) {
             stringAttribute(element, kAXSelectedTextAttribute)
         }
     }
@@ -270,7 +289,7 @@ public actor LiveAccessibilityClient: AccessibilityClient {
         guard let target = element(for: token) else { return .empty }
         let window = window.flatMap(element(for:))
         let clock = clock
-        return AXCallThread.run(pid: AXCallThread.pid(of: target)) {
+        return onCallThread(pid: AXCallThread.pid(of: target)) {
             ContextReadWalker.read(
                 target: AXContextNode(element: target), window: window.map(AXContextNode.init), options: options,
                 clock: clock)
