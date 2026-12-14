@@ -75,11 +75,10 @@ import Testing
 
     @Test func closingSettingsDiscardsBothImportPreviews() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
-        controller.dictionary.importData(Data("Pending word".utf8))
-        controller.snippets.importData(Data("Pending trigger,Pending expansion".utf8))
+        controller.dictionary.importData(Data("Private fixture".utf8))
+        controller.snippets.importData(Data("Private trigger,Private text".utf8))
         let word = try #require(controller.dictionary.state.pendingImport?.confirmationID)
         let snippet = try #require(controller.snippets.state.pendingImport?.confirmationID)
-
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         #expect(controller.dictionary.state.pendingImport == nil)
         #expect(controller.snippets.state.pendingImport == nil)
@@ -99,8 +98,54 @@ import Testing
         #expect(controller.snippets.state.pendingImport?.confirmationID == replacementSnippet)
     }
 
-    @Test(arguments: [false, true])
-    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(close: Bool) async throws {
+    @Test(arguments: [ImportSummary.Kind.words, .snippets])
+    func dismissingAnOlderImportRefusalKeepsTheReplacement(kind: ImportSummary.Kind) throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        var sources = Self.sources(FakeWorld())
+        sources.postPaneOutcome = { rig.notices.post($0.notice) }
+        let controller = SettingsWindowController(sources: sources)
+        let isDictionary = kind == .words
+        let importData: (Data) -> Void =
+            isDictionary ? { controller.dictionary.importData($0) } : { controller.snippets.importData($0) }
+        let preview = {
+            isDictionary ? controller.dictionary.state.pendingImport : controller.snippets.state.pendingImport
+        }
+        let expectedDetail =
+            isDictionary
+            ? "Halo can import plain text, CSV or TSV files." : "Halo imports files up to 3 MB."
+        let refused = isDictionary ? Data([0]) : Data(count: VocabularyImport.maximumBytes + 1)
+        let valid = Data((isDictionary ? "Replacement word" : "Replacement trigger,Replacement expansion").utf8)
+
+        importData(valid)
+        #expect(preview() != nil)
+        importData(refused)
+        let first = try #require(toast.shown)
+        #expect(first.notice.detail == expectedDetail)
+        #expect(preview() == nil)
+
+        importData(refused)
+        let replacement = try #require(toast.shown)
+        #expect(replacement.notice == first.notice)
+        #expect(replacement.presentationID != first.presentationID)
+        rig.notices.closeCard(presentationID: first.presentationID, surface: first.surface)
+        #expect(toast.shown?.presentationID == replacement.presentationID)
+
+        importData(valid)
+        let held = try #require(preview()?.confirmationID)
+        rig.notices.closeCard(presentationID: replacement.presentationID, surface: replacement.surface)
+        #expect(toast.shown == nil)
+        #expect(preview()?.confirmationID == held)
+    }
+
+    enum ImportRequestInvalidation: CaseIterable {
+        case close, newerPicker, directImport
+    }
+
+    @Test(arguments: ImportRequestInvalidation.allCases)
+    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(invalidation: ImportRequestInvalidation) async throws
+    {
         let (requests, arrived) = AsyncStream.makeStream(of: CheckedContinuation<URL?, Never>.self)
         defer { arrived.finish() }
         var replies = requests.makeAsyncIterator()
@@ -119,23 +164,41 @@ import Testing
         try Data("First,One\nSecond,Two".utf8).write(to: older)
         try Data("Third,Three".utf8).write(to: newer)
 
-        let panes: [(choose: () -> Task<Void, Never>, discard: () -> Void, preview: () -> ImportSummary?)] = [
-            (dictionary.chooseImport, dictionary.discardImport, { dictionary.state.pendingImport }),
-            (snippets.chooseImport, snippets.discardImport, { snippets.state.pendingImport }),
-        ]
+        let panes:
+            [(
+                choose: () -> Task<Void, Never>, discard: () -> Void, importData: (Data) -> Void,
+                preview: () -> ImportSummary?
+            )] = [
+                (
+                    dictionary.chooseImport, dictionary.discardImport, { dictionary.importData($0) },
+                    { dictionary.state.pendingImport }
+                ),
+                (
+                    snippets.chooseImport, snippets.discardImport, { snippets.importData($0) },
+                    { snippets.state.pendingImport }
+                ),
+            ]
         for pane in panes {
             let firstTask = pane.choose()
             let first = try #require(await replies.next())
-            if close {
+            switch invalidation {
+            case .close:
                 pane.discard()
                 first.resume(returning: older)
                 await firstTask.value
                 #expect(pane.preview() == nil)
-            } else {
+            case .newerPicker:
                 let secondTask = pane.choose()
                 let second = try #require(await replies.next())
                 second.resume(returning: newer)
                 await secondTask.value
+                let current = pane.preview()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(current?.adding == 1)
+                #expect(pane.preview()?.confirmationID == current?.confirmationID)
+            case .directImport:
+                pane.importData(Data("Direct,Import".utf8))
                 let current = pane.preview()
                 first.resume(returning: older)
                 await firstTask.value
@@ -425,6 +488,32 @@ import Testing
         controller.show()
         #expect(controller.window === first)
         #expect(NSApp.windows.filter { $0.contentViewController is NSTabViewController && $0.isVisible }.count == 1)
+    }
+
+    /// Show All Shortcuts… in Settings › Dictation opens the Keyboard Shortcuts window in front of Settings
+    /// (add-onboarding-shortcuts D12, task 8.3).
+    @Test func showAllShortcutsOpensTheKeyboardShortcutsWindow() throws {
+        let world = FakeWorld()
+        var sources = Self.sources(world)
+        let settings = sources.settings
+        let sheet = ShortcutSheetWindowController(
+            makeSheet: {
+                ShortcutSheetInputs.make(settings: settings, globeActs: false, lookup: .fixed(), registry: .shipping)
+            },
+            showSettings: { _ in })
+        sources.showKeyboardShortcuts = { sheet.show() }
+        let controller = SettingsWindowController(sources: sources)
+        controller.show()
+        let settingsWindow = try #require(controller.window)
+        defer { settingsWindow.close() }
+        controller.dictationActions.showAllShortcuts()
+        let window = try #require(sheet.window)
+        defer { WindowSnapshot.dismiss(window) }
+        #expect(window.isVisible)
+        #expect(window.title == "Keyboard Shortcuts")
+        #expect(window !== settingsWindow)
+        // No z-order check: in the test host, which is not the active app, `NSApp.orderedWindows` listed Settings
+        // ahead of a window ordered front after it. `show()` orders the window front with makeKeyAndOrderFront.
     }
 
     @Test func eachFormFillsTheWindow() async throws {

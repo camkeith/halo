@@ -21,15 +21,15 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     private static func makeWindow(rootView: some View) -> NSWindow {
         let size = NSSize(width: HaloTokens.Onboarding.windowWidth, height: HaloTokens.Onboarding.windowHeight)
-        let hosting = NSHostingController(rootView: rootView)
-        // The window keeps its token size: SwiftUI's own sizes would resize it.
-        hosting.sizingOptions = []
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        let hosting = NSHostingController(rootView: window.contentWithToast(rootView))
+        // The window keeps its token size: SwiftUI's own sizes would resize it.
+        hosting.sizingOptions = []
         window.contentViewController = hosting
         window.title = "Set Up Halo"
         window.identifier = identifier
@@ -56,6 +56,15 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         super.init()
         window.delegate = self
         window.center()
+        // Change on the Shortcuts step opens a recorder; it takes focus once drawn, so recording starts at once
+        // (add-onboarding-shortcuts D8). KeyboardShortcuts keeps a new recorder from focusing until its next turn.
+        model.focusRecorder = { [weak window] in
+            Task { @MainActor [weak window] in
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let window, let field = Self.searchField(in: window.contentView) else { return }
+                window.makeFirstResponder(field)
+            }
+        }
         // Hiding Halo hides the window, so the microphone and the live checks stop with it (design.md D10).
         let center = NotificationCenter.default
         hideObservers = [
@@ -97,6 +106,16 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         resumeIfShowing()
     }
 
+    /// The first search field under `view`: the Shortcuts step's open recorder is the window's only one.
+    static func searchField(in view: NSView?) -> NSSearchField? {
+        guard let view else { return nil }
+        if let field = view as? NSSearchField { return field }
+        for subview in view.subviews {
+            if let field = searchField(in: subview) { return field }
+        }
+        return nil
+    }
+
     private func resumeIfShowing() {
         guard isOpen, !window.isMiniaturized else { return }
         model.windowDidShow()
@@ -105,9 +124,12 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
 /// Renders the model's state; observation re-renders it when the model or the health report changes.
 struct OnboardingHost: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
     let model: OnboardingModel
 
     var body: some View {
         OnboardingView(state: model.state, actions: model.actions)
+            .onChange(of: voiceOverEnabled) { model.refreshVoiceOver() }
     }
 }

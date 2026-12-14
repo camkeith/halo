@@ -7,21 +7,8 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
-            /// A learning or Teach Halo notice (add-personalization D17).
-            case personal(FloatingBarNotice)
-        }
-
-        /// The learning and Teach Halo notices, by snapshot name, for the bar and the island (D19).
-        static let personalNotices: [(name: String, notice: FloatingBarNotice)] = [
-            ("learned", .learned(term: "Siobhan", alias: "Shivon")),
-            ("teach-confirm", .teachHaloConfirm(text: "Mairéad")),
-            ("teach-needs-selection", .teachHaloNeedsSelection),
-            ("teach-needs-copy", .teachHaloNeedsCopy),
-            ("teach-too-long", .teachHaloTooLong),
-        ]
-
-        static func personal(_ name: String) -> FloatingBarNotice {
-            personalNotices.first { $0.name == name }?.notice ?? .teachHaloNeedsSelection
+            // improve-notch-island task 15.1: the card's longest notices and O16's capture-only state.
+            case noticeD12, noticeB2Long, noticeD5Word, noticeM4, pttHiddenIndicator
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -54,19 +41,34 @@
                 return FloatingBarModel(
                     kind: .paused(labeled: true), fill: 0.4, startedAt: started, frozenElapsed: 12)
             case .notice:
-                return FloatingBarModel(kind: .notice(.copiedInstead(appName: "Notes")))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d1(app: "Notes")))
             case .savedToDictations:
-                return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d2()))
             case .recovered:
-                return FloatingBarModel(kind: .notice(.recovered(count: 2)))
-            case .personal(let notice):
-                return FloatingBarModel(kind: .notice(notice))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.l1(count: 2)))
+            case .noticeD12:
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d12()))
+            case .noticeB2Long:
+                return FloatingBarModel(kind: .notice(NoticeCatalog.b2(device: "MacBook Pro Microphone")))
+            case .noticeD5Word:
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d5(app: "Microsoft Word")))
+            case .noticeM4:
+                return FloatingBarModel(
+                    kind: .notice(
+                        NoticeCatalog.m4(
+                            modelID: "parakeet-ultra", modelName: "Parakeet Ultra", neededGB: 2.4, freeGB: 0.8)))
+            case .pttHiddenIndicator:
+                return FloatingBarReducer.step(
+                    .hidden,
+                    FloatingBarInput(
+                        kind: .listening(labeled: false), levelDBFS: level(sample), reduceMotion: false,
+                        at: started, markOnly: true))
             }
         }
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
-            case .listening: -16
+            case .listening, .pttHiddenIndicator: -16
             case .paused: -36
             default: -60
             }

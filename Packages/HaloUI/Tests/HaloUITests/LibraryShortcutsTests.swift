@@ -54,9 +54,14 @@ import Testing
             global.map(\.chord) == [
                 KeyChord(KeyChord.space, [.control, .shift]), KeyChord("v", [.control, .command]),
                 KeyChord("c", [.control, .command]), KeyChord("r", [.option, .command]),
+                KeyChord("n", [.control, .shift, .command]), KeyChord("h", [.control, .shift, .command]),
             ])
-        #expect(global.map(\.owner) == ["add-dictation", "add-dictation", "add-dictation", "add-meeting-capture"])
-        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R"])
+        #expect(
+            global.map(\.owner) == [
+                "add-dictation", "add-dictation", "add-dictation", "add-meeting-capture", "improve-notch-island",
+                "improve-notch-island",
+            ])
+        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⇧⌘N", "⌃⇧⌘H"])
         #expect(global.map(\.meaning)[1] == "Paste Last Transcript")
     }
 
@@ -73,6 +78,21 @@ import Testing
         #expect(!bound.contains(KeyChord("3", .command)))
         #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.status == .reserved)
         #expect(shipping.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")
+    }
+
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12): one bound menu row in every build.
+    @Test func keyboardShortcutsRowExistsOnce() {
+        for table in [shipping, fixture] {
+            let rows = table.filter { $0.chord == KeyChord("/", .command) }
+            #expect(rows.count == 1)
+            #expect(rows.first?.meaning == "Keyboard Shortcuts")
+            #expect(rows.first?.owner == "add-onboarding-shortcuts")
+            #expect(rows.first?.status == .bound)
+            #expect(rows.first?.scope == .menu)
+        }
+        #expect(LibraryShortcuts.keyboardShortcuts == KeyChord("/", .command))
+        let inApp = LibraryShortcuts.inAppChords(registry: .shipping)
+        #expect(inApp[LibraryShortcuts.keyboardShortcuts] == "Keyboard Shortcuts")
     }
 
     @Test func noteChordsBindWithNotes() {

@@ -202,6 +202,71 @@ import Testing
         #expect(!diagnostics.reportCopied)
     }
 
+    /// The hotkey row and its consequence name the key Halo tells the user to press, and the Globe key needs
+    /// attention only while that key is Fn (add-onboarding-shortcuts D19).
+    @Test func hotkeyAndGlobeRowsFollowTheKey() {
+        var inputs = Self.inputs
+        inputs.report.hotkeyReady = false
+        inputs.report.globe = .emojiAndSymbols
+        // Fn: unchanged.
+        #expect(Self.row("hotkey", inputs)?.name == "Fn key listening")
+        #expect(Self.row("hotkey", inputs)?.consequence == "Holding Fn in other apps won't start dictation.")
+        #expect(Self.row("globe", inputs)?.status == .attention)
+        #expect(Self.row("globe", inputs)?.words == "Show Emoji & Symbols")
+        // Control and Option.
+        inputs.key = .controlOption
+        #expect(Self.row("hotkey", inputs)?.name == "Control and Option keys listening")
+        #expect(
+            Self.row("hotkey", inputs)?.consequence
+                == "Holding Control and Option in other apps won't start dictation.")
+        let globe = Self.row("globe", inputs)
+        #expect(globe?.status == .ready)
+        #expect(globe?.words == "Show Emoji & Symbols · Not used by Halo")
+        #expect(globe?.fix == nil)
+        // Right Option.
+        inputs.key = .rightOption
+        #expect(Self.row("hotkey", inputs)?.name == "Right Option key listening")
+        #expect(Self.row("hotkey", inputs)?.consequence == "Holding Right Option in other apps won't start dictation.")
+        #expect(Self.row("globe", inputs)?.status == .ready)
+        inputs.report.hotkeyReady = true
+        #expect(Self.row("hotkey", inputs)?.name == "Right Option key listening")
+    }
+
+    @Test func aReservedShortcutPreservesListenerAndPermissionFacts() {
+        var inputs = Self.inputs
+        inputs.key = nil
+        inputs.report.hotkeyReady = true
+        inputs.report.inputMonitoring = true
+        inputs.listener = .listening
+        inputs.report.secureInput = true
+        inputs.report.secureInputApp = "1Password"
+
+        let listening = Self.row("hotkey", inputs)
+        #expect(listening?.name == "Dictation shortcut listener")
+        #expect(listening?.words == "Ready · Input Monitoring · Listening")
+        #expect(listening?.status == .attention)
+        #expect(listening?.consequence?.contains("VoiceOver uses Control and Option") == true)
+        #expect(listening?.fix == nil)
+        #expect(DiagnosticsInputs.reportText(inputs).contains("hotkey=ready"))
+        #expect(
+            Self.row("secureInput", inputs)?.consequence
+                == "1Password has secure input on. Halo won't type into password fields.")
+
+        inputs.listener = .off
+        #expect(Self.row("hotkey", inputs)?.words == "Ready · Input Monitoring · Off")
+        inputs.listener = .failed
+        let failed = Self.row("hotkey", inputs)
+        #expect(failed?.status == .problem)
+        #expect(failed?.consequence?.hasPrefix("Halo couldn't start its key listener.") == true)
+        #expect(failed?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
+        inputs.report.hotkeyReady = false
+        inputs.report.inputMonitoring = false
+        let off = Self.row("hotkey", inputs)
+        #expect(off?.words == "Off")
+        #expect(off?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .open(.inputMonitoring))
+        #expect(DiagnosticsInputs.reportText(inputs).contains("hotkey=off"))
+    }
+
     @Test func fixIdsRoundTrip() {
         for fix in [
             DiagnosticsFix.requestMicrophone, .quitAndReopen, .open(.inputMonitoring), .install("s1-mini-q4km"),
