@@ -156,7 +156,7 @@ import AppKit
     }
 
     /// Opens the notched slider under the chip, arrow anchored on it; the system flips it at screen edges.
-    func openPopover() {
+    public func openPopover() {
         if let popover, popover.isShown { return }
         let slider = NotchedSpeedSlider(frame: NSRect(x: 0, y: 0, width: 280, height: 64))
         slider.labels = labels
@@ -178,7 +178,7 @@ import AppKit
     }
 
     /// Closes the popover and returns focus to the chip (Esc, Return, or the item unloading).
-    func closePopover() {
+    public func closePopover() {
         popover?.close()
         popover = nil
         slider = nil

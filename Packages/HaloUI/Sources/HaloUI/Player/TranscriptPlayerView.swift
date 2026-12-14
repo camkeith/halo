@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import SwiftUI
 
 /// The transcript player row (add-transcript-player D11): Play or Pause, the contour with the ruler under it (fills the
 /// width), the position "0:04 / 0:12", then the speed chip. It draws `TranscriptPlayerState` and reads the smooth
@@ -231,4 +232,28 @@ import QuartzCore
 
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+}
+
+/// The player row in SwiftUI, for screens built in SwiftUI (Part B's meeting detail).
+public struct TranscriptPlayerRow: NSViewRepresentable {
+    public let state: TranscriptPlayerState
+    public let actions: TranscriptPlayerActions
+    public let source: (any TranscriptPlaybackSource)?
+
+    public init(state: TranscriptPlayerState, actions: TranscriptPlayerActions, source: (any TranscriptPlaybackSource)?)
+    {
+        self.state = state
+        self.actions = actions
+        self.source = source
+    }
+
+    public func makeNSView(context: Context) -> TranscriptPlayerView {
+        TranscriptPlayerView(frame: .zero)
+    }
+
+    public func updateNSView(_ view: TranscriptPlayerView, context: Context) {
+        view.source = source
+        view.actions = actions
+        view.update(state: state)
+    }
 }
