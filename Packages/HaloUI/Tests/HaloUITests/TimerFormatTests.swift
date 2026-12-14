@@ -7,6 +7,7 @@ import Testing
     @Test func dictationFormats() {
         #expect(TimerFormat.dictation(5) == "00:05")
         #expect(TimerFormat.dictation(59 * 60 + 59) == "59:59")
+        #expect(TimerFormat.dictation(62 * 60 + 10) == "1:02:10")
     }
 
     @Test func meetingFormats() {

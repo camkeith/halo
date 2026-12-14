@@ -37,8 +37,8 @@ import Testing
         let row = state.speechRows[0]
         #expect(row.hallmark == "on this Mac · SHA-256 315ba01f")
         #expect(row.inUse)
-        #expect(row.removeTitle == "Remove")
-        #expect(!row.removeEnabled)
+        // A control that can never act is left out; the sentence says why (QA MODELS-5).
+        #expect(row.removeTitle == nil)
         #expect(row.removeReason == "Halo needs it.")
         #expect(row.downloadTitle == "Re-download")
         #expect(row.confirmDownload?.contains("huggingface.co") == true)
@@ -59,6 +59,9 @@ import Testing
         let missing = model(required: nil, inUse: false, phase: .missing)
         let state = ModelsSettingsViewState.make(input(free: 100_000_000, models: [missing]))
         #expect(state.speechRows[0].fit.contains("Needs"))
+        #expect(state.speechRows[0].checkNote == "Needs 0.6 GB of disk; 0.1 GB free.")
+        #expect(!state.downloadEnabled)
+        #expect(state.downloadNotice == "Needs 0.6 GB of disk; 0.1 GB free.")
         #expect(state.speechRows[0].showsCheckbox)
         #expect(state.speechRows[0].downloadTitle == nil)
         #expect(state.speechRows[0].hallmark == nil)
@@ -183,5 +186,110 @@ import Testing
         #expect(!ready.showsCheckbox)
         #expect(ready.hallmark == "on this Mac · SHA-256 315ba01f")
         #expect(ready.revision == "95eaa59a39d4")
+    }
+
+    /// QA MODELS-1: with every recommended model installed there is no checklist to recommend, so no line, even
+    /// when optional models (the English fallback, word boosting) wait unchecked.
+    @Test func theRecommendationNeedsARecommendedRowToStandOver() {
+        let ultra = model(id: "parakeet-ultra-coreml", recommended: true)
+        let cleanup = model(
+            id: "s1-mini-q4km", name: "S1-mini", kind: .cleanup, role: "Cleanup", required: "Halo keeps S1-mini.",
+            inUse: false, recommended: true)
+        let installed = ModelsSettingsViewState.make(input(models: [ultra, cleanup]))
+        #expect(installed.recommendationLine == nil)
+        #expect(installed.downloadTitle == nil)
+
+        let fallback = model(
+            id: "parakeet-tdt-v2", name: "Parakeet TDT v2", role: "English fallback", required: nil, inUse: false,
+            phase: .missing, checked: false)
+        let boosting = model(
+            id: "parakeet-ctc-110m-coreml", name: ModelsSettingsViewState.boostingName,
+            role: ModelsSettingsViewState.boostingRole, bytes: 102_802_455, required: nil, inUse: false,
+            phase: .missing, checked: false)
+        let optional = ModelsSettingsViewState.make(input(models: [ultra, fallback, cleanup, boosting]))
+        #expect(optional.recommendationLine == nil)
+        #expect(optional.downloadTitle == "Select a model")
+
+        var unknown = input(models: [ultra, cleanup], memoryKnown: false)
+        unknown.models[0].phase = .missing
+        #expect(ModelsSettingsViewState.make(unknown).recommendationLine == ModelDownloadCopy.unavailableLine)
+    }
+
+    /// QA MODELS-2: a failed or paused download keeps its checkbox and says what happened, with its repair buttons.
+    @Test func aFailedOrPausedCheckboxRowSaysWhatHappened() {
+        let failed = model(
+            id: "parakeet-tdt-v2", name: "Parakeet TDT v2", role: "English fallback", required: nil, inUse: false,
+            phase: .failed("The download didn't match its checksum, so Halo discarded it."))
+        let row = ModelsSettingsViewState.make(input(models: [failed])).speechRows[0]
+        #expect(row.showsCheckbox)
+        #expect(row.checkNote == "The download didn't match its checksum, so Halo discarded it.")
+        #expect(row.verifyTitle == "Verify Now")
+        #expect(row.removeTitle == "Remove")
+
+        let paused = model(
+            id: "parakeet-tdt-v2", name: "Parakeet TDT v2", role: "English fallback", required: nil, inUse: false,
+            phase: .partial(stagedBytes: 300_000_000))
+        let pausedRow = ModelsSettingsViewState.make(input(models: [paused])).speechRows[0]
+        #expect(pausedRow.checkNote == "Paused. 0.3 GB of 0.6 GB kept.")
+        #expect(pausedRow.removeTitle == ModelsSettingsViewState.discardTitle)
+        #expect(pausedRow.verifyTitle == nil)
+
+        // Parakeet Ultra failed its check: the sentence and Verify Now, no Remove, and why it stays.
+        let ultra = model(phase: .failed("The download didn't match its checksum, so Halo discarded it."))
+        let ultraRow = ModelsSettingsViewState.make(input(models: [ultra])).speechRows[0]
+        #expect(ultraRow.checkNote == "The download didn't match its checksum, so Halo discarded it.")
+        #expect(ultraRow.verifyTitle == "Verify Now")
+        #expect(ultraRow.removeTitle == nil)
+        #expect(ultraRow.removeReason == "Halo needs it.")
+
+        let missing = ModelsSettingsViewState.make(input(models: [model(required: nil, phase: .missing)]))
+        #expect(missing.speechRows[0].checkNote == nil)
+        #expect(missing.downloadEnabled)
+        #expect(missing.downloadNotice == nil)
+    }
+
+    /// A paused download only needs the rest of its bytes, so it can still fit a nearly full disk.
+    @Test func thePausedRemainderDecidesWhetherTheDownloadFits() {
+        let paused = model(required: nil, phase: .partial(stagedBytes: 600_000_000))
+        let state = ModelsSettingsViewState.make(input(free: 100_000_000, models: [paused]))
+        #expect(state.downloadEnabled)
+        #expect(state.downloadNotice == nil)
+        #expect(state.speechRows[0].checkNote == "Paused. 0.6 GB of 0.6 GB kept.")
+        // Parakeet Ultra paused: no Discard, which Settings would refuse for a model Halo needs.
+        let required = ModelsSettingsViewState.make(input(models: [model(phase: .partial(stagedBytes: 1))]))
+        #expect(required.speechRows[0].removeTitle == nil)
+    }
+
+    /// QA MODELS-4: Storage counts the language models, and a stopped download's kept bytes can be discarded.
+    @Test func storageCountsLanguageModelsAndOffersDiscard() {
+        let speech = ModelsSettingsViewState.make(input(models: [model()]))
+        func llm(_ id: String, _ phase: LanguageModelsInput.Phase, staged: Int64 = 0) -> LanguageModelsInput.Model {
+            LanguageModelsInput.Model(
+                id: id, name: id, bytes: 3_100_000_000, revision: "r", hallmark: "h", phase: phase,
+                stagedBytes: staged)
+        }
+        let language = LanguageModelsViewState.make(
+            LanguageModelsInput(
+                offerEnabled: false, memory: .unknown,
+                models: [
+                    llm("Qwen3.5-4B", .ready), llm("Qwen3.5-9B", .missing, staged: 2_900_000_000),
+                    llm("Qwen3.6-35B-A3B", .missing),
+                ], pickID: nil))
+        let storage = speech.storage(adding: language)
+        #expect(storage.line == "Models on this Mac: 6.6 GB. 120 GB free.")
+        #expect(storage.items.map(\.name) == ["Parakeet Ultra", "Qwen3.5-4B", "Qwen3.5-9B"])
+        #expect(storage.items[1].size == "3.1 GB")
+        #expect(storage.items[1].discardMessage == nil)
+        #expect(storage.items[2].size == "2.9 GB kept")
+        #expect(storage.items[2].discardMessage == "Halo deletes the 2.9 GB of Qwen3.5-9B it kept from the download.")
+        // After Cancel with the offer off, the Language models section is gone; Storage still shows the kept bytes.
+        let cancelled = LanguageModelsViewState.make(
+            LanguageModelsInput(
+                offerEnabled: false, memory: .unknown, models: [llm("Qwen3.5-9B", .missing, staged: 2_900_000_000)],
+                pickID: nil))
+        #expect(!cancelled.showsSection)
+        #expect(speech.storage(adding: cancelled).items.last?.discardMessage != nil)
+        #expect(speech.storage(adding: nil).line == speech.storageLine)
+        #expect(speech.storageLine == "Models on this Mac: 0.6 GB. 120 GB free.")
     }
 }

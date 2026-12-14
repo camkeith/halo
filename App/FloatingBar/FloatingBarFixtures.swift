@@ -9,13 +9,16 @@
             case listening, writing, ready, paused, notice, savedToDictations, recovered
             // improve-notch-island task 15.1: the card's longest notices and O16's capture-only state.
             case noticeD12, noticeB2Long, noticeD5Word, noticeM4, pttHiddenIndicator
+            /// Listening past an hour: the timer reads h:mm:ss and the bar is 256 pt wide.
+            case listeningHour
         }
 
         static func window(_ sample: Sample) -> NSWindow {
             let model = model(sample)
             let view = FloatingBarView(model: model, level: { level(sample) }, pause: {}, hide: {})
+            let size = model.size(at: Date())
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: model.size.width + 80, height: model.size.height + 80),
+                contentRect: NSRect(x: 0, y: 0, width: size.width + 80, height: size.height + 80),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Halo"
             window.contentView = NSHostingView(
@@ -31,6 +34,9 @@
             switch sample {
             case .listening:
                 return FloatingBarModel(kind: .listening(labeled: true), fill: 0.72, startedAt: started)
+            case .listeningHour:
+                return FloatingBarModel(
+                    kind: .listening(labeled: true), fill: 0.72, startedAt: Date().addingTimeInterval(-3_730))
             case .writing:
                 return FloatingBarModel(
                     kind: .writing(labeled: true), fill: 0.72, showStreak: true, startedAt: started)
@@ -68,7 +74,7 @@
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
-            case .listening, .pttHiddenIndicator: -16
+            case .listening, .listeningHour, .pttHiddenIndicator: -16
             case .paused: -36
             default: -60
             }

@@ -322,6 +322,16 @@ import Testing
         #expect(Content.make(Dictation(speech: loading)).engineLine == "Speech model not ready")
     }
 
+    /// The engine line asks again while Parakeet still loads behind Apple Speech (QA F9).
+    @Test func engineLineRefreshesWhileAnEngineLoads() {
+        let loading = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.en])
+        #expect(Content.make(Dictation(speech: loading)).engineLine.hasPrefix("Apple"))
+        #expect(AppDelegate.speechStatusNeedsRefresh(loading, language: .en))
+        #expect(!AppDelegate.speechStatusNeedsRefresh(Self.ultraReady, language: .en))
+        let none = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
+        #expect(AppDelegate.speechStatusNeedsRefresh(none, language: .en))
+    }
+
     @Test func chordsComeFromTheLookup() {
         let menu = Self.menu(Dictation(transcript: Self.transcript))
         #expect(menu.pasteItem.keyEquivalent == "v")

@@ -12,6 +12,7 @@ public struct ModelsSettingsView: View {
     private let languageActions: LanguageModelsActions
     @State private var pending: Pending?
     @State private var removingLanguageModel: LanguageModelsViewState.Row?
+    @State private var discarding: S.StorageItem?
     @State private var showsCatalog = false
 
     public init(
@@ -78,9 +79,18 @@ public struct ModelsSettingsView: View {
                 }
             }
             Section {
-                SettingsLine(text: state.storageLine)
-                ForEach(state.storageItems) { item in
-                    LabeledContent(item.name, value: item.size)
+                let storage = state.storage(adding: language)
+                SettingsLine(text: storage.line)
+                ForEach(storage.items) { item in
+                    LabeledContent(item.name) {
+                        HStack(spacing: HaloTokens.Spacing.sm) {
+                            Text(item.size)
+                            if item.discardMessage != nil {
+                                Button(S.discardTitle) { discarding = item }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
                 }
             } header: {
                 Text(S.storageTitle)
@@ -109,6 +119,16 @@ public struct ModelsSettingsView: View {
         } message: {
             Text(removingLanguageModel?.confirmRemove.message ?? "")
         }
+        .confirmationDialog(S.discardQuestion, isPresented: discardingPresented, titleVisibility: .visible) {
+            Button(S.discardTitle, role: .destructive) {
+                // Only a language model's stopped download is discarded here; the speech rows discard their own.
+                if let item = discarding { languageActions.perform(.discard, item.id) }
+                discarding = nil
+            }
+            Button(LanguageModelsViewState.cancelTitle, role: .cancel) { discarding = nil }
+        } message: {
+            Text(discarding?.discardMessage ?? "")
+        }
         .sheet(isPresented: $showsCatalog) {
             CatalogListView(
                 rows: language?.catalogRows ?? [], labLine: language?.best?.labLine,
@@ -128,6 +148,10 @@ public struct ModelsSettingsView: View {
         Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
     }
 
+    private var discardingPresented: Binding<Bool> {
+        Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } })
+    }
+
     private var removingPresented: Binding<Bool> {
         Binding(get: { removingLanguageModel != nil }, set: { if !$0 { removingLanguageModel = nil } })
     }
@@ -140,11 +164,27 @@ private struct ModelRowView: View {
 
     var body: some View {
         if row.showsCheckbox {
+            checkBody
+        } else {
+            installedBody
+        }
+    }
+
+    /// A not-yet-downloaded model: the checkbox, then what stopped its download and the buttons that repair it.
+    private var checkBody: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             ModelCheckRow(name: row.name, detail: row.checkDetail, checked: row.checked) {
                 actions.toggle(row.id)
             }
-        } else {
-            installedBody
+            if let note = row.checkNote {
+                SettingsLine(text: note)
+            }
+            if row.verifyTitle != nil || row.removeTitle != nil {
+                buttons
+            }
+            if let reason = row.removeReason, row.checkNote != nil {
+                SettingsLine(text: reason)
+            }
         }
     }
 
@@ -170,35 +210,36 @@ private struct ModelRowView: View {
             if let hallmark = row.hallmark {
                 HallmarkView(text: hallmark)
             }
-            HStack(spacing: HaloTokens.Spacing.sm) {
-                if let title = row.verifyTitle {
-                    Button(title) { actions.verify(row.id) }
-                }
-                if let title = row.downloadTitle {
-                    Button(title) {
-                        if let message = row.confirmDownload {
-                            pending = .redownload(row, message)
-                        } else {
-                            actions.download(row.id)
-                        }
-                    }
-                }
-                if row.showInFinder {
-                    Button("Show in Finder") { actions.showInFinder(row.id) }
-                }
-                if let title = row.removeTitle {
-                    Button(title) {
-                        if row.removeEnabled { pending = .remove(row) }
-                    }
-                    .disabled(!row.removeEnabled)
-                }
-            }
-            .controlSize(.small)
+            buttons
             if let reason = row.removeReason {
                 SettingsLine(text: reason)
             }
         }
         .padding(.vertical, HaloTokens.Spacing.xxs)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            if let title = row.verifyTitle {
+                Button(title) { actions.verify(row.id) }
+            }
+            if let title = row.downloadTitle {
+                Button(title) {
+                    if let message = row.confirmDownload {
+                        pending = .redownload(row, message)
+                    } else {
+                        actions.download(row.id)
+                    }
+                }
+            }
+            if row.showInFinder {
+                Button("Show in Finder") { actions.showInFinder(row.id) }
+            }
+            if let title = row.removeTitle {
+                Button(title) { pending = .remove(row) }
+            }
+        }
+        .controlSize(.small)
     }
 }
 
@@ -215,7 +256,9 @@ private enum Pending: Identifiable {
 
     var title: String {
         switch self {
-        case .remove: "Remove this model?"
+        case .remove(let row):
+            row.removeTitle == ModelsSettingsViewState.discardTitle
+                ? ModelsSettingsViewState.discardQuestion : "Remove this model?"
         case .redownload: "Re-download this model?"
         }
     }
