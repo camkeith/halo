@@ -1,7 +1,8 @@
 import AppKit
 import QuartzCore
 
-/// The live hourglass. Listening fills it from the bottom. Writing strokes one gold streak around the
+/// The live hourglass. Listening fills it from the bottom under a liquid edge that laps only while the level changes
+/// (`LiquidSurface`); every other state's edge is flat. Writing strokes one gold streak around the
 /// centerline. Ready fills the lower lobe and turns the ribbon halfway, once, while the fill mask stays
 /// upright. Paused freezes the mask and fades to ink-3. A notice is the still ink-3 ribbon with no gold. No shadow
 /// and no filter: gold is the ribbon, not a glow. A model with `reduceMotion` set gets per-state stills instead:
@@ -40,6 +41,7 @@ final class HourglassMarkView: NSView {
             guard ribbonHeight != oldValue else { return }
             applyGeometry()
             layoutLayers()
+            flatWaterline = nil
             setFill(fillFraction)
             if streakWanted {
                 stopStreak()
@@ -55,6 +57,14 @@ final class HourglassMarkView: NSView {
     private var reduced = false
     /// The fill the level mask shows, kept so a new ribbon height can redraw it.
     private var fillFraction: CGFloat = 0
+    /// The fill's mean waterline in points from the bottom of the ribbon box.
+    var fillHeight: CGFloat { ribbonHeight * fillFraction }
+    /// The liquid edge. Only the display link steps it, so every frame the link does not drive is flat.
+    private(set) var surface = LiquidSurface()
+    /// The edge's sample points, reused every frame.
+    private var edgeSamples = LiquidSurface.sampleBuffer()
+    /// The waterline of the flat edge on screen, so an unchanged flat edge writes nothing. Nil while it is a wave.
+    private var flatWaterline: CGFloat?
     /// True while finalizing is still showing the listening ribbon, before the streak.
     private var holdingFill = false
     /// The ribbon height to keep during that hold.
@@ -70,7 +80,8 @@ final class HourglassMarkView: NSView {
     let ink = CAShapeLayer()
     /// Stays axis-aligned. Its mask is the lower-lobe window.
     private let goldWindow = CALayer()
-    let levelMask = CALayer()
+    /// Covers the whole ribbon box. The waterline is in its path.
+    let levelMask = CAShapeLayer()
     /// The gold ribbon, turned with `turn` and clipped by `levelMask`.
     private let goldTurn = CALayer()
     let gold = CAGradientLayer()
@@ -215,11 +226,12 @@ final class HourglassMarkView: NSView {
         sampledFill = nil
         showGoldRibbon()
         // Grow the gold mask symmetrically from a visible waist on the first frame, without a meter link.
-        let side = ribbonHeight
         setFill(1)
-        let draw = CABasicAnimation(keyPath: "bounds")
-        draw.fromValue = CGRect(x: 0, y: 0, width: side, height: 3 * scaleFactor)
-        draw.toValue = levelMask.bounds
+        let waist = 3 * scaleFactor
+        let draw = CABasicAnimation(keyPath: "path")
+        draw.fromValue = CGPath(
+            rect: CGRect(x: 0, y: (ribbonHeight - waist) / 2, width: ribbonHeight, height: waist), transform: nil)
+        draw.toValue = CGPath(rect: CGRect(x: 0, y: 0, width: ribbonHeight, height: ribbonHeight), transform: nil)
         draw.beginTime = levelMask.convertTime(start, from: nil)
         draw.duration = HaloTokens.Motion.drawOn
         // Hold the final frame until Listening takes over; it removes this animation before metering.
@@ -351,7 +363,9 @@ final class HourglassMarkView: NSView {
         gold.shadowOpacity = 0
         configureGradient(gold)
         goldWindow.mask = levelMask
-        levelMask.backgroundColor = NSColor.black.cgColor
+        levelMask.fillRule = .nonZero
+        levelMask.fillColor = NSColor.black.cgColor
+        levelMask.shadowOpacity = 0
         goldWindow.addSublayer(goldTurn)
         goldTurn.addSublayer(gold)
         host.addSublayer(goldWindow)
@@ -405,9 +419,9 @@ final class HourglassMarkView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         place(host, in: box)
-        for sub in [turn, ghost, ghostMask, ink, goldWindow, goldTurn, gold, goldMask, streakHost, streakMask]
-            + streaks
-        {
+        for sub in [
+            turn, ghost, ghostMask, ink, goldWindow, levelMask, goldTurn, gold, goldMask, streakHost, streakMask,
+        ] + streaks {
             place(sub, in: local)
         }
         root.masksToBounds = false
@@ -452,23 +466,41 @@ final class HourglassMarkView: NSView {
         return color
     }
 
+    /// Fills to `fill` under a flat edge: every state but live listening.
     private func setFill(_ fill: CGFloat) {
         fillFraction = min(1, max(0, fill))
-        let height = ribbonHeight * fillFraction
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        levelMask.bounds = CGRect(x: 0, y: 0, width: ribbonHeight, height: height)
-        levelMask.position = CGPoint(x: ribbonHeight / 2, y: height / 2)
-        CATransaction.commit()
+        flattenEdge()
     }
 
-    private func setFillFromLevel() {
+    private func flattenEdge() {
+        surface.reset()
+        drawFill()
+    }
+
+    /// Follows the level. Only a display link frame passes its time and moves the surface; a layout pass redraws it.
+    private func setFillFromLevel(frame time: TimeInterval? = nil) {
         let reading = level?() ?? FloatingBarMotion.stoppedLevelDBFS
         // stop() and pauseInput() assign the floor at once. A live meter reaches empty through -60 first.
-        guard reading.isFinite, reading > FloatingBarMotion.stoppedLevelDBFS else { return }
-        let fill = FloatingBarReducer.fillFraction(reading)
-        sampledFill = fill
-        setFill(fill)
+        if reading.isFinite, reading > FloatingBarMotion.stoppedLevelDBFS {
+            fillFraction = FloatingBarReducer.fillFraction(reading)
+            sampledFill = fillFraction
+        }
+        // The held fill still steps the surface, so a wave never freezes under a stopped meter.
+        if let time, !reduced { surface.step(fill: fillFraction, at: time) }
+        drawFill()
+    }
+
+    private func drawFill() {
+        let waterline = fillHeight
+        let amplitude = surface.amplitude(waterline: waterline, ribbonHeight: ribbonHeight)
+        guard amplitude > 0 || flatWaterline != waterline else { return }
+        flatWaterline = amplitude > 0 ? nil : waterline
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        levelMask.path = LiquidSurface.path(
+            side: ribbonHeight, waterline: waterline, amplitude: amplitude, phase: surface.phase,
+            samples: &edgeSamples)
+        CATransaction.commit()
     }
 
     private func fadeFillsToInk() {
@@ -610,6 +642,7 @@ final class HourglassMarkView: NSView {
         link?.invalidate()
         link = nil
         silence = SilencePause()
+        flattenEdge()
     }
 
     /// The link keeps the view alive until `invalidate`. A link created before the view has a window
@@ -632,11 +665,15 @@ final class HourglassMarkView: NSView {
 
     func sampleMeterFrame(at time: TimeInterval) {
         guard let link, !link.isPaused else { return }
-        setFillFromLevel()
+        setFillFromLevel(frame: time)
         if let meterActivity {
             // The capture gate's wake is independent of both display frames and the no-input cue.
             silence.update(gateOpen: meterActivity.gateOpen(), gateOpened: false, now: time)
-            if silence.isPaused { link.isPaused = true }
+            if silence.isPaused {
+                // The last frame before the pause stays on screen, so it is flat.
+                flattenEdge()
+                link.isPaused = true
+            }
         }
     }
 
