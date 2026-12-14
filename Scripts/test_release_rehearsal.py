@@ -63,6 +63,21 @@ class NoticesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NOTICES_LANE"):
             release_rehearsal.notices(resolved, self.checkouts, self.root, lane="Debug")
 
+    def test_notice_files_and_nested_licenses_travel_with_their_pin(self):
+        write(self.checkouts / "swift-crypto/LICENSE.txt", "Apache\n")
+        write(self.checkouts / "swift-crypto/NOTICE.txt", "crypto notice\n")
+        write(self.checkouts / "mlx-swift/LICENSE", "MIT for mlx\n")
+        for relative in release_rehearsal.NESTED_LICENSES["mlx-swift"]:
+            write(self.checkouts / "mlx-swift" / relative, f"nested {relative}\n")
+        resolved = self.resolved(("swift-crypto", "https://github.com/apple/swift-crypto.git"),
+                                 ("mlx-swift", "https://github.com/ml-explore/mlx-swift"))
+        text = release_rehearsal.notices(resolved, self.checkouts, self.root)
+        self.assertIn("crypto notice", text)
+        self.assertIn("nested Source/Cmlx/metal-cpp/LICENSE.txt", text)
+        (self.checkouts / "mlx-swift/Source/Cmlx/fmt/LICENSE").unlink()
+        with self.assertRaisesRegex(ValueError, "missing license for: mlx-swift"):
+            release_rehearsal.notices(resolved, self.checkouts, self.root)
+
     def test_missing_license_fails_closed(self):
         resolved = self.resolved(("yyjson", "https://github.com/ibireme/yyjson.git"))
         (self.checkouts / "yyjson").mkdir(parents=True)

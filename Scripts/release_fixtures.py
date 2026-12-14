@@ -388,6 +388,7 @@ SUITES = {
     "rehearsal": (
         "test_release_rehearsal.NoticesTests.test_each_shipping_pin_and_vendored_source_appears_once",
         "test_release_rehearsal.NoticesTests.test_release_lane_notices_leave_out_what_only_distribution_links",
+        "test_release_rehearsal.NoticesTests.test_notice_files_and_nested_licenses_travel_with_their_pin",
         "test_release_rehearsal.NoticesTests.test_missing_license_fails_closed",
         "test_release_rehearsal.NoticesTests.test_missing_vendored_license_fails_closed",
         "test_release_rehearsal.UnsignedImageTests.test_image_holds_app_notices_and_applications_link_and_is_not_promotable",

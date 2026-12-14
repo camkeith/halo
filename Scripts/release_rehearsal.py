@@ -32,6 +32,10 @@ INTRODUCTIONS = {
 }
 # Pinned copies that ship instead of a checkout file: Sparkle is a binary artifact (task 5.1).
 PINNED_LICENSES = {"sparkle": "docs/third-party/Sparkle-LICENSE.txt"}
+# Notices that a license alone does not carry: Apache-2.0 NOTICE files, acknowledgements, and code nested in a pin.
+NOTICE_PATTERNS = ("NOTICE*", "ACKNOWLEDGMENTS*", "ThirdPartyLicenses/*")
+NESTED_LICENSES = {"mlx-swift": tuple(f"Source/Cmlx/{name}" for name in (
+    "metal-cpp/LICENSE.txt", "fmt/LICENSE", "json/LICENSE.MIT", "mlx/LICENSE", "mlx-c/LICENSE"))}
 VENDORED = (
     ("GRDB (Halo fork)", "Packages/HaloData/Vendor/GRDB/LICENSE"),
     ("SQLCipher", "Packages/HaloData/Vendor/SQLCipher/LICENSE.txt"),
@@ -53,6 +57,13 @@ def license_file(checkout):
     return None
 
 
+def extra_notices(checkout, identity):
+    """The checkout's notice files beside its license; a nested license that moved fails closed."""
+    found = [path for pattern in NOTICE_PATTERNS for path in sorted(checkout.glob(pattern)) if path.is_file()]
+    nested = [checkout / relative for relative in NESTED_LICENSES.get(identity, ())]
+    return found + nested if all(path.is_file() for path in nested) else None
+
+
 def checkout_for(checkouts, location):
     name = location.rstrip("/").rsplit("/", 1)[-1]
     name = name[:-4] if name.endswith(".git") else name
@@ -72,16 +83,20 @@ def notices(resolved, checkouts, root=ROOT, lane="Distribution"):
         if identity in skipped:
             continue
         state = pin["state"]
+        extras = []
         if identity in PINNED_LICENSES:
             source = root / PINNED_LICENSES[identity]
         else:
             checkout = checkout_for(checkouts, pin["location"])
             source = license_file(checkout) if checkout else None
-        if source is None or not source.is_file():
+            extras = extra_notices(checkout, identity) if checkout else None
+        if source is None or not source.is_file() or extras is None:
             missing.append(identity)
             continue
         heading = f"{identity} {state.get('version', '')} ({state['revision']}) {pin['location']}"
-        sections.append((heading, source.read_text(encoding="utf-8")))
+        texts = [source.read_text(encoding="utf-8")]
+        texts += [f"--- {path.relative_to(checkout)} ---\n\n{path.read_text(encoding='utf-8')}" for path in extras]
+        sections.append((heading, "\n\n".join(text.rstrip() for text in texts)))
     for name, relative in VENDORED:
         source = root / relative
         if not source.is_file():
