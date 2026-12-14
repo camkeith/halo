@@ -411,12 +411,22 @@
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
 
+        /// `-HaloSnapshotOnly <prefix>[,<prefix>...]` limits a run to the entries whose names start with one of the
+        /// prefixes, for re-checking one surface; `make snapshots` never passes it, so the full run stays the gate.
+        static var selectedWindows: [(name: String, make: @MainActor () -> NSWindow)] {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-HaloSnapshotOnly"), arguments.indices.contains(index + 1)
+            else { return windows }
+            let prefixes = arguments[index + 1].split(separator: ",").map(String.init)
+            return windows.filter { entry in prefixes.contains { entry.name.hasPrefix($0) } }
+        }
+
         private static func run(folder: String) async throws {
             // `open` launches with `/` as the working directory, so a relative folder is refused.
             guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
             let directory = URL(filePath: folder, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            for entry in windows {
+            for entry in selectedWindows {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
                     // No open or close animation. AppKit's window transform animation crashes

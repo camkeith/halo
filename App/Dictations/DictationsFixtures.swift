@@ -55,7 +55,9 @@
                 }
             case .playerSticky:
                 openDetail(window) { detail in
-                    detail.contentView.scroll(to: NSPoint(x: 0, y: 260))
+                    // As a user scroll does: the clip view keeps its x (the inset under the sidebar).
+                    let origin = detail.contentView.bounds.origin
+                    detail.contentView.scroll(to: NSPoint(x: origin.x, y: origin.y + 700))
                     detail.reflectScrolledClipView(detail.contentView)
                 }
             case .changes: openDetail(window) { $0.changesExpanded = true }
@@ -205,8 +207,13 @@
             case .playerPaused, .playerSpeed:
                 build(selection: mail.id) { $0.player = player(mail, engaged: true, notch: 3) }
             case .playerShort: build(selection: messages.id) { $0.player = player(messages, engaged: true) }
-            case .playerLong, .playerSticky:
-                build(selection: notes.id) { $0.player = player(notes, engaged: true, duration: 2_700) }
+            case .playerLong, .playerSticky, .playerJump:
+                personal(
+                    {
+                        var input = longItem
+                        input.player = player(longItem, isPlaying: sample == .playerJump, engaged: true)
+                        return input
+                    }())
             case .playerTriple:
                 build(selection: mail.id) { $0.player = player(mail, isPlaying: true, engaged: true, notch: 7) }
             case .playerChapters, .playerHover:
@@ -228,10 +235,6 @@
                 }
             case .playerContrast:
                 build(selection: mail.id) { $0.player = player(mail, engaged: true, notch: 5) }
-            case .playerJump:
-                build(selection: notes.id) {
-                    $0.player = player(notes, isPlaying: true, engaged: true, duration: 2_700)
-                }
             case .recovered: build(selection: recoveredItem.id)
             case .untranscribed: build(selection: untranscribed.id)
             case .audioExpired:
@@ -386,6 +389,29 @@
 
         private static let items = [notes, mail, browser, messages, cleaned, recoveredItem, untranscribed]
 
+        /// A 45 minute dictation long enough to scroll, for the long, sticky and Jump to Playing player states.
+        private static let longItem = item(
+            "fixture-long", day: 3, hour: 9, minute: 15, app: "Notes", seconds: 2_700,
+            text: [
+                "Notes for the planning review. The first thing is the onboarding flow, which still asks for the "
+                    + "microphone before it explains why, and three people in the study stopped right there.",
+                "The second thing is the download step. It shows the size and the time left, which helped, but "
+                    + "nobody understood what the hallmark meant until someone pointed at it.",
+                "For the meetings work, the plan is to land capture first and the replay after it, with the same "
+                    + "player as dictations so the speeds and the keyboard behave the same way in both places.",
+                "On the numbers, the latency is fine on the newer machines and borderline on the base model, so "
+                    + "we should measure again on the base model before we promise anything in the release notes.",
+                "Questions for Thursday: who owns the release notes, whether the beta opens to the wider group, "
+                    + "and what we do about the two bugs from last week if the fixes are not ready in time.",
+                "Action items so far. Send the report today. Book the room for Thursday. Share the agenda with "
+                    + "everyone who joined last week, and ask the design group for the new screens by Wednesday.",
+                "One more thing on the player itself. The speed control should stay where it is, and the words "
+                    + "should keep turning darker as they play, because that is what made the test sessions easy "
+                    + "to follow.",
+                "That is everything for now. I will add the decisions after the review and send the summary to "
+                    + "the whole team the same afternoon.",
+            ].joined(separator: "\n"))
+
         // MARK: Personalized items (add-personalization D19)
 
         /// Three kinds of replacement: a dictionary spelling, a name read on screen and a snippet.
@@ -483,7 +509,9 @@
                 let t = Double(index) / Double(WaveformEnvelope.peaksPerSecond)
                 let phrase = max(0, sin(t * 0.9) * 0.5 + 0.55)
                 let syllable = pow(abs(sin(t * 9.5)), 2)
-                let pause = sin(t * 0.37) > 0.92 ? 0.05 : 1
+                // Thinking pauses of a minute or more in a long dictation, so its reduced contour keeps gaps (D10).
+                let thinking = seconds > 600 && sin(t * 0.011) > 0.8 ? 0.02 : 1
+                let pause = (sin(t * 0.37) > 0.92 ? 0.05 : 1) * thinking
                 peaks[index] = Float(min(1, (0.08 + phrase * syllable * 0.8 + noise * 0.08) * pause))
             }
             return WaveformEnvelope(peaks: peaks)
