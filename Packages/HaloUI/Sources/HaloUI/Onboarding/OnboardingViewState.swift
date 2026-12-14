@@ -89,8 +89,8 @@ public enum TryPhase: Sendable, Equatable {
     /// `level` in dBFS, `elapsed` in seconds.
     case listening(level: Double, elapsed: Double, handsFree: Bool)
     case writing
-    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra;
-    /// `spoken` the words as spoken when cleanup changed them, shown under the result (add-dictation-cleanup D15).
+    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` while
+    /// Ultra loads; `spoken` the words as spoken when cleanup changed them, shown under the result (add-dictation-cleanup D15).
     case result(text: String, hallmark: String, caption: String?, spoken: String? = nil)
     /// One of the three message lines below.
     case message(String)

@@ -297,9 +297,9 @@ struct SelfTestService: Sendable {
     // MARK: Routing (D9)
 
     /// The engine dictation uses: `SpeechRoute`'s answer for the dictation language, the user's `pin`, the service's
-    /// latest status and the checks.
-    func speechRoute(pin: SpeechEngineID?) -> SpeechRoute {
-        SpeechRoute(language: language(), choice: pin, status: speechStatus, checks: speechChecks)
+    /// latest status and the checks. A pass over a stored dictation asks for that dictation's `language`.
+    func speechRoute(pin: SpeechEngineID?, language: DictationLanguage? = nil) -> SpeechRoute {
+        SpeechRoute(language: language ?? self.language(), choice: pin, status: speechStatus, checks: speechChecks)
     }
 
     /// The engine dictation and Try it pass as preferred.

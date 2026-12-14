@@ -199,6 +199,17 @@ The engine dictation uses SHALL follow from the dictation language, the user's e
 - **WHEN** Ultra failed, v2 passed, and Ultra's Check Again runs
 - **THEN** dictation stays on Parakeet TDT v2 until Ultra passes
 
+### Requirement: Stored dictations use dictation's engine
+Launch recovery, Dictations' Transcribe and the failure notice's Retry SHALL use the engine dictation would use for the stored dictation's own language, the user's engine choice included. Launch recovery SHALL wait while the only engine that can serve is a failed one that dictation goes around and its replacement is still loading.
+
+#### Scenario: A stored dictation after a crash
+- **WHEN** Ultra is ready but failed its check, Parakeet TDT v2 passed, and Halo transcribes a recovered English dictation, or the user presses Transcribe or the failure notice's Retry
+- **THEN** the pass asks for Parakeet TDT v2; a German dictation asks for Apple Speech when it has German, whatever the dictation language is now
+
+#### Scenario: Recovery while the replacement loads
+- **WHEN** a recovered dictation waits, the failed Ultra is ready and the passed Parakeet TDT v2 is still loading
+- **THEN** recovery waits for Parakeet TDT v2 and stores no text from Ultra
+
 ### Requirement: A failed speech engine is routed around
 With the engine choice on Automatic, when the engine the routing table uses for English, or one before it in routing order, failed its latest check, dictation and Try it SHALL use the first later engine (Parakeet TDT v2, then Apple Speech) that can serve and whose latest check passed, without writing any setting, and the failed row SHALL say which engine dictation uses. When the failed engine later passes, Automatic SHALL route to it again.
 
@@ -286,7 +297,7 @@ When Try it's engine failed and nothing later passed, Try it SHALL show its engi
 - **THEN** the headline reads "The speech model needs another try.", the footer's primary is "Use Apple Speech" with Check Again beside it, and Ultra's plate row keeps its sentence with no buttons
 
 ### Requirement: Try it routes by what is on this Mac
-Try it SHALL route to the pin or the route-around engine when set, else to Parakeet Ultra for its languages when Ultra is on this Mac or on its way, else to Parakeet TDT v2 for English, else to Apple Speech when it has the language. Apple Speech, which is no download, SHALL serve without a check unless its check failed.
+Try it SHALL route to the pin or the route-around engine when set, else to Parakeet Ultra for its languages when Ultra is on this Mac or on its way, else to Parakeet TDT v2 for English on the same terms, else to the engine dictation uses now. A download that failed or was paused SHALL NOT count as on its way. Apple Speech, which is no download, SHALL serve without a check unless its check failed.
 
 #### Scenario: Waiting on Parakeet TDT v2
 - **WHEN** only Parakeet TDT v2 is installed and v2's check runs
@@ -295,6 +306,14 @@ Try it SHALL route to the pin or the route-around engine when set, else to Parak
 #### Scenario: No download and Apple's English
 - **WHEN** the user chose Download later and Apple Speech has English
 - **THEN** Try it is ready with Apple Speech
+
+#### Scenario: Ultra's download failed and another engine serves
+- **WHEN** the engine choice is Automatic, Ultra's download failed or is paused, and Parakeet TDT v2 passed or Apple Speech has English
+- **THEN** Try it is ready with that engine; with no engine that serves, it says the speech model didn't download and offers Try Again
+
+#### Scenario: The loading caption
+- **WHEN** Try it shows a result
+- **THEN** it says "Parakeet Ultra is still loading, so <Engine> wrote this." only when Try it routes to Ultra, Ultra was loading as the recording began, and another engine wrote the words
 
 #### Scenario: A relaunch into Try it while Ultra loads
 - **WHEN** Halo relaunches at Try it with Ultra's passed result stored and the first status read reports Ultra loading

@@ -926,6 +926,16 @@ import Testing
         #expect(harness.model.preferredEngine(pin: nil) == nil)
     }
 
+    /// A pass over a stored dictation asks for that dictation's language, not the dictation language now.
+    @Test("a stored dictation's language decides its route") func routeForAnotherLanguage() async {
+        let harness = await ultraFailedV2Passed()
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.appleLanguages = [.de] }
+        await harness.model.readStatus()
+        #expect(harness.model.speechRoute(pin: nil).preferred == .parakeetV2)
+        #expect(harness.model.speechRoute(pin: nil, language: .de).preferred == .appleSpeech)
+    }
+
     /// The service's own table already skips an engine whose load failed, so the route comes from the checks.
     @Test("route-around uses a passed v2 when ultra failed to load") func routeAroundAfterLoadFailureUsesV2() async {
         let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])

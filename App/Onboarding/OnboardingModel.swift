@@ -185,8 +185,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             settings: dictation.settings,
             cleanup: TryItCleanup(
                 settings: dictation.cleanupSettings, cleaner: dictation.cleaner, lowPower: dictation.lowPower),
-            preferredEngine: { [weak selfTests, settings = dictation.settings] in
-                selfTests?.preferredEngine(pin: settings.speechPin) ?? settings.speechPin
+            preferredEngine: { [selfTests, settings = dictation.settings] in
+                selfTests.preferredEngine(pin: settings.speechPin)
             },
             clock: clock, voiceOver: dictation.voiceOver)
         anywhere = AnywhereStep(
@@ -286,41 +286,51 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         return names
     }
 
-    /// The engine Try it records with and waits on (add-model-self-test D9): the preferred engine (the pin, or the
-    /// engine routed around a failed check) when it can run on this Mac, else the routing table's order over the
-    /// models on this Mac or on their way: Parakeet Ultra for its languages, Parakeet TDT v2 for English, then Apple
-    /// Speech when it has the language. So a Mac with only Parakeet TDT v2, or with no download and Apple's
-    /// English, waits on that engine; with none of them, Parakeet Ultra's download is what Try it offers.
+    /// The engine Try it records with and waits on (add-model-self-test D9): the one `SpeechRoute` asks for (the
+    /// user's choice, or the way around a failed check), else a model on this Mac or still on its way (the choice, then
+    /// Parakeet Ultra, then Parakeet TDT v2 for English), else the engine that serves dictation now. With none, the
+    /// model whose download stopped, which Try Again starts again, or Parakeet Ultra, which Try it offers to download.
     private var routedEngine: SpeechEngineID {
         let language = step == .anywhere ? dictation.settings.language : tryIt.language
-        let ultra = ModelRegistry.parakeetUltra.id
-        let v2 = ModelRegistry.parakeetV2.id
         let pin = dictation.settings.speechPin
+        let route = selfTests.speechRoute(pin: pin)
+        if let preferred = route.preferred,
+            selfTests.speechStatus != nil || preferred == .appleSpeech || arriving(preferred)
+        {
+            return preferred
+        }
+        var models: [SpeechEngineID] = []
+        if language.isUltraLanguage { models.append(.ultra) }
+        if language == .en { models.append(.parakeetV2) }
         // A chosen model still on its way has no engine in the service yet; Try it waits for it unless it failed.
-        let coming = pin.flatMap { engine in
-            engine == .appleSpeech || selfTests.checks[ModelSelfTests.modelID(for: engine)]?.isFailed == true
-                ? nil : engine
+        if let pin, models.contains(pin), arriving(pin),
+            selfTests.checks[ModelSelfTests.modelID(for: pin)]?.isFailed != true
+        {
+            return pin
         }
-        switch selfTests.preferredEngine(pin: pin) ?? coming {
-        case .parakeetV2? where language == .en && arriving(v2): return .parakeetV2
-        case .appleSpeech?: return .appleSpeech
-        case .ultra? where language.isUltraLanguage && arriving(ultra): return .ultra
-        default: break
-        }
-        if language.isUltraLanguage, arriving(ultra) { return .ultra }
-        if language == .en, arriving(v2) { return .parakeetV2 }
-        if selfTests.speechStatus?.appleLanguages.contains(language) == true { return .appleSpeech }
-        return language.isUltraLanguage ? .ultra : .appleSpeech
+        return models.first(where: arriving) ?? route.engine ?? models.first(where: stopped) ?? models.first
+            ?? .appleSpeech
     }
 
-    /// Whether a model is on this Mac or on its way: installing, queued, failed to install, chosen for the
-    /// download the user agreed to, or known to the speech service.
-    private func arriving(_ id: ModelSpec.ID) -> Bool {
-        let engine: SpeechEngineID = id == ModelRegistry.parakeetV2.id ? .parakeetV2 : .ultra
-        if let state = selfTests.speechStatus?.engines[engine], state != .notInstalled { return true }
+    /// Whether `engine`'s model is on this Mac or on its way: installing, queued, or chosen for the download the user
+    /// agreed to. Before the store answers, a model the speech service knows counts.
+    private func arriving(_ engine: SpeechEngineID) -> Bool {
+        let id = ModelSelfTests.modelID(for: engine)
         switch installer.readiness[id] {
-        case .ready?, .downloading?, .verifying?, .queued?, .paused?, .failed?: return true
-        case .missing?, nil: return consented(id) && choice.contains(id)
+        case .ready?, .downloading?, .verifying?, .queued?: return true
+        case .paused?, .failed?: return false
+        case .missing?: return consented(id) && choice.contains(id)
+        case nil:
+            if let state = selfTests.speechStatus?.engines[engine], state != .notInstalled { return true }
+            return consented(id) && choice.contains(id)
+        }
+    }
+
+    /// A download that failed or was paused: nothing brings the model here until the user acts.
+    private func stopped(_ engine: SpeechEngineID) -> Bool {
+        switch installer.readiness[ModelSelfTests.modelID(for: engine)] {
+        case .paused?, .failed?: true
+        default: false
         }
     }
 
@@ -344,7 +354,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let now = selfTests.speechRoute(pin: dictation.settings.speechPin).engine
         let nowFailed = if let now, case .failed? = selfTests.speechChecks[now] { true } else { false }
         return TryItConditions(
-            microphone: monitor.report.microphone, status: selfTests.speechStatus, wait: wait,
+            microphone: monitor.report.microphone, status: selfTests.speechStatus, engine: engine, wait: wait,
             engineChecked: checked && !nowFailed)
     }
 

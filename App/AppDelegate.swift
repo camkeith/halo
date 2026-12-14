@@ -188,7 +188,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.player = player
             let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
             self.history = history
-            retry = DictationRetry.live(speech)
             // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
             // The cleaner reads the self-tests' S1-mini gate and sessions take their route-around (add-model-self-test
             // D9, D10); the checks are created just below, over the controller's signals.
@@ -196,7 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let wiring = DictationWiring(
                 monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
                 allowsModel: { cleanupGate.withLock { $0 } },
-                engineRoute: { [weak self] pin in self?.selfTests?.preferredEngine(pin: pin) ?? pin })
+                engineRoute: { [weak self] pin in
+                    guard let selfTests = self?.selfTests else { return pin }
+                    return selfTests.preferredEngine(pin: pin)
+                })
             dictation = wiring
             // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
             // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
@@ -207,9 +209,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
             selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
             self.selfTests = selfTests
-            if let retry {
-                makeDictations(wiring: wiring, history: history, retry: retry, player: player)
-            }
+            // A pass over a stored dictation takes the engine dictation would use for its language (D9).
+            let retry = DictationRetry.live(
+                speech,
+                route: { [settings = wiring.settings] language in
+                    selfTests.speechRoute(pin: settings.speechPin, language: language)
+                })
+            self.retry = retry
+            makeDictations(wiring: wiring, history: history, retry: retry, player: player)
             attachDictation(wiring)
             observeLibraryInputs()
             observeSpeechStatus()

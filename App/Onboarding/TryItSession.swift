@@ -9,6 +9,8 @@ struct TryItConditions {
     var microphone: MicrophoneAccess
     /// The speech service's latest status; nil until it answers.
     var status: SpeechServiceStatus?
+    /// The engine Try it routes to (add-model-self-test D9). Another one may write while this one loads.
+    var engine = SpeechEngineID.ultra
     /// Why it waits, from the ledger row and the check of the engine Try it routes to (add-model-self-test D9).
     var wait: WaitReason
     /// That engine passed its check on this Mac, so Try it never records into an engine that failed or is
@@ -88,6 +90,8 @@ struct TryItCleanup {
     @ObservationIgnored private var forward: Task<Bool, Never>?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var capTask: Task<Void, Never>?
+    /// The recording began while Try it's engine, Parakeet Ultra, was still loading.
+    @ObservationIgnored private var ultraWasLoading = false
     /// The press that stopped a hands-free recording; its release does nothing.
     @ObservationIgnored private var swallowRelease = false
     @ObservationIgnored private let voiceOver: @MainActor () -> Bool
@@ -247,6 +251,8 @@ struct TryItCleanup {
         outcome = .ready
         activity = .recording
         sessionID = id
+        let now = conditions()
+        ultraWasLoading = now.engine == .ultra && now.status?.engines[.ultra] == .loading
         recordingCapture = capture
         recordings += 1
         // The step's meter already runs this capture; starting it again marks the press as the instant the
@@ -327,7 +333,7 @@ struct TryItCleanup {
         finish(
             .result(
                 text: text, hallmark: TryPhase.hallmark(engine: name, cleanup: model, seconds: seconds),
-                caption: engine == (preferredEngine() ?? .ultra) ? nil : TryPhase.fallbackCaption(engine: name),
+                caption: ultraWasLoading && engine != .ultra ? TryPhase.fallbackCaption(engine: name) : nil,
                 spoken: spoken))
     }
 

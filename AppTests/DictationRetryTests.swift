@@ -125,7 +125,8 @@ import Testing
                     engines: [.ultra: loading.withLock { $0 } ? .loading : .ready], appleLanguages: [.en])
                 await latest.note(status)
                 return status
-            })
+            },
+            route: { SpeechRoute(language: $0, choice: nil, status: latest.value, checks: [:]) })
         _ = await retry.retryOptions(language: .en, current: .ultra)
         _ = await retry.retryOptions(language: .en, current: .ultra)
         #expect(asked.withLock { $0 } == 2)
@@ -140,6 +141,52 @@ import Testing
         await latest.note(SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: []))
         #expect(await retry.automaticEngine(for: .en) == nil)
         #expect(asked.withLock { $0 } == 3)
+    }
+
+    /// The engine a pass with no pick asks for, and the language its session has (add-model-self-test D9).
+    private func asked(
+        _ language: DictationLanguage, checks: [SpeechEngineID: SpeechEngineCheck], choice: SpeechEngineID? = nil,
+        status: SpeechServiceStatus
+    ) async -> SpeechEngineID? {
+        let speech = FakeSpeech()
+        let retry = DictationRetry(speech: speech.transcriber, checks: checks, choice: choice, status: { status })
+        _ = await retry.automaticEngine(for: language)
+        let result = await retry.transcribe(samples: [0, 0], language: language, engine: nil)
+        #expect((try? result.get()) != nil)
+        let request = speech.state.withLock { $0.requests.first }
+        #expect(request?.language == language)
+        return request?.preferredEngine
+    }
+
+    /// Recovery, Transcribe and the notice's Retry go around a failed check as dictation does, for the dictation's own
+    /// language.
+    @Test func aPassWithNoPickUsesDictationsEngine() async {
+        let status = SpeechServiceStatus(
+            engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: [.en, .de])
+        let failed: [SpeechEngineID: SpeechEngineCheck] = [
+            .ultra: .failed(.transcriptMismatch), .parakeetV2: .passed,
+        ]
+        #expect(await asked(.en, checks: failed, status: status) == .parakeetV2)
+        #expect(await asked(.de, checks: failed, status: status) == .appleSpeech)
+        #expect(await asked(.en, checks: [.ultra: .passed, .parakeetV2: .passed], status: status) == nil)
+        #expect(await asked(.en, checks: failed, choice: .appleSpeech, status: status) == .appleSpeech)
+        #expect(await asked(.de, checks: [.ultra: .passed], choice: .parakeetV2, status: status) == nil)
+    }
+
+    /// With no pick, the engine the service really starts is fine: the asked one may have stopped serving since.
+    @Test func aPassWithNoPickTakesTheEngineTheServiceStarts() async throws {
+        let speech = FakeSpeech()
+        let fake = speech.transcriber
+        let retry = DictationRetry(
+            speech: DictationTranscriber(
+                prewarm: fake.prewarm, begin: { _ in .ultra }, append: fake.append, finish: fake.finish,
+                cancel: fake.cancel),
+            checks: [.ultra: .failed(.transcriptMismatch), .parakeetV2: .passed],
+            status: { SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: []) })
+        _ = await retry.automaticEngine(for: .en)
+        let result = await retry.transcribe(samples: [0, 0], language: .en, engine: nil)
+        #expect(try result.get().text == "Again.")
+        #expect(!speech.state.withLock { $0.events }.contains("cancel"))
     }
 
     @Test func aFallbackToAnotherEngineIsNotARetry() async {

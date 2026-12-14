@@ -17,7 +17,7 @@ protocol DictationRecoveryStore: Sendable {
 extension LocalStore: DictationRecoveryStore {}
 
 /// Transcribes the dictations an interrupted launch left behind (add-dictation-history D4), in creation order, once
-/// the speech service has an engine for each one's language, with Automatic routing through `DictationRetry`. An
+/// the speech service has an engine for each one's language, with the engine dictation would use (`DictationRetry`). An
 /// item whose language gets no engine (none is loading) stays untranscribed with Transcribe offered, and the batch
 /// moves on. Each pass is announced with `transcribing` and ends with `changed`, so Dictations shows the Writing
 /// motion and offers no other transcription meanwhile. Recovered text is only stored: this type has no inserter and

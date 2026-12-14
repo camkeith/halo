@@ -498,12 +498,12 @@ extension LocalStore: DictationsStore {}
         await runTranscription(id: pending.id, engine: chosen)
     }
 
-    /// The first transcription of an untranscribed dictation, with Automatic routing.
+    /// The first transcription of an untranscribed dictation, with the engine dictation would use.
     func transcribe(id: String) async {
         await runTranscription(id: id, engine: nil)
     }
 
-    /// The notice's in-place Retry (improve-notch-island D10, D16): the same history pass with Automatic routing,
+    /// The notice's in-place Retry (improve-notch-island D10, D16): the same history pass with dictation's engine,
     /// silent here because `NoticeCenter` announces its result. The stored dictation on success, nil on failure.
     func retryInPlace(id: String) async -> DictationRecord? {
         guard let fields = await runTranscription(id: id, engine: nil, announces: false),

@@ -20,20 +20,26 @@ actor DictationRetry {
     private let latest: LatestSpeechStatus
     /// Asks the service, which updates `latest`; only while there is no answer yet or a model is still loading.
     private let status: @Sendable () async -> SpeechServiceStatus?
+    /// The engine dictation would use for a stored dictation's language, from `latest` (add-model-self-test D9).
+    private let route: @MainActor @Sendable (DictationLanguage) -> SpeechRoute
     /// The pass in flight; the next one awaits it.
     private var tail: Task<Void, Never>?
 
     init(
         speech: DictationTranscriber, latest: LatestSpeechStatus,
-        status: @escaping @Sendable () async -> SpeechServiceStatus?
+        status: @escaping @Sendable () async -> SpeechServiceStatus?,
+        route: @escaping @MainActor @Sendable (DictationLanguage) -> SpeechRoute
     ) {
         self.speech = speech
         self.latest = latest
         self.status = status
+        self.route = route
     }
 
     /// The app's speech client, finishing every session as a history pass.
-    static func live(_ client: SpeechServiceClient) -> DictationRetry {
+    static func live(
+        _ client: SpeechServiceClient, route: @escaping @MainActor @Sendable (DictationLanguage) -> SpeechRoute
+    ) -> DictationRetry {
         DictationRetry(
             speech: DictationTranscriber(
                 prewarm: { _, _ in },
@@ -44,7 +50,8 @@ actor DictationRetry {
             latest: client.latest,
             // `prepare()` starts the first load. It would also restart every missing or failed one, so a load that
             // already runs is only read.
-            status: { try? await (client.latest.value == nil ? client.prepare() : client.status()) })
+            status: { try? await (client.latest.value == nil ? client.prepare() : client.status()) },
+            route: route)
     }
 
     /// The engines other than `current` that can serve `language` now, in `SpeechEngineID` order. Empty when the
@@ -59,9 +66,12 @@ actor DictationRetry {
         }
     }
 
-    /// The engine Automatic would use for `language` now; nil while none is ready or the service has not answered.
+    /// The engine launch recovery should wait for no longer: the one a pass in `language` gets now. Nil while none is
+    /// ready, the service has not answered, or only an engine that failed its check serves and its replacement loads.
     func automaticEngine(for language: DictationLanguage) async -> SpeechEngineID? {
-        await currentStatus()?.engine(for: language)
+        _ = await currentStatus()
+        let route = await route(language)
+        return route.engine == route.around ? nil : route.engine
     }
 
     /// False once the service answered and no model is loading: an engine missing now will not arrive by waiting.
@@ -75,7 +85,8 @@ actor DictationRetry {
         return await status() ?? known
     }
 
-    /// Transcribes `samples` in `language` with `engine` (nil is Automatic), after any pass already running.
+    /// Transcribes `samples` in `language` with `engine`, after any pass already running. Nil is the engine dictation
+    /// would use for that language, never one whose failed check dictation goes around.
     func transcribe(
         samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
     ) async -> Result<Transcript, Failure> {
@@ -94,10 +105,13 @@ actor DictationRetry {
         let label = engine?.rawValue ?? "auto"
         guard !samples.isEmpty else { return failed(.noAudio, engine: label) }
         let sessionID = UUID()
+        let preferred = if let engine { engine } else { await route(language).preferred }
         do {
             let started = try await speech.begin(
-                SpeechSessionRequest(sessionID: sessionID, language: language, kind: .history, preferredEngine: engine))
-            // The service falls back to Automatic when the chosen engine can no longer serve; that is not a retry.
+                SpeechSessionRequest(
+                    sessionID: sessionID, language: language, kind: .history, preferredEngine: preferred))
+            // The service falls back to Automatic when the engine the user picked can no longer serve; that is not a
+            // retry. With no pick, any engine that serves will do.
             if let engine, started != engine {
                 await speech.cancel(sessionID)
                 return failed(.engineUnavailable, engine: label)

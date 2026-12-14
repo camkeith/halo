@@ -270,6 +270,36 @@ import Testing
         #expect(try await store.dictation(id: ids[0])?.state == .untranscribed)
     }
 
+    /// Parakeet Ultra failed its check and loads first; Parakeet TDT v2, which passed, is still loading. Recovery waits
+    /// for v2 instead of storing the words of the engine Halo knows is wrong (add-model-self-test D9).
+    @Test func recoveryWaitsForTheEngineAroundAFailedCheck() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let speech = ScriptedSpeech([.success("the right words")])
+        let readiness = readiness
+        let retry = DictationRetry(
+            speech: speech.transcriber, checks: [.ultra: .failed(.transcriptMismatch), .parakeetV2: .passed],
+            status: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: readiness.ready.withLock { $0 } ? .ready : .loading],
+                    appleLanguages: [])
+            })
+        let recovery = DictationRecovery(
+            store: store, retry: retry,
+            history: DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {}),
+            settings: temporaryHistorySettings(), clock: clock)
+        let run = Task { await recovery.run() }
+        #expect(await eventually { clock.sleepers == 1 || speech.begins > 0 })
+        #expect(speech.begins == 0)
+        readiness.ready.withLock { $0 = true }
+        clock.advance(by: DictationRecovery.firstWait)
+        await run.value
+        let record = try #require(try await store.dictation(id: ids[0]))
+        #expect(record.rawText == "the right words")
+        #expect(record.engine == SpeechEngineID.parakeetV2.rawValue)
+    }
+
     @Test func nothingRecoveredPostsNoNotice() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

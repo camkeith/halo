@@ -1769,6 +1769,62 @@ import Testing
         #expect(await eventually { harness.model.state.tryPhase == .ready })
     }
 
+    /// Parakeet Ultra's download failed or is paused, and another engine serves dictation: Try it records with that
+    /// one, and its result does not say that Ultra is still loading.
+    @Test(
+        "try it uses the engine that serves when ultra's download stopped",
+        arguments: [
+            ModelReadiness.failed(.download(description: "offline")), .paused(completedBytes: 1, totalBytes: 2),
+        ], [SpeechEngineID.parakeetV2, .appleSpeech])
+    func tryItWithAStoppedUltraDownload(stopped: ModelReadiness, engine: SpeechEngineID) async {
+        let hasV2 = engine == .parakeetV2
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: stopped, Self.v2ID: hasV2 ? Self.installedModel : .missing],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .notInstalled, .parakeetV2: hasV2 ? .ready : .notInstalled],
+                    appleLanguages: [.en])
+            },
+            passed: hasV2 ? [Self.v2ID] : [])
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.speech.transcript.engine = engine
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        harness.model.actions.toggleRecording()
+        #expect(
+            await eventually {
+                if case .result(_, _, nil, _) = harness.model.state.tryPhase { return true }
+                return false
+            })
+    }
+
+    /// Parakeet TDT v2 is chosen in Settings and the language is German, which only Parakeet Ultra takes: the session
+    /// asks for no engine by name, and the result has no caption.
+    @Test("try it with a choice that cannot take the language uses ultra") func tryItWithAChoiceForAnotherLanguage()
+        async
+    {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: []) },
+            configureDictation: { _, settings in
+                settings.speechPin = .parakeetV2
+                settings.language = .de
+            },
+            passed: [Self.ultraID, Self.v2ID])
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == nil)
+        harness.model.actions.toggleRecording()
+        #expect(
+            await eventually {
+                if case .result(_, _, nil, _) = harness.model.state.tryPhase { return true }
+                return false
+            })
+    }
+
     /// Check Again on Try it and on the ledger runs the check again, which passes this time.
     @Test("check again calls checkAgain") func checkAgainChecksAgain() async {
         let passes = Mutex(false)

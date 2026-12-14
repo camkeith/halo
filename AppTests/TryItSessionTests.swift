@@ -327,6 +327,32 @@ import Testing
         #expect(await eventually { harness.session.phase == expected })
     }
 
+    /// The caption says Parakeet Ultra still loads, so it shows only then: never for Ultra's own words, with another
+    /// engine chosen or routed to, and never when Ultra is not on this Mac or its download failed.
+    @Test(arguments: [
+        (routed: SpeechEngineID.parakeetV2, wrote: SpeechEngineID.ultra, ultra: SpeechEngineState.ready),
+        (routed: .parakeetV2, wrote: .ultra, ultra: .loading),
+        (routed: .ultra, wrote: .ultra, ultra: .loading),
+        (routed: .parakeetV2, wrote: .parakeetV2, ultra: .loading),
+        (routed: .parakeetV2, wrote: .parakeetV2, ultra: .notInstalled),
+        (routed: .appleSpeech, wrote: .appleSpeech, ultra: .notInstalled),
+    ])
+    func theCaptionShowsOnlyWhileUltraLoads(
+        routed: SpeechEngineID, wrote: SpeechEngineID, ultra: SpeechEngineState
+    ) async {
+        let harness = Harness()
+        harness.settings.speechPin = routed
+        harness.conditions.status = SpeechServiceStatus(
+            engines: [.ultra: ultra, .parakeetV2: .ready], appleLanguages: [.en])
+        harness.conditions.engine = routed
+        harness.speech.transcript.engine = wrote
+        guard case .result(_, _, let caption, _) = await result(harness, text: "Hello from Halo.") else {
+            Issue.record("Try it showed no result")
+            return
+        }
+        #expect(caption == nil)
+    }
+
     @Test func microphoneNotGrantedNeedsTheMicrophone() {
         let harness = Harness()
         harness.conditions.microphone = .notDetermined
