@@ -17,9 +17,9 @@ The app test host SHALL behave as the frontmost app for the whole test run, whic
 - **WHEN** a test opens a popover from its key window and then closes it
 - **THEN** the popover's window becomes key and its text field edits, and afterwards the first window is key again
 
-### Requirement: App tests compile with the next Xcode
-The app test target SHALL compile without errors with the Xcode version in `.xcode-version` and with the version the Xcode 27 canary workflow selects.
+### Requirement: The test suite passes with the next Xcode
+Every test target SHALL compile without errors and pass with the Xcode version in `.xcode-version` and with the version the Xcode 27 canary workflow selects. The canary SHALL make that Xcode the system default, so tools that ignore `DEVELOPER_DIR` use it too.
 
 #### Scenario: Canary on a branch
 - **WHEN** the Xcode 27 canary workflow runs on a commit that contains this change
-- **THEN** the app test target compiles
+- **THEN** every test target compiles and `make test` passes

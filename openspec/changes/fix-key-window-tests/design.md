@@ -32,6 +32,14 @@ A regular app's windows open on one of its own Spaces, which is hidden while ano
 
 The class keeps its pending reads without a lock, and only main actor code uses it. Its async method ran off the main actor because a nested type does not inherit its suite's isolation. The other test classes with async methods were checked: each is `Sendable` through its protocol, or on the main actor.
 
+### D5: The timeline waits for its list
+
+`LibraryTimelineView.position` scrolls, then reads the list's rows through `RailViewport.scrollView` to place the restored row, pin the day, choose the rows that draw in and record the newest row seen. A background view finds that scroll view a turn after the list appears. On macOS 26 that is before those reads; on macOS 27.0.1 the canary shows it is after, so every step found no rows. `RailViewport.waitForList(of:)` waits for the scroll view and its rows, for 200 ms at most, and the list stays hidden meanwhile. The existing `TimelineRailWindowTests` cover it on the canary.
+
+### D6: The canary selects its Xcode for the whole system
+
+`DEVELOPER_DIR` is not enough: `/usr/bin/python3` asks `xcrun`, which used the image's default, `/Applications/Xcode_27.1.app`, and failed with "No such file or directory". `ci.yml` already runs `xcode-select` for the same reason.
+
 ## Alternatives rejected
 
 - **Take the `gui` slot around `make test`:** it serializes Halo's own jobs but cannot stop a person from using the Mac, and it would block snapshot runs for the length of a full suite.
