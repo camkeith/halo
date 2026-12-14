@@ -49,12 +49,12 @@ import Testing
             subject: .dictation, subjectID: dictation, samples: samples, createdAt: Date())
         let seen = Mutex<[Bool]>([])
         let allocations = Mutex<[Int]>([])
-        _ = try await AudioFile.$scratchObserver.withValue({ plain in
+        let observeScratch: @Sendable (Data) -> Void = { plain in
             seen.withLock { $0.append(plain.allSatisfy { $0 == 0 }) }
-        }) {
-            try await DecryptedSamples.$allocationObserver.withValue({ count in
-                allocations.withLock { $0.append(count) }
-            }) {
+        }
+        let observeAllocation: @Sendable (Int) -> Void = { count in allocations.withLock { $0.append(count) } }
+        _ = try await AudioFile.$scratchObserver.withValue(observeScratch) {
+            try await DecryptedSamples.$allocationObserver.withValue(observeAllocation) {
                 try await store.readSampleBuffer(recordingID: id)
             }
         }
