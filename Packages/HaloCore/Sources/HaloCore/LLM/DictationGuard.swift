@@ -2,8 +2,9 @@ import Foundation
 
 /// Protects dictation from background work (add-llm-service D9, synthesis D9): held from each session's keyDown
 /// until 1 s after its settled event. Overlapping sessions hold until the last one settles plus the hold-over. A
-/// settled event without a keyDown changes nothing. There is no elapsed-time release, because hands-free sessions
-/// can run for many minutes and every keyDown has exactly one settled.
+/// settled event without a keyDown changes nothing, and so does the second settled of a session that Esc cancelled and
+/// Halo then refused at a password field (fix-secure-field-history). There is no elapsed-time release, because
+/// hands-free sessions can run for many minutes and every keyDown has at least one settled.
 public struct DictationGuard: Sendable {
     /// How long the guard stays held after the last open session settles.
     public static let holdOver: Duration = .seconds(1)

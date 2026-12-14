@@ -335,12 +335,13 @@ final class FakeSpeech: Sendable {
 }
 
 /// The AX client for target reads (a focused element per pid) that inserts into the insertion `World`. With `hold()`
-/// every read waits until `release()`.
+/// every read waits until `release()`, then answers the focus it saw when it was asked, like an AX call whose reply
+/// is late.
 final class FakeTargetAX: AccessibilityClient {
     private struct State {
         var reads: [pid_t: FocusRead] = [:]
         var held = false
-        var waiting: [CheckedContinuation<Void, Never>] = []
+        var waiting: [(CheckedContinuation<FocusRead, Never>, FocusRead)] = []
         var targetReads = 0
         var context = ContextRead.empty
         var selection: String?
@@ -373,25 +374,25 @@ final class FakeTargetAX: AccessibilityClient {
     }
 
     func release() {
-        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+        let waiting = state.withLock { state -> [(CheckedContinuation<FocusRead, Never>, FocusRead)] in
             state.held = false
             defer { state.waiting = [] }
             return state.waiting
         }
-        for continuation in waiting { continuation.resume() }
+        for (continuation, read) in waiting { continuation.resume(returning: read) }
     }
 
     func focusedTarget(pid: pid_t) async -> FocusRead {
         await withCheckedContinuation { continuation in
-            let held = state.withLock { state -> Bool in
+            let answer = state.withLock { state -> FocusRead? in
                 state.targetReads += 1
-                guard state.held else { return false }
-                state.waiting.append(continuation)
-                return true
+                let read = state.reads[pid] ?? .noFocusedElement
+                guard state.held else { return read }
+                state.waiting.append((continuation, read))
+                return nil
             }
-            if !held { continuation.resume() }
+            if let answer { continuation.resume(returning: answer) }
         }
-        return state.withLock { $0.reads[pid] ?? .noFocusedElement }
     }
 
     func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool {
@@ -515,6 +516,8 @@ final class DictationRig {
     var frontmost: FrontmostApp? = DictationRig.notes
     /// Halo's focused text view while `frontmost` is `halo`.
     var ownTextView: NSTextView?
+    /// Takes Halo's focus after `reads` more focus reads.
+    var nextOwnTextView: (reads: Int, view: NSTextView)?
     var active = false
     /// Key events the controller has handled (it asks whether Halo is active once per event).
     private(set) var handledEvents = 0
@@ -539,7 +542,7 @@ final class DictationRig {
             poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
-            ownWindow: OwnWindowText(pid: Self.halo.pid) { [weak self] in self?.ownTextView })
+            ownWindow: OwnWindowText(pid: Self.halo.pid) { [weak self] in self?.readOwnTextView() })
         controller = DictationController(
             .init(
                 source: source,
@@ -601,6 +604,14 @@ final class DictationRig {
     }
 
     var state: DictationState { controller.state }
+
+    private func readOwnTextView() -> NSTextView? {
+        if let next = nextOwnTextView {
+            if next.reads == 0 { ownTextView = next.view }
+            nextOwnTextView = next.reads == 0 ? nil : (next.reads - 1, next.view)
+        }
+        return ownTextView
+    }
 
     /// The machine ticks of the next key event.
     var nextTick: UInt64 { tick + 1_000 }

@@ -45,7 +45,9 @@ public enum DictationOutcome: Sendable, Equatable {
     case cancelled, discarded
 }
 
-/// Every `keyDown` is followed by exactly one `settled` for the same session id.
+/// Every `keyDown` is followed by exactly one `settled` for the same session id, except that a dictation cancelled with
+/// Esc and then refused at a password field settles twice: `cancelled`, then `notInserted(.secureField)`, which
+/// replaces it (fix-secure-field-history D1, D15).
 public enum DictationSignal: Sendable, Equatable {
     case keyDown(sessionID: UUID, uptimeNanoseconds: UInt64)
     /// `cleanupModel` is the model whose output was inserted (`CleanedTranscript.modelID`), nil for rules or none

@@ -646,7 +646,7 @@ import Testing
             #expect(state(.anywhere) { $0.anywherePhase = phase }.announcement == nil)
         }
         let message = state(.anywhere) { $0.anywherePhase = .message(.secureField) }
-        #expect(message.announcement == "That's a password field, so Halo didn't type there.")
+        #expect(message.announcement == "That's a password field, so Halo didn't type your words there or keep them.")
         let off = state(.anywhere) { $0.anywherePhase = .hotkeyOff }
         #expect(off.permissionName == "Input Monitoring")
         #expect(off.permissionValue == "Not allowed yet")
