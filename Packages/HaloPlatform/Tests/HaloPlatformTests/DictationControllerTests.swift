@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
@@ -311,6 +312,26 @@ struct DictationControllerTests {
         #expect(!rig.hotkeys.registered.contains(.fnSpace))
     }
 
+    /// Control and Option as the key (add-onboarding-shortcuts D2): the chord held 800 ms runs a push-to-talk
+    /// session that finishes, with the fallback setting off and Fn ignored.
+    @Test func controlOptionKeyRunsAPushToTalkSession() async {
+        rig.settings.controlOption = false
+        rig.settings.key = .controlOption
+        controller.startListening()
+        rig.fnDown()
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(controller.state == .idle)
+        rig.controlOptionDown()
+        #expect(await rig.waitFor(isListening(.pushToTalk)))
+        #expect(!rig.hotkeys.registered.contains(.fnSpace))
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(800))
+        rig.controlOptionUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(controller.lastOutcome == .inserted(.verified))
+    }
+
     @Test func fnSpaceLocksHandsFreeWhileFnIsHeld() async {
         controller.startListening()
         rig.fnDown()
@@ -614,6 +635,40 @@ struct DictationControllerTests {
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
         controller.copyLast()
         #expect(rig.world.snapshot.clip == .plain("hello there"))
+        #expect(rig.announcements.last == "Copied")
+    }
+
+    /// QA F4: a Copy Last the clipboard refused says so, as a refused Paste Last does, and never says "Copied".
+    @Test func aRejectedCopyLastShowsTheClipboardNotice() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        rig.pasteboard.rejectsPlainWrites = true
+        controller.copyLast()
+        #expect(controller.state == .failed(.notInserted(.pasteboardRejected, appName: nil)))
+        #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: nil)))
+        #expect(controller.pasteboardRejectionID != nil)
+        #expect(rig.announcements.last == "Couldn't write to the clipboard. Use Paste Last Transcript.")
+        #expect(!rig.announcements.contains("Copied"))
+    }
+
+    /// QA F1: dictation and Paste Last into Halo's own field never reach the AX client, whose queue would run AppKit
+    /// off the main thread; the field's text view takes the words on the main actor.
+    @Test func dictatingAndPastingIntoHalosOwnFieldNeverUsesAX() async {
+        let view = NSTextView()
+        rig.ownTextView = view
+        rig.frontmost = DictationRig.halo
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
+        #expect(view.string == "hello there")
+        controller.pasteLast()
+        #expect(await eventually { view.string == "hello therehello there" })
+        #expect(rig.ax.targetReads == 0)
+        #expect(rig.ax.contextReads.isEmpty)
+        #expect(rig.world.snapshot.axWrites == 0)
+        #expect(rig.world.snapshot.events.isEmpty)
+        #expect(rig.world.snapshot.clip == .user)
     }
 
     // MARK: Cleanup (add-dictation-cleanup D5, D9)

@@ -131,7 +131,10 @@ import Testing
     @Test func shortcutStrings() {
         let fn = state()
         #expect(S.keyTitle == "Hold to dictate")
-        #expect(S.Key.allCases.map(\.pickerTitle) == ["Fn (Globe)", "Right Option", "Right Command"])
+        #expect(
+            S.Key.allCases.map(\.pickerTitle) == ["Fn (Globe)", "Right Option", "Right Command", "Control and Option"])
+        #expect(S.Key.controlOption.name == "Control and Option")
+        #expect(S.Key(rawValue: "controlOption") == .controlOption)
         #expect(fn.keyBehaviorTitle == "Fn key")
         #expect(
             S.KeyBehavior.allCases.map(\.title) == [
@@ -150,7 +153,18 @@ import Testing
         #expect(S.Shortcut.pauseDictation.footnote == "Works while a hands-free dictation runs.")
         #expect(S.cancelTitle == "Cancel")
         #expect(S.cancelValue == "Esc, while dictating")
+        #expect(S.showAllShortcutsTitle == "Show All Shortcuts…")
         #expect(state { $0.key = .rightCommand }.keyBehaviorTitle == "Right Command key")
+        #expect(state { $0.key = .controlOption }.keyBehaviorTitle == "Control and Option keys")
+    }
+
+    @Test func controlOptionToggleHiddenForTheControlOptionKey() {
+        #expect(state().showsControlOption)
+        #expect(state { $0.key = .rightOption }.showsControlOption)
+        #expect(state { $0.key = .rightCommand }.showsControlOption)
+        #expect(!state { $0.key = .controlOption }.showsControlOption)
+        #expect(!state { $0.key = .controlOption }.showsKeySpace)
+        #expect(state { $0.key = .controlOption }.globeLine == nil)
     }
 
     @Test func fnSpaceRowOnlyForFn() {
