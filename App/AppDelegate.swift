@@ -21,14 +21,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
     private var floatingBar: FloatingBarController?
     /// The notch island; created with dictation, so a test host never orders its panels front.
-    private var island: IslandHost?
+    private var island: IslandLiveLink?
+    /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
+    private var notices: NoticeCenter?
+    private lazy var notificationToasts = AppNotificationToasts {
+        guard NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow as? ToastContentWindow,
+            window.isVisible, !window.isMiniaturized, window.attachedSheet == nil, window.sheetParent == nil,
+            window.styleMask.contains(.titled), window.contentViewController != nil
+        else { return nil }
+        return window
+    }
+    /// The dial's controls and menus (improve-notch-island D12, D13).
+    private var notchTools: NotchTools?
+    /// The notch shelf's recent dictations (improve-notch-island D15).
+    private var recentDictations: RecentDictationsCache?
+    private var wakeObserver: NSObjectProtocol?
     /// The speech service's latest status, for the status item's engine line (add-dictation D11).
-    private var speechStatus: SpeechServiceStatus?
+    private var speechStatus: SpeechServiceStatus? {
+        didSet {
+            if speechStatus != oldValue { island?.speechStatusChanged() }
+        }
+    }
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
-    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show.
-    private var shortcutSheetController: ShortcutSheetWindowController?
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show. Internal so a test can attach
+    /// one.
+    var shortcutSheetController: ShortcutSheetWindowController?
     private var voiceOverObservation: NSKeyValueObservation?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
@@ -43,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let historySettings = DictationHistorySettings(defaults: .standard)
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
-        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? false })
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
@@ -63,8 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
 
-    init(networkDefaults: UserDefaults = .standard) {
+    init(
+        networkDefaults: UserDefaults = .standard, localStore: LocalStore? = nil, notices: NoticeCenter? = nil
+    ) {
         modelEgressSettings = ModelEgressSettings(defaults: networkDefaults)
+        self.localStore = localStore
+        self.notices = notices
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -76,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
             // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
             if WindowSnapshot.runIfRequested() { return }
+            if NotchFixtures.runIfRequested() { return }
             // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
             if PermissionProbe.runIfRequested() { return }
             // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
@@ -203,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
             libraryModel.storeOpenFailed(outOfSpace: store.isLowOnSpace)
+            notices?.storeOpened(false)
             await dictations?.attach(nil)
             return
         }
@@ -213,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.store.notice("store seed failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
         #endif
+        notices?.storeOpened(true)
         // The library first, so Home draws without waiting for the Dictations model's full reload.
         await libraryModel.storeOpened()
         await storeDidOpen(store)
@@ -245,6 +271,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
+                dictationsDeleted: { [weak self] ids in
+                    AppDelegate.revokeDeletedDictations(
+                        ids, recent: self?.recentDictations, notices: self?.notices, controller: controller)
+                    self?.recovery?.dictationsDeleted(ids)
+                    self?.updateDictationStatus()
+                },
+                lastAIEditChanged: { [weak self] in self?.notchTools?.noteAIEdit($0, undone: $1) },
+                lastCorrectionChanged: { [weak self] in self?.notchTools?.noteCorrection($0, corrected: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
                 openDictationSettings: { [weak self] in self?.showSettings(tab: "Dictation") },
                 tryAgain: { [weak self] in
@@ -258,6 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .idle, .inserted, .failed: false
                     }
                 },
+                postLibraryOutcome: { [weak self] in self?.postLibraryOutcome($0) },
                 glossary: { wiring.vocabulary.glossary },
                 snippets: { wiring.vocabulary.snippets },
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
@@ -266,17 +301,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
-        statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
+        statusItemController?.menu.openRecovered = { [weak self] id in
+            guard self?.recovery?.newestRecoveredID == id else { return }
+            self?.openDictations(selecting: id)
+        }
     }
 
-    /// The one recovered notice of this launch (D4): the island's when it is the surface, otherwise the bar's.
+    /// The one recovered notice of this launch (D4), on whichever surface `NoticeCenter` posts it for.
     private func showRecovered(count: Int, newestID: String) {
-        guard let floatingBar else { return }
-        if floatingBar.showsOnIsland {
-            island?.showRecovered(count: count, newestID: newestID)
-        } else {
-            floatingBar.showRecovered(count: count, newestID: newestID)
-        }
+        guard recovery?.newestRecoveredID == newestID else { return }
+        notices?.recovered(count: count, newestID: newestID)
     }
 
     /// The dictionary and snippets of the open library, published to dictation, with the boosting model kept in step
@@ -313,14 +347,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await personal.boostingModel(ready: ready) }
     }
 
-    /// A learning or Teach Halo notice: the island's when it is the surface, otherwise the bar's (D17).
+    /// Learning and Teach Halo use the same ephemeral toast route as dictation outcomes.
     private func showPersonal(_ notice: PersonalNotice) {
-        guard let floatingBar else { return }
-        if floatingBar.showsOnIsland {
-            island?.showPersonal(notice)
-        } else {
-            floatingBar.showPersonal(notice)
-        }
+        notices?.postPersonal(notice)
+    }
+
+    /// A finished dictation's words could not be written to Dictations (QA RES-2). The bar may already have said
+    /// "Saved to Dictations", so a toast says it was not, and how to get the words.
+    private func showNotSaved(id: String, outOfSpace: Bool) {
+        notices?.postToast(Self.notSavedToast(id: id, outOfSpace: outOfSpace))
+    }
+
+    static func notSavedToast(id: String, outOfSpace: Bool) -> NoticeCenter.FeatureToast {
+        NoticeCenter.FeatureToast(
+            key: "dictation.notSaved.\(id)",
+            title: outOfSpace ? "Your Mac is out of space. Not saved to Dictations." : "Couldn't save to Dictations.",
+            detail: "Use Paste Last Transcript.", tier: .p1, role: .error)
     }
 
     /// What Halo learned, with Undo of that change set (D12, D13).
@@ -346,17 +388,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard historyChanges == nil, let history, let retry else { return }
         historyChanges = Task { [weak self] in
             await history.attach(store)
-            for await change in await history.changes() {
-                switch change {
-                case .changed, .removed, .reloaded: await self?.libraryModel.reload()
-                case .transcribing: break
-                case .recoveredNotice(let count, let newestID):
-                    guard let self, self.recoveredNotice.take() else { continue }
+            let changes = await history.changes()
+            await Self.consumeHistoryChanges(
+                changes, store: store, recent: self?.recentDictations,
+                reloadLibrary: { [weak self] in await self?.libraryModel.reload() },
+                showRecovered: { [weak self] count, newestID in
+                    guard let self, self.recoveredNotice.take() else { return }
                     self.showRecovered(count: count, newestID: newestID)
-                case .notSaved(_, let diskFull):
-                    self?.showPersonal(PersonalNotice(.notSaved(outOfSpace: diskFull || store.isLowOnSpace)))
-                }
-            }
+                },
+                showNotSaved: { [weak self] id, diskFull in
+                    self?.showNotSaved(id: id, outOfSpace: diskFull || store.isLowOnSpace)
+                })
         }
         let retention = HistoryRetention(settings: historySettings) { windows in
             do {
@@ -392,20 +434,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if showedDictationsBeforeRecovery { recovery.markSeen() }
     }
 
+    static func consumeHistoryChanges(
+        _ changes: AsyncStream<DictationHistoryChange>, store: any RecentDictationsStore,
+        recent: RecentDictationsCache?, reloadLibrary: @escaping @MainActor @Sendable () async -> Void,
+        showRecovered: @MainActor (Int, String) -> Void,
+        showNotSaved: @MainActor (String, Bool) -> Void = { _, _ in }
+    ) async {
+        // Reads must not hold up removal events. Each worker keeps at most one pending refresh.
+        let (shelfUpdates, shelf) = AsyncStream.makeStream(of: UInt64.self, bufferingPolicy: .bufferingNewest(1))
+        let (libraryUpdates, library) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let shelfWorker = Task {
+            for await revision in shelfUpdates { await recent?.refresh(revision: revision) }
+        }
+        let libraryWorker = Task {
+            for await _ in libraryUpdates { await reloadLibrary() }
+        }
+        if let recent { shelf.yield(recent.beginAttachment(store)) }
+        for await change in changes {
+            if let revision = recent?.record(change) { shelf.yield(revision) }
+            switch change {
+            case .changed, .removed, .deletedAll, .reloaded: library.yield(())
+            case .transcribing: break
+            case .recoveredNotice(let count, let newestID): showRecovered(count, newestID)
+            case .notSaved(let id, let diskFull): showNotSaved(id, diskFull)
+            }
+        }
+        shelf.finish()
+        library.finish()
+        if Task.isCancelled {
+            shelfWorker.cancel()
+            libraryWorker.cancel()
+        }
+        await shelfWorker.value
+        await libraryWorker.value
+    }
+
+    static func revokeDeletedDictations(
+        _ ids: Set<String>, recent: RecentDictationsCache?, notices: NoticeCenter?,
+        controller: DictationController? = nil
+    ) {
+        // Let the cache identify the last session before clearing it from the controller.
+        recent?.evictDeleted(ids)
+        let sessions = Set(ids.compactMap(UUID.init(uuidString:)))
+        controller?.forgetDictations(sessions)
+        notices?.dictationsDeleted(sessions)
+    }
+
+    private func postLibraryOutcome(_ outcome: NoticeCatalog.LibraryOutcome) {
+        notices?.post(NoticeCatalog.library(outcome))
+    }
+
     private func makeLibraryModel() -> LibraryWindowModel {
         let model = LibraryWindowModel(store: localStore)
         model.host = LibraryWindowModel.Host(
+            postOutcome: { [weak self] in self?.postLibraryOutcome($0) },
             openSettings: { [weak self] tab in
                 if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
             },
             showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
-            copyLastTranscript: { [weak self] in self?.dictation?.controller.copyLast() },
+            copyLastTranscript: { [weak self] in _ = self?.dictation?.controller.copyLast() },
             dictationsShown: { [weak self] in
                 guard let self else { return }
                 if let recovery { recovery.markSeen() } else { showedDictationsBeforeRecovery = true }
             },
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
+                self.notices?.storeOpened(true)
                 Task { await self.storeDidOpen(store) }
             })
         return model
@@ -491,7 +585,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             progress: progress, monitor: monitor,
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { hub.client() }, installs: installs,
-            prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
+            prepare: { [weak self] in
+                let status = try await speech.prepare()
+                await self?.recordSpeechStatus(status)
+                return status
+            }, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
@@ -510,6 +608,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onboardingWindowController = nil
         onboardingModel = nil
         updateStatusItem()
+        // Onboarding progress is stored in UserDefaults, not tracked by the health observation.
+        pushNoticeHealth()
         showMainWindow()
     }
 
@@ -564,6 +664,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func shortcutsDidChange() {
         updateDictationStatus()
         applyLibraryInputs()
+        island?.shortcutsChanged()
+        settingsWindowController?.shortcutsChanged()
         shortcutSheetController?.shortcutsDidChange()
     }
 
@@ -592,6 +694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cleanup: dictation.cleanupSettings,
                 personalization: dictation.personalization,
                 personalStore: { [weak self] in self?.personalizationStore },
+                postPaneOutcome: { [weak self] in self?.notices?.post($0.notice) },
                 commonWords: dictation.commonWords,
                 alwaysOn: alwaysOn,
                 history: historySettingsModel,
@@ -608,7 +711,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 inactiveSeconds: { dictation.inactiveSeconds },
                 environment: { InputEnvironment.current() },
-                fetchSpeech: { try? await speech.prepare() },
+                fetchSpeech: { [weak self] in
+                    guard let status = try? await speech.prepare() else { return nil }
+                    self?.speechStatus = status
+                    return status
+                },
                 ultraDownloading: {
                     switch coordinator?.readiness[ultra] {
                     case .downloading, .verifying: true
@@ -622,6 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return AnyView(
                         InAppShortcuts.recorder(action) { self?.shortcutsDidChange() })
                 },
+                shortcuts: { DictationShortcuts.live.lookup },
                 openPane: { $0.open() },
                 requestMicrophone: { _ = await PermissionRequests.microphone() },
                 showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
@@ -655,9 +763,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
-                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history)
-                        // A reset that would delete dictations waits for its question, which Privacy shows.
-                        if history.state.confirmation != nil { self?.showSettings(tab: "Privacy") }
+                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
+                            shortcuts: { DictationShortcuts.live.resetToDefaults() })
+                        self?.settingsDidReset(history: history)
                     }
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
@@ -668,15 +776,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 
-    /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
+    /// After Reset Settings put the recorded chords back: every surface that shows a chord refreshes, the open Keyboard
+    /// Shortcuts window included, since a reset changes chords without a recorder's `onChange`. A reset that would
+    /// delete dictations waits for its question, and one that cannot count them says so; Privacy shows both.
+    func settingsDidReset(history: HistorySettingsModel) {
+        shortcutsDidChange()
+        if history.state.confirmation != nil || history.state.needsLibrary { showSettings(tab: "Privacy") }
+    }
+
+    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on and
     /// dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
-        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel
+        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, shortcuts: @MainActor () -> Void
     ) async {
         dictation.resetDictation()
+        shortcuts()
         cleanup.resetCleanup()
         personalization.reset()
         alwaysOn.reset()
@@ -696,12 +813,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func rerunSetup() {
         if let onboardingModel {
             onboardingModel.restartAtWelcome()
+            pushNoticeHealth()
             onboardingWindowController?.show()
             return
         }
         progress.completed = false
         progress.skipped = []
         progress.step = .welcome
+        pushNoticeHealth()
         guard let healthMonitor, let onboardingInstalls, let speechClient, let dictation else { return }
         makeOnboarding(
             monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, dictation: dictation
@@ -755,38 +874,243 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = wiring.controller
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)
-        statusItemController?.attach(
-            StatusItemController.Actions(
-                start: { controller.startFromMenu() }, stop: { controller.stop() },
-                togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
-                copyLast: { controller.copyLast() },
-                pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
-                copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
-                recordMeeting: {},
-                chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
-                hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
-                insertNow: { controller.stop() },
-                cancelDictation: { controller.cancelFromMenu() },
-                teachHalo: { Self.teach(teach, unless: controller) },
-                canTeach: { TeachHaloWiring.canTeach(FrontmostApp.current()) }),
-            shortcuts: DictationShortcuts.live.lookup)
+        let actions = StatusItemController.Actions(
+            start: { controller.startFromMenu() }, stop: { controller.stop() },
+            togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
+            copyLast: { controller.copyLast() },
+            pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
+            copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
+            insertNow: { controller.stop() },
+            cancelDictation: { controller.cancelFromMenu() },
+            teachHalo: { Self.teach(teach, unless: controller) },
+            canTeach: { TeachHaloWiring.canTeach(FrontmostApp.current()) })
+        statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
-        let open: @MainActor (String?) -> Void = { [weak self] id in self?.openDictations(selecting: id) }
-        let bar = FloatingBarController(dictation: controller, keepsDictations: keeps, openDictations: open)
+        let tools = makeNotchTools(wiring, actions: actions, keeps: keeps)
+        notchTools = tools
+        let notices = makeNotices(wiring)
+        self.notices = notices
+        let bar = FloatingBarController(dictation: controller, notices: notices)
         floatingBar = bar
-        let island = IslandHost(
-            dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
+        notices.bar = bar
+        notices.toast = notificationToasts
+        notices.status = statusItemController
+        let status = statusItemController
+        let island = IslandLiveLink(
+            IslandLiveLink.Sources(
+                controller: controller, settings: settings, bar: bar, status: status,
+                speech: { [weak self] in self?.speechStatus }, keepsDictations: keeps,
+                shortcuts: DictationShortcuts.live.lookup,
+                perform: { action in tools.perform(action) }, notices: notices,
+                openRow: { [weak self] id in self?.openDictations(selecting: id) },
+                copyRow: { [weak self] id, isEligible in
+                    Task { await self?.dictations?.copyFromShelf(id: id, isEligible: isEligible) }
+                },
+                readiness: { [weak self] in self?.resourceCoordinator?.readiness ?? [:] },
+                hasRetryAudio: { [weak self] session in await self?.history?.hasRetryAudio(session: session) ?? false },
+                hasCommittedTranscript: { [weak self] session in
+                    await self?.history?.hasCommittedTranscript(session: session) ?? false
+                }
+            ))
         self.island = island
+        tools.host = island.host
+        let recent = RecentDictationsCache(lastSession: { controller.lastTranscript?.sessionID })
+        recent.onRows = { [weak island] rows in island?.host.setShelf(rows) }
+        recent.onLastDeleted = { [weak island] session in island?.host.lastDictationDeleted(session) }
+        recentDictations = recent
+        installNotchShortcuts(controller: controller, island: island, tools: tools)
+        attachStatusTools(wiring, island: island, tools: tools)
         bar.start()
         island.start()
         observeDictation()
+        observeNoticeHealth()
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak notices] _ in
+            MainActor.assumeIsolated { notices?.wake() }
+        }
         voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: [.initial, .new]) {
             [weak self] _, _ in
             Task { @MainActor in
                 self?.shortcutsDidChange()
-                self?.island?.refresh()
             }
         }
+    }
+
+    /// The notch's four shortcuts (improve-notch-island D20), each running its status menu item's action.
+    private func installNotchShortcuts(controller: DictationController, island: IslandLiveLink, tools: NotchTools) {
+        let shortcuts = DictationShortcuts.live
+        shortcuts.handlers.showHaloControls = { [weak island] in island?.host.showControls() }
+        shortcuts.handlers.hideWhilePresenting = {
+            controller.setHideState(controller.hideState == .hiddenWhilePresenting ? .shown : .hiddenWhilePresenting)
+        }
+        shortcuts.handlers.undoAIEdit = { [weak tools] in tools?.undoAIEditFromShortcut() }
+        shortcuts.handlers.openDictations = { [weak self] in self?.openDictations(selecting: nil) }
+    }
+
+    /// The status menu's share of the notch's tools (improve-notch-island D21): the same submenus, toggles and
+    /// actions as More and the dial, so each row reads and does the same thing in both places.
+    private func attachStatusTools(_ wiring: DictationWiring, island: IslandLiveLink, tools: NotchTools) {
+        let controller = wiring.controller
+        let cleanup = wiring.cleanupSettings
+        let host = island.host
+        statusItemController?.attach(
+            tools: StatusItemController.Tools(
+                microphone: { tools.microphoneMenuForDial() },
+                language: { tools.languageMenu() },
+                listeningMode: { tools.listeningMenu() },
+                cleanUp: { cleanup.enabled },
+                toggleCleanUp: { cleanup.enabled.toggle() },
+                aiEdit: { tools.aiEditCommand },
+                toggleAIEdit: tools.requestAIEdit,
+                openDictations: { [weak self] in self?.openDictations(selecting: nil) },
+                showControlsAvailable: { host.environment.notchShowsCapture },
+                showControls: { host.showControls() },
+                hideState: { controller.hideState },
+                setHideState: { controller.setHideState($0) }))
+    }
+
+    /// The dial's controls and menus over the status item's actions (improve-notch-island D12, D13).
+    private func makeNotchTools(
+        _ wiring: DictationWiring, actions: StatusItemController.Actions, keeps: @escaping @MainActor () -> Bool
+    ) -> NotchTools {
+        let controller = wiring.controller
+        let tools = NotchTools(
+            NotchTools.Dependencies(
+                actions: actions, settings: wiring.settings, cleanup: wiring.cleanupSettings,
+                lastTranscript: { controller.lastTranscript }, historyOn: keeps,
+                capturing: { IslandHost.capturing(controller.state) }, hideState: { controller.hideState },
+                setHideState: { controller.setHideState($0) },
+                toggleAIEdit: { [weak self] id in await self?.dictations?.toggleAIEdit(id: id) },
+                openDictations: { [weak self] id in self?.openDictations(selecting: id) },
+                openHalo: { [weak self] in self?.showMainWindow() },
+                openSettings: { [weak self] in self?.showSettings(nil) },
+                devices: { InputDevice.all() },
+                statusItemHidden: { StatusItemPlacement.current.hidden },
+                statusMenu: { [weak self] in self?.statusItemController?.preparedMenu() },
+                shortcuts: { DictationShortcuts.live.lookup }))
+        return tools
+    }
+
+    /// The microphone menu (D12) at the pointer, for B2's Choose a microphone.
+    private func showMicrophoneMenu() {
+        guard let dictation else { return }
+        MicrophoneMenu(
+            settings: dictation.settings, devices: InputDevice.all(),
+            capturing: IslandHost.capturing(dictation.controller.state)
+        ).popUp(at: NSEvent.mouseLocation)
+    }
+
+    /// `NoticeCenter` with every notice action's effect (improve-notch-island D16, task 9.2). Only Open Models, Open
+    /// in Dictations and Open Dictations activate Halo; Open Privacy & Security brings System Settings forward.
+    private func makeNotices(_ wiring: DictationWiring) -> NoticeCenter {
+        let controller = wiring.controller
+        var effects = NoticeCenter.Effects()
+        effects.openPane = { $0.open() }
+        effects.openModels = { [weak self] in self?.showSettings(tab: "Models") }
+        effects.openDictations = { [weak self] id in self?.openDictations(selecting: id) }
+        effects.openMainWindow = { [weak self] in self?.showMainWindow() }
+        effects.restartSpeech = { [weak self] in self?.restartSpeech() }
+        effects.downloadModel = { [weak self] id in self?.resourceCoordinator?.install(id) }
+        effects.quitAndReopen = { Relaunch.quitAndReopen() }
+        effects.chooseMicrophone = { [weak self] in self?.showMicrophoneMenu() }
+        effects.pasteLast = { session in
+            guard controller.lastTranscript?.sessionID == session else { return }
+            controller.pasteLast()
+        }
+        effects.showHalo = { controller.setHideState(.shown) }
+        effects.retry = { [weak self] session in await self?.retryInPlace(session) }
+        effects.canFinishRetry = { controller.canFinishRetry(sessionID: $0) }
+        effects.adopt = { [weak self] result in
+            guard controller.adoptRetriedTranscript(result.words) else { return false }
+            self?.island?.adoptRetryHallmark(result)
+            return true
+        }
+        effects.frontmostApp = {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            else { return nil }
+            return app.localizedName
+        }
+        var deps = NoticeCenter.Dependencies()
+        // Through the dictation announcer, so a notice spoken just before a key-down is interrupted (D18).
+        deps.announce = { announcement in
+            controller.announcer.post(
+                .init(announcement.text, priority: announcement.priority == .high ? .high : .medium))
+        }
+        deps.shownByHaloWindow = { [weak self] in self?.noticeKeysShownByWindows() ?? [] }
+        deps.liveModelReadiness = { [weak self] id in self?.resourceCoordinator?.readiness[id] }
+        // T1 names the bound Show Halo Controls chord; it waits while that shortcut is unbound (D16).
+        deps.tipChord = { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.showHaloControls)) }
+        deps.effects = effects
+        return NoticeCenter(deps)
+    }
+
+    /// D10's in-place Retry: the history pass on the failed dictation, without activating Halo; the retried words
+    /// as the last transcript on success.
+    private func retryInPlace(_ session: UUID) async -> NoticeCenter.RetryResult? {
+        guard let dictations, let record = await dictations.retryInPlace(id: DictationHistory.key(session)) else {
+            return nil
+        }
+        return NoticeCenter.RetryResult(committed: record, session: session)
+    }
+
+    /// Shares the latest onboarding speech reply with the notch.
+    private func recordSpeechStatus(_ status: SpeechServiceStatus) {
+        speechStatus = status
+    }
+
+    /// B5's Try again: asks the speech service to start and load its models again.
+    private func restartSpeech() {
+        guard let speechClient else { return }
+        Task {
+            guard let status = try? await speechClient.prepare() else { return }
+            speechStatus = status
+            await retry?.noteStatus(status)
+            updateDictationStatus()
+        }
+    }
+
+    /// The notice keys a visible Halo window already shows (D16): the model ledger and the library's state.
+    private func noticeKeysShownByWindows() -> Set<String> {
+        var keys: Set<String> = []
+        let models = Set(ModelRegistry.all.map { NoticeCatalog.modelKey($0.id) } + [NoticeCatalog.m6(count: 2).key])
+        let onboarding = NSApp.windows.contains {
+            $0.identifier == OnboardingWindowController.identifier && $0.isVisible
+        }
+        if onboarding || settingsWindowController?.showsTab("Models") == true { keys.formUnion(models) }
+        if let window = mainWindowController?.window, window.isVisible,
+            libraryModel.state.destination == .section(.dictations)
+        {
+            keys.insert(NoticeCatalog.h5().key)
+        }
+        return keys
+    }
+
+    /// Health and readiness changes become H1 to H4 and M2 to M6 (D16); H rows only once onboarding is complete and
+    /// "Halo Needs Attention" would show.
+    private func observeNoticeHealth() {
+        withObservationTracking {
+            pushNoticeHealth()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeNoticeHealth() }
+        }
+    }
+
+    private func pushNoticeHealth() {
+        guard let healthMonitor, let notices, let dictation else { return }
+        let report = healthMonitor.report
+        let readiness = resourceCoordinator?.readiness ?? [:]
+        let attention =
+            progress.completed
+            && needsAttention(
+                report: report, readiness: readiness, skipped: progress.skipped,
+                downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.installOrder)
+        notices.health(
+            NoticeMapping.Health(report: report, listener: dictation.controller.listener, skipped: progress.skipped),
+            needsAttention: attention)
+        notices.readiness(readiness)
+        island?.downloadReadinessChanged(readiness)
     }
 
     /// Teach Halo over the live AX client, the shortcut's action and the Add to Halo Dictionary Service (D13).
@@ -831,11 +1155,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = dictation.controller
         statusItemController?.update(
             dictation: StatusItemController.Dictation(
-                state: controller.state, lastOutcome: controller.lastOutcome,
-                lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
+                state: controller.state, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language,
-                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
-                keepsDictations: history?.isKeeping ?? false))
+                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil))
     }
 
     /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so
