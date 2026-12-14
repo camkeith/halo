@@ -1765,6 +1765,15 @@ import Testing
         guard mkdir(url.path, 0o700) == 0 else { throw StoreError.fileSystem }
     }
 
+    /// Waits up to 2 s for the system to report `url`'s backup exclusion as `excluded`.
+    private func awaitBackupExclusion(_ url: URL, excluded: Bool) throws {
+        for _ in 0..<200 {
+            if (try? ShippingDatabaseSnapshot.verifyBackupExclusion(url, expected: excluded)) != nil { return }
+            usleep(10_000)
+        }
+        try ShippingDatabaseSnapshot.verifyBackupExclusion(url, expected: excluded)
+    }
+
     @Test func verifiesRecordingBackupExclusionsOnThePrivateStage() async throws {
         try await withCommittedWAL { fixture, key, _, stage in
             for folder in ["Audio", "Staging"] {
@@ -1790,6 +1799,9 @@ import Testing
                         var values = URLResourceValues()
                         values.isExcludedFromBackup = false
                         try directory.setResourceValues(values)
+                        // Reads of the flag lag a clear by a few milliseconds, so the fault is in place only once the
+                        // system reports it; otherwise the stage's check can still read the old value.
+                        try awaitBackupExclusion(directory, excluded: false)
                     }
                 }
                 try #require(!FileManager.default.fileExists(atPath: stage.path))
