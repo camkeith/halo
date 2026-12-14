@@ -173,8 +173,34 @@ Settings › Models SHALL show, for each installed model, "Ready" with the measu
 - **WHEN** S1-mini's timed (second) cleanup request took 190 ms
 - **THEN** its row reads "Ready" followed by `0.19 s on this Mac`
 
+### Requirement: One latest speech status
+The app SHALL keep one copy of the speech service's latest status, updated by every answer from the service whoever asked (the launch, a load being followed, Settings, Diagnostics, onboarding, a retry, a model check, and the request sent after the service was interrupted), and every reader SHALL use that copy.
+
+#### Scenario: A relaunch with nothing to check
+- **WHEN** Halo relaunches with every stored result still valid, so no check runs, and the launch reads the service's status
+- **THEN** the route, the fallback button, the status menu and Settings use that status
+
+#### Scenario: The service is interrupted
+- **WHEN** the speech service stops and the relaunched one answers that its models are loading
+- **THEN** every reader sees them loading, and sees them ready once they are, without the user opening a window
+
+### Requirement: One routing decision
+The engine dictation uses SHALL follow from the dictation language, the user's engine choice, the service's latest status and the models' check results, through one decision that dictation, Try it, the fallback button, the status menu, Settings and Diagnostics share. A stored result SHALL count from launch, a stale one SHALL count as none, and a failed one SHALL stand while Check Again runs. Dictation SHALL NOT be refused while any engine can serve the language.
+
+#### Scenario: Nothing replaces the failed engine
+- **WHEN** Ultra is ready but failed its check, and no other engine can serve
+- **THEN** dictation uses Ultra
+
+#### Scenario: A first dictation before the service answers
+- **WHEN** Ultra's stored result is a failure, Parakeet TDT v2's is a pass, and the user dictates in English before the service's first status
+- **THEN** the preferred engine is Parakeet TDT v2, and a status that arrives later decides the next dictation
+
+#### Scenario: Check Again is running
+- **WHEN** Ultra failed, v2 passed, and Ultra's Check Again runs
+- **THEN** dictation stays on Parakeet TDT v2 until Ultra passes
+
 ### Requirement: A failed speech engine is routed around
-With the engine choice on Automatic, when the engine the routing table uses for English, or one before it in routing order, failed its latest check, dictation and Try it SHALL prefer the first later engine (Parakeet TDT v2, then Apple Speech) whose latest check passed, without writing any setting, and the failed row SHALL say which engine dictation uses. When the failed engine later passes, Automatic SHALL route to it again.
+With the engine choice on Automatic, when the engine the routing table uses for English, or one before it in routing order, failed its latest check, dictation and Try it SHALL use the first later engine (Parakeet TDT v2, then Apple Speech) that can serve and whose latest check passed, without writing any setting, and the failed row SHALL say which engine dictation uses. When the failed engine later passes, Automatic SHALL route to it again.
 
 #### Scenario: Ultra failed and v2 passed
 - **WHEN** Ultra's check failed, v2's check passed, the engine choice is Automatic, and the user dictates in English
@@ -183,6 +209,14 @@ With the engine choice on Automatic, when the engine the routing table uses for 
 #### Scenario: Ultra failed to load and a later engine passed
 - **WHEN** Ultra's load failed (or outlasted the wait), so the service's routing table already skips it, and Parakeet TDT v2 or Apple Speech passed its check
 - **THEN** the preferred engine is the one that passed, Try it is ready with it, Ultra's row and Complete name it, and the Settings engine line says Automatic uses it because Parakeet Ultra didn't pass its check
+
+#### Scenario: Only Parakeet TDT v2 is installed and failed
+- **WHEN** Parakeet Ultra is not on this Mac, v2 failed its check, Apple Speech passed, and Halo relaunches
+- **THEN** English dictation uses Apple Speech
+
+#### Scenario: The passed engine cannot serve
+- **WHEN** Ultra failed, v2 passed but its load failed this time, and Apple Speech passed
+- **THEN** dictation uses Apple Speech
 
 #### Scenario: A later engine failed
 - **WHEN** Ultra's check passed and Ultra is ready, v2's check failed, and Apple Speech's check passed
@@ -193,7 +227,7 @@ With the engine choice on Automatic, when the engine the routing table uses for 
 - **THEN** the next dictation's preferred engine is nil (Automatic routes to Ultra) and the engine choice setting was never changed
 
 ### Requirement: Other languages route around Ultra to Apple Speech
-When Ultra's latest check failed and the dictation language is one Ultra serves other than English, dictation and Try it SHALL prefer Apple Speech, unchecked, if it has that language and has not failed its own check. The failed row and the Settings engine line SHALL then name Apple Speech. After `loadTimedOut` or `connection` this SHALL hold only while the service's routing table does not answer Ultra.
+When Ultra's latest check failed, in this launch or an earlier one, and the dictation language is one Ultra serves other than English, dictation and Try it SHALL prefer Apple Speech, unchecked, if it has that language and has not failed its own check. The failed row and the Settings engine line SHALL then name Apple Speech. After `loadTimedOut` or `connection` this SHALL hold only while the service's routing table does not answer Ultra.
 
 #### Scenario: German with Ultra failed to load
 - **WHEN** the dictation language is German, Ultra's load failed, and Apple Speech has German but no English
@@ -203,8 +237,12 @@ When Ultra's latest check failed and the dictation language is one Ultra serves 
 - **WHEN** the dictation language is German, Ultra's check failed, Parakeet TDT v2 passed, and Apple Speech has German
 - **THEN** the preferred engine is Apple Speech and no text says dictation uses Parakeet TDT v2
 
+#### Scenario: German after a relaunch
+- **WHEN** Ultra's stored result is a transcript mismatch, Apple Speech has German, and Halo relaunches with no check to run
+- **THEN** every German dictation uses Apple Speech
+
 #### Scenario: A slow load ends
-- **WHEN** the dictation language is German, Ultra's load outlasted the wait, and a later status read reports Ultra ready
+- **WHEN** the dictation language is German, Ultra's load outlasted the wait, and any later status read, by a check or not, reports Ultra ready
 - **THEN** the next dictation's preferred engine is nil (Automatic routes to Ultra)
 
 #### Scenario: Only Ultra serves the language
@@ -212,21 +250,29 @@ When Ultra's latest check failed and the dictation language is one Ultra serves 
 - **THEN** Try it shows Ultra's failed state with Check Again and no fallback button
 
 ### Requirement: A pinned engine is honored
-An engine the user chose in Settings › Models SHALL be used even when its check failed, and its row SHALL say that dictation still uses it because it is chosen in Settings.
+An engine the user chose in Settings › Models SHALL be used whenever it can serve the language, even when its check failed, and its row SHALL then say that dictation still uses it because it is chosen in Settings. While it cannot serve, the engine choice SHALL count as Automatic.
 
 #### Scenario: Ultra pinned and failed
 - **WHEN** the engine choice is Parakeet Ultra and Ultra's check failed
 - **THEN** the dictation session's preferred engine is Parakeet Ultra and the row says dictation still uses it
 
+#### Scenario: Ultra pinned and not able to load
+- **WHEN** the engine choice is Parakeet Ultra, Ultra's load failed, and Parakeet TDT v2 passed its check
+- **THEN** dictation uses Parakeet TDT v2 and Ultra's row says so
+
 ### Requirement: Speech fallback button
-When the dictation language is English, a speech model's check failed and no later engine has passed, Halo SHALL offer "Use Parakeet TDT v2" if v2 is installed and not yet checked, else "Use Apple Speech" if Apple's English is installed and has not failed, else no fallback. Choosing it SHALL check that engine first; on a pass the route-around SHALL use it.
+When the dictation language is English, a speech model's check failed and no later engine that can serve has passed, Halo SHALL offer "Use Parakeet TDT v2" if v2 is installed and not yet checked, else "Use Apple Speech" if Apple's English is installed and has not failed, else no fallback. Choosing it SHALL check that engine first; on a pass the route-around SHALL use it.
 
 #### Scenario: Fallback to Apple Speech
 - **WHEN** Ultra failed, v2 is installed and failed, Apple has English, and the user presses "Use Apple Speech"
 - **THEN** an Apple Speech check runs, the row keeps its failure and adds "Checking Apple Speech instead." with the track, and on a pass the next dictation's preferred engine is Apple Speech
 
+#### Scenario: The button after a relaunch
+- **WHEN** only Ultra is installed, its stored result is a failure, Apple has English, and Halo relaunches
+- **THEN** Settings › Models offers "Use Apple Speech" on Ultra's row
+
 ### Requirement: Try it uses what passed
-Try it SHALL wait while the engine it routes to is being checked or is still loading, reading the service's status once a second meanwhile, and SHALL name that engine in its waiting and failure copy. It SHALL record into a downloaded engine only after its check passed.
+Try it SHALL wait while the engine it routes to is being checked or is still loading, reading the service's status once a second meanwhile, and SHALL name that engine in its waiting and failure copy. It SHALL record into a downloaded engine only after its check passed, and SHALL wait while the service would hand the session to an engine that failed.
 
 #### Scenario: Check still running
 - **WHEN** the user reaches Try it while Ultra's check runs
