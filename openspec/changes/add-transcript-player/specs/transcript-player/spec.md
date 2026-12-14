@@ -58,7 +58,7 @@ The speed popover SHALL hold a horizontal slider with eight detents evenly space
 - **THEN** four alignment haptics play, one per notch crossed (1.25×, 1.5×, 1.75×, 2×)
 
 ### Requirement: Speed control keyboard and VoiceOver
-In the speed popover ← and → SHALL step one notch, Home and End SHALL go to the ends, and Esc and Return SHALL close it and return focus to the chip. The chip SHALL be an adjustable VoiceOver element "Playback speed" with a value such as "1.5x" that steps one notch per increment or decrement.
+In the speed popover ← and → SHALL step one notch, Home and End SHALL go to the ends, and Esc and Return SHALL close it and return focus to the chip. Nothing else the player row does SHALL move the keyboard focus. The chip SHALL be an adjustable VoiceOver element "Playback speed" with a value such as "1.5x" that steps one notch per increment or decrement.
 
 #### Scenario: Keyboard in the popover
 - **WHEN** the popover is open at 1× and the user presses → twice and then Esc
@@ -164,8 +164,8 @@ For a transcribed dictation with readable audio, the app SHALL obtain word times
 ### Requirement: When a timing pass starts
 A timing pass SHALL start once its dictation has been shown for 300 ms, or at once on the first Play, hover over the waveform or word click, and SHALL NOT start on every selection. A queued pass for a dictation that is no longer shown SHALL be dropped.
 
-#### Scenario: Arrowing through the list
-- **WHEN** the user arrows through five dictations, resting under 300 ms on each, and stops on the sixth
+#### Scenario: Moving through details
+- **WHEN** the user opens five dictations one after the other, staying under 300 ms on each, and stops on the sixth
 - **THEN** only the sixth dictation's timing pass starts
 
 ### Requirement: When a timing pass stops
@@ -348,7 +348,15 @@ A Controls menu SHALL list Play or Pause, Skip Back 5 Seconds (⌥⌘←), Skip 
 - **THEN** each item except Play or Pause and Jump to Playing shows its key, and the items that can act are enabled
 
 ### Requirement: Controls menu validation
-Controls menu items SHALL be enabled only while the main window is key, a playable dictation is shown or selected, and focus is on the Dictations list, the reading text, the detail or a player control. A disabled item SHALL leave the key to the focused control.
+Controls menu items SHALL be enabled only while the main window is key, a playable dictation is shown, selected in Dictations or playing, and focus is on a list, the reading text, the detail or a player control. The skips SHALL also need the recording loaded (its detail is shown, or it plays). Play SHALL act on the dictation the window shows or has selected in Dictations, never on one it does not show. A disabled item SHALL leave the key to the focused control.
+
+#### Scenario: The list has focus
+- **WHEN** a dictation with audio is selected in the Dictations list, the list has focus and the user presses `]`
+- **THEN** the speed steps up from the remembered speed
+
+#### Scenario: Home
+- **WHEN** Home is shown and nothing plays
+- **THEN** every transport item is disabled
 
 #### Scenario: Space in a field
 - **WHEN** the toolbar search field has focus and the user presses Space
@@ -397,19 +405,39 @@ A dictation about to capture SHALL pause playback before the microphone starts a
 - **WHEN** a dictation is playing at 0:06 and the user holds Fn to dictate
 - **THEN** playback pauses before capture starts, and Play afterwards resumes from 0:06
 
+#### Scenario: Dictating during a drag
+- **WHEN** the user drags on the waveform of a playing dictation, starts to dictate, and then releases the mouse
+- **THEN** playback stays paused
+
 #### Scenario: Headphones unplugged
 - **WHEN** the output device changes while playing
 - **THEN** playback pauses at its position
 
 ### Requirement: Unloading
-Opening another item, closing the window, locking the library, deleting the dictation or removing its audio SHALL stop playback and unload the player's audio.
+Opening another item, closing the window, locking the library, deleting the dictation or removing its audio SHALL stop playback and unload the player's audio. Leaving the detail SHALL unload the audio too, unless it is playing; audio that plays with no detail shown (a row's Play, or Back while playing) SHALL be unloaded when it pauses or ends, keeping its position.
+
+#### Scenario: The window closes and comes back
+- **WHEN** the user closes the window on a dictation's detail and opens it again
+- **THEN** the recording was unloaded while the window was closed, and the row loads it again and Play is enabled
+
+#### Scenario: Back while playing
+- **WHEN** the user goes back to the list while a dictation plays and then pauses it
+- **THEN** it plays on until the pause, and its audio is then unloaded
 
 #### Scenario: Delete while playing
 - **WHEN** the user deletes the dictation that is playing
 - **THEN** playback stops and its audio is unloaded
 
 ### Requirement: Decrypted audio stays in memory
-The player SHALL read and decrypt a dictation's audio into memory when its detail opens and SHALL NOT write audio, an envelope or word times to any file. The samples SHALL be held by one owner object, allocated once at the recording's size and decrypted into in place, whose storage also backs the PCM buffer, and SHALL be lent to the envelope pass, the timing pass and Retry by buffer pointer, never handed out as arrays.
+The player SHALL read and decrypt a dictation's audio into memory only when its detail is shown in the open main window or the user plays it, once per load, and SHALL NOT write audio, an envelope or word times to any file. The samples SHALL be held by one owner object, allocated once at the recording's size and decrypted into in place, whose storage also backs the PCM buffer, and SHALL be lent to the envelope pass, the timing pass and Retry by buffer pointer, never handed out as arrays.
+
+#### Scenario: Nothing shown, nothing decrypted
+- **WHEN** Halo launches, or a dictation is added or changes while the window is closed or shows no detail
+- **THEN** no recording is read
+
+#### Scenario: Play while the recording loads
+- **WHEN** the user asks for Play while the detail's recording is still being read
+- **THEN** Play waits for that read and no second one starts
 
 #### Scenario: No second copy
 - **WHEN** a dictation's audio is loaded for playback
