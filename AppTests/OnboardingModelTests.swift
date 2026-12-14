@@ -1505,6 +1505,21 @@ import Testing
         harness.model.actions.cancelRecording()
     }
 
+    /// The chosen Parakeet v2 could not load, so dictation uses the healthy Ultra, and so does Try it.
+    @Test("try it uses ultra when the chosen v2 could not load") func tryItWithAPinThatCannotLoad() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: .failed(description: "load")], appleLanguages: [])
+            },
+            configureDictation: { _, settings in settings.speechPin = .parakeetV2 },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID] == .failed(.loadFailed) })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
     /// Parakeet Ultra failed its check and Parakeet v2 passed: Try it records with v2, and says so while v2 checks.
     @Test("try it names the routed engine") func tryItNamesTheRoutedEngine() async {
         let harness = Harness(

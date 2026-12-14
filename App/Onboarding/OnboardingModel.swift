@@ -295,7 +295,13 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let language = step == .anywhere ? dictation.settings.language : tryIt.language
         let ultra = ModelRegistry.parakeetUltra.id
         let v2 = ModelRegistry.parakeetV2.id
-        switch selfTests.preferredEngine(pin: dictation.settings.speechPin) {
+        let pin = dictation.settings.speechPin
+        // A chosen model still on its way has no engine in the service yet; Try it waits for it unless it failed.
+        let coming = pin.flatMap { engine in
+            engine == .appleSpeech || selfTests.checks[ModelSelfTests.modelID(for: engine)]?.isFailed == true
+                ? nil : engine
+        }
+        switch selfTests.preferredEngine(pin: pin) ?? coming {
         case .parakeetV2? where language == .en && arriving(v2): return .parakeetV2
         case .appleSpeech?: return .appleSpeech
         case .ultra? where language.isUltraLanguage && arriving(ultra): return .ultra

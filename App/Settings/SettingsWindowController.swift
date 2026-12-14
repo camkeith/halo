@@ -160,7 +160,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.sources = sources
         super.init()
         let coordinator = sources.coordinator
-        let live = live
         let boosting = ModelRegistry.parakeetCtc110m.id
         dictionary = DictionaryPaneModel(
             environment: DictionaryPaneModel.Environment(

@@ -132,7 +132,7 @@ import Testing
                 }
                 return state.status
             }
-            await latest.note(answer)
+            latest.note(answer)
             return answer
         }
 
@@ -141,7 +141,7 @@ import Testing
                 state.statusReads += 1
                 return state.status
             }
-            await latest.note(answer)
+            latest.note(answer)
             return answer
         }
 
@@ -1055,6 +1055,10 @@ import Testing
         defer { harness.cleanUp() }
         #expect(harness.model.route(for: Self.ultra, pin: nil) == .routed(engine: .parakeetV2, seconds: 0.071))
         #expect(harness.model.route(for: Self.ultra, pin: .ultra) == .pinned)
+        // Apple Speech has no English here, so the choice counts as Automatic; once it has, it serves.
+        #expect(
+            harness.model.route(for: Self.ultra, pin: .appleSpeech) == .routed(engine: .parakeetV2, seconds: 0.071))
+        appReads(harness, [.ultra: .ready, .parakeetV2: .ready], [.en])
         #expect(harness.model.route(for: Self.ultra, pin: .appleSpeech) == .none)
     }
 
