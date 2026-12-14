@@ -6,7 +6,8 @@ import Testing
     /// Words 400 ms apart, each 300 ms long.
     private static func timed(_ text: String, from start: Int = 0, step: Int = 400) -> [TranscriptWord] {
         text.split(separator: " ").enumerated().map { index, word in
-            TranscriptWord(text: String(word), startMilliseconds: start + index * step,
+            TranscriptWord(
+                text: String(word), startMilliseconds: start + index * step,
                 endMilliseconds: start + index * step + 300)
         }
     }
@@ -86,7 +87,8 @@ import Testing
         let spoken = Self.timed("my address")
         let shown = "1 Infinite Loop, Cupertino, CA 95014"
         let timeline = WordTimeline(
-            shownText: shown, words: spoken, language: .en, provenanceRanges: [NSRange(location: 0, length: (shown as NSString).length)])
+            shownText: shown, words: spoken, language: .en,
+            provenanceRanges: [NSRange(location: 0, length: (shown as NSString).length)])
         #expect(timeline.coverage == 1)
         #expect(timeline.isUsable)
     }
@@ -193,7 +195,8 @@ import Testing
     @Test func twoThousandTokensAlignQuickly() {
         let vocabulary = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"]
         let spoken = (0..<2_000).map { index in
-            TranscriptWord(text: vocabulary[index % 10] + "\(index / 10)", startMilliseconds: index * 300,
+            TranscriptWord(
+                text: vocabulary[index % 10] + "\(index / 10)", startMilliseconds: index * 300,
                 endMilliseconds: index * 300 + 250)
         }
         let shownWords = spoken.enumerated().map { index, word in index % 10 == 3 ? "edited\(index)" : word.text }

@@ -9,7 +9,9 @@ import Testing
         for (a, b) in zip(windows, windows.dropFirst()) where b.start > a.end || a.ownedEnd != b.ownedStart {
             return false
         }
-        return windows.allSatisfy { $0.count <= TimingWindows.maxSamples && $0.ownedStart >= $0.start && $0.ownedEnd <= $0.end }
+        return windows.allSatisfy {
+            $0.count <= TimingWindows.maxSamples && $0.ownedStart >= $0.start && $0.ownedEnd <= $0.end
+        }
     }
 
     @Test(arguments: [9_600, 240_000, 248_000, 640_000, 9_600_000])
@@ -44,8 +46,14 @@ import Testing
         let overlapWord = TranscriptWord(text: "seam", startMilliseconds: 14_200, endMilliseconds: 14_400)
         let midpoint = TranscriptWord(text: "middle", startMilliseconds: 14_500, endMilliseconds: 14_700)
         let results: [(window: TimingWindows.Window, words: [TranscriptWord])] = [
-            (windows[0], [TranscriptWord(text: "a", startMilliseconds: 100, endMilliseconds: 300), overlapWord, midpoint]),
-            (windows[1], [overlapWord, midpoint, TranscriptWord(text: "b", startMilliseconds: 20_000, endMilliseconds: 20_200)]),
+            (
+                windows[0],
+                [TranscriptWord(text: "a", startMilliseconds: 100, endMilliseconds: 300), overlapWord, midpoint]
+            ),
+            (
+                windows[1],
+                [overlapWord, midpoint, TranscriptWord(text: "b", startMilliseconds: 20_000, endMilliseconds: 20_200)]
+            ),
             (windows[2], [TranscriptWord(text: "c", startMilliseconds: 39_000, endMilliseconds: 39_500)]),
         ]
         let stitched = TimingWindows.stitch(results)

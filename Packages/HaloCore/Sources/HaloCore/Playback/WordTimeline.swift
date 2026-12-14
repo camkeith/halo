@@ -105,7 +105,9 @@ public struct WordTimeline: Sendable, Equatable {
                 let end = spanStart + Int((Double(cursor) / total * length).rounded())
                 result[shownIndex].startMilliseconds = start
                 result[shownIndex].endMilliseconds = end
-                if heard, provenanceRanges.contains(where: { NSIntersectionRange($0, shown[shownIndex].range).length > 0 }) {
+                if heard,
+                    provenanceRanges.contains(where: { NSIntersectionRange($0, shown[shownIndex].range).length > 0 })
+                {
                     result[shownIndex].anchor = .provenance
                 }
             }
@@ -208,7 +210,8 @@ public struct WordTimeline: Sendable, Equatable {
         let spaced = language.isUltraLanguage
         for word in TimingWindows.monotonic(words) {
             if spaced, !word.text.isEmpty, word.text.unicodeScalars.allSatisfy(CharacterSet.alphanumerics.contains) {
-                result.append(TimedToken(key: fold(word.text), start: word.startMilliseconds, end: word.endMilliseconds))
+                result.append(
+                    TimedToken(key: fold(word.text), start: word.startMilliseconds, end: word.endMilliseconds))
                 continue
             }
             let parts = tokens(in: word.text, tokenizer: tokenizer)
@@ -232,11 +235,15 @@ public struct WordTimeline: Sendable, Equatable {
     /// The comparison key: case, diacritic and width insensitive, apostrophes unified, surrounding punctuation dropped.
     static func fold(_ word: String) -> String {
         // Plain ASCII letters and digits only need lowercasing.
-        if word.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) }) {
+        if word.utf8.allSatisfy({
+            ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A)
+        }) {
             return word.lowercased()
         }
-        let unified = word.replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "\u{02BC}", with: "'")
-        let folded = unified.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        let unified = word.replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(
+            of: "\u{02BC}", with: "'")
+        let folded = unified.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
         return folded.trimmingCharacters(in: .punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines))
     }
 }

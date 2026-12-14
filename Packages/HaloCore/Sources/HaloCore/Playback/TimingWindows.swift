@@ -62,7 +62,8 @@ public enum TimingWindows {
             let isLast = window.ownedEnd == results.last?.window.ownedEnd
             for word in words {
                 let start = word.startMilliseconds * samplesPerMillisecond
-                let inside = start >= window.ownedStart && (start < window.ownedEnd || (isLast && start <= window.ownedEnd))
+                let inside =
+                    start >= window.ownedStart && (start < window.ownedEnd || (isLast && start <= window.ownedEnd))
                 if inside { kept.append(word) }
             }
         }

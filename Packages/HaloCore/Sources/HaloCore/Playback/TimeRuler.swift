@@ -44,7 +44,8 @@ public enum TimeRuler {
                 for sub in 1..<perStep {
                     let minorSeconds = seconds + Double(sub) * minor
                     guard minorSeconds <= duration else { break }
-                    ticks.append(Tick(seconds: minorSeconds, x: minorSeconds * pointsPerSecond, isMajor: false, label: nil))
+                    ticks.append(
+                        Tick(seconds: minorSeconds, x: minorSeconds * pointsPerSecond, isMajor: false, label: nil))
                 }
             }
         }
