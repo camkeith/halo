@@ -54,36 +54,44 @@ public struct DiagnosticsViewState: Sendable, Equatable {
     public struct Fix: Sendable, Equatable {
         public var id: String
         public var title: String
+        /// A symbol before the title, `arrow.up.forward.app` for a fix that leaves Halo.
+        public var symbol: String?
 
-        public init(id: String, title: String) {
+        public init(id: String, title: String, symbol: String? = nil) {
             self.id = id
             self.title = title
+            self.symbol = symbol
         }
     }
 
     /// Permissions, Keyboard, Models and speech, System.
     public var sections: [Section]
     public var checkedAt: Date
+    /// Copy Report just put the report on the clipboard; the button reads "Copied" for a moment.
+    public var copied: Bool
 
-    public init(sections: [Section], checkedAt: Date) {
+    public init(sections: [Section], checkedAt: Date, copied: Bool = false) {
         self.sections = sections
         self.checkedAt = checkedAt
+        self.copied = copied
     }
 
     public static let sectionTitles = ["Permissions", "Keyboard", "Models and speech", "System"]
 
-    /// "Checked at 14:02:31", 24-hour, in the Mac's time zone.
-    public var checkedAtText: String {
-        let style = Date.VerbatimFormatStyle(
-            format:
-                "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
-            timeZone: .current,
-            calendar: Calendar(identifier: .gregorian)
-        )
-        return "Checked at \(checkedAt.formatted(style))"
+    /// "Checked at 2:02:31 PM" on a 12-hour Mac, "Checked at 14:02:31" on a 24-hour one: the Mac's hour cycle,
+    /// locale and time zone (template `jmmss`).
+    public var checkedAtText: String { checkedAtText(calendar: .autoupdatingCurrent) }
+
+    /// `checkedAtText` in `calendar`'s locale and time zone, so tests pin both.
+    public func checkedAtText(calendar: Calendar) -> String {
+        "Checked at " + LibraryFormat.clockTime(checkedAt, template: "jmmss", calendar: calendar)
     }
 
-    public var copyReportTitle: String { "Copy Report" }
+    public var copyReportTitle: String { copied ? Self.copiedTitle : "Copy Report" }
+    /// The confirmation after Copy Report, on the button and to VoiceOver.
+    public static let copiedTitle = "Copied"
+    /// How long the button reads "Copied".
+    public static let copiedDuration: Duration = .seconds(2)
 }
 
 /// The Diagnostics window's actions; defaults do nothing, for fixtures.

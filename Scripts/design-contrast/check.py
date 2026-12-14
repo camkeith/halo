@@ -32,7 +32,7 @@ COLOR_FIELDS = {"fillTop", "fillBottom"}
 BAR_GROUP = "bar_labels_4.5_device"
 BAR_DESCRIPTOR = "bar-tint composited over white, black, #7d7f80 photo, video"
 DIAL_STEP = "dial_hover_step_sidebar_vs_sunken"
-RIBBON = "island_ghost_and_processing"
+RIBBON = "island_ghost"
 ORDINARY_TEXT = {
     "text", "text_on_gold_wash", "text_on_sidebar_selection",
     "text_on_control_pressed", "text_on_strata_band_b", "text_on_graphite", "text_on_bar_tint",
@@ -40,6 +40,7 @@ ORDINARY_TEXT = {
 ORDINARY_NONTEXT = {
     "nontext", "strata_nontext", "error_badge_glyph", "graphite_pressed",
     "graph_outline_nontext", "idle_glyph_nontext", "status_border_nontext", "on_graphite_glyph",
+    "rehearsal_streak",
 }
 GROUP_POLICIES = {
     **{name: ("text", "ordinary") for name in ORDINARY_TEXT},
@@ -47,6 +48,10 @@ GROUP_POLICIES = {
     "text_on_island_hull": ("text", "fixed-dark"),
     "nontext_on_island_hull": ("nontext", "fixed-dark"),
     "dial_hover_ink_on_sidebar_selection": ("text", "fixed-dark"),
+    # Notch island v2 (improve-notch-island): the condensed hallmark's cartouche, role badges and edges on black.
+    "hallmark_on_sunken_dark": ("text", "fixed-dark"),
+    "badge_on_island_hull": ("nontext", "fixed-dark"),
+    "notch_edges_on_island_hull": ("nontext", "fixed-dark"),
 }
 
 
@@ -500,7 +505,7 @@ def parse_tokens(text):
         result.diagnostics.append(error.diagnostic)
     try:
         island = mapping(document.get("island"), "island")
-        for key in ("ghostOpacity", "processingRibbonMarkLight", "processingRibbonMarkShadow"):
+        for key in ("ghostOpacity",):
             result.island_opacities[key] = number(island.get(key), f"island.{key}", 0, 1)
     except InvalidInput as error:
         result.diagnostics.append(error.diagnostic)
@@ -949,8 +954,6 @@ RIBBON_MODEL = "token model, not renderer evidence"
 RIBBON_ENDPOINTS = (
     ("ghost light", "mark-light", "ghostOpacity", 3),
     ("ghost shadow", "mark-shadow", "ghostOpacity", 1.75),
-    ("processing light", "mark-light", "processingRibbonMarkLight", 3),
-    ("processing shadow", "mark-shadow", "processingRibbonMarkShadow", 3),
 )
 NEUTRALS = (*GENERAL_FILLS, "rule", "border", "ink", "ink-2", "ink-3", "sidebar-selection",
             "control-pressed", *GRAPHITE_FILLS, "on-graphite", "bar-tint", "strata-band-b", "island-hull")

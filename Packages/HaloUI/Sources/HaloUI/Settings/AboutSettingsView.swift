@@ -78,7 +78,13 @@ public struct AboutSettingsActions: Sendable {
 public struct AboutSettingsView: View {
     private let state: AboutSettingsViewState
     private let actions: AboutSettingsActions
+    private let acknowledgementsRequest: Int
+    /// The last Acknowledgements request this view scrolled for, so coming back to About keeps its place.
+    @State private var handledRequest = 0
     @Environment(\.colorScheme) private var colorScheme
+
+    /// The Acknowledgements section's scroll id.
+    public static let acknowledgementsID = "about.acknowledgements"
 
     public static let sourceTitle = "View source on GitHub"
     public static let issuesTitle = "Open Halo issues"
@@ -86,18 +92,37 @@ public struct AboutSettingsView: View {
     public static let termsTitle = "Terms of Service"
     public static let copyrightLine = "Copyright 2026 CSK Venture Holdings, Inc."
     public static let licenseLine =
-        "Halo is licensed by CSK Venture Holdings, Inc. under the PolyForm Small Business License 1.0.0. It is free for organizations with "
-        + "fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year, and the Terms "
-        + "of Service also allow personal use. Organizations at or over either limit need a commercial license."
+        "Halo is licensed by CSK Venture Holdings, Inc., a Delaware corporation, under the PolyForm Small "
+        + "Business License 1.0.0. It is free for organizations with fewer than 100 people and less than "
+        + "1,000,000 USD (2019) revenue in the prior tax year, and the Terms of Service also allow personal use. "
+        + "Organizations at or over either limit need a commercial license."
     public static let licenseTitle = "License text on GitHub"
     public static let licensingTitle = "Free use and commercial licenses on GitHub"
 
-    public init(state: AboutSettingsViewState, actions: AboutSettingsActions) {
+    /// Each increase of `acknowledgementsRequest` (Help › Acknowledgements) scrolls the pane to its Acknowledgements
+    /// section once its rows are measured.
+    public init(state: AboutSettingsViewState, actions: AboutSettingsActions, acknowledgementsRequest: Int = 0) {
         self.state = state
         self.actions = actions
+        self.acknowledgementsRequest = acknowledgementsRequest
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
+            content
+                .task(id: acknowledgementsRequest) {
+                    guard acknowledgementsRequest > handledRequest else { return }
+                    handledRequest = acknowledgementsRequest
+                    // A grouped form estimates the heights of rows it has not drawn, so the second pass lands exactly.
+                    for _ in 0..<2 {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        proxy.scrollTo(Self.acknowledgementsID, anchor: .top)
+                    }
+                }
+        }
+    }
+
+    private var content: some View {
         SettingsPane {
             Section {
                 mark
@@ -142,6 +167,7 @@ public struct AboutSettingsView: View {
             } header: {
                 Text("Acknowledgements")
             }
+            .id(Self.acknowledgementsID)
         }
     }
 

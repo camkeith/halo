@@ -232,11 +232,15 @@ Halo SHALL keep the dictionary spellings and snippet expansions in a dictation's
 - **THEN** the detail shows the text before cleanup with "Joaquín"
 
 ### Requirement: Retry and Restore replace corrections
-Retry and the first transcription of a recovered dictation SHALL apply the current dictionary and snippets, clear the corrected text and replace the stored replacements, asking first when corrected text exists. Restore previous transcript SHALL clear the corrected text and the stored replacements.
+Retry and the first transcription of a recovered dictation SHALL apply the current dictionary and snippets, clear the corrected text and replace the stored replacements, asking first when corrected text exists. A retry SHALL keep the replaced transcript's corrected text and replacements with the previous transcript, and Restore previous transcript SHALL swap them back with the rest of that transcript, so the dictation shows the corrected text and the markers it showed before the retry (QA F2).
 
 #### Scenario: Retry after a correction
 - **WHEN** the user corrected a dictation and then chooses Retry with another engine
 - **THEN** Halo asks "Retry replaces your corrected text.", and on Retry shows the new transcript with its own replacements
+
+#### Scenario: Restore after a retry of a corrected dictation
+- **WHEN** the user corrected a dictation, retried it with another engine, and then chooses Restore previous transcript (or Edit › Undo Retry)
+- **THEN** the detail shows the corrected text with "Corrected by you." and the replacements it showed before the retry, and the retried transcript becomes the previous transcript with its own replacements
 
 ### Requirement: Halo learns from corrections made in Dictations
 With Learn from my corrections on, saving a corrected dictation in Dictations SHALL learn at most three pairs of one to three words each, only when at least half of the inserted words survive, only when the corrected side looks like a name or term, never from a lowercase common word, never a tombstoned pair; each learned pair SHALL be applied at once as one journaled change, shown under the text with Undo.
@@ -244,6 +248,10 @@ With Learn from my corrections on, saving a corrected dictation in Dictations SH
 #### Scenario: One correction
 - **WHEN** the user corrects "Shivon" to "Siobhan" in a dictation and saves
 - **THEN** "Siobhan" is a learned entry with the learned alias "Shivon", and the detail says "Halo will write “Siobhan” for “Shivon”." with Undo
+
+#### Scenario: A capital that starts a sentence is grammar
+- **WHEN** the user capitalizes only the first word of a sentence, such as "so" to "So" at the start or after a period, or lowercases a common word, and saves
+- **THEN** the corrected text is kept and nothing is learned; an accent or spacing fix such as "cafe" to "café" or "note book" to "notebook" is still learned
 
 #### Scenario: A rewrite is not a correction
 - **WHEN** the user replaces most of a dictation's words and saves

@@ -47,7 +47,7 @@ Halo SHALL run the checks at launch, at once when it becomes active, when the Ma
 - **THEN** the unified log for subsystem `io.github.camkeith.halo` has one line starting `health regime=` and it contains no `/` character
 
 ### Requirement: Attention after onboarding
-After onboarding is complete, the status item menu SHALL show "Halo Needs Attention" opening Diagnostics when the Microphone is not granted (whether or not its step was skipped), when the scope is `notGranted` and the typing step was not skipped, when Fn key listening is off where it is required and the hotkey step was not skipped, or when an onboarding model is missing or failed after download consent. The menu bar image SHALL NOT change color.
+After onboarding is complete, the status item menu SHALL show "Halo Needs Attention" opening Diagnostics when the Microphone is not granted (whether or not its step was skipped), when the scope is `notGranted` and the typing step was not skipped, when Fn key listening is off where it is required and the hotkey step was not skipped, or when a checked onboarding model that the user has not removed is missing or failed after download consent. The menu bar image SHALL NOT change color.
 
 #### Scenario: Revoked microphone
 - **WHEN** onboarding is complete, the user turns Halo off under Microphone and switches back to Halo
@@ -60,6 +60,10 @@ After onboarding is complete, the status item menu SHALL show "Halo Needs Attent
 #### Scenario: Skipped typing
 - **WHEN** onboarding is complete with `typing` skipped and the scope is `notGranted`
 - **THEN** the status item menu shows no attention item for typing
+
+#### Scenario: Removed model
+- **WHEN** onboarding is complete with download consent and the user removes Parakeet TDT v2 in Settings › Models
+- **THEN** the missing model does not make the status item menu show "Halo Needs Attention"
 
 ### Requirement: Status item menu keeps Open Halo
 After onboarding is complete, "Halo Needs Attention" SHALL lead the status item menu in place of "Diagnostics…", which it opens, and "Open Halo" SHALL stay in the menu, so no two items open the same window and the main window is always one click away.

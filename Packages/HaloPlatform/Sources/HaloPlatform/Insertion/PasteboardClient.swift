@@ -61,6 +61,14 @@ public protocol PasteboardWriting: AnyObject {
     func restore(_ snapshot: ClipboardSnapshot) -> Bool
 }
 
+extension PasteboardWriting {
+    /// Writes an explicit normal copy and reports whether the pasteboard accepted it.
+    public func copyPlain(_ text: String) -> Bool {
+        if case .written = writePlain(text, markers: false) { return true }
+        return false
+    }
+}
+
 /// The live writer over `NSPasteboard.general` or, in tests, a named pasteboard.
 @MainActor
 public final class PasteboardWriter: PasteboardWriting {
@@ -95,12 +103,6 @@ public final class PasteboardWriter: PasteboardWriting {
         let result = write(item, currentHostOnly: true)
         if case .written = result { self.provider = provider }
         return result
-    }
-
-    /// Writes an explicit normal copy and reports whether the pasteboard accepted it.
-    public func copyPlain(_ text: String) -> Bool {
-        if case .written = writePlain(text, markers: false) { return true }
-        return false
     }
 
     public func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {

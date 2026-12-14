@@ -182,7 +182,7 @@ The Dictations list SHALL support ↑ and ↓ to move, Return to open the dictat
 - **THEN** a confirmation is shown and nothing is deleted until it is confirmed
 
 ### Requirement: Dictations states
-The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked and loading (no search matches is the library's no-result state). With no list to show (empty, history off, library locked) the state SHALL fill the section root, with no empty column.
+The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked, list unreadable and loading (no search matches is the library's no-result state). With no list to show (empty, history off, library locked, list unreadable) the state SHALL fill the section root, with no empty column.
 
 #### Scenario: Empty
 - **WHEN** the library holds no dictations and history is on
@@ -192,6 +192,10 @@ The Dictations section SHALL show a real state for every condition, with no plac
 - **WHEN** the empty state names the hotkey for a user who selected Fn
 - **THEN** it names Control and Option only while Globe has another action, the fallback chord is enabled and VoiceOver is off, and otherwise names Fn
 - **AND** selecting Right Option or Right Command always shows the selected key's name.
+
+#### Scenario: The explicitly selected chord is used by VoiceOver
+- **WHEN** the empty Dictations section is open, Control and Option is the selected dictation key, and VoiceOver is on
+- **THEN** the section explains that VoiceOver uses the chord, keeps the retention description, and offers Open Dictation Settings to choose another key.
 
 #### Scenario: VoiceOver changes while Dictations is open
 - **WHEN** VoiceOver is turned on or off while the empty Dictations section is open
@@ -207,7 +211,12 @@ The Dictations section SHALL show a real state for every condition, with no plac
 
 #### Scenario: Library locked
 - **WHEN** the encrypted library cannot be opened
-- **THEN** the section shows "The library is locked." with "Open Diagnostics"
+- **THEN** the section shows "Couldn't open your library" with "Try Again", which opens the library again (QA RES-1), or "Your Mac is out of space" with "Try Again" when the library's disk is nearly full (QA RES-3)
+
+#### Scenario: List unreadable
+- **WHEN** the library is open but the first read of the dictation list fails
+- **THEN** the section shows "Couldn't open your library" and "Your dictations are still on this Mac." with "Try Again", which reads the list again (QA F12), never a skeleton that stays
+- **AND** a list already shown stays when a later read fails
 
 #### Scenario: Hostable
 - **WHEN** the library window hosts the list view as the Dictations section root and the detail view as a pushed dictation
@@ -256,7 +265,7 @@ The detail SHALL offer Play, Retry, Copy and Delete, Undo AI Edit only when it a
 
 #### Scenario: Audio expired
 - **WHEN** the dictation's audio was deleted by the audio retention setting
-- **THEN** Play and Retry are absent and a line states when and why the audio was deleted, and the text stays
+- **THEN** Play and Retry are absent and the line "Audio deleted. The text stays." says the audio is gone, without naming a window (the window that deleted it is not stored, and the setting may have changed since; QA F8), and the text stays
 
 ### Requirement: Dictations accessibility
 Every Dictations row, control and reading SHALL have an accessibility label or value computed from state: each row reads its time, app, duration, marker and preview; the fineness line is focusable and its value includes the per-mille reading; Play and Pause are labelled as verbs; the playback position value is read in whole seconds, so it changes at most once a second during playback; a running transcription is announced as "Transcribing".
@@ -375,7 +384,7 @@ Halo SHALL let the user re-transcribe a dictation's stored audio with any ready 
 - **THEN** the detail shows no Retry control
 
 ### Requirement: Retry keeps the previous transcript
-A retry SHALL replace the text, engine and decode time and SHALL keep the previous text, engine and decode time so that Restore Previous Transcript, and Edit › Undo while the window is open, bring them back, including after the window closes or Halo relaunches.
+A retry SHALL replace the transcript and SHALL keep the whole previous transcript (raw and cleaned text, cleanup model and time, the Undo AI Edit choice, corrected text, engine, decode time and replacements) so that Restore Previous Transcript, and Edit › Undo while the window is open, bring back exactly what the dictation showed, including after the window closes or Halo relaunches (QA F2).
 
 #### Scenario: Undo and Redo
 - **WHEN** the user retries a dictation, chooses Edit › Undo Retry, then Edit › Redo Retry
@@ -384,6 +393,10 @@ A retry SHALL replace the text, engine and decode time and SHALL keep the previo
 #### Scenario: Previous text survives
 - **WHEN** the user retries a dictation, closes the window and relaunches Halo
 - **THEN** Restore Previous Transcript still brings back the earlier text
+
+#### Scenario: Restore keeps the cleaned text
+- **WHEN** cleanup changed a dictation's words and the user retries it, then chooses Restore Previous Transcript
+- **THEN** the detail shows the cleaned text it showed before the retry, with Undo AI Edit offered, not the raw words
 
 ### Requirement: Retry progress and failure
 While a retry or a recovery transcription runs, the item SHALL show the Writing motion and keep its text; a failure SHALL leave the text unchanged and say so. A retry or transcription the user starts SHALL be announced to VoiceOver when it starts ("Transcribing") and when it ends ("Transcribed" or the failure line).
@@ -415,7 +428,7 @@ When a dictation finds no text field, the bar, the island and the status line SH
 - **THEN** the bar says "No text field. Copied instead." with no Open, and VoiceOver hears "Listening, no text field, copying instead"
 
 ### Requirement: Delete
-Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its row (with its previous transcript), its index entries and its wrapped audio key in one transaction, truncate the WAL checkpoint, and only then unlink the audio file. "Delete All Dictations…" in Settings › Privacy SHALL do the same for every dictation.
+Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its row (with its previous transcript), its index entries and its wrapped audio key in one transaction, truncate the WAL checkpoint, and only then unlink the audio file. "Delete All Dictations…" in Settings › Privacy SHALL do the same for every dictation except one recording at that moment, including a dictation left recording by a recovery or finish that could not write its file.
 
 #### Scenario: Delete one
 - **WHEN** the user deletes a dictation and confirms
@@ -425,9 +438,17 @@ Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its r
 - **WHEN** the user chooses Delete All Dictations and confirms
 - **THEN** the library holds no dictation and no dictation audio, and meetings and notes are unchanged
 
-#### Scenario: A delete fails
-- **WHEN** a delete of one dictation, or Delete All Dictations, fails in the library
-- **THEN** the detail (or Settings › Privacy under Delete All Dictations) says the dictations are still on this Mac, and VoiceOver hears the same line for a single delete
+#### Scenario: Delete all with a stale journal
+- **WHEN** a dictation was left recording because its transcription failed after a failed audio write and its audio could not be moved, another dictation is recording, and the user chooses Delete All Dictations and confirms
+- **THEN** the stale dictation and its audio are deleted, and the dictation recording now keeps its journal and is stored when it finishes
+
+#### Scenario: A single delete is refused before commit
+- **WHEN** the library refuses a confirmed deletion of one dictation
+- **THEN** the dictation stays available and one dismissible toast announces that it was kept
+
+#### Scenario: Delete All is refused before commit
+- **WHEN** the library refuses Delete All Dictations
+- **THEN** Settings › Privacy explains under the Delete All Dictations button that the dictations are still on this Mac
 
 ### Requirement: Retention choices
 Settings › Privacy SHALL offer "Keep dictations" (24 hours, 7 days, 30 days, Forever, Don't keep; default 30 days) and "Keep dictation audio" (Until transcribed, 24 hours, 7 days, 30 days, Same as dictations; default Same as dictations), each ordered shortest to longest, where the audio picker shows only the choices shorter than the dictation window plus Until transcribed and Same as dictations. Audio SHALL never be kept longer than its dictation. Reset Settings SHALL restore the defaults.
@@ -457,7 +478,7 @@ Settings › Privacy SHALL offer "Keep dictations" (24 hours, 7 days, 30 days, F
 - **THEN** no sweep deletes a dictation, whatever its age
 
 ### Requirement: Retention sweep
-Expired dictations and audio SHALL be crypto-shredded by a sweep that runs at launch, after a settings change, on wake and every hour, and that never touches a dictation that is recording. The windows SHALL be recomputed only at launch and after a settings change, and only rows whose window changes SHALL be written.
+Expired dictations and audio SHALL be crypto-shredded by a sweep that runs at launch, after a settings change, on wake and every hour, and that never touches a dictation that is recording now (its journal open in this process). A dictation left recording by a recovery or finish that could not write its file SHALL expire like any other. The windows SHALL be recomputed only at launch and after a settings change, and only rows whose window changes SHALL be written.
 
 #### Scenario: Default window
 - **WHEN** a dictation was created 30 days ago and the settings are the defaults
@@ -466,6 +487,10 @@ Expired dictations and audio SHALL be crypto-shredded by a sweep that runs at la
 #### Scenario: Recording is never swept
 - **WHEN** a sweep runs while a dictation is recording under "Don't keep"
 - **THEN** the recording dictation and its journal are untouched
+
+#### Scenario: A stale journal expires
+- **WHEN** a dictation left recording by a failed recovery is older than a shortened "Keep dictations" window
+- **THEN** the sweep deletes it and its audio, while a dictation recording now is untouched
 
 ### Requirement: Shortening retention asks first
 A settings change that would delete existing dictations or audio SHALL first state how many and ask, and Cancel SHALL restore the previous choice and delete nothing.

@@ -88,7 +88,7 @@ A section whose root the App supplies (an owned section, such as Dictations with
 
 #### Scenario: Store error on an owned section
 - **WHEN** the store open fails and the owned Dictations section is selected
-- **THEN** the window shows add-dictation-history's locked state ("The library is locked." with Open Diagnostics), not the library's copy
+- **THEN** the window shows add-dictation-history's locked state ("Couldn't open your library" with Try Again, which opens the store as Home's Try Again does; "Your Mac is out of space" when its disk is nearly full), not the library's copy
 
 #### Scenario: Owned Dictations empty
 - **WHEN** Dictations is owned by add-dictation-history, the dictation key is Right Option and there are no dictations
@@ -232,7 +232,7 @@ Timeline SHALL group items by local calendar day, newest first.
 
 ### Requirement: Timeline rows
 
-Day headers SHALL read "Today", "Yesterday" or the weekday, with the short date in Martian Mono on the trailing edge. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle with a two-digit hour, the title, a caption line, and the right-hand column of "One ledger for dictations". While a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
+Day headers SHALL read "Today", "Yesterday" or the weekday, with the short date in Martian Mono on the trailing edge. Rows SHALL show the start time in Martian Mono in a leading gutter, in the Mac's hour cycle (template `jmm`), the title, a caption line, and the right-hand column of "One ledger for dictations". While a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
 
 #### Scenario: Search rows carry the excerpt
 - **WHEN** the query is `pricing` in Home Timeline with Notes visible
@@ -248,7 +248,7 @@ A row's caption SHALL hold the kind only when the section shows more than one ki
 
 ### Requirement: One ledger for dictations
 
-Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time with a two-digit hour in a Martian Mono gutter, the title on one line over the caption (the kind when kinds are mixed, a note's folder, a dictation's app), and a right-aligned column with a dictation's length in Martian Mono over its marker with the status glyph, or its fineness when no marker applies and fineness is shown.
+Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time in a Martian Mono gutter, the title on one line over the caption (the kind when kinds are mixed, a note's folder, a dictation's app), and a right-aligned column with a dictation's length in Martian Mono over its marker with the status glyph, or its fineness when no marker applies and fineness is shown.
 
 #### Scenario: Same row in Home and Dictations
 - **WHEN** a recovered dictation spoken into Safari for 7 seconds is shown in Home Timeline and in the Dictations list
@@ -385,7 +385,7 @@ Each Timeline and List row SHALL be one accessibility element labeled with its t
 
 #### Scenario: Row label
 - **WHEN** VoiceOver reads a dictation row made at 15:42 with the preview "Send the pricing deck"
-- **THEN** it reads one element "03:42 PM, Send the pricing deck, dictation" in an en_US 12-hour locale
+- **THEN** it reads one element "3:42 PM, Send the pricing deck, dictation" in an en_US 12-hour locale, and "15:42, Send the pricing deck, dictation" in en_GB
 
 #### Scenario: Day cell label
 - **WHEN** VoiceOver reads the cell for Friday, December 4 holding three dictations, under en_US

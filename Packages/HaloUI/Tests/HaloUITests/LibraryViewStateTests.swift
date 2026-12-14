@@ -136,12 +136,24 @@ import Testing
         #expect(
             EmptyStateCopy.unavailable(registry: LibraryTestSupport.fixtureRegistry).sentence
                 == "Your notes and dictations are still on this Mac.")
+        // QA RES-3: a full disk is named, with what to do, and Try Again stays.
+        let full = EmptyStateCopy.unavailable(registry: .shipping, outOfSpace: true)
+        #expect(full.title == "Your Mac is out of space")
+        #expect(full.sentence == "Your dictations are still on this Mac. Free up some space, then try again.")
+        #expect(full.action == .tryAgain)
     }
 
     @Test func dictationsSentenceNamesTheKey() {
         let copy = EmptyStateCopy.section(.dictations, registry: .shipping, keyName: "Right Option")
         #expect(copy.sentence == "Hold Right Option in any app and speak.")
         #expect(!copy.sentence.contains("Fn"))
+    }
+
+    @Test func emptyHomeExplainsAReservedShortcutAndKeepsSettingsAvailable() {
+        let copy = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
+        #expect(copy.title == "No dictations yet")
+        #expect(copy.sentence == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
+        #expect(copy.action == .dictationSettings)
     }
 
     @Test func unavailableNeverShowsTheLibraryEmptyCopy() {
@@ -151,6 +163,9 @@ import Testing
                 load: .unavailable, elapsed: 5, content: content, empty: empty, registry: .shipping)
             #expect(body == .unavailable(.unavailable(registry: .shipping)))
             #expect(body != .empty(empty))
+            let full = LibraryBody.resolve(
+                load: .unavailable, elapsed: 5, content: content, empty: empty, registry: .shipping, outOfSpace: true)
+            #expect(full == .unavailable(.unavailable(registry: .shipping, outOfSpace: true)))
         }
         #expect(
             LibraryBody.resolve(load: .ready, elapsed: 0, content: .libraryEmpty, empty: empty, registry: .shipping)
@@ -222,7 +237,7 @@ import Testing
         let matched = attributed.runs.filter { $0.accessibilityTextCustom == ["match"] }
         #expect(matched.map { String(attributed[$0.range].characters) } == ["pricing"])
         #expect(results.groups[0].rows[1].excerpt == nil)
-        #expect(row.accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
+        #expect(row.accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let days = results.days(calendar: enUS, now: now)
         #expect(days.map(\.header) == ["Today"])
         #expect(days.map(\.date) == ["Fri, Dec 4"])
@@ -237,10 +252,10 @@ import Testing
             LibraryItem(id: "c", title: "Dictation", createdAt: created.addingTimeInterval(-120), preview: "Three"),
         ])
         let state = LibraryViewState(section: .home, snapshot: snapshot)
-        let days = state.timeline(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
-        #expect(days[0].rows[0].accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
+        let rail = state.rail(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
+        #expect(rail.rows.last?.accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let list = state.list(lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: enUS)
-        #expect(list[0].accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
+        #expect(list[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let grid = CalendarGrid.month(containing: created, calendar: enUS, items: state.items)
         let cell = grid.days.first { $0.date == enUS.startOfDay(for: created) }!
         #expect(cell.accessibilityLabel(calendar: enUS) == "Friday, December 4, 3 dictations")
