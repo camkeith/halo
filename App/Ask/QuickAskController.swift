@@ -19,7 +19,6 @@ import SwiftUI
         }
     }
 
-    private static let idleTimeout: Duration = .seconds(15 * 60)
     private(set) var chatID: String?
     private(set) var isPresented = false
     private var summons = 0
@@ -35,6 +34,8 @@ import SwiftUI
     private let currentDisplay: () -> Display?
     private let present: (QuickAskPanel) -> Void
     private let now: () -> ContinuousClock.Instant
+    /// Settings › Ask › Start a new chat after (add-ask D12); read at each summon.
+    private let idleTimeout: () -> AskSettingsView.IdleTimeout
     private let handoff: (String?, AskSession.Draft) -> Bool
     @ObservationIgnored private var hiddenAt: ContinuousClock.Instant?
     @ObservationIgnored private var idleSummon: Task<Void, Never>?
@@ -48,20 +49,23 @@ import SwiftUI
         session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
         present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
         now: @escaping () -> ContinuousClock.Instant = { .now },
+        idleTimeout: @escaping () -> AskSettingsView.IdleTimeout = { AskSettings.defaultIdleTimeout },
         openInHalo: @escaping (String?, AskSession.Draft) -> Bool
     ) {
         self.init(
             session: session, display: { visibleFrame().map { Display(id: nil, visibleFrame: $0) } },
-            dictationKey: dictationKey, present: present, now: now, openInHalo: openInHalo)
+            dictationKey: dictationKey, present: present, now: now, idleTimeout: idleTimeout, openInHalo: openInHalo)
     }
 
     init(
         session: AskSession, display: @escaping () -> Display?, dictationKey: @escaping () -> String,
         present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
         now: @escaping () -> ContinuousClock.Instant = { .now },
+        idleTimeout: @escaping () -> AskSettingsView.IdleTimeout = { AskSettings.defaultIdleTimeout },
         openInHalo: @escaping (String?, AskSession.Draft) -> Bool
     ) {
         self.session = session
+        self.idleTimeout = idleTimeout
         currentDisplay = display
         self.dictationKey = dictationKey
         self.present = present
@@ -87,7 +91,10 @@ import SwiftUI
             return
         }
         guard let display = currentDisplay(), !display.visibleFrame.isEmpty else { return }
-        guard !isPresented, let chatID, let hiddenAt, now() - hiddenAt >= Self.idleTimeout else {
+        let timeout = idleTimeout()
+        guard timeout != .never, !isPresented, let chatID, let hiddenAt,
+            now() - hiddenAt >= .seconds(timeout.rawValue * 60)
+        else {
             show(on: display, isSummon: true)
             return
         }
@@ -102,6 +109,15 @@ import SwiftUI
             }
             show(on: display, isSummon: true)
         }
+    }
+
+    /// The chat Quick Ask last showed, while the panel is hidden: the status item's "Continue: {title}" row reopens it
+    /// even after the idle reset (quick-ask spec).
+    var continueChat: (id: String, title: String)? {
+        guard !isPresented, let chatID, let thread = session.transcript?.thread, thread.id == chatID,
+            !thread.title.isEmpty
+        else { return nil }
+        return (chatID, thread.title)
     }
 
     /// Notice Open always presents the requested chat; it never toggles the panel out of sight.

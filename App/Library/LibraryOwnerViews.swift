@@ -5,7 +5,7 @@ import SwiftUI
 /// here, so HaloUI never imports its types. Nil keeps the built-in view. `add-dictation-history` owns the Dictations
 /// section root (its list) and the dictation item view (its detail), pushed onto the window's navigation stack.
 enum LibraryOwnerViews {
-    /// Keep Ask out of the shipping sidebar while its remaining live paths are being wired.
+    /// A window with no library (a test host's own launch) has no Ask, which needs the library for its chats.
     nonisolated static let liveRegistry = LibrarySectionRegistry(
         shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
 

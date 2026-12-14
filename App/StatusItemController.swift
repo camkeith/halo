@@ -173,34 +173,98 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openWindow: () -> Void = {}
         var openOnboarding: () -> Void = {}
         var openDiagnostics: () -> Void = {}
-        #if DEBUG
-            private var openQuickAskPreview: (() -> Void)?
-            private var quickAskItem: NSMenuItem?
-            private var quickAskShortcut: QuickAskShortcut?
-            private var quickAskLookup = ShortcutLookup.fixed()
+        /// Ask's rows (add-ask D7, quick-ask spec): Ask Halo… (with ⌃⌘K only while registered), Continue: {title}
+        /// while Quick Ask holds a hidden chat, and the running row once chats have been writing or waiting for 30 s.
+        struct AskActions {
+            var summon: () -> Void
+            var continueChat: () -> (id: String, title: String)?
+            var openChat: (String) -> Void
+            var openAsk: () -> Void
+        }
 
-            func installQuickAskPreview(
-                shortcut: QuickAskShortcut?, lookup: ShortcutLookup, _ open: @escaping () -> Void
-            ) {
-                guard openQuickAskPreview == nil else { return }
-                openQuickAskPreview = open
-                quickAskShortcut = shortcut
-                quickAskLookup = lookup
-                let item = NSMenuItem(title: "Ask Halo…", action: #selector(showQuickAskPreview), keyEquivalent: "")
-                item.target = self
-                quickAskItem = item
-                menu.insertItem(item, at: menu.index(of: openItem) + 1)
-                refreshQuickAskChord()
+        private var askActions: AskActions?
+        private(set) var quickAskItem: NSMenuItem?
+        let continueItem = NSMenuItem(title: "", action: #selector(continueQuickAsk), keyEquivalent: "")
+        let askRunningItem = NSMenuItem(title: "", action: #selector(openAsk), keyEquivalent: "")
+        private var quickAskShortcut: QuickAskShortcut?
+        private var quickAskLookup = ShortcutLookup.fixed()
+        private var continueID: String?
+        private var askActivity: [String: AskRunner.Activity] = [:]
+        /// When chats started writing or waiting without a break; the running row waits 30 s from here.
+        private(set) var askBusySince: Date?
+        static let askRunningDelay: TimeInterval = 30
+
+        func installQuickAsk(shortcut: QuickAskShortcut?, lookup: ShortcutLookup, actions: AskActions) {
+            guard askActions == nil else { return }
+            askActions = actions
+            quickAskShortcut = shortcut
+            quickAskLookup = lookup
+            let item = NSMenuItem(title: "Ask Halo…", action: #selector(showQuickAsk), keyEquivalent: "")
+            item.target = self
+            quickAskItem = item
+            continueItem.target = self
+            askRunningItem.target = self
+            continueItem.isHidden = true
+            askRunningItem.isHidden = true
+            let index = menu.index(of: openItem) + 1
+            menu.insertItem(item, at: index)
+            menu.insertItem(continueItem, at: index + 1)
+            menu.insertItem(askRunningItem, at: index + 2)
+            refreshQuickAskChord()
+        }
+
+        func refreshQuickAskChord() {
+            guard let quickAskItem else { return }
+            let key = quickAskShortcut?.isRegistered == true ? quickAskLookup.menuKey(.quickAsk) : nil
+            DictationShortcuts.apply(key, to: quickAskItem)
+        }
+
+        /// The runner's activity; the running row's 30 s clock starts when the first chat starts work.
+        func setAskActivity(_ activity: [String: AskRunner.Activity], now: Date = Date()) {
+            askActivity = activity
+            if activity.isEmpty {
+                askBusySince = nil
+            } else if askBusySince == nil {
+                askBusySince = now
             }
+            refreshAskRows(now: now)
+        }
 
-            func refreshQuickAskChord() {
-                guard let quickAskItem else { return }
-                let key = quickAskShortcut?.isRegistered == true ? quickAskLookup.menuKey(.quickAsk) : nil
-                DictationShortcuts.apply(key, to: quickAskItem)
+        /// Refreshes Continue and the running row; the menu calls it as it opens.
+        func refreshAskRows(now: Date = Date()) {
+            guard let askActions else { return }
+            let chat = askActions.continueChat()
+            continueID = chat?.id
+            continueItem.title = chat.map { "Continue: \($0.title)" } ?? ""
+            continueItem.isHidden = chat == nil
+            let title = askBusySince.flatMap { since in
+                now.timeIntervalSince(since) >= Self.askRunningDelay ? Self.askRunningTitle(askActivity) : nil
             }
+            askRunningItem.title = title ?? ""
+            askRunningItem.isHidden = title == nil
+        }
 
-            @objc private func showQuickAskPreview() { openQuickAskPreview?() }
-        #endif
+        /// "Writing in 2 chats", "1 chat waiting", or "Writing in 1 chat, 2 waiting"; nil with nothing running.
+        static func askRunningTitle(_ activity: [String: AskRunner.Activity]) -> String? {
+            let writing = activity.values.filter { if case .writing = $0 { true } else { false } }.count
+            let waiting = activity.count - writing
+            func chats(_ count: Int) -> String { count == 1 ? "1 chat" : "\(count) chats" }
+            switch (writing, waiting) {
+            case (0, 0): return nil
+            case (0, _): return "\(chats(waiting)) waiting"
+            case (_, 0): return "Writing in \(chats(writing))"
+            default: return "Writing in \(chats(writing)), \(waiting) waiting"
+            }
+        }
+
+        @objc private func showQuickAsk() { askActions?.summon() }
+
+        @objc private func continueQuickAsk() {
+            guard let continueID else { return }
+            askActions?.openChat(continueID)
+        }
+
+        @objc private func openAsk() { askActions?.openAsk() }
         /// Opens the main window on Dictations with the given dictation selected.
         var openRecovered: (String) -> Void = { _ in }
         private var onboardingComplete = true
@@ -353,9 +417,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menuWillShow()
-        #if DEBUG
-            self.menu.refreshQuickAskChord()
-        #endif
+        self.menu.refreshQuickAskChord()
+        self.menu.refreshAskRows()
     }
 
     private func render() {

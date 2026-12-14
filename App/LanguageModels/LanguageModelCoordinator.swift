@@ -309,7 +309,19 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         }
     }
 
-    func chooseAskModel(_ id: ModelSpec.ID) -> ModelSpec? {
+    /// The model the owner chose for Ask in Settings, even when it can no longer answer; nil is Automatic.
+    var askModelOverride: ModelSpec? {
+        ModelRegistry.languageModels.first { $0.id == preferredAskModelID }
+    }
+
+    /// Saves Ask's model; nil returns to Automatic (the main model, else the first that qualifies).
+    func chooseAskModel(_ id: ModelSpec.ID?) -> ModelSpec? {
+        guard let id else {
+            preferredAskModelID = nil
+            defaults.removeObject(forKey: Self.askModelKey)
+            let automatic = askModel()?.id
+            return ModelRegistry.languageModels.first { $0.id == automatic }
+        }
         guard let model = qualifiedAskModels.first(where: { $0.id == id }) else { return nil }
         preferredAskModelID = id
         defaults.set(id, forKey: Self.askModelKey)

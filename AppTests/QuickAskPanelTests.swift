@@ -23,9 +23,9 @@ import Testing
         func launch() async -> AppDelegate {
             let app = AppDelegate()
             app.configureLibrary(
-                arguments: ["Halo", "-HaloQuickAskPreview"], service: SearchOnlyService(), tier: .essentials,
+                service: SearchOnlyService(), tier: .essentials,
                 defaults: defaults, quickAskRegistration: registration, quickAskLookup: lookup,
-                makeStore: { _ in fixture.store })
+                makeStore: { fixture.store })
             await app.openStore()
             return app
         }
@@ -33,7 +33,9 @@ import Testing
         let shortcut = try #require(app.quickAskShortcut)
         let menu = StatusItemController.Menu()
         var opens = 0
-        menu.installQuickAskPreview(shortcut: shortcut, lookup: lookup) { opens += 1 }
+        menu.installQuickAsk(
+            shortcut: shortcut, lookup: lookup,
+            actions: .init(summon: { opens += 1 }, continueChat: { nil }, openChat: { _ in }, openAsk: {}))
         let item = try #require(menu.menu.item(withTitle: "Ask Halo…"))
         #expect(item.keyEquivalent.isEmpty)
         let window = app.makeMainWindowController().window
@@ -69,28 +71,34 @@ import Testing
         #expect(registrations == 2)
     }
 
-    @Test func appCompositionKeepsOwnerAndAskPreviewLibrariesSeparate() async throws {
+    @Test func appCompositionRunsAskOnTheOwnerLibrary() async throws {
         let support = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: support) }
         let identifier = "io.github.camkeith.halo.test"
         let root = StoreLocation.root(applicationSupport: support, bundleIdentifier: identifier)
         let ownerKeys = MemoryKeyStore()
-        let previewKeys = MemoryKeyStore()
         let defaults = LibraryTestStore.defaults()
         let service = SearchOnlyService()
         var namespaces: [String] = []
         let keys: (String) -> any KeyStore = { name in
             namespaces.append(name)
-            return name == identifier ? ownerKeys : previewKeys
+            return ownerKeys
         }
-        func launch(_ arguments: [String]) async throws -> (AppDelegate, LocalStore) {
+        // A library from before Ask: v1 to v5-personalization, with a dictation in it.
+        let before = LocalStore(root: root, keys: ownerKeys)
+        try await before.open()
+        let quote = "We promised Dev the deck."
+        let sourceID = try await before.insertDictation(
+            rawText: quote, cleanedText: nil, bundleID: nil, createdAt: .now)
+        await before.close()
+
+        func launch() async throws -> (AppDelegate, LocalStore) {
             let app = AppDelegate()
             var store: LocalStore?
             app.configureLibrary(
-                arguments: arguments, service: service, tier: .essentials, defaults: defaults,
-                makeStore: { preview in
-                    let library = AppDelegate.makeLibraryStore(
-                        preview: preview, root: root, identifier: identifier, keys: keys)
+                service: service, tier: .essentials, defaults: defaults,
+                makeStore: {
+                    let library = AppDelegate.makeLibraryStore(root: root, identifier: identifier, keys: keys)
                     store = library
                     return library
                 })
@@ -98,34 +106,25 @@ import Testing
             return (app, try #require(store))
         }
 
-        let (ordinaryApp, owner) = try await launch(["Halo"])
+        let (app, store) = try await launch()
         #expect(namespaces == [identifier])
-        #expect(!ordinaryApp.libraryModel.state.registry.shipped.contains(.ask))
-        #expect(ordinaryApp.libraryModel.askRunner == nil)
-        #expect(try await owner.migrationIdentifiers() == ["v1", "v2", "v3", "v4-library-views", "v5-personalization"])
-        let marker = try await owner.insertDictation(
-            rawText: "Owner library only", cleanedText: nil, bundleID: nil, createdAt: .now)
-
-        let arguments = ["Halo", "-HaloQuickAskPreview"]
-        let (previewApp, store) = try await launch(arguments)
+        #expect(app.libraryModel.state.registry.shipped.contains(.ask))
         #expect(try await store.migrationIdentifiers().last == "v6-ask")
-        #expect(try await store.dictationRawText(id: marker) == nil)
-        let quote = "We promised Dev the deck."
-        let sourceID = try await store.insertDictation(rawText: quote, cleanedText: nil, bundleID: nil, createdAt: .now)
-        let window = previewApp.makeMainWindowController().window
+        #expect(try await store.dictationRawText(id: sourceID) == quote)
+        let window = app.makeMainWindowController().window
         window.setFrameAutosaveName("")
         defer { window.close() }
-        try #require(previewApp.libraryModel.state.ownedSections.contains(.ask), "The preview window did not mount Ask")
-        try await selectAskInSidebar(of: window, model: previewApp.libraryModel)
+        try #require(app.libraryModel.state.ownedSections.contains(.ask), "The window did not mount Ask")
+        try await selectAskInSidebar(of: window, model: app.libraryModel)
         let composer = try await field(in: window)
         try #require(window.makeFirstResponder(composer))
         let question = "What did we promise Dev?"
         composer.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
         composer.keyDown(with: key("\r", code: 36, in: window))
-        let model = previewApp.libraryModel
+        let model = app.libraryModel
         try await wait(in: window) { model.state.path.last != nil }
         guard case .item(.chat, let chatID)? = model.state.path.last else {
-            Issue.record("The preview composer did not open a chat")
+            Issue.record("The composer did not open a chat")
             return
         }
         let runner = try #require(model.askRunner)
@@ -133,7 +132,7 @@ import Testing
         window.close()
         await store.close()
 
-        let (reopenedApp, reopened) = try await launch(arguments)
+        let (reopenedApp, reopened) = try await launch()
         let thread = try #require(try await reopened.conversation(id: chatID))
         let version = try #require(thread.selectedPath().first)
         #expect(version.text == question)
@@ -149,12 +148,8 @@ import Testing
             guard let content = reopenedWindow.contentView else { return false }
             return allViews(in: content).contains { $0.toolTip?.contains(quote) == true }
         }
-        #expect(try await owner.migrationIdentifiers() == ["v1", "v2", "v3", "v4-library-views", "v5-personalization"])
-        #expect(try await owner.dictationRawText(id: marker) == "Owner library only")
-        #expect(try await owner.libraryRows(.chat).isEmpty)
-        #expect(namespaces == [identifier, identifier + ".ask-preview", identifier + ".ask-preview"])
+        #expect(namespaces == [identifier, identifier])
         await reopened.close()
-        await owner.close()
     }
 
     @Test func unseenCompletionMarksTheMountedRecentRowUnread() async throws {
@@ -167,9 +162,9 @@ import Testing
         let visibility = NoticeVisibility()
         visibility.value.mainIsActiveAndKey = true
         app.configureLibrary(
-            arguments: ["Halo", "-HaloQuickAskPreview"], service: service, tier: .essentials,
+            service: service, tier: .essentials,
             defaults: LibraryTestStore.defaults(), askVisibility: { visibility.value },
-            makeStore: { _ in fixture.store })
+            makeStore: { fixture.store })
         await app.openStore()
         let runner = try #require(app.libraryModel.askRunner)
         let version = AskVersion(

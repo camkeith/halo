@@ -367,8 +367,8 @@ import Vision
         let service = HeldGeneration()
         let app = AppDelegate()
         app.configureLibrary(
-            arguments: ["Halo", "-HaloQuickAskPreview"], service: service, tier: .essentials,
-            defaults: LibraryTestStore.defaults(), askVisibility: { .init() }, makeStore: { _ in store })
+            service: service, tier: .essentials,
+            defaults: LibraryTestStore.defaults(), askVisibility: { .init() }, makeStore: { store })
         await app.openStore()
         let library = app.libraryModel
         let runner = try #require(library.askRunner)

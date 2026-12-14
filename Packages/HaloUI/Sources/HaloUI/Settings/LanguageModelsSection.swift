@@ -33,7 +33,9 @@ struct LanguageModelsSection: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } footer: {
-                if state.showsLeavesMac {
+                if let downloadNotice = state.downloadNotice {
+                    SettingsLine(text: downloadNotice)
+                } else if state.showsLeavesMac {
                     LeavesMacCartouche(ModelsSettingsViewState.leavesMac)
                 }
             }

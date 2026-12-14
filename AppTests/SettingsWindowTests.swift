@@ -13,27 +13,24 @@ import Testing
 @testable import Halo
 
 @MainActor extension AskSettingsTests {
-    @Test(arguments: [false, true]) func previewSettingsUsesOnlyThePreviewLibrary(preview: Bool) async throws {
+    @Test func askSettingsShowsItsRowsOverTheOwnerLibrary() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let app = AppDelegate()
         app.configureLibrary(
-            arguments: preview ? ["Halo", "-HaloQuickAskPreview"] : ["Halo"],
             service: NoGeneration(), tier: .essentials, defaults: LibraryTestStore.defaults(),
-            makeStore: { _ in fixture.store })
-        #if DEBUG
-            let suite = "halo-ask-preview-settings-" + UUID().uuidString
-            let defaults = try #require(UserDefaults(suiteName: suite))
-            defer { defaults.removePersistentDomain(forName: suite) }
-            let provider = AskWebProviderSettings(
-                defaults: defaults, credentials: AskWebKeychain(bundleIdentifier: suite))
-            app.installAskWebProviderSettings(provider) { _ in
-                Issue.record("Provider Settings must issue zero searches")
-                throw CancellationError()
-            }
-            try provider.saveInstance("https://search.fixture.invalid")
-            provider.select(.searxng)
-        #endif
+            makeStore: { fixture.store })
+        let suite = "halo-ask-settings-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let provider = AskWebProviderSettings(defaults: defaults, credentials: AskWebKeychain(bundleIdentifier: suite))
+        #expect(provider.provider == .none)
+        app.installAskWebProviderSettings(provider) { _ in
+            Issue.record("Provider Settings must issue zero searches")
+            throw CancellationError()
+        }
+        try provider.saveInstance("https://search.fixture.invalid")
+        provider.select(.searxng)
         let attachment = AskDraftAttachment(data: Data(repeating: 65, count: 2_000_000), kind: "file")
         let chat = AskThread.start(
             text: "Settings storage fixture", attachments: [.init(blobHash: attachment.hash, name: "fixture.bin")],
@@ -47,10 +44,6 @@ import Testing
         defer { window.close() }
         let tabs = try #require(window.contentViewController as? NSTabViewController)
         let labels = tabs.tabViewItems.map(\.label)
-        guard preview else {
-            #expect(!labels.contains("Ask"))
-            return
-        }
         let selected = tabs.selectedTabViewItemIndex
         try #require(labels[selected] == "Ask")
         #expect(
@@ -65,15 +58,45 @@ import Testing
             try await Task.sleep(for: .milliseconds(10))
             copy = mountedCopy(in: pane)
         }
-        for value in ["15 minutes", "Forever", "Off", "Chats use 2 MB on this Mac"] {
-            #expect(copy.contains(value))
+        // The rows mounted in the first screen of the form; the footer and Delete All Chats… below it are covered by
+        // `webSearchFooterSaysItLeavesTheMac` and the `ask-settings-*` snapshots.
+        for value in ["15 minutes", "Forever", "Chats use 2 MB on this Mac", "SearXNG"] {
+            #expect(copy.contains(value), "missing \(value)")
         }
-        #if DEBUG
-            #expect(copy.contains("SearXNG"))
-            #expect(copy.contains("https://search.fixture.invalid"))
-        #endif
-        #expect(!copy.contains("Delete All Chats"))
+        #expect(copy.contains("https://search.fixture.invalid"))
         #expect(AskSettingsHost.storageLine(312_000_000) == "Chats use 312 MB on this Mac")
+    }
+
+    @Test func askSettingsDefaultsAndReset() throws {
+        let defaults = LibraryTestStore.defaults()
+        let settings = AskSettings(defaults: defaults)
+        #expect(settings.idleTimeout == .fifteenMinutes)
+        #expect(settings.keepChats == .forever)
+        settings.idleTimeout = .never
+        settings.keepChats = .ninetyDays
+        let reread = AskSettings(defaults: defaults)
+        #expect(reread.idleTimeout == .never)
+        #expect(reread.keepChats == .ninetyDays)
+        reread.reset()
+        #expect(AskSettings(defaults: defaults).keepChats == .forever)
+        #expect(AskSettings(defaults: defaults).idleTimeout == .fifteenMinutes)
+    }
+
+    @Test func retentionQuestionNamesTheCount() {
+        #expect(
+            AskSettingsView.RetentionQuestion(choice: .ninetyDays, count: 12).title
+                == "Delete 12 chats older than 90 days?")
+        #expect(
+            AskSettingsView.RetentionQuestion(choice: .thirtyDays, count: 1).title
+                == "Delete 1 chat older than 30 days?")
+        #expect(AskSettingsView.KeepChats.forever.days == nil)
+        #expect(AskSettingsView.KeepChats.oneYear.days == 365)
+    }
+
+    @Test func webSearchFooterSaysItLeavesTheMac() {
+        #expect(AskWebProviderSettingsSection.footer(.none).hasPrefix("Off."))
+        #expect(AskWebProviderSettingsSection.footer(.exa).hasPrefix("Leaves this Mac"))
+        #expect(AskWebProviderSettingsSection.footer(.searxng).contains("SearXNG"))
     }
 
     private func mountedCopy(in root: NSView) -> String {

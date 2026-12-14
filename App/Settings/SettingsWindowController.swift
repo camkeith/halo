@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
@@ -606,7 +607,9 @@ private struct ModelsHost: View {
                 toggle: { sources.downloadChoice.toggle($0) },
                 downloadSelected: { sources.downloadModels() }),
             languageModels: sources.languageModels.map {
-                LanguageModelFacts.live($0, resources: sources.coordinator).input
+                var input = LanguageModelFacts.live($0, resources: sources.coordinator).input
+                input.modelDownloadsOffline = sources.network?.isOffline ?? false
+                return input
             },
             languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator),
             selectedLanguageModel: live.selectedLanguageModel
@@ -619,55 +622,141 @@ private struct ModelsHost: View {
 
 struct AskSettingsHost: View {
     struct Sources {
-        let model: @MainActor () -> String?
+        let settings: AskSettings
+        let store: LocalStore
+        let modelChoices: @MainActor () -> [AskSettingsView.ModelChoice]
+        let model: Binding<String?>
         let getModel: @MainActor () -> Void
-        let storageBytes: @MainActor () async throws -> Int64
-        #if DEBUG
-            var webSearch: AskWebProviderSettings? = nil
-        #endif
+        let shortcut: @MainActor () -> QuickAskShortcut?
+        let lookup: @MainActor () -> ShortcutLookup
+        var webSearch: AskWebProviderSettings? = nil
+        var now: @MainActor () -> Date = { Date() }
     }
 
     let sources: Sources
     @State private var storage: String?
+    @State private var question: AskSettingsView.RetentionQuestion?
+    @State private var notice: String?
 
     static func storageLine(_ bytes: Int64) -> String {
         "Chats use \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this Mac"
     }
 
+    /// The Model picker: "Same as main model" or "Automatic" first, a saved choice that can no longer answer (kept
+    /// visible and disabled), then every model that qualifies for Ask.
+    static func modelChoices(for coordinator: LanguageModelCoordinator) -> [AskSettingsView.ModelChoice] {
+        let qualified = coordinator.qualifiedAskModels
+        let saved = coordinator.askModelOverride
+        guard !qualified.isEmpty || saved != nil else { return [] }
+        let main = qualified.first { $0.id == coordinator.mainModelID }
+        let title =
+            main.map { "Same as main model (\($0.name))" }
+            ?? qualified.first.map { "Automatic (\($0.name))" } ?? "Automatic"
+        var choices: [AskSettingsView.ModelChoice] = [.init(id: nil, title: title)]
+        if let saved, !qualified.contains(where: { $0.id == saved.id }) {
+            let fallback = (main ?? qualified.first).map { " (using \($0.name))" } ?? ""
+            choices.append(.init(id: saved.id, title: "\(saved.name) unavailable\(fallback)", isAvailable: false))
+        }
+        choices += qualified.map { .init(id: $0.id, title: $0.name) }
+        return choices
+    }
+
     private var webSearchSection: AnyView? {
-        #if DEBUG
-            if let settings = sources.webSearch { return AnyView(AskWebProviderSettingsSection(settings: settings)) }
-        #endif
-        return nil
+        sources.webSearch.map { AnyView(AskWebProviderSettingsSection(settings: $0)) }
+    }
+
+    /// Ask from any app: the Quick Ask chord's checkbox and recorder, with the refused sentence when macOS did not
+    /// accept the chord (add-ask D12).
+    @ViewBuilder private func shortcutRows(_ shortcut: QuickAskShortcut) -> some View {
+        Toggle(
+            "Ask from any app",
+            isOn: Binding(
+                get: { shortcut.state.seen && shortcut.state.checked },
+                set: { shortcut.rowSeen(checked: $0) }))
+        LabeledContent("Quick Ask shortcut") {
+            InAppShortcuts.recorder(.quickAsk) { shortcut.apply() }
+        }
+        if shortcut.quickAskChordRefused {
+            Text("macOS didn’t accept that shortcut. Record another shortcut.").font(.footnote)
+        }
+    }
+
+    private var keepChats: Binding<AskSettingsView.KeepChats> {
+        let settings = sources.settings
+        return Binding(
+            get: { settings.keepChats },
+            set: { choice in
+                // A longer window (or Forever) deletes nothing, so it applies at once; a shorter one asks first
+                // when it would delete chats now.
+                guard let days = choice.days, (settings.keepChats.days ?? .max) > days else {
+                    settings.keepChats = choice
+                    return
+                }
+                Task {
+                    let count = (try? await sources.store.askRetentionPreview(keepDays: days, at: sources.now())) ?? 0
+                    if count == 0 {
+                        settings.keepChats = choice
+                    } else {
+                        question = .init(choice: choice, count: count)
+                    }
+                }
+            })
+    }
+
+    private func answerRetention(_ confirmed: Bool) {
+        guard let pending = question else { return }
+        question = nil
+        guard confirmed else { return }
+        sources.settings.keepChats = pending.choice
+        Task {
+            _ = try? await sources.store.applyAskRetention(keepDays: pending.choice.days, at: sources.now())
+            await refreshStorage()
+        }
+    }
+
+    private func deleteAll(erase: Bool) {
+        Task {
+            do {
+                if erase {
+                    try await sources.store.deleteAllConversationsNow()
+                } else {
+                    try await sources.store.trashAllConversations(at: sources.now())
+                }
+            } catch {
+                notice = "Couldn’t delete your chats. Try again."
+            }
+            await refreshStorage()
+        }
+    }
+
+    private func refreshStorage() async {
+        do {
+            let bytes = try await sources.store.askStorageBytes()
+            guard !Task.isCancelled else { return }
+            storage = Self.storageLine(bytes)
+        } catch {
+            guard !Task.isCancelled else { return }
+            storage = "Chat storage is unavailable."
+        }
     }
 
     var body: some View {
+        @Bindable var settings = sources.settings
+        let shortcut = sources.shortcut().map { AnyView(shortcutRows($0)) }
         AskSettingsView(
-            model: sources.model(), storage: storage, webSearchSection: webSearchSection, getModel: sources.getModel
+            modelChoices: sources.modelChoices(), model: sources.model, idleTimeout: $settings.idleTimeout,
+            keepChats: keepChats, retentionQuestion: question, storage: notice ?? storage, shortcut: shortcut,
+            webSearchSection: webSearchSection, getModel: sources.getModel,
+            answerRetention: { answerRetention($0) }, deleteAll: { deleteAll(erase: $0) }
         )
-        .task {
-            do {
-                let bytes = try await sources.storageBytes()
-                guard !Task.isCancelled else { return }
-                storage = Self.storageLine(bytes)
-            } catch {
-                guard !Task.isCancelled else { return }
-                storage = "Chat storage is unavailable."
-            }
-        }
+        .task { await refreshStorage() }
     }
 }
 
 struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
 
-    private var askWebAvailable: Bool {
-        #if DEBUG
-            sources.ask?.webSearch != nil
-        #else
-            false
-        #endif
-    }
+    private var askWebAvailable: Bool { sources.ask?.webSearch != nil }
 
     var offline: Binding<Bool>? {
         guard let network = sources.network else { return nil }

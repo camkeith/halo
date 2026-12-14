@@ -115,8 +115,69 @@
 
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
         static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
+        /// Settings › Ask with no language model yet: Get Model…, defaults, web search None.
         static func askDefaultsWindow() -> NSWindow {
-            window(dictation, ask: AskSettingsView(model: nil, storage: AskSettingsHost.storageLine(312_000_000)) {})
+            window(dictation, ask: askPane(choices: [], web: .none))
+        }
+
+        /// Settings › Ask with models to choose from and the shortcut row.
+        static func askModelsWindow() -> NSWindow {
+            let choices: [AskSettingsView.ModelChoice] = [
+                .init(id: nil, title: "Same as main model (Qwen3.5 9B)"),
+                .init(id: "qwen35-4b", title: "Qwen3.5 4B"), .init(id: "qwen35-9b", title: "Qwen3.5 9B"),
+            ]
+            return window(dictation, ask: askPane(choices: choices, web: .none, shortcut: true))
+        }
+
+        /// Settings › Ask with SearXNG or Exa chosen, the leaves-this-Mac footer under them.
+        static func askWebWindow(_ provider: AskWebProviderSettings.Provider) -> NSWindow {
+            let window = window(dictation, ask: askPane(choices: [], web: provider))
+            scrollToEnd(window)
+            return window
+        }
+
+        /// Shortening Keep chats asks first with the count.
+        static func askRetentionWindow() -> NSWindow {
+            window(
+                dictation,
+                ask: askPane(
+                    choices: [], web: .none, keep: .ninetyDays,
+                    question: .init(choice: .ninetyDays, count: 12)))
+        }
+
+        private final class FixtureCredentials: AskWebCredentialStore {
+            let saved: Bool
+            init(saved: Bool) { self.saved = saved }
+            func hasExaKey() throws -> Bool { saved }
+            func readExaKey() throws -> String? { saved ? "fixture" : nil }
+            func saveExaKey(_ key: String) throws {}
+            func removeExaKey() throws -> Bool { saved }
+        }
+
+        private static func askPane(
+            choices: [AskSettingsView.ModelChoice], web: AskWebProviderSettings.Provider, shortcut: Bool = false,
+            keep: AskSettingsView.KeepChats = .forever, question: AskSettingsView.RetentionQuestion? = nil
+        ) -> AskSettingsView {
+            let suite = "halo-fixture-ask-web-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
+            defaults.removePersistentDomain(forName: suite)
+            let provider = AskWebProviderSettings(
+                defaults: defaults, credentials: FixtureCredentials(saved: web == .exa))
+            provider.select(web)
+            if web == .searxng { try? provider.saveInstance("https://search.example.org") }
+            let shortcutRows: AnyView? =
+                shortcut
+                ? AnyView(
+                    Group {
+                        Toggle("Ask from any app", isOn: .constant(true))
+                        LabeledContent("Quick Ask shortcut") { FixtureRecorder(text: "⌃⌘K") }
+                    }) : nil
+            return AskSettingsView(
+                modelChoices: choices, model: .constant(nil), idleTimeout: .constant(AskSettings.defaultIdleTimeout),
+                keepChats: .constant(keep), retentionQuestion: question,
+                storage: AskSettingsHost.storageLine(312_000_000), shortcut: shortcutRows,
+                webSearchSection: AnyView(AskWebProviderSettingsSection(settings: provider)), getModel: {},
+                deleteAll: { _ in })
         }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(5, language: language, scrollTo: offset)

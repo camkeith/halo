@@ -16,20 +16,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechClient: SpeechServiceClient?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
-    private var previewsAsk = false
+    /// Ask runs over the open library in every launch except a test host's own launch (add-ask D23).
+    private var asksEnabled = false
     private var libraryDefaults = UserDefaults.standard
-    #if DEBUG
-        private var askRunner: AskRunner?
-        private var askQuit: AskQuit?
-        private var askSession: AskSession?
-        private var askLiveWebConfiguration: AskLiveWebConfiguration?
-        private var askWebProviderSettings: AskWebProviderSettings?
-        private var askMenuActivity: Task<Void, Never>?
-        private var hasAskActivity = false
-        private var stoppingAskReplies = false
-        private var quickAsk: QuickAskController?
-        private(set) var quickAskShortcut: QuickAskShortcut?
-    #endif
+    private var askRunner: AskRunner?
+    private var askQuit: AskQuit?
+    private var askSession: AskSession?
+    private var askSettings: AskSettings?
+    private var askLiveWebConfiguration: AskLiveWebConfiguration?
+    private var askWebProviderSettings: AskWebProviderSettings?
+    private var askMenuActivity: Task<Void, Never>?
+    private var hasAskActivity = false
+    private var stoppingAskReplies = false
+    private var quickAsk: QuickAskController?
+    private(set) var quickAskShortcut: QuickAskShortcut?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
@@ -125,19 +125,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults: .standard)
         let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
         configureLibrary(
-            arguments: ProcessInfo.processInfo.arguments, service: llmClient, tier: tier, languageModels: llm,
+            service: llmClient, tier: tier, languageModels: llm,
             quickAskRegistration: DictationShortcuts.live.quickAskRegistration,
             quickAskLookup: DictationShortcuts.live.lookup)
-        #if DEBUG
-            if previewsAsk {
-                let suite = (Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo") + ".ask-preview"
-                if let defaults = UserDefaults(suiteName: suite) {
-                    installAskWebProviderSettings(
-                        AskWebProviderSettings(defaults: defaults, credentials: AskWebKeychain(bundleIdentifier: suite))
-                    )
-                }
-            }
-        #endif
+        if asksEnabled {
+            installAskWebProviderSettings(
+                AskWebProviderSettings(
+                    defaults: .standard,
+                    credentials: AskWebKeychain(
+                        bundleIdentifier: Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo")))
+        }
         let installs = producers.installs
         onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
@@ -167,15 +164,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        #if DEBUG
-            if let askSession {
-                askSession.dictation = wiring.controller
-                AskComposerDictation.install(
-                    on: wiring.controller, main: { [weak self] in self?.mainWindowController },
-                    quickAsk: { [weak self] in self?.quickAsk })
-                NSApp.mainMenu = MainMenu.make(registry: libraryModel.state.registry)
-            }
-        #endif
+        if let askSession {
+            askSession.dictation = wiring.controller
+            AskComposerDictation.install(
+                on: wiring.controller, main: { [weak self] in self?.mainWindowController },
+                quickAsk: { [weak self] in self?.quickAsk })
+            NSApp.mainMenu = MainMenu.make(registry: libraryModel.state.registry)
+        }
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
         switch producers.launch.route {
@@ -224,95 +219,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     deinit {
-        #if DEBUG
-            askMenuActivity?.cancel()
-        #endif
+        askMenuActivity?.cancel()
     }
 
-    static func admitsAskPreview(arguments: [String]) -> Bool {
-        #if DEBUG
-            arguments.contains("-HaloQuickAskPreview")
-        #else
-            false
-        #endif
-    }
-
-    /// The preview uses its own Application Support and keychain namespaces for the entire library session.
-    /// Injectable roots and keys let hosted tests exercise the same composition without touching user data.
+    /// The owner library. Ask's chats live in it beside dictations and notes (add-ask D23). Injectable roots and
+    /// keys let hosted tests exercise the same composition without touching user data.
     static func makeLibraryStore(
-        preview: Bool, root: URL = StoreLocation.defaultRoot(),
+        root: URL = StoreLocation.defaultRoot(),
         identifier: String = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo",
         keys: (String) -> any KeyStore = { LoginKeychainStore(bundleIdentifier: $0) }
     ) -> LocalStore {
-        #if DEBUG
-            if preview {
-                let previewIdentifier = identifier + ".ask-preview"
-                let support = root.deletingLastPathComponent().deletingLastPathComponent()
-                return LocalStore.askPreview(
-                    root: StoreLocation.root(applicationSupport: support, bundleIdentifier: previewIdentifier),
-                    keys: keys(previewIdentifier))
-            }
-        #endif
-        return LocalStore(root: root, keys: keys(identifier))
+        LocalStore(root: root, keys: keys(identifier))
     }
 
     /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated
     /// store and a fake service to this same launch path, without starting onboarding or the capture pipeline.
     func configureLibrary(
-        arguments: [String], service: any AskStreamingService, tier: HardwareTier,
+        service: any AskStreamingService, tier: HardwareTier,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
         quickAskRegistration: QuickAskRegistration? = nil, quickAskLookup: ShortcutLookup = .fixed(),
         askVisibility: (() -> AskNotices.Visibility)? = nil,
         makeWebSearch: ((ModelEgressPolicy) -> AskWebSearch?)? = nil,
-        makeStore: (Bool) -> LocalStore = { AppDelegate.makeLibraryStore(preview: $0) }
+        makeStore: () -> LocalStore = { AppDelegate.makeLibraryStore() }
     ) {
-        previewsAsk = Self.admitsAskPreview(arguments: arguments)
+        asksEnabled = true
         libraryDefaults = defaults
         self.languageModels = languageModels
-        let store = makeStore(previewsAsk)
+        let store = makeStore()
         localStore = store
-        #if DEBUG
-            guard previewsAsk else { return }
-            let notices = AskNotices(
-                visibility: askVisibility ?? { [weak self] in self?.askVisibility ?? .init() },
-                openChat: { [weak self] id, quick in self?.openAskAnswer(id, inQuickAsk: quick) ?? false })
-            let policy = modelEgressSettings.policy
-            let configuredSearch = makeWebSearch?(policy)
-            let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
-            let runner = AskRunner(
-                store: store, service: service, tier: tier, webSearch: webSearch,
-                replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) })
-            askRunner = runner
-            let liveWebConfiguration = AskLiveWebConfiguration(
-                runner: runner, egress: policy, openSettings: { [weak self] in self?.showSettings(tab: "Ask") },
-                openCitation: { NSWorkspace.shared.open($0) })
-            askLiveWebConfiguration = liveWebConfiguration
-            // Keep the menu current even when neither Ask host is showing.
-            askMenuActivity = Task { [weak self] in
-                for await activity in await runner.activityUpdates() {
-                    guard !Task.isCancelled, let self else { return }
-                    hasAskActivity = !activity.isEmpty
-                }
+        let settings = AskSettings(defaults: defaults)
+        askSettings = settings
+        let notices = AskNotices(
+            visibility: askVisibility ?? { [weak self] in self?.askVisibility ?? .init() },
+            openChat: { [weak self] id, quick in self?.openAskAnswer(id, inQuickAsk: quick) ?? false })
+        let policy = modelEgressSettings.policy
+        let configuredSearch = makeWebSearch?(policy)
+        let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
+        let runner = AskRunner(
+            store: store, service: service, tier: tier, webSearch: webSearch,
+            replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) })
+        askRunner = runner
+        let liveWebConfiguration = AskLiveWebConfiguration(
+            runner: runner, egress: policy, openSettings: { [weak self] in self?.showSettings(tab: "Ask") },
+            openCitation: { NSWorkspace.shared.open($0) })
+        askLiveWebConfiguration = liveWebConfiguration
+        // Keep the menu current even when neither Ask host is showing.
+        askMenuActivity = Task { [weak self] in
+            for await activity in await runner.activityUpdates() {
+                guard !Task.isCancelled, let self else { return }
+                hasAskActivity = !activity.isEmpty
+                statusItemController?.menu.setAskActivity(activity)
+                island?.setAskActivity(activity)
             }
-            askQuit = AskQuit(runner: runner)
-            libraryModel.askRunner = runner
-            libraryModel.askNotices = notices
-            askSession = AskSession(
-                store: store, runner: runner, liveWebConfiguration: liveWebConfiguration,
-                languageModels: languageModels,
-                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
-                checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
-            askSession?.notices = notices
-            if let quickAskRegistration {
-                let state = QuickAskChordState(defaults: defaults)
-                let shortcut = QuickAskShortcut(state: state, registration: quickAskRegistration) { [weak self] in
-                    self?.quickAsk?.summon()
-                }
-                quickAskShortcut = shortcut
-                askSession?.quickAskLookup = quickAskLookup
+        }
+        askQuit = AskQuit(runner: runner)
+        libraryModel.askRunner = runner
+        libraryModel.askNotices = notices
+        askSession = AskSession(
+            store: store, runner: runner, liveWebConfiguration: liveWebConfiguration,
+            languageModels: languageModels,
+            openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
+            checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
+        askSession?.notices = notices
+        if let quickAskRegistration {
+            let state = QuickAskChordState(defaults: defaults)
+            let shortcut = QuickAskShortcut(state: state, registration: quickAskRegistration) { [weak self] in
+                self?.quickAsk?.summon()
             }
-        #endif
+            quickAskShortcut = shortcut
+            askSession?.quickAskLookup = quickAskLookup
+        }
     }
 
     /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
@@ -346,90 +323,115 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startPersonalization(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
-        #if DEBUG
-            await installQuickAskPreview(store)
-        #endif
+        await startAsk(store)
     }
 
-    #if DEBUG
-        func installAskWebProviderSettings(
-            _ settings: AskWebProviderSettings,
-            transport: @escaping AskWebSearch.Transport = { request in
-                .body(try await AskWebHTTPTransport.body(for: request.http, start: request.start))
+    func installAskWebProviderSettings(
+        _ settings: AskWebProviderSettings,
+        transport: @escaping AskWebSearch.Transport = { request in
+            .body(try await AskWebHTTPTransport.body(for: request.http, start: request.start))
+        }
+    ) {
+        guard let configuration = askLiveWebConfiguration, askWebProviderSettings == nil else { return }
+        askWebProviderSettings = settings
+        configuration.bindProviderSettings(settings, transport: transport)
+    }
+
+    private var askVisibility: AskNotices.Visibility {
+        let state = libraryModel.state
+        let mainChat: String? =
+            if state.section == .ask, state.overlay == nil, case .item(.chat, let id)? = state.path.last {
+                id
+            } else { nil }
+        let quickChat: String? =
+            if let quickAsk, quickAsk.isPresented, quickAsk.panel.isVisible,
+                quickAsk.panel.occlusionState.contains(.visible)
+            { quickAsk.chatID } else { nil }
+        let mainKey = mainWindowController?.window.isKeyWindow == true
+        return .init(
+            mainIsActiveAndKey: NSApp.isActive && mainKey, mainChat: mainChat, quickChat: quickChat,
+            usesIsland: floatingBar?.showsOnIsland == true)
+    }
+
+    private func openAskAnswer(_ id: String, inQuickAsk: Bool) -> Bool {
+        if inQuickAsk { return quickAsk?.openChat(id) == true }
+        libraryModel.state.select(.section(.ask))
+        libraryModel.state.lens.query = ""
+        libraryModel.state.overlay = nil
+        libraryModel.state.open(.item(.chat, id))
+        showMainWindow()
+        return true
+    }
+
+    /// Settings › Ask › Keep chats, applied when the library opens and hourly after (add-ask D14).
+    private var askRetention: Task<Void, Never>?
+
+    private func applyAskRetention(_ store: LocalStore) async {
+        guard let days = askSettings?.keepChats.days else { return }
+        do {
+            try await store.applyAskRetention(keepDays: days, at: .now)
+        } catch {
+            HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
+        }
+    }
+
+    /// Starts Ask over the open library: recovers replies a quit cut off, applies Keep chats, and builds Quick Ask
+    /// with the status item's Ask Halo… row and the shortcut the owner acknowledged (add-ask D7, D12, D14).
+    private func startAsk(_ store: LocalStore) async {
+        guard asksEnabled, quickAsk == nil, let askRunner, let readAloud = askSession?.readAloud else { return }
+        do {
+            try await askRunner.start()
+        } catch {
+            HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
+            return
+        }
+        await applyAskRetention(store)
+        askRetention?.cancel()
+        askRetention = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3_600))
+                guard !Task.isCancelled, let self else { return }
+                await applyAskRetention(store)
             }
-        ) {
-            guard let configuration = askLiveWebConfiguration, askWebProviderSettings == nil else { return }
-            askWebProviderSettings = settings
-            configuration.bindProviderSettings(settings, transport: transport)
         }
-
-        private var askVisibility: AskNotices.Visibility {
-            let state = libraryModel.state
-            let mainChat: String? =
-                if state.section == .ask, state.overlay == nil, case .item(.chat, let id)? = state.path.last {
-                    id
-                } else { nil }
-            let quickChat: String? =
-                if let quickAsk, quickAsk.isPresented, quickAsk.panel.isVisible,
-                    quickAsk.panel.occlusionState.contains(.visible)
-                { quickAsk.chatID } else { nil }
-            let mainKey = mainWindowController?.window.isKeyWindow == true
-            return .init(
-                mainIsActiveAndKey: NSApp.isActive && mainKey, mainChat: mainChat, quickChat: quickChat,
-                usesIsland: floatingBar?.showsOnIsland == true)
-        }
-
-        private func openAskAnswer(_ id: String, inQuickAsk: Bool) -> Bool {
-            if inQuickAsk { return quickAsk?.openChat(id) == true }
-            libraryModel.state.select(.section(.ask))
-            libraryModel.state.lens.query = ""
-            libraryModel.state.overlay = nil
-            libraryModel.state.open(.item(.chat, id))
-            showMainWindow()
-            return true
-        }
-
-        /// Explicit preview only. Restore an acknowledged shortcut once the panel can receive it.
-        private func installQuickAskPreview(_ store: LocalStore) async {
-            guard previewsAsk, quickAsk == nil, let askRunner, let readAloud = askSession?.readAloud else { return }
-            do {
-                try await askRunner.start()
-            } catch {
-                HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
-                return
-            }
-            guard quickAsk == nil else { return }
-            let session = AskSession(
-                store: store, runner: askRunner, liveWebConfiguration: askLiveWebConfiguration,
-                languageModels: languageModels,
-                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
-                checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
-            session.dictation = dictation?.controller
-            session.notices = askSession?.notices
-            quickAsk = QuickAskController(
-                session: session,
-                display: {
-                    let point = NSEvent.mouseLocation
-                    let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
-                    return screen.map { QuickAskController.Display(screen: $0) }
-                },
-                dictationKey: { [weak self] in self?.libraryModel.state.dictationKeyName ?? "Fn" },
-                openInHalo: { [weak self] chatID, draft in
-                    guard let self, self.askSession?.adoptDraft(draft) == true else { return false }
-                    libraryModel.state.select(.section(.ask))
-                    libraryModel.state.lens.query = ""
-                    if let chatID { libraryModel.state.open(.item(.chat, chatID)) }
-                    showMainWindow()
-                    return true
-                })
-            quickAskShortcut?.apply()
-            askSession?.quickAskShortcut = quickAskShortcut
-            statusItemController?.menu.installQuickAskPreview(
-                shortcut: quickAskShortcut, lookup: askSession?.quickAskLookup ?? .fixed()
-            ) { [weak self] in self?.quickAsk?.summon() }
-        }
-    #endif
+        guard quickAsk == nil else { return }
+        let session = AskSession(
+            store: store, runner: askRunner, liveWebConfiguration: askLiveWebConfiguration,
+            languageModels: languageModels,
+            openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
+            checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
+        session.dictation = dictation?.controller
+        session.notices = askSession?.notices
+        let settings = askSettings
+        quickAsk = QuickAskController(
+            session: session,
+            display: {
+                let point = NSEvent.mouseLocation
+                let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+                return screen.map { QuickAskController.Display(screen: $0) }
+            },
+            dictationKey: { [weak self] in self?.libraryModel.state.dictationKeyName ?? "Fn" },
+            idleTimeout: { settings?.idleTimeout ?? AskSettings.defaultIdleTimeout },
+            openInHalo: { [weak self] chatID, draft in
+                guard let self, self.askSession?.adoptDraft(draft) == true else { return false }
+                libraryModel.state.select(.section(.ask))
+                libraryModel.state.lens.query = ""
+                if let chatID { libraryModel.state.open(.item(.chat, chatID)) }
+                showMainWindow()
+                return true
+            })
+        quickAskShortcut?.apply()
+        askSession?.quickAskShortcut = quickAskShortcut
+        applyLibraryInputs()
+        statusItemController?.menu.installQuickAsk(
+            shortcut: quickAskShortcut, lookup: askSession?.quickAskLookup ?? .fixed(),
+            actions: .init(
+                summon: { [weak self] in self?.quickAsk?.summon() },
+                continueChat: { [weak self] in self?.quickAsk?.continueChat },
+                openChat: { [weak self] id in _ = self?.quickAsk?.openChat(id) },
+                openAsk: { [weak self] in self?.performLibrary(.section(.ask)) }))
+    }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
     private func makeDictations(
@@ -592,7 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeLibraryModel() -> LibraryWindowModel {
         let registry: LibrarySectionRegistry =
-            previewsAsk && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
+            asksEnabled && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
         model.host = LibraryWindowModel.Host(
             openSettings: { [weak self] tab in
@@ -600,6 +602,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
             copyLastTranscript: { [weak self] in self?.dictation?.controller.copyLast() },
+            newAskChat: { [weak self] in self?.newAskChat(nil) },
+            quickAsk: { [weak self] in self?.quickAsk?.summon() },
+            stopAllAskReplies: { [weak self] in self?.stopAllAskReplies(nil) },
+            askHalo: { [weak self] text in
+                guard let self, canAskAboutThis else { return }
+                showMainWindow()
+                mainWindowController?.askHalo(text)
+            },
             dictationsShown: { [weak self] in
                 guard let self else { return }
                 if let recovery { recovery.markSeen() } else { showedDictationsBeforeRecovery = true }
@@ -630,6 +640,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryModel.setInputs(
             modelName: inputs.modelName, dictationKeyName: inputs.keyName, hasLastTranscript: inputs.hasLast,
             copyLastTranscriptHint: inputs.copyHint)
+        let quickAskHint = quickAskChordText()
+        if libraryModel.state.quickAskHint != quickAskHint { libraryModel.state.quickAskHint = quickAskHint }
         if let rows = dictations?.libraryInputs {
             libraryModel.setDictationRows(
                 fineness: rows.fineness, showFineness: rows.showFineness, rowDates: rows.rowDates)
@@ -643,6 +655,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return (
             modelName, Self.chordName(dictation.settings.key), dictation.controller.lastTranscript != nil, hint
         )
+    }
+
+    /// The Quick Ask chord as text while macOS accepted it, for the dial and the palette.
+    private func quickAskChordText() -> String? {
+        guard quickAskShortcut?.isRegistered == true, let key = askSession?.quickAskLookup.menuKey(.quickAsk)
+        else { return nil }
+        return Self.chordDisplay(key)
     }
 
     /// A recorded shortcut as menus draw it ("⌃⌘C").
@@ -670,9 +689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        #if DEBUG
-            if let askQuit { return askQuit.request(reply: sender.reply(toApplicationShouldTerminate:)) }
-        #endif
+        if let askQuit { return askQuit.request(reply: sender.reply(toApplicationShouldTerminate:)) }
         return .terminateNow
     }
 
@@ -829,6 +846,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 languageModels: languageModels,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self] in
+                    self?.askSettings?.reset()
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
@@ -844,26 +862,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lowPower: LowPowerState()))
     }
 
-    /// Enrich the actual Settings window only when the isolated Ask library is in use.
+    /// Settings with the Ask pane when Ask runs over the open library (add-ask D15).
     func makeSettingsWindow(_ base: SettingsWindowController.Sources) -> SettingsWindowController {
-        #if DEBUG
-            if previewsAsk, let store = localStore, let askSession {
-                var sources = base
-                var askSources = AskSettingsHost.Sources(
-                    model: { [weak askSession, weak languageModels] in
-                        guard let askSession, let id = askSession.modelID,
-                            let spec = askSession.qualifiedModels.first(where: { $0.id == id })
-                        else { return nil }
-                        return id == languageModels?.mainModelID ? "Same as main model (\(spec.name))" : spec.name
-                    },
-                    getModel: { [weak askSession] in askSession?.getModel() },
-                    storageBytes: { try await store.askStorageBytes() })
-                askSources.webSearch = askWebProviderSettings
-                sources.ask = askSources
-                return SettingsWindowController(sources: sources)
-            }
-        #endif
-        return SettingsWindowController(sources: base)
+        guard asksEnabled, let store = localStore, let askSession, let askSettings else {
+            return SettingsWindowController(sources: base)
+        }
+        var sources = base
+        var askSources = AskSettingsHost.Sources(
+            settings: askSettings, store: store,
+            modelChoices: { [weak languageModels] in
+                languageModels.map(AskSettingsHost.modelChoices(for:)) ?? []
+            },
+            model: Binding(
+                get: { [weak languageModels] in languageModels?.askModelOverride?.id },
+                set: { [weak askSession] in askSession?.chooseModel($0) }),
+            getModel: { [weak askSession] in askSession?.getModel() },
+            shortcut: { [weak askSession] in askSession?.quickAskShortcut },
+            lookup: { [weak askSession] in askSession?.quickAskLookup ?? .fixed() })
+        askSources.webSearch = askWebProviderSettings
+        sources.ask = askSources
+        return SettingsWindowController(sources: sources)
     }
 
     /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
@@ -976,13 +994,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let island = IslandHost(
             dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
         self.island = island
-        #if DEBUG
-            bar.start(askNotices: askSession?.notices)
-            island.start(askNotices: askSession?.notices)
-        #else
-            bar.start()
-            island.start()
-        #endif
+        bar.start(askNotices: askSession?.notices)
+        island.openChats = { [weak self] in self?.performLibrary(.section(.ask)) }
+        island.start(
+            askNotices: askSession?.notices,
+            quickAsk: askSession == nil
+                ? nil
+                : .init(
+                    summon: { [weak self] in self?.quickAsk?.summon() },
+                    chord: { [weak self] in self?.quickAskChordText() }))
         observeDictation()
     }
 
@@ -1082,12 +1102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func makeMainWindowController() -> MainWindowController {
-        #if DEBUG
-            let ask = askSession
-        #else
-            let ask: AskSession? = nil
-        #endif
-        return MainWindowController(model: libraryModel, dictations: dictations, ask: ask)
+        MainWindowController(model: libraryModel, dictations: dictations, ask: askSession)
     }
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
@@ -1120,48 +1135,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func newAskChat(_ sender: Any?) {
         guard canNewAskChat else { return }
-        #if DEBUG
-            if let quickAsk, NSApp.keyWindow === quickAsk.panel {
-                quickAsk.newChat()
-                return
-            }
-        #endif
+        if let quickAsk, NSApp.keyWindow === quickAsk.panel {
+            quickAsk.newChat()
+            return
+        }
         showMainWindow()
         mainWindowController?.newAskChat(sender)
     }
 
     private var canNewAskChat: Bool {
-        #if DEBUG
-            if let quickAsk, NSApp.keyWindow === quickAsk.panel { return quickAsk.canNewChat }
-        #endif
+        if let quickAsk, NSApp.keyWindow === quickAsk.panel { return quickAsk.canNewChat }
         return canAskAboutThis && mainWindowController?.canNewAskChat != false
     }
 
     @objc func stopAllAskReplies(_ sender: Any?) {
-        #if DEBUG
-            guard canStopAllAskReplies, let askRunner else { return }
-            stoppingAskReplies = true
-            Task {
-                await askRunner.stopAll()
-                stoppingAskReplies = false
-            }
-        #endif
+        guard canStopAllAskReplies, let askRunner else { return }
+        stoppingAskReplies = true
+        Task {
+            await askRunner.stopAll()
+            stoppingAskReplies = false
+        }
     }
 
     private var canStopAllAskReplies: Bool {
-        #if DEBUG
-            canAskAboutThis && hasAskActivity && !stoppingAskReplies
-        #else
-            false
-        #endif
+        canAskAboutThis && hasAskActivity && !stoppingAskReplies
     }
 
     private var canAskAboutThis: Bool {
-        #if DEBUG
-            askSession != nil && libraryModel.state.registry.shipped.contains(.ask)
-        #else
-            false
-        #endif
+        askSession != nil && libraryModel.state.registry.shipped.contains(.ask)
     }
 
     @objc func showLibraryMode(_ sender: NSMenuItem) {

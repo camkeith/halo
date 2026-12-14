@@ -284,7 +284,7 @@ import Testing
         let store: LocalStore
 
         init() async throws {
-            store = .askPreview(root: directory, keys: keys)
+            store = LocalStore(root: directory, keys: keys)
             try await store.open()
         }
 
@@ -293,7 +293,7 @@ import Testing
         }
 
         func reopened() async throws -> LocalStore {
-            let reopened = LocalStore.askPreview(root: directory, keys: keys)
+            let reopened = LocalStore(root: directory, keys: keys)
             try await reopened.open()
             return reopened
         }

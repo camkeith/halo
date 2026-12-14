@@ -287,7 +287,7 @@ import Observation
 
     func openModelsForFailedReply(_ modelID: ModelSpec.ID?) { openModels?(modelID ?? tierModelID) }
 
-    func chooseModel(_ id: ModelSpec.ID) {
+    func chooseModel(_ id: ModelSpec.ID?) {
         guard let model = languageModels?.chooseAskModel(id) else { return }
         notice = "Next replies use \(model.name)"
     }
@@ -401,22 +401,20 @@ import Observation
 
     private func reportWebFailure(_ error: Error, provider: String, versionID: String, revision: UUID?) {
         guard webRun?.versionID == versionID, webConfigurationRevision == revision else { return }
-        #if DEBUG
-            if case .rejected(let status) = error as? AskWebHTTPTransport.Failure {
-                if status == 429 {
-                    notice = "\(provider) is limiting search requests. Continuing with local sources."
-                    return
-                }
-                if provider == "Exa" && (status == 401 || status == 403) {
-                    notice = "Exa couldn’t authenticate this search. Check the API key in Settings."
-                    return
-                }
-                if provider == "SearXNG" && status == 403 {
-                    notice = "This SearXNG instance refused the search. Check that it allows JSON results."
-                    return
-                }
+        if case .rejected(let status) = error as? AskWebHTTPTransport.Failure {
+            if status == 429 {
+                notice = "\(provider) is limiting search requests. Continuing with local sources."
+                return
             }
-        #endif
+            if provider == "Exa" && (status == 401 || status == 403) {
+                notice = "Exa couldn’t authenticate this search. Check the API key in Settings."
+                return
+            }
+            if provider == "SearXNG" && status == 403 {
+                notice = "This SearXNG instance refused the search. Check that it allows JSON results."
+                return
+            }
+        }
         notice =
             (error as? URLError)?.code == .timedOut
             ? "Public search timed out. Continuing with local sources."
