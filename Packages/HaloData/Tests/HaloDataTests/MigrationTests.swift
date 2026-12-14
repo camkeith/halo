@@ -17,10 +17,12 @@ import Testing
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private let v6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     private let v8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
+    private let v6TrashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
     /// `migrationIdentifiers()` reads them in the order they were applied: the v1 train's registration order.
+    /// `v6-trash` registers after `v8-speech-timing`.
     private let identifiers = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
-        "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
+        "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing", "v6-trash",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -455,7 +457,8 @@ import Testing
         try await store.open()
         let applied = try await store.migrationIdentifiers()
         #expect(applied == identifiers)
-        #expect(applied.last == "v8-speech-timing")
+        #expect(applied.contains("v8-speech-timing"))
+        #expect(applied.last == "v6-trash")
         let columns = timingColumns
         let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
             let row = try #require(
@@ -506,6 +509,38 @@ import Testing
         let data = try Data(contentsOf: url)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         #expect(hash == v6Digest)
+    }
+
+    @Test func v6TrashTextMatchesThePin() throws {
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v6-trash.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == v6TrashDigest)
+    }
+
+    /// A v5 library gains `trashed_at` (NULL for every dictation, so nothing is in Trash) and the purge trigger.
+    @Test func aV5DictationMigratesToV6OutOfTrash() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        let id = try await old.insertDictation(
+            rawText: "before trash", cleanedText: nil, bundleID: nil, createdAt: Date())
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let (trashed, trigger) = try await store.withDatabase { db -> (String?, Int) in
+            let trashed = try String.fetchOne(
+                db, sql: "SELECT trashed_at FROM dictation WHERE id = ?", arguments: [id])
+            let trigger = try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'dictation_journal_ad'")
+            return (trashed, trigger ?? 0)
+        }
+        #expect(trashed == nil)
+        #expect(trigger == 1)
+        #expect(try await store.trashRows().isEmpty)
+        #expect(try await store.search(.dictation, query: "trash") == [id])
     }
 
     /// A dictation retried before v6 kept only its raw words as the previous transcript: Restore still shows them, as

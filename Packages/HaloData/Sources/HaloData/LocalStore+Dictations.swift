@@ -109,7 +109,8 @@ extension LocalStore {
 
     // MARK: Reads
 
-    /// Dictations newest first, `limit` at a time, starting after `before`. A live `recording` row is not listed.
+    /// Dictations newest first, `limit` at a time, starting after `before`. A live `recording` row and a trashed one
+    /// are not listed.
     public func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
         try await dictationSummaries(before: before, limit: limit, range: nil)
     }
@@ -126,7 +127,7 @@ extension LocalStore {
         }
     }
 
-    /// One dictation's list row, or nil when it does not exist or is still recording.
+    /// One dictation's list row, or nil when it does not exist, is still recording or is in Trash.
     public func dictationSummary(id: String) async throws -> DictationSummary? {
         try await exclusive {
             try await self.read { db in
@@ -153,7 +154,7 @@ extension LocalStore {
                 WHERE subject_kind = 'dictation' AND subject_id = dictation.id AND frame_count > 0
               ) AS has_audio
             FROM dictation
-            WHERE state != 'recording'
+            WHERE state != 'recording' AND trashed_at IS NULL
             """
         var arguments: StatementArguments = []
         if let range {
@@ -214,7 +215,8 @@ extension LocalStore {
         }
     }
 
-    /// Recovered dictations still waiting for text whose audio can be read, oldest first.
+    /// Recovered dictations still waiting for text whose audio can be read, oldest first. A dictation the owner moved
+    /// to Trash is not transcribed (add-trash-everywhere D3).
     public func recoveredDictationIDs() async throws -> [String] {
         try await exclusive {
             try await self.read { db in
@@ -222,7 +224,7 @@ extension LocalStore {
                     db,
                     sql: """
                         SELECT d.id FROM dictation d
-                        WHERE d.recovered = 1 AND d.state = 'untranscribed'
+                        WHERE d.recovered = 1 AND d.state = 'untranscribed' AND d.trashed_at IS NULL
                           AND EXISTS (
                             SELECT 1 FROM recording r
                             WHERE r.subject_kind = 'dictation' AND r.subject_id = d.id AND r.frame_count > 0)
@@ -559,8 +561,59 @@ extension LocalStore {
             arguments: [pair.spanFold, pair.termFold]) ?? false
     }
 
-    /// Deletes every dictation and its audio except a live `recording` journal. Publishes the exact committed IDs
-    /// before cleanup, even if a later checkpoint or unlink throws.
+    // MARK: Trash (add-trash-everywhere D2 to D4)
+
+    /// Moves settled dictations to Trash in one journaled change set: they leave the lists and search, and keep their
+    /// text and encrypted audio until Put Back, Delete Now, Empty Trash, the 30-day purge or their own retention
+    /// window. Nil, with nothing written, when none could move (already in Trash, recording or gone).
+    @discardableResult
+    public func trashDictations(ids: [String], at time: Date) async throws -> DictationTrashResult? {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try ChangeJournal.trashDictations(db, ids: ids, createdAt: stamp).map {
+                    DictationTrashResult(changeSetID: $0.setID, count: $0.count)
+                }
+            }
+        }
+    }
+
+    /// Settings › Privacy › Delete All Dictations, Move to Trash: every settled dictation not in Trash yet, in one
+    /// change set. Nil when there is none.
+    @discardableResult
+    public func trashAllDictations(at time: Date) async throws -> DictationTrashResult? {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                let ids = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id FROM dictation WHERE state != 'recording' AND trashed_at IS NULL
+                        ORDER BY created_at DESC, id DESC
+                        """)
+                return try ChangeJournal.trashDictations(db, ids: ids, createdAt: stamp).map {
+                    DictationTrashResult(changeSetID: $0.setID, count: $0.count)
+                }
+            }
+        }
+    }
+
+    /// Put Back: returns trashed dictations to the lists with their text and whatever audio their windows kept, in
+    /// one change set. Nil when none was in Trash.
+    @discardableResult
+    public func restoreDictations(ids: [String], at time: Date) async throws -> DictationTrashResult? {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try ChangeJournal.restoreDictations(db, ids: ids, createdAt: stamp).map {
+                    DictationTrashResult(changeSetID: $0.setID, count: $0.count)
+                }
+            }
+        }
+    }
+
+    /// Erase Immediately: deletes every dictation and its audio, those in Trash included, except a live `recording`
+    /// journal. Publishes the exact committed IDs before cleanup, even if a later checkpoint or unlink throws.
     @discardableResult public func deleteAllDictations(
         onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
     ) async throws -> Set<String> {

@@ -100,22 +100,38 @@ public struct LibraryRow: Equatable, Sendable {
     }
 }
 
-/// One note, meeting or chat in Trash. Halo erases it 30 days after `trashedAt`, the retention rule `runRetention`
-/// applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it unless its audio window
-/// erases it first (add-meeting-capture D6).
+/// One note, meeting, chat or dictation in Trash. Halo erases it 30 days after `trashedAt`, the retention rule
+/// `runRetention` applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it unless its
+/// audio window erases it first (add-meeting-capture D6). A dictation keeps its audio, encrypted, until then, or
+/// earlier when its own retention window (`expiresAt`) ends first: retention expiry skips Trash
+/// (add-trash-everywhere D4).
 public struct TrashRow: Equatable, Sendable {
     public let id: String
     public let kind: TrashKind
+    /// Display text: a note's title or Note, a meeting's title or Meeting, a chat's title or Chat, a dictation's
+    /// preview (empty before it is transcribed).
     public let title: String
     public let trashedAt: Date
     public let eraseAt: Date
 
-    public init(id: String, kind: TrashKind = .note, title: String, trashedAt: Date) {
+    public init(id: String, kind: TrashKind = .note, title: String, trashedAt: Date, expiresAt: Date? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
         self.trashedAt = trashedAt
-        self.eraseAt = trashedAt.addingTimeInterval(StoreTime.retentionSeconds)
+        let purge = trashedAt.addingTimeInterval(StoreTime.retentionSeconds)
+        self.eraseAt = expiresAt.map { min($0, purge) } ?? purge
+    }
+}
+
+/// What one Move to Trash of dictations did: its change set (Undo is `undoChangeSet`) and how many it moved.
+public struct DictationTrashResult: Equatable, Sendable {
+    public let changeSetID: String
+    public let count: Int
+
+    public init(changeSetID: String, count: Int) {
+        self.changeSetID = changeSetID
+        self.count = count
     }
 }
 
@@ -146,6 +162,10 @@ public actor LocalStore {
     private static let migrationV6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     /// `v8-speech-timing.sql` (add-speech-timing D8), registered after the meeting migration in the lead's order.
     private static let migrationV8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
+    /// `v6-trash.sql` (add-trash-everywhere D1). It registers after `v8-speech-timing`. The file's bytes and digest
+    /// do not change when the identifier takes its final name, `v12-trash`.
+    static let trashMigration = "v6-trash"
+    private static let migrationV6TrashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -456,11 +476,16 @@ public actor LocalStore {
         }
     }
 
-    /// Confirms one Library Trash note or meeting against current storage inside the purge transaction. A chat
-    /// leaves Trash through `deleteConversation` (add-ask), so it returns false here, as a restored or already purged
-    /// item does.
+    /// Confirms one Library Trash note, meeting or dictation against current storage. A chat leaves Trash through
+    /// `deleteConversation` (add-ask), so it returns false here, as a restored or already purged item does. A
+    /// dictation's audio is crypto-shredded with it.
     @discardableResult
     public func deleteTrashedItem(id: String, kind: TrashKind) async throws -> Bool {
+        if kind == .dictation {
+            return try await exclusive {
+                try await self.eraseTrashedDictationsNow(only: id) > 0
+            }
+        }
         let handlers = derivedHandlers
         return try await exclusive {
             let paths = try await self.write { db -> [String]? in
@@ -478,7 +503,7 @@ public actor LocalStore {
                             != nil
                     else { return nil }
                     return try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
-                case .chat: return nil
+                case .chat, .dictation: return nil
                 }
             }
             guard let paths else { return false }
@@ -495,15 +520,18 @@ public actor LocalStore {
         try await deleteTrashedItem(id: id, kind: .note)
     }
 
-    /// Trashed notes, meetings and chats, newest trash first. An empty title is Note, Meeting or Chat. No body,
-    /// transcript or message is read.
+    /// Trashed notes, meetings, chats and dictations, newest trash first. An empty title is Note, Meeting or Chat.
+    /// A dictation's title is its preview (empty before it is transcribed) and its `eraseAt` is the earlier of the
+    /// purge and its own expiry. No body, transcript or message is read.
     public func trashRows() async throws -> [TrashRow] {
+        let preview = LibrarySearch.previewSQL("dictation")
+        let text = LibrarySearch.copyTextSQL("dictation")
         try await exclusive {
             let chats =
                 self.includesAsk
                 ? """
                 UNION ALL
-                SELECT id, 'chat' AS kind, trashed_at,
+                SELECT id, 'chat' AS kind, trashed_at, NULL AS expires_at,
                   CASE WHEN trim(title) = '' THEN 'Chat' ELSE title END AS title
                 FROM ask_conversation
                 WHERE trashed_at IS NOT NULL
@@ -512,35 +540,44 @@ public actor LocalStore {
                 let rows = try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT id, 'note' AS kind, trashed_at,
+                        SELECT id, 'note' AS kind, trashed_at, NULL AS expires_at,
                           CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
                         FROM note
                         WHERE trashed_at IS NOT NULL
                         UNION ALL
-                        SELECT id, 'meeting' AS kind, trashed_at,
+                        SELECT id, 'meeting' AS kind, trashed_at, NULL AS expires_at,
                           CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
                         FROM meeting
                         WHERE trashed_at IS NOT NULL
                         \(chats)
+                        UNION ALL
+                        SELECT id, 'dictation' AS kind, trashed_at, expires_at,
+                          CASE WHEN (\(text)) != '' THEN \(preview) ELSE '' END AS title
+                        FROM dictation
+                        WHERE trashed_at IS NOT NULL
                         ORDER BY trashed_at DESC, id DESC
                         """)
                 return try rows.map { row in
                     let stamp: String = row["trashed_at"]
-                    let kind: String = row["kind"]
-                    guard let trashedAt = StoreTime.date(from: stamp), let kind = TrashKind(rawValue: kind) else {
+                    let kindName: String = row["kind"]
+                    let expires: String? = row["expires_at"]
+                    guard let trashedAt = StoreTime.date(from: stamp), let kind = TrashKind(rawValue: kindName) else {
                         throw StoreError.invalidJournal
                     }
-                    return TrashRow(id: row["id"], kind: kind, title: row["title"], trashedAt: trashedAt)
+                    return TrashRow(
+                        id: row["id"], kind: kind, title: row["title"], trashedAt: trashedAt,
+                        expiresAt: expires.flatMap(StoreTime.date(from:)))
                 }
             }
         }
     }
 
-    /// Purges every trashed note, meeting and chat now, then checks one full WAL truncate, then unlinks the purged
-    /// meetings' audio files and removes the attachment files no chat references any more. Not undoable. A cleanup
-    /// failure after the chat purge commits defers the chats' files to the sweep, as for Delete Immediately; with notes
-    /// or meetings in Trash a failed truncate still throws. Returns the purged chat ids, so windows can let go of them.
-    /// `onChatsPurged` gets them as soon as that purge commits, before anything after it can throw.
+    /// Purges every trashed note, meeting, chat and dictation now, then checks one full WAL truncate, then unlinks
+    /// the purged meetings' and dictations' audio and removes the attachment files no chat references any more. Not
+    /// undoable. A dictation's audio is crypto-shredded with it. A cleanup failure after the chat purge commits
+    /// defers the chats' files to the sweep, as for Delete Immediately; with notes, meetings or dictations in Trash a
+    /// failed truncate still throws. Returns the purged chat ids, so windows can let go of them. `onChatsPurged` gets
+    /// them as soon as that purge commits, before anything after it can throw.
     @discardableResult
     public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
         let handlers = derivedHandlers
@@ -561,6 +598,12 @@ public actor LocalStore {
                 }
                 return (meetings, paths)
             }
+            let dictationPaths = try await self.write { db -> [String] in
+                let dictations = try String.fetchAll(
+                    db, sql: "SELECT id FROM dictation WHERE trashed_at IS NOT NULL")
+                guard !dictations.isEmpty else { return [] }
+                return try Self.deleteDictationRows(db, ids: dictations)
+            }
             var chats: [String] = []
             var paths: [String] = []
             if self.includesAsk {
@@ -571,9 +614,9 @@ public actor LocalStore {
                 }
                 if !chats.isEmpty { await onChatsPurged?(chats) }
             }
-            if !ids.isEmpty || !meetings.isEmpty {
-                // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
-                // wait for the sweep.
+            if !ids.isEmpty || !meetings.isEmpty || !dictationPaths.isEmpty {
+                // Notes, meeting audio and dictation audio keep their checked truncate. The chats are erased
+                // already, so their files wait for the sweep.
                 do {
                     if !chats.isEmpty { try self.beforeAskDeleteCheckpoint() }
                     try await self.requireFullTruncate()
@@ -585,6 +628,9 @@ public actor LocalStore {
             // Like Delete Immediately, a cleanup failure after the commit is deferred, not reported as a refusal.
             await self.finishCommittedAskPurge(paths)
             for path in meetingPaths {
+                try self.removeRelative(path)
+            }
+            for path in dictationPaths {
                 try self.removeRelative(path)
             }
             // The purged notes' attachment files (add-notes-editor D12). The sweep never touches Ask's files.
@@ -618,7 +664,9 @@ public actor LocalStore {
         }
     }
 
-    /// Publishes only rows deleted by the committed write. A later checkpoint or unlink can still throw.
+    /// Erases one dictation now, wherever it is (Delete Immediately; add-trash-everywhere D5): its rows and wrapped
+    /// audio key in one transaction, a full WAL truncate, then the audio file. Publishes the exact committed IDs
+    /// before cleanup. Move to Trash is `trashDictations`.
     public func deleteDictation(
         id: String, onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
     ) async throws {
@@ -1173,6 +1221,49 @@ public actor LocalStore {
         }
     }
 
+    /// Erases trashed dictations (one, or all with nil) with their audio: one transaction, a full WAL truncate, then
+    /// the files. Returns how many it erased; with none it writes nothing.
+    func eraseTrashedDictationsNow(only id: String?) async throws -> Int {
+        let filter = id == nil ? "" : " AND id = ?"
+        let arguments: StatementArguments = id.map { [$0] } ?? []
+        let (paths, count) = try await write { db -> ([String], Int) in
+            let ids = try String.fetchAll(
+                db, sql: "SELECT id FROM dictation WHERE trashed_at IS NOT NULL\(filter)", arguments: arguments)
+            guard !ids.isEmpty else { return ([], 0) }
+            return (try Self.deleteDictationRows(db, ids: ids), ids.count)
+        }
+        guard count > 0 else { return 0 }
+        try await requireFullTruncate()
+        for path in paths {
+            try removeRelative(path)
+        }
+        return count
+    }
+
+    /// Deletes the dictations and their recording rows (the wrapped keys) inside the caller's transaction and returns
+    /// the audio files to unlink after the full truncate. The replacement log cascades; the delete trigger tombstones
+    /// their change sets.
+    static func deleteDictationRows(_ db: Database, ids: [String]) throws -> [String] {
+        var paths: [String] = []
+        var start = 0
+        while start < ids.count {
+            let chunk = Array(ids[start..<min(start + 500, ids.count)])
+            start += chunk.count
+            let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+            let arguments = StatementArguments(chunk)
+            paths += try String.fetchAll(
+                db,
+                sql:
+                    "SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))",
+                arguments: arguments)
+            try db.execute(
+                sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))",
+                arguments: arguments)
+            try db.execute(sql: "DELETE FROM dictation WHERE id IN (\(marks))", arguments: arguments)
+        }
+        return paths
+    }
+
     private func deleteRecordingNow(id: String) async throws {
         try await shred(pathsSQL: "SELECT relative_path FROM recording WHERE id = ?", arguments: [id]) { db in
             try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [id])
@@ -1189,7 +1280,7 @@ public actor LocalStore {
             sql = """
                 SELECT dictation.id FROM dictation
                 JOIN dictation_fts ON dictation.rowid = dictation_fts.rowid
-                WHERE dictation_fts MATCH ?
+                WHERE dictation_fts MATCH ? AND dictation.trashed_at IS NULL
                 """
         case .meeting:
             // The one meeting search path (add-meeting-capture D6): titles, or transcript text from the final pass,
@@ -1305,7 +1396,7 @@ public actor LocalStore {
             sql = """
                 SELECT id, created_at, 'Dictation' AS title, app_name, audio_ms, state, outcome, recovered
                 FROM dictation
-                WHERE state != 'recording'
+                WHERE state != 'recording' AND trashed_at IS NULL
                 ORDER BY created_at DESC, id DESC
                 """
         case .meeting:
@@ -1500,10 +1591,11 @@ public actor LocalStore {
         return outcome.report
     }
 
-    /// The sweep deletes expired dictations with their audio and purges due trashed notes and meetings.
-    /// It also erases expired audio for transcribed dictations and `done` meetings, including meetings in Trash,
-    /// without deleting their text. Restore returns only the audio that has not expired.
-    /// A dictation recording now, a journaling meeting and their journals are never touched; a stale `recording`
+    /// The sweep deletes expired dictations with their audio and purges due trashed notes, meetings, chats and
+    /// dictations. It also erases expired audio for transcribed dictations and `done` meetings, including meetings
+    /// in Trash, without deleting their text. Restore returns only the audio that has not expired. A dictation in
+    /// Trash is erased when its own window ends or 30 days after it was trashed (add-trash-everywhere D4). A
+    /// dictation recording now, a journaling meeting and their journals are never touched; a stale `recording`
     /// dictation row expires like any other (#176).
     func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
@@ -1515,28 +1607,22 @@ public actor LocalStore {
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
+            // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
+            // row still expires with its window (#176).
             let dictationIDs = try String.fetchAll(
-                db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND \(notLive)",
-                arguments: [stamp] + StatementArguments(live))
+                db,
+                sql: """
+                    SELECT id FROM dictation
+                    WHERE \(notLive)
+                      AND (
+                        expires_at <= ?
+                        OR (trashed_at IS NOT NULL AND trashed_at <= ?)
+                      )
+                    """,
+                arguments: StatementArguments(live) + [stamp, trashCutoff])
             var paths: [String] = []
             if !dictationIDs.isEmpty {
-                let marks = Array(repeating: "?", count: dictationIDs.count).joined(separator: ",")
-                let arguments = StatementArguments(dictationIDs)
-                paths += try String.fetchAll(
-                    db,
-                    sql: """
-                        SELECT relative_path FROM recording
-                        WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))
-                        """,
-                    arguments: arguments
-                )
-                try db.execute(
-                    sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))",
-                    arguments: arguments
-                )
-                try db.execute(
-                    sql: "DELETE FROM dictation WHERE expires_at <= ? AND \(notLive)",
-                    arguments: [stamp] + StatementArguments(live))
+                paths += try Self.deleteDictationRows(db, ids: dictationIDs)
             }
             let dictationAudio = try String.fetchAll(
                 db,
@@ -1783,6 +1869,7 @@ public actor LocalStore {
         let v6 = try migrationSQL(name: "v6-retry-previous")
         let meetings = try migrationSQL(name: Self.meetingMigration)
         let v8 = try migrationSQL(name: "v8-speech-timing")
+        let v6Trash = try migrationSQL(name: Self.trashMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1792,13 +1879,13 @@ public actor LocalStore {
         let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
+        let v6TrashDigest = SHA256.hash(data: Data(v6Trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
             v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest,
-            meetingDigest == Self.migrationMeetingDigest,
-            notesDigest == Self.migrationNotesDigest,
-            v8Digest == Self.migrationV8Digest
+            meetingDigest == Self.migrationMeetingDigest, notesDigest == Self.migrationNotesDigest,
+            v8Digest == Self.migrationV8Digest, v6TrashDigest == Self.migrationV6TrashDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1831,7 +1918,8 @@ public actor LocalStore {
             }
         }
         // The v1 migration train (lead 2026-12-14): v6-retry-previous, v6-ask, then v6-meeting-capture, then
-        // v7-notes-editor, v8-speech-timing, v10-dictation-field-groups, v11-dictation-start-precision and v12-trash.
+        // v7-notes-editor, v8-speech-timing, then v6-trash (the interim name for the v12-trash slot). v10 and v11
+        // are not in this tree.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -1866,6 +1954,10 @@ public actor LocalStore {
             if try !db.columns(in: "dictation").contains(where: { $0.name == "speech_ms" }) {
                 try db.execute(sql: v8)
             }
+        }
+        // After v8-speech-timing. The identifier is still v6-trash; the final name is v12-trash.
+        migrator.registerMigration(Self.trashMigration) { db in
+            try db.execute(sql: v6Trash)
         }
         return migrator
     }

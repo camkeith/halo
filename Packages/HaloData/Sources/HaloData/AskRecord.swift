@@ -198,4 +198,6 @@ public enum TrashKind: String, Equatable, Sendable {
     /// A deleted meeting (add-meeting-capture D6).
     case meeting
     case chat
+    /// A deleted dictation (add-trash-everywhere D1).
+    case dictation
 }
