@@ -45,6 +45,9 @@ import Testing
         cache.remove("r1")
         #expect(cache.words(for: "r1") == nil)
         #expect(cache.count == 1)
+        cache.set(Self.words("c"), for: "r3")
+        cache.keep(["r3", "r4"])
+        #expect(cache.contains("r3") && cache.count == 1)
         cache.removeAll()
         #expect(cache.count == 0)
     }

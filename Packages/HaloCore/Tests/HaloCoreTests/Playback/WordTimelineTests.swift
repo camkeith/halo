@@ -192,6 +192,24 @@ import Testing
         #expect(timeline.entry(containing: 8) == 1)
     }
 
+    @Test func steppingByWordNeverSticks() {
+        let words = [
+            TranscriptWord(text: "first", startMilliseconds: 1_001, endMilliseconds: 1_400),
+            TranscriptWord(text: "second", startMilliseconds: 1_600, endMilliseconds: 1_900),
+            TranscriptWord(text: "third", startMilliseconds: 2_900, endMilliseconds: 3_200),
+        ]
+        let timeline = WordTimeline(shownText: "first second third", words: words, language: .en)
+        #expect(timeline.start(after: 0) == 1_001)
+        #expect(timeline.start(after: 1_001) == 1_600)
+        #expect(timeline.start(after: 2_000) == 2_900)
+        #expect(timeline.start(after: 2_900) == nil)
+        // From inside a word and from its own start alike, back is the word before it.
+        #expect(timeline.start(before: 3_000) == 1_600)
+        #expect(timeline.start(before: 1_600) == 1_001)
+        #expect(timeline.start(before: 1_200) == 1_001)
+        #expect(timeline.start(before: 500) == nil)
+    }
+
     @Test func twoThousandTokensAlignQuickly() {
         let vocabulary = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"]
         let spoken = (0..<2_000).map { index in

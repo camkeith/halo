@@ -20,6 +20,11 @@ import AppKit
     func spokenWords(near seconds: Double) -> [String] { words }
     func readingHighlight(at seconds: Double) -> ReadingHighlight? { highlight }
     func wordStart(at location: Int) -> Double? { Double(location) / 10 }
+    /// Words start every half second; nil for an untimed recording.
+    var wordStarts: [Double]? = [0, 0.5, 1]
+    func wordStart(from seconds: Double, forward: Bool) -> Double? {
+        forward ? wordStarts?.first { $0 > seconds } : wordStarts?.last { $0 < seconds }
+    }
 }
 
 /// Counts haptic ticks.

@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import HaloCore
@@ -167,6 +168,67 @@ import Testing
         player.play()
         output.onInterruption?()
         #expect(!player.isPlaying && player.loadedID == "a")
+    }
+
+    @Test func systemSleepPausesAndKeepsThePosition() {
+        let center = NotificationCenter()
+        let player = TranscriptPlayer(output: output, clock: clock, defaults: defaults, sleepCenter: center)
+        player.load(id: "a", kind: .dictation, audio: audio(seconds: 4))
+        player.seek(to: 2)
+        player.play()
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(!player.isPlaying)
+        #expect(player.position >= 2 && player.position < 2.5)
+        #expect(output.calls.last == "pause")
+    }
+
+    @Test func resetSpeedsForgetsEveryKind() {
+        let player = makePlayer()
+        player.load(id: "a", kind: .meeting, audio: audio(seconds: 1))
+        player.setSpeed(.double)
+        player.load(id: "b", kind: .dictation, audio: audio(seconds: 1))
+        player.setSpeed(.triple)
+        player.resetSpeeds()
+        #expect(player.speed == .normal && output.rate == 1)
+        for kind in PlaybackKind.allCases { #expect(defaults.object(forKey: kind.speedDefaultsKey) == nil) }
+    }
+
+    /// The output's latency (Bluetooth) holds the playhead at the start of the segment until it is heard.
+    @Test func thePositionWaitsUntilTheSegmentIsHeard() async {
+        let player = makePlayer()
+        player.load(id: "a", kind: .dictation, audio: audio(seconds: 10))
+        player.seek(to: 2)
+        output.played = nil
+        player.play()
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: TranscriptPlayer.tick)
+        #expect(await eventually { clock.sleepers == 1 })
+        #expect(player.playbackPosition == 2)
+        await tick(player, toFrame: 1_600, expected: 2.1)
+        #expect(player.playbackPosition >= 2.1)
+    }
+
+    /// Every word's own start finds that word: `Int(1.001 * 1000)` is 1000.
+    @Test func aWordsStartFindsThatWord() throws {
+        let player = makePlayer()
+        player.load(id: "a", kind: .dictation, audio: audio(seconds: 4))
+        let words = (0..<300).map {
+            TranscriptWord(text: "word\($0)", startMilliseconds: 1_000 + $0 * 7, endMilliseconds: 1_006 + $0 * 7)
+        }
+        let text = words.map(\.text).joined(separator: " ")
+        player.setTimeline(WordTimeline(shownText: text, words: words, language: .en), for: "a")
+        let timeline = try #require(player.timeline)
+        var seconds = 0.0
+        for entry in timeline.entries {
+            seconds = try #require(player.wordStart(from: seconds, forward: true))
+            #expect(player.wordStart(at: entry.range.location) == seconds)
+            #expect(player.readingHighlight(at: seconds)?.current == entry.range)
+        }
+        #expect(player.wordStart(from: seconds, forward: true) == nil)
+        for _ in timeline.entries.dropFirst() {
+            seconds = try #require(player.wordStart(from: seconds, forward: false))
+        }
+        #expect(seconds == 1)
     }
 
     @Test func thePlaybackSourceServesTheRowAndTheText() {

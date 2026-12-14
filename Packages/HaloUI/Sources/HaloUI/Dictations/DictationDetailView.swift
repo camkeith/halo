@@ -68,6 +68,11 @@ public final class DictationDetailScrollView: NSScrollView {
     let jumpButton = NSButton(title: "Jump to Playing", target: nil, action: nil)
     /// Whether the text follows playback; a user scroll while playing turns it off (D12).
     public private(set) var following = true
+    private var shownSeeks = 0
+    /// Where a running follow scroll is going, so the next frames neither restart it nor measure a half-way view.
+    private var followTarget: NSPoint?
+    /// Follow scrolls started, for tests.
+    private(set) var followScrolls = 0
     private var shownText: String?
     private var markers: [DictationReplacementMarker] = []
     private var detailID: String?
@@ -131,6 +136,12 @@ public final class DictationDetailScrollView: NSScrollView {
         playerRow.isHidden = true
         playerRow.addSubview(playerView)
         stack.addSubview(playerRow)
+        reading.scrolledByKey = { [weak self] in self?.userScrolled() }
+        // A gesture or a scroller drag announces itself before it moves; a wheel mouse only as it does.
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(liveScroll(_:)), name: name, object: self)
+        }
         stack.onLayout = { [weak self] in self?.placePlayerRow() }
         stack.accessibilityOrder = { [weak self] in
             guard let self else { return [] }
@@ -138,7 +149,6 @@ public final class DictationDetailScrollView: NSScrollView {
         }
         documentView = stack
         playerView.onFrame = { [weak self] position in self?.follow(position) }
-        reading.togglePlay = { [weak self] in self?.playerView.togglePlay() }
         reading.wordAction = { [weak self] location, play in self?.wordClicked(location, play: play) }
         jumpButton.bezelStyle = .glass
         jumpButton.image = NSImage(systemSymbolName: PlayerSymbols.jumpToPlaying, accessibilityDescription: nil)
@@ -171,6 +181,7 @@ public final class DictationDetailScrollView: NSScrollView {
         if state.id != detailID {
             detailID = state.id
             following = true
+            followTarget = nil
             reading.resetHighlight()
             changesExpanded = false
             replacementPopover?.close()
@@ -206,8 +217,11 @@ public final class DictationDetailScrollView: NSScrollView {
             playerSlot.isHidden = true
             playerRow.isHidden = true
             reading.timed = false
+            reading.isPlaying = false
+            reading.togglePlay = nil
             reading.resetHighlight()
             jumpButton.isHidden = true
+            playerView.clear()
             return
         }
         if playerSlot.isHidden {
@@ -218,10 +232,12 @@ public final class DictationDetailScrollView: NSScrollView {
         }
         playerView.source = actions.playbackSource()
         playerView.actions = actions.player
+        reading.togglePlay = { [weak self] in self?.playerView.togglePlay() }
         reading.timed = player.timed
         reading.isPlaying = player.isPlaying
         reading.engaged = player.isEngaged
-        if !player.isPlaying { following = true }
+        if !player.isPlaying || player.seeks != shownSeeks { following = true }
+        shownSeeks = player.seeks
         playerView.update(state: player)
         jumpButton.isHidden = !(player.isPlaying && !following)
     }
@@ -267,11 +283,10 @@ public final class DictationDetailScrollView: NSScrollView {
         guard let player = state?.player else { return }
         let highlight = player.isEngaged && player.timed ? playerView.source?.readingHighlight(at: position) : nil
         reading.apply(highlight, rate: player.rate)
-        guard player.isPlaying, following, let current = highlight?.current,
-            let rect = reading.rect(ofTextRange: current)
-        else { return }
+        guard player.isPlaying, following, highlight?.current != nil, let rect = reading.currentRect else { return }
         let inDocument = reading.convert(rect, to: stack)
-        let visible = contentView.bounds
+        // While a follow scroll runs, the view counts as where it is going.
+        let visible = NSRect(origin: followTarget ?? contentView.bounds.origin, size: contentView.bounds.size)
         // The sticky row covers the top of the column while the text scrolls under it.
         let covered = playerRow.isHidden ? 0 : playerRow.frame.height
         let top = visible.minY + contentInsets.top + covered + 24
@@ -280,27 +295,48 @@ public final class DictationDetailScrollView: NSScrollView {
         let textHeight = visible.height - contentInsets.top - covered
         let target = max(-contentInsets.top, inDocument.minY - contentInsets.top - covered - textHeight / 3)
         let maxY = max(stack.frame.height - visible.height, -contentInsets.top)
-        let origin = NSPoint(x: 0, y: min(target, maxY))
+        let origin = NSPoint(x: visible.minX, y: min(target, maxY))
+        // At the end of the document the line stays low; there is nowhere left to scroll.
+        guard abs(origin.y - visible.minY) > 0.5 else { return }
+        followScrolls += 1
         if PlayerMotion.reduceMotion {
             contentView.scroll(to: origin)
             reflectScrolledClipView(contentView)
         } else {
+            followTarget = origin
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = HaloTokens.Motion.snap
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 contentView.animator().setBoundsOrigin(origin)
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    if self?.followTarget == origin { self?.followTarget = nil }
+                }
             }
             reflectScrolledClipView(contentView)
         }
     }
 
-    /// A user scroll while playing turns following off and shows Jump to Playing (D12).
-    public override func scrollWheel(with event: NSEvent) {
-        super.scrollWheel(with: event)
-        if state?.player?.isPlaying == true, following {
-            following = false
-            jumpButton.isHidden = false
+    @objc private func liveScroll(_ notification: Notification) { userScrolled() }
+
+    /// A user scroll (wheel, trackpad, scroller, page keys) while playing turns following off and shows Jump to
+    /// Playing (D12). A follow scroll still running stops where it is.
+    func userScrolled() {
+        guard state?.player?.isPlaying == true, following else { return }
+        following = false
+        jumpButton.isHidden = false
+        guard followTarget != nil else { return }
+        followTarget = nil
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            contentView.animator().setBoundsOrigin(contentView.bounds.origin)
         }
+    }
+
+    /// Page Up, Page Down, Home and End reach the scroll view when a control has the focus.
+    public override func keyDown(with event: NSEvent) {
+        if [116, 121, 115, 119].contains(event.keyCode) { userScrolled() }
+        super.keyDown(with: event)
     }
 
     /// Jump to Playing (the button, and Controls › Jump to Playing through the responder chain).
@@ -512,9 +548,13 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     var schedule: (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
+    /// A key scrolled the page (Page Up and Down, Home, End), so the detail stops following playback.
+    var scrolledByKey: () -> Void = {}
     /// The end of the played prefix the rendering attributes describe; -1 when the text is plain.
     private(set) var appliedBound = -1
     private(set) var currentRange: NSRange?
+    /// The current word's frame, measured when the word or the layout changes and not per frame.
+    private(set) var currentRect: NSRect?
     let currentFill = CALayer()
     let contrastUnderline = CALayer()
 
@@ -527,6 +567,7 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
         }
         appliedBound = -1
         currentRange = nil
+        currentRect = nil
         currentFill.isHidden = true
         contrastUnderline.isHidden = true
     }
@@ -555,7 +596,9 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
             manager.setRenderingAttributes([.foregroundColor: unplayed], for: range)
         }
         appliedBound = bound
-        moveFill(to: highlight.current, milliseconds: highlight.currentMilliseconds, rate: rate)
+        // A timeline aligned to the text before an edit can point past the end until the new one arrives.
+        let current = highlight.current.flatMap { NSMaxRange($0) <= length ? $0 : nil }
+        moveFill(to: current, milliseconds: highlight.currentMilliseconds, rate: rate)
     }
 
     /// The engage and end-of-playback change explained with motion: a short crossfade of the whole text over `quick`
@@ -576,22 +619,22 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
             layer.addSublayer(contrastUnderline)
             currentFill.cornerRadius = 4
         }
+        // The same word as the last frame: nothing to measure.
+        if let range, range == currentRange { return }
         guard let range, let rect = rect(ofTextRange: range) else {
             currentRange = nil
+            currentRect = nil
             currentFill.isHidden = true
             contrastUnderline.isHidden = true
             return
         }
-        guard range != currentRange else { return }
         let frame = rect.insetBy(dx: -2, dy: 0)
         let glide = GlidePlanner.glide(
             from: currentFill.isHidden ? nil : currentFill.frame, to: frame, milliseconds: milliseconds, rate: rate,
             reduceMotion: PlayerMotion.reduceMotion)
         currentRange = range
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            currentFill.backgroundColor = HaloTokens.Color.sunken.nsColor.cgColor
-            contrastUnderline.backgroundColor = HaloTokens.Color.ink.nsColor.cgColor
-        }
+        currentRect = rect
+        applyFillColors()
         CATransaction.begin()
         CATransaction.setDisableActions(glide == nil)
         if let glide {
@@ -602,6 +645,22 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
         currentFill.isHidden = false
         contrastUnderline.frame = CGRect(x: rect.minX, y: rect.maxY - 1.5, width: rect.width, height: 1.5)
         contrastUnderline.isHidden = !PlayerMotion.increaseContrast
+        CATransaction.commit()
+    }
+
+    private func applyFillColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            currentFill.backgroundColor = HaloTokens.Color.sunken.nsColor.cgColor
+            contrastUnderline.backgroundColor = HaloTokens.Color.ink.nsColor.cgColor
+        }
+    }
+
+    /// Layer colors do not follow the appearance, and while paused no next word would set them again.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        applyFillColors()
         CATransaction.commit()
     }
 
@@ -634,6 +693,19 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
             return
         }
         super.keyDown(with: event)
+    }
+
+    private static let scrollCommands: Set<Selector> = [
+        #selector(scrollPageUp(_:)), #selector(scrollPageDown(_:)), #selector(pageUp(_:)), #selector(pageDown(_:)),
+        #selector(pageUpAndModifySelection(_:)), #selector(pageDownAndModifySelection(_:)),
+        #selector(scrollToBeginningOfDocument(_:)), #selector(scrollToEndOfDocument(_:)),
+        #selector(scrollLineUp(_:)), #selector(scrollLineDown(_:)),
+        #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)),
+    ]
+
+    override func doCommand(by selector: Selector) {
+        if Self.scrollCommands.contains(selector) { scrolledByKey() }
+        super.doCommand(by: selector)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -750,6 +822,7 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     /// A reflow (a window resize, the sidebar) moves the current word, so its fill and underline move with it at once.
     private func placeFillAfterReflow() {
         guard let currentRange, !currentFill.isHidden, let rect = rect(ofTextRange: currentRange) else { return }
+        currentRect = rect
         let frame = rect.insetBy(dx: -2, dy: 0)
         guard frame != currentFill.frame else { return }
         CATransaction.begin()

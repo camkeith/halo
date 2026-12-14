@@ -150,17 +150,15 @@ actor DictationRetry {
         }
     }
 
-    /// The word times of `audio` (add-transcript-player D4, D5): a `history` session that asks for `wordTimes`, with
-    /// the recording's own engine when it can still serve, after any pass already running. Cancelling the calling
-    /// task cancels the session, so the service runs no further window. Nil on any failure: the transcript still
-    /// shows, without following.
-    func wordTimes(
-        audio: DecryptedAudio, language: DictationLanguage, engine: SpeechEngineID?
-    ) async -> [TranscriptWord]? {
+    /// The word times of `audio` (add-transcript-player D4, D5): a `history` session that asks for `wordTimes`, after
+    /// any pass already running. The service picks the engine; the one that wrote the text does not matter (D4).
+    /// Cancelling the calling task cancels the session, so the service runs no further window. Nil on any failure: the
+    /// transcript still shows, without following.
+    func wordTimes(audio: DecryptedAudio, language: DictationLanguage) async -> [TranscriptWord]? {
         let previous = tail
         let pass = Task { () -> [TranscriptWord]? in
             await previous?.value
-            return await self.timingPass(audio: audio, language: language, engine: engine)
+            return await self.timingPass(audio: audio, language: language)
         }
         tail = Task { _ = await pass.value }
         return await withTaskCancellationHandler {
@@ -170,15 +168,12 @@ actor DictationRetry {
         }
     }
 
-    private func timingPass(
-        audio: DecryptedAudio, language: DictationLanguage, engine: SpeechEngineID?
-    ) async -> [TranscriptWord]? {
+    private func timingPass(audio: DecryptedAudio, language: DictationLanguage) async -> [TranscriptWord]? {
         guard !Task.isCancelled, audio.frameCount > 0 else { return nil }
         let sessionID = UUID()
         do {
             _ = try await speech.begin(
-                SpeechSessionRequest(
-                    sessionID: sessionID, language: language, kind: .history, preferredEngine: engine, wordTimes: true))
+                SpeechSessionRequest(sessionID: sessionID, language: language, kind: .history, wordTimes: true))
         } catch {
             return nil
         }

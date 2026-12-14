@@ -91,6 +91,8 @@ public struct TranscriptPlayerState: Equatable, Sendable {
     public var pauseLabel: String
     /// A word click while paused or idle armed Play there (D12).
     public var armedFromWord: Bool
+    /// Bumped by every seek, so the reading text follows again after one (D12).
+    public var seeks: Int
     public var segments: [PlayerSegment]
     public var marks: [PlayerMark]
 
@@ -99,7 +101,7 @@ public struct TranscriptPlayerState: Equatable, Sendable {
         isEngaged: Bool = false, speedNotch: Int = 2, speedLabels: [String] = PlayerSpeeds.labels,
         speedValues: [String] = PlayerSpeeds.values, version: Int = 0, timed: Bool = false,
         playLabel: String = "Play dictation", pauseLabel: String = "Pause dictation", armedFromWord: Bool = false,
-        segments: [PlayerSegment] = [], marks: [PlayerMark] = []
+        seeks: Int = 0, segments: [PlayerSegment] = [], marks: [PlayerMark] = []
     ) {
         self.id = id
         self.availability = availability
@@ -114,6 +116,7 @@ public struct TranscriptPlayerState: Equatable, Sendable {
         self.playLabel = playLabel
         self.pauseLabel = pauseLabel
         self.armedFromWord = armedFromWord
+        self.seeks = seeks
         self.segments = segments
         self.marks = marks
     }
@@ -213,4 +216,6 @@ public struct TranscriptPlayerActions: Sendable {
     func readingHighlight(at seconds: Double) -> ReadingHighlight?
     /// The start of the word at UTF-16 `location`, in seconds; nil when untimed or not a word.
     func wordStart(at location: Int) -> Double?
+    /// The start of the next (`forward`) or previous timed word from `seconds`; nil when untimed or past the ends.
+    func wordStart(from seconds: Double, forward: Bool) -> Double?
 }

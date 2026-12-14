@@ -198,9 +198,6 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var opensCorrect = false
     /// The transcript player (add-transcript-player D7); nil hides the row.
     public var player: TranscriptPlayerState?
-    /// When retention removed the audio: the creation date plus the audio window, or the creation date for
-    /// "Until transcribed" (D7). Nil keeps the undated line.
-    public var audioRemovedOn: Date?
 
     public init(
         id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
@@ -212,10 +209,9 @@ public struct DictationDetailInput: Equatable, Sendable {
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
         correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
         learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false,
-        player: TranscriptPlayerState? = nil, audioRemovedOn: Date? = nil
+        player: TranscriptPlayerState? = nil
     ) {
         self.player = player
-        self.audioRemovedOn = audioRemovedOn
         self.id = id
         self.createdAt = createdAt
         self.rawText = rawText
@@ -687,23 +683,6 @@ public enum DictationsCopy {
 
     public static func aiEditTitle(undone: Bool) -> String { undone ? "Redo AI Edit" : "Undo AI Edit" }
 
-    /// "Audio removed on December 8, after 7 days. The transcript stays." or "Audio removed after transcription on
-    /// December 1. The transcript stays." (add-transcript-player D7); the year is added when it is not this year.
-    public static func audioRemoved(_ audio: DictationAudio, on date: Date?, clock: DictationsClock) -> String? {
-        guard let date else { return audioDeleted(audio) }
-        var style = Date.FormatStyle(date: .omitted, time: .omitted, locale: clock.locale, calendar: clock.calendar)
-            .month(.wide).day()
-        if clock.calendar.component(.year, from: date) != clock.calendar.component(.year, from: clock.now) {
-            style = style.year()
-        }
-        let day = date.formatted(style)
-        switch audio {
-        case .deletedAfter(let window): return "Audio removed on \(day), after \(window). The transcript stays."
-        case .deletedWhenTranscribed: return "Audio removed after transcription on \(day). The transcript stays."
-        case .available, .unreadable: return nil
-        }
-    }
-
     public static func audioDeleted(_ audio: DictationAudio) -> String? {
         switch audio {
         case .deleted: "Audio deleted. The text stays."
@@ -932,7 +911,7 @@ public struct DictationsViewState: Equatable, Sendable {
             notices.append(DictationsCopy.audioUnreadable)
         } else {
             if !done { notices.append(DictationsCopy.untranscribed) }
-            if let deleted = DictationsCopy.audioRemoved(input.audio, on: input.audioRemovedOn, clock: clock) {
+            if let deleted = DictationsCopy.audioDeleted(input.audio) {
                 notices.append(deleted)
             }
         }

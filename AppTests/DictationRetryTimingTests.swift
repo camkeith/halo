@@ -12,7 +12,7 @@ extension DictationRetryTests {
         let speech = FakeSpeech(gate: gate)
         let retry = Self.retry(speech)
         let audio = DecryptedAudio(copying: historySamples(16_000))
-        let timing = Task { await retry.wordTimes(audio: audio, language: .en, engine: .ultra) }
+        let timing = Task { await retry.wordTimes(audio: audio, language: .en) }
         while speech.state.withLock({ $0.events }) != ["begin", "finishing"] { await Task.yield() }
         let again = Task { await retry.transcribe(samples: historySamples(16_000), language: .en, engine: nil) }
         for _ in 0..<200 { await Task.yield() }
@@ -23,6 +23,8 @@ extension DictationRetryTests {
         let state = speech.state.withLock { $0 }
         #expect(state.events == ["begin", "finishing", "finished", "begin", "finishing", "finished"])
         #expect(state.requests.map(\.wordTimes) == [true, false])
+        // The service picks the timing engine (D4).
+        #expect(state.requests.first?.preferredEngine == nil)
         #expect(state.requests.allSatisfy { $0.kind == .history })
     }
 
@@ -33,7 +35,7 @@ extension DictationRetryTests {
         let running = Task { await retry.transcribe(samples: historySamples(16_000), language: .en, engine: nil) }
         while speech.state.withLock({ $0.events }) != ["begin", "finishing"] { await Task.yield() }
         let audio = DecryptedAudio(copying: historySamples(16_000))
-        let queued = Task { await retry.wordTimes(audio: audio, language: .en, engine: nil) }
+        let queued = Task { await retry.wordTimes(audio: audio, language: .en) }
         for _ in 0..<50 { await Task.yield() }
         // The dictation is no longer shown.
         queued.cancel()
@@ -50,7 +52,7 @@ extension DictationRetryTests {
         let speech = FakeSpeech(gate: gate)
         let retry = Self.retry(speech)
         let audio = DecryptedAudio(copying: historySamples(16_000))
-        let timing = Task { await retry.wordTimes(audio: audio, language: .en, engine: nil) }
+        let timing = Task { await retry.wordTimes(audio: audio, language: .en) }
         while speech.state.withLock({ $0.events }) != ["begin", "finishing"] { await Task.yield() }
         timing.cancel()
         _ = await timing.value
@@ -69,7 +71,7 @@ extension DictationRetryTests {
             windows.withLock { $0.append((window.count, zero)) }
         }
         let audio = DecryptedAudio(copying: historySamples(40_000, offset: 1))
-        _ = await retry.wordTimes(audio: audio, language: .en, engine: nil)
+        _ = await retry.wordTimes(audio: audio, language: .en)
         let sent = windows.withLock { $0 }
         let counts = sent.map { $0.count }
         let zeroed = sent.allSatisfy { $0.zero }

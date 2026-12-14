@@ -142,6 +142,69 @@ import Testing
         #expect(seeks == [15, 5])
     }
 
+    private static func arrow(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+
+    @Test func optionArrowsMoveByWordAndDoNothingUntimed() {
+        var seeks: [Double] = []
+        let source = FakePlaybackSource()
+        source.playbackPosition = 0.5
+        let (view, _) = makeView(TranscriptPlayerState(id: "a", duration: 30), source: source)
+        view.waveform.seek = { seeks.append($0) }
+        view.waveform.keyDown(with: Self.arrow(123, .option))
+        view.waveform.keyDown(with: Self.arrow(124, .option))
+        #expect(seeks == [0, 1])
+        view.waveform.keyDown(with: Self.arrow(124))
+        #expect(seeks == [0, 1, 5.5])
+        source.wordStarts = nil
+        view.waveform.keyDown(with: Self.arrow(124, .option))
+        #expect(seeks.count == 3)
+    }
+
+    /// At the end of playback the tint that was there fades out on a copy; under Reduce Motion it goes at once.
+    @Test(arguments: [false, true]) func theTintFadesOutAtTheEnd(reduceMotion: Bool) throws {
+        PlayerMotion.override = reduceMotion
+        defer { PlayerMotion.override = nil }
+        let source = FakePlaybackSource()
+        source.levels = [0.5]
+        source.playbackPosition = 9
+        let (view, _) = makeView(TranscriptPlayerState(id: "a", duration: 10, isEngaged: true), source: source)
+        let played = view.waveform.playedMask.frame.width
+        #expect(played > 0)
+        source.playbackPosition = 0
+        view.update(state: TranscriptPlayerState(id: "a", duration: 10))
+        #expect(view.waveform.playedMask.frame.width == 0)
+        let fading = (view.waveform.contentLayer.sublayers ?? []).filter { $0.name == WaveformView.fadingName }
+        #expect(fading.count == (reduceMotion ? 0 : 1))
+        if let copy = fading.first {
+            #expect(copy.mask?.frame.width == played)
+            #expect(copy.animation(forKey: "disengage") != nil)
+        }
+    }
+
+    /// Chapters and marks are buttons that seek when VoiceOver presses them, each with a frame on screen.
+    @Test func chaptersAndMarksSeekWhenPressed() throws {
+        var seeks: [Double] = []
+        let segments = [PlayerSegment(start: 0, end: 10, title: "A"), PlayerSegment(start: 10, end: 20, title: "B")]
+        let (view, _) = makeView(
+            TranscriptPlayerState(
+                id: "a", duration: 20, segments: segments, marks: [PlayerMark(time: 14, kind: .decision)]))
+        view.waveform.seek = { seeks.append($0) }
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        let children = try #require(view.waveform.accessibilityChildren() as? [NSAccessibilityElement])
+        for child in children {
+            #expect(child.accessibilityPerformPress())
+            #expect(child.accessibilityFrame().width > 0)
+        }
+        #expect(seeks == [0, 10, 14])
+    }
+
     @Test func noLayerUsesGold() {
         let source = FakePlaybackSource()
         source.levels = [0.5]

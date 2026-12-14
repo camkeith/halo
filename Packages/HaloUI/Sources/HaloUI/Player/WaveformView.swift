@@ -250,12 +250,43 @@ import QuartzCore
         fade.fromValue = 0.4
         fade.toValue = 1
         fade.duration = HaloTokens.Motion.quick
+        let animated = animated && !PlayerMotion.reduceMotion
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        // The mask empties at once, so the tint that was there fades out on copies of the played layers.
+        if animated, !engaged { fadePlayedOut() }
         layoutPlayhead()
         CATransaction.commit()
-        if animated, !PlayerMotion.reduceMotion { playedLayer.add(fade, forKey: "engage") }
+        if animated, engaged { playedLayer.add(fade, forKey: "engage") }
     }
+
+    /// Copies of the played contour and band, as masked now, that fade to nothing and go away (end of playback).
+    private func fadePlayedOut() {
+        for (played, mask) in [(playedLayer, playedMask), (playedBandLayer, playedBandMask)] {
+            guard let path = played.path, !path.isEmpty, mask.frame.width > 0 else { continue }
+            let copy = CAShapeLayer()
+            copy.name = Self.fadingName
+            copy.frame = played.frame
+            copy.path = path
+            copy.fillColor = played.fillColor
+            let copyMask = CALayer()
+            copyMask.backgroundColor = Self.maskColor
+            copyMask.frame = mask.frame
+            copy.mask = copyMask
+            copy.opacity = 0
+            contentLayer.insertSublayer(copy, above: played)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            fade.duration = HaloTokens.Motion.quick
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { copy.removeFromSuperlayer() }
+            copy.add(fade, forKey: "disengage")
+            CATransaction.commit()
+        }
+    }
+
+    static let fadingName = "played-fading"
 
     /// The timeline draws in once per load: a left-to-right mask sweep over `drawOn`, or a fade under Reduce Motion.
     private func drawIn() {
@@ -416,6 +447,11 @@ import QuartzCore
 
     public override func keyDown(with event: NSEvent) {
         guard duration > 0 else { return super.keyDown(with: event) }
+        if event.keyCode == 123 || event.keyCode == 124, event.modifierFlags.contains(.option) {
+            // The previous or next word; nothing to move to in an untimed recording (D13).
+            if let start = source?.wordStart(from: position, forward: event.keyCode == 124) { seek(start) }
+            return
+        }
         switch event.keyCode {
         case 123: seek(max(position - 5, 0))
         case 124: seek(min(position + 5, duration))
@@ -449,7 +485,7 @@ import QuartzCore
         guard duration > 0, bounds.width > 0 else { return [] }
         var children: [Any] = []
         for (index, segment) in segments.enumerated() {
-            let element = NSAccessibilityElement()
+            let element = PlayerSeekElement { [weak self] in self?.seek(segment.start) }
             element.setAccessibilityRole(.button)
             element.setAccessibilityParent(self)
             element.setAccessibilityLabel(
@@ -462,13 +498,32 @@ import QuartzCore
             children.append(element)
         }
         for mark in marks {
-            let element = NSAccessibilityElement()
+            let element = PlayerSeekElement { [weak self] in self?.seek(mark.time) }
             element.setAccessibilityRole(.button)
             element.setAccessibilityParent(self)
             element.setAccessibilityLabel(mark.accessibilityLabel)
+            let x = CGFloat(mark.time / duration) * bounds.width
+            let local = CGRect(x: x - 4, y: Self.contourHeight - 6, width: 8, height: 8)
+            if let window { element.setAccessibilityFrame(window.convertToScreen(convert(local, to: nil))) }
             children.append(element)
         }
         return children
+    }
+}
+
+/// A chapter or a mark for VoiceOver: a button that seeks to its time (D10).
+final class PlayerSeekElement: NSAccessibilityElement {
+    private let seek: @MainActor @Sendable () -> Void
+
+    init(seek: @escaping @MainActor @Sendable () -> Void) {
+        self.seek = seek
+        super.init()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let seek = seek
+        MainActor.assumeIsolated { seek() }
+        return true
     }
 }
 

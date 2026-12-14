@@ -149,6 +149,20 @@ public struct WordTimeline: Sendable, Equatable {
         return NSMaxRange(entries[index].range)
     }
 
+    /// The start of the first word after `milliseconds`; nil past the last one.
+    public func start(after milliseconds: Int) -> Int? {
+        let next = index(at: milliseconds).map { $0 + 1 } ?? 0
+        return entries.indices.contains(next) ? entries[next].startMilliseconds : nil
+    }
+
+    /// The start of the word before the one at `milliseconds`, so pressing again while playing keeps moving back; the
+    /// first word's own start within it, nil before it. Words that share a start count as one.
+    public func start(before milliseconds: Int) -> Int? {
+        guard let index = index(at: milliseconds) else { return nil }
+        let start = entries[index].startMilliseconds
+        return entries[..<index].last { $0.startMilliseconds < start }?.startMilliseconds ?? start
+    }
+
     /// Up to `limit` shown words spoken at or after `milliseconds`, for the hover read-out.
     public func words(near milliseconds: Int, limit: Int = 6) -> [String] {
         guard limit > 0, !entries.isEmpty else { return [] }

@@ -19,9 +19,11 @@ import Testing
         return DictationsViewState.detail(input, showFineness: true, clock: Self.clock)
     }
 
-    private func host(_ text: String, player: TranscriptPlayerState?) throws -> (NSWindow, DictationDetailScrollView) {
+    private func host(
+        _ text: String, player: TranscriptPlayerState?, actions: DictationsActions = DictationsActions()
+    ) throws -> (NSWindow, DictationDetailScrollView) {
         let hosting = NSHostingView(
-            rootView: DictationDetailView(state: state(text: text, player: player), actions: DictationsActions()))
+            rootView: DictationDetailView(state: state(text: text, player: player), actions: actions))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
@@ -79,9 +81,7 @@ import Testing
         let playing = TranscriptPlayerState(id: "a", duration: 12, isPlaying: true, isEngaged: true)
         let (window, scroll) = try host(Self.longText, player: playing)
         defer { window.close() }
-        let wheel = try #require(
-            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
-        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
         scroll.layoutSubtreeIfNeeded()
         let button = scroll.jumpButton
         #expect(!button.isHidden)
@@ -369,24 +369,139 @@ import Testing
 
     // MARK: Following and keys
 
-    @Test func aUserScrollWhilePlayingStopsFollowingAndAWordClickResumesIt() throws {
-        let (window, scroll) = try host(
-            Self.longText, player: TranscriptPlayerState(id: "a", duration: 12, isPlaying: true, isEngaged: true))
+    private static let playing = TranscriptPlayerState(id: "a", duration: 12, isPlaying: true, isEngaged: true)
+
+    /// A wheel event, a gesture or a scroller drag: AppKit announces each as a live scroll.
+    @Test(arguments: [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification])
+    func aUserScrollWhilePlayingStopsFollowingAndAWordClickResumesIt(_ name: Notification.Name) throws {
+        let (window, scroll) = try host(Self.longText, player: Self.playing)
         defer { window.close() }
         #expect(scroll.following)
-        let wheel = try #require(
-            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
-        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        NotificationCenter.default.post(name: name, object: scroll)
         #expect(!scroll.following)
         #expect(!scroll.jumpButton.isHidden)
         scroll.reading.wordAction(5, true)
         #expect(scroll.following)
         #expect(scroll.jumpButton.isHidden)
 
-        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        NotificationCenter.default.post(name: name, object: scroll)
         #expect(!scroll.following)
         scroll.jumpToPlaying(nil)
         #expect(scroll.following)
+    }
+
+    @Test func aWheelEventIsALiveScroll() async throws {
+        let (window, scroll) = try host(Self.longText, player: Self.playing)
+        defer { window.close() }
+        let wheel = try #require(
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
+        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        for _ in 0..<200 where scroll.following { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!scroll.following)
+    }
+
+    private static func key(_ code: UInt16, _ character: Int, in window: NSWindow) throws -> NSEvent {
+        let text = String(try #require(UnicodeScalar(character)))
+        return try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.function], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: code))
+    }
+
+    /// Page Down pages from the reading text and from a focused control; both stop following.
+    @Test func pageDownWhilePlayingStopsFollowing() throws {
+        let (window, scroll) = try host(Self.longText, player: Self.playing)
+        defer { window.close() }
+        let event = try Self.key(121, NSPageDownFunctionKey, in: window)
+        window.makeFirstResponder(scroll.reading)
+        scroll.reading.keyDown(with: event)
+        #expect(!scroll.following)
+        #expect(!scroll.jumpButton.isHidden)
+        scroll.jumpToPlaying(nil)
+        #expect(scroll.following)
+        scroll.keyDown(with: event)
+        #expect(!scroll.following)
+    }
+
+    /// Any seek, from the contour or the Controls menu, follows again.
+    @Test func aSeekWhilePlayingFollowsAgain() throws {
+        let (window, scroll) = try host(Self.longText, player: Self.playing)
+        defer { window.close() }
+        scroll.userScrolled()
+        #expect(!scroll.following)
+        scroll.update(state: state(text: Self.longText, player: Self.playing), actions: DictationsActions())
+        #expect(!scroll.following)
+        var sought = Self.playing
+        sought.seeks = 1
+        scroll.update(state: state(text: Self.longText, player: sought), actions: DictationsActions())
+        #expect(scroll.following)
+        #expect(scroll.jumpButton.isHidden)
+    }
+
+    /// One scroll per target: frames during the animation and at the end of the document start no new one.
+    @Test func followingStartsOneScrollPerTarget() async throws {
+        PlayerMotion.override = false
+        defer { PlayerMotion.override = nil }
+        let source = FakePlaybackSource()
+        let text = Self.longText as NSString
+        var actions = DictationsActions()
+        actions.playbackSource = { source }
+        var player = Self.playing
+        player.timed = true
+        let (window, scroll) = try host(Self.longText, player: player, actions: actions)
+        defer { window.close() }
+        let first = scroll.followScrolls
+        let word = text.range(of: "Line 70 ")
+        source.highlight = ReadingHighlight(playedUpperBound: NSMaxRange(word), current: word)
+        for _ in 0..<5 { scroll.follow(6) }
+        #expect(scroll.followScrolls == first + 1)
+        // The last line cannot sit a third of the way down: the scroll stops at the end and is not asked for again.
+        let last = text.range(of: "Line 120 ")
+        source.highlight = ReadingHighlight(playedUpperBound: NSMaxRange(last), current: last)
+        for _ in 0..<5 { scroll.follow(12) }
+        #expect(scroll.followScrolls <= first + 2)
+        try await Task.sleep(for: .milliseconds(400))
+        let settled = scroll.followScrolls
+        for _ in 0..<5 { scroll.follow(12) }
+        #expect(scroll.followScrolls <= settled + 1)
+        // A user scroll stops one in flight.
+        source.highlight = ReadingHighlight(playedUpperBound: 4, current: NSRange(location: 0, length: 4))
+        scroll.follow(0)
+        scroll.userScrolled()
+        let stopped = scroll.followScrolls
+        scroll.follow(0)
+        #expect(scroll.followScrolls == stopped)
+    }
+
+    /// The fill's layer colors follow an appearance change while paused on a word.
+    @Test func theFillFollowsTheAppearance() throws {
+        let reading = Self.reading("Send the report today")
+        reading.appearance = NSAppearance(named: .aqua)
+        reading.apply(ReadingHighlight(playedUpperBound: 4, current: NSRange(location: 0, length: 4)), rate: 1)
+        let light = try #require(reading.currentFill.backgroundColor)
+        reading.appearance = NSAppearance(named: .darkAqua)
+        reading.viewDidChangeEffectiveAppearance()
+        #expect(reading.currentFill.backgroundColor != light)
+    }
+
+    /// A range aligned to a longer, earlier text lights nothing past the end of the new one.
+    @Test func aStaleRangePastTheEndHasNoCurrentWord() {
+        let reading = Self.reading("Short")
+        reading.apply(ReadingHighlight(playedUpperBound: 40, current: NSRange(location: 30, length: 10)), rate: 1)
+        #expect(reading.currentRange == nil)
+        #expect(reading.currentFill.isHidden)
+    }
+
+    /// Without audio Space is not the player's, and the last recording's state is gone.
+    @Test func withoutAudioSpaceIsNotThePlayers() throws {
+        let (window, scroll) = try host(Self.longText, player: Self.playing)
+        defer { window.close() }
+        #expect(scroll.reading.togglePlay != nil)
+        scroll.update(state: state(text: Self.longText, player: nil), actions: DictationsActions())
+        #expect(scroll.reading.togglePlay == nil)
+        #expect(scroll.playerView.state == nil)
+        #expect(!scroll.playerView.isClockRunning)
     }
 
     @Test func spaceInTheReadingTextPlaysOrPauses() throws {

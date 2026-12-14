@@ -242,10 +242,7 @@
             case .recovered: build(selection: recoveredItem.id)
             case .untranscribed: build(selection: untranscribed.id)
             case .audioExpired:
-                build(selection: messages.id) { input in
-                    input.audio = .deleted
-                    input.audioRemovedOn = date(day: 3, hour: 17, minute: 30)
-                }
+                build(selection: messages.id) { $0.audio = .deleted }
             case .audioUnreadable:
                 build(selection: untranscribed.id) { $0.audio = .unreadable }
             case .retrying:
@@ -551,6 +548,7 @@
         }
 
         func wordStart(at location: Int) -> Double? { nil }
+        func wordStart(from seconds: Double, forward: Bool) -> Double? { nil }
 
         private static var sources: [String: PlayerFixtureSource] = [:]
 

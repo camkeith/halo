@@ -64,10 +64,6 @@ extension DictationsModelTests {
         TranscriptPlayer(output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults())
     }
 
-    func recordingID(_ store: LocalStore, _ key: String) async throws -> String {
-        try #require(try await store.dictation(id: key)?.recordingID)
-    }
-
     @Test func arrowingThroughFiveDictationsStartsNoPassAndTheSixthStartsOne() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -135,7 +131,6 @@ extension DictationsModelTests {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let key = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 5))
-        let recording = try await recordingID(fixture.store, key)
         let speech = TimingSpeech(words: Self.violetHarbor)
         speech.hold(true)
         let player = timingPlayer()
@@ -159,13 +154,13 @@ extension DictationsModelTests {
         #expect(await eventually { speech.cancels >= 1 })
         speech.hold(false)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(!model.hasWordTimes(recordingID: recording))
+        #expect(!model.hasWordTimes(id: key))
 
         capturing.on = false
         model.captureDidSettle()
         #expect(await eventually { speech.timingBegins == 2 })
-        #expect(await eventually { model.hasWordTimes(recordingID: recording) })
-        #expect(player.timeline?.isUsable == true)
+        #expect(await eventually { model.hasWordTimes(id: key) })
+        #expect(await eventually { player.timeline?.isUsable == true })
     }
 
     @Test func hidingTheDictationCancelsARunningPassAndCachesNothing() async throws {
@@ -173,7 +168,6 @@ extension DictationsModelTests {
         defer { fixture.remove() }
         let older = DictationHistory.key(try await dictate(fixture.store, "older words", minutesAgo: 10))
         let newer = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 5))
-        let recording = try await recordingID(fixture.store, newer)
         let speech = TimingSpeech(words: Self.violetHarbor)
         speech.hold(true)
         let player = timingPlayer()
@@ -186,7 +180,7 @@ extension DictationsModelTests {
         #expect(await eventually { speech.cancels >= 1 })
         speech.hold(false)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(!model.hasWordTimes(recordingID: recording))
+        #expect(!model.hasWordTimes(id: newer))
         #expect(model.timingPassesStarted == 1)
     }
 
@@ -194,7 +188,6 @@ extension DictationsModelTests {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let key = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 5))
-        let recording = try await recordingID(fixture.store, key)
         let speech = TimingSpeech(words: Self.violetHarbor)
         let player = timingPlayer()
         let model = await makeModel(
@@ -202,10 +195,10 @@ extension DictationsModelTests {
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
         #expect(model.timingPassesStarted == 1)
-        #expect(await eventually { model.hasWordTimes(recordingID: recording) })
+        #expect(await eventually { model.hasWordTimes(id: key) })
         await model.delete(id: key)
         #expect(player.loadedID == nil)
-        #expect(!model.hasWordTimes(recordingID: recording))
+        #expect(!model.hasWordTimes(id: key))
     }
 
     @Test func undoAIEditRealignsWithoutAPass() async throws {
@@ -286,5 +279,99 @@ extension DictationsModelTests {
         #expect(speech.state.withLock { $0.samples.map(\.count) } == [16_000])
         // The recording the player holds is untouched by the pass.
         #expect(player.audio?.isUnloaded == false)
+    }
+
+    /// Retry waits behind a timing pass; the user opens another dictation, which zeroes the lent recording. The retry
+    /// reads its own copy and finishes.
+    @Test func aRetryFinishesWhenAnotherDictationIsOpenedMeanwhile() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let older = DictationHistory.key(try await dictate(fixture.store, "older words", minutesAgo: 10))
+        let newer = DictationHistory.key(try await dictate(fixture.store, "violent harbor", minutesAgo: 5))
+        let speech = TimingSpeech(words: Self.violetHarbor)
+        speech.hold(true)
+        let player = timingPlayer()
+        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        #expect(await eventually { player.loadedID == newer })
+        await model.play(id: newer)
+        #expect(await eventually { speech.timingBegins == 1 })
+        let lent = try #require(player.audio)
+        let retry = Task { await model.retry(id: newer, engine: SpeechEngineID.appleSpeech.rawValue) }
+        #expect(await eventually { model.transcriptions[newer] == .running })
+        await model.select(id: older)
+        #expect(lent.isUnloaded)
+        speech.hold(false)
+        await retry.value
+        #expect(model.transcriptions[newer] == nil)
+        #expect(try await fixture.store.dictation(id: newer)?.rawText == "violet harbor")
+    }
+
+    /// A recording that cannot be read says so and has no player, instead of loading forever; opening it again tries
+    /// again.
+    @Test func anUnreadableRecordingSaysSoInsteadOfLoading() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let older = DictationHistory.key(try await dictate(fixture.store, "older words", minutesAgo: 10))
+        let newer = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 5))
+        let gated = GatedReads(fixture.store)
+        gated.fail(true)
+        let player = timingPlayer()
+        let model = await makeModel(gated, player: player, dwellClock: TestClock())
+        #expect(await eventually { model.state.detail?.player == nil && model.state.detail != nil })
+        #expect(model.state.detail?.id == newer)
+        #expect(model.state.detail?.notices.contains(DictationsCopy.audioUnreadable) == true)
+        #expect(!model.canControlPlayback)
+        let reads = gated.reads
+        await model.refresh(id: newer)
+        #expect(gated.reads == reads)
+        gated.fail(false)
+        await model.select(id: older)
+        await model.select(id: newer)
+        #expect(await eventually { player.loadedID == newer })
+        #expect(model.state.detail?.player?.availability == .ready)
+        #expect(model.state.detail?.notices.contains(DictationsCopy.audioUnreadable) == false)
+    }
+
+    /// A record read again with the same text is not aligned again.
+    @Test func anUnchangedRecordIsAlignedOnce() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let key = DictationHistory.key(
+            try await dictate(fixture.store, "um violet harbor", cleaned: "Violet harbor.", minutesAgo: 5))
+        let speech = TimingSpeech(words: Self.violetHarbor)
+        let player = timingPlayer()
+        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        #expect(await eventually { player.loadedID == key })
+        await model.play(id: key)
+        #expect(await eventually { player.timeline?.isUsable == true })
+        let aligned = model.alignments
+        await model.refresh(id: key)
+        await model.reload()
+        #expect(model.alignments == aligned)
+        // Memory pressure keeps the shown dictation's words, so a text change still realigns.
+        model.releaseWordTimes()
+        await model.toggleAIEdit(id: key)
+        #expect(await eventually { player.timeline?.entries.map(\.text) == ["um", "violet", "harbor"] })
+        #expect(speech.timingBegins == 1)
+    }
+
+    /// Deleting a dictation that is not shown drops its word times too.
+    @Test func deletingAnotherDictationDropsItsWordTimes() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let older = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 10))
+        let newer = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 5))
+        let speech = TimingSpeech(words: Self.violetHarbor)
+        let player = timingPlayer()
+        let model = await makeModel(fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
+        for key in [newer, older] {
+            await model.select(id: key)
+            #expect(await eventually { player.loadedID == key })
+            await model.play(id: key)
+            #expect(await eventually { model.hasWordTimes(id: key) })
+        }
+        await model.delete(id: newer)
+        #expect(!model.hasWordTimes(id: newer))
+        #expect(model.hasWordTimes(id: older))
     }
 }

@@ -1,8 +1,9 @@
 import HaloCore
 
 /// The word times of recently shown recordings, in memory only (add-transcript-player D5): 64 entries keyed by
-/// recording id, least recently used out, complete passes only. Never stored, so there is no migration; a relaunch
-/// recomputes them. The model clears it on lock, window close, memory pressure, delete and audio removal.
+/// dictation id (a dictation has one recording), least recently used out, complete passes only. Never stored, so there
+/// is no migration; a relaunch recomputes them. The model clears it on lock, window close and memory pressure, and drops
+/// each dictation that is deleted or loses its audio, shown or not.
 struct WordTimingCache {
     static let limit = 64
     private var entries: [(key: String, words: [TranscriptWord])] = []
@@ -28,6 +29,11 @@ struct WordTimingCache {
 
     mutating func remove(_ key: String) {
         entries.removeAll { $0.key == key }
+    }
+
+    /// Drops every entry whose key is not in `keys`.
+    mutating func keep(_ keys: Set<String>) {
+        entries.removeAll { !keys.contains($0.key) }
     }
 
     mutating func removeAll() { entries = [] }

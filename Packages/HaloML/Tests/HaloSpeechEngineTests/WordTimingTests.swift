@@ -43,6 +43,27 @@ import Testing
         #expect(text == "alpha bravo alpha bravo alpha bravo")
     }
 
+    /// The engine that wrote the text does not choose the engine that times the audio (D4).
+    @Test func aTimingPassIgnoresThePreferredEngine() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        try store.install(.ultra)
+        let engine = SpeechEngine(
+            loader: FakeLoader(runners: [.ultra: FakeRunner(timings: Self.twoWords)]).load,
+            apple: FakeAppleBackend(languages: [.en]), root: store.root, specs: store.specs, keepAlive: {})
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await engine.status.engines[.ultra] == .ready }
+        let (timed, session) = try await engine.beginSession(
+            language: .en, kind: .history, preferred: .appleSpeech, wordTimes: true
+        ).get()
+        #expect(timed == .ultra)
+        #expect(session is TimedHistorySession)
+        let (retried, _) = try await engine.beginSession(
+            language: .en, kind: .history, preferred: .appleSpeech
+        ).get()
+        #expect(retried == .appleSpeech)
+    }
+
     @Test func aDictationSessionIgnoresWordTimes() async throws {
         let store = try FakeStore()
         defer { store.remove() }

@@ -781,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
-                            shortcuts: { DictationShortcuts.live.resetToDefaults() })
+                            player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() })
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -804,11 +804,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on and
     /// dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
-    /// settings, and stay (add-personalization D16).
+    /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
+    /// D2).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
-        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, shortcuts: @MainActor () -> Void
+        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, player: TranscriptPlayer?,
+        shortcuts: @MainActor () -> Void
     ) async {
+        player?.resetSpeeds()
         dictation.resetDictation()
         shortcuts()
         cleanup.resetCleanup()

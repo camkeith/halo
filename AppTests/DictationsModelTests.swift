@@ -1234,7 +1234,7 @@ final class FailingList: DictationsStore {
 final class GatedReads: DictationsStore {
     let store: LocalStore
     private let gate = RetryGate()
-    private let state = Mutex((closed: false, waiting: false, reads: 0))
+    private let state = Mutex((closed: false, waiting: false, reads: 0, failing: false))
     private let afterDictation: @Sendable (String) async -> Void
 
     init(_ store: LocalStore, afterDictation: @escaping @Sendable (String) async -> Void = { _ in }) {
@@ -1246,6 +1246,9 @@ final class GatedReads: DictationsStore {
     /// How many times a recording was read and decrypted.
     var reads: Int { state.withLock { $0.reads } }
 
+    /// Every read fails, as a damaged or missing file does.
+    func fail(_ on: Bool) { state.withLock { $0.failing = on } }
+
     func close() async { state.withLock { $0.closed = true } }
 
     func open() async {
@@ -1255,6 +1258,7 @@ final class GatedReads: DictationsStore {
 
     func readSamples(recordingID: String) async throws -> [Float] {
         state.withLock { $0.reads += 1 }
+        if state.withLock({ $0.failing }) { throw StoreError.invalidAudio }
         if state.withLock({ $0.closed }) {
             state.withLock { $0.waiting = true }
             await gate.wait()

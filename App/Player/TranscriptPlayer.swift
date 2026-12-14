@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import HaloCore
 import HaloUI
@@ -14,7 +15,8 @@ import Observation
     func stop()
     /// The time-pitch rate; pitch stays unchanged.
     var rate: Float { get set }
-    /// Frames of the recording played since the last `play`, in recording time at any rate; nil when not rendering.
+    /// Frames of the recording heard since the last `play`, in recording time at any rate; nil when not rendering and
+    /// until the first of them leaves the output (the time pitch's and the device's latency).
     var playedFrames: Int? { get }
     /// Called when the output's configuration changed (headphones unplugged); the player pauses.
     var onInterruption: (@MainActor () -> Void)? { get set }
@@ -38,6 +40,8 @@ import Observation
     private(set) var speed: PlaybackSpeed = .normal
     /// A word click while idle or paused armed Play there (D12).
     private(set) var armedFromWord = false
+    /// Bumped by every seek, so the reading text follows again (D12).
+    private(set) var seeks = 0
     /// Bumped when the envelope or the timeline changes.
     private(set) var version = 0
     private(set) var envelope: WaveformEnvelope?
@@ -50,6 +54,10 @@ import Observation
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var segmentStart = 0
     @ObservationIgnored private var lastPoll = ContinuousClock.now
+    /// The scheduled segment is being heard, so the position may be interpolated between polls.
+    @ObservationIgnored private var heard = false
+    @ObservationIgnored private let sleepCenter: NotificationCenter
+    @ObservationIgnored private var sleepObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var resumeAfterScrub = false
     /// Positions of recently shown recordings, for this app session only (50 entries).
     @ObservationIgnored private var memory: [(id: String, position: Double)] = []
@@ -61,12 +69,22 @@ import Observation
 
     init(
         output: any TranscriptAudioOutput = EngineAudioOutput(), clock: any Clock<Duration> = ContinuousClock(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard, sleepCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
     ) {
+        self.sleepCenter = sleepCenter
         self.output = output
         self.clock = clock
         self.defaults = defaults
         self.output.onInterruption = { [weak self] in self?.pause() }
+        sleepObserver = sleepCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pause() }
+        }
+    }
+
+    isolated deinit {
+        if let sleepObserver { sleepCenter.removeObserver(sleepObserver) }
     }
 
     // MARK: Loading
@@ -154,6 +172,7 @@ import Observation
         guard let audio else { return }
         position = min(max(seconds, 0), duration)
         lastPoll = .now
+        seeks += 1
         // While paused an engaged player keeps its tint and moves its played prefix; an idle one stays plain (D12).
         if isPlaying, !schedule(from: position, audio: audio) { stopAtEnd() }
     }
@@ -194,11 +213,22 @@ import Observation
     func faster() { setSpeed(speed.faster()) }
     func slower() { setSpeed(speed.slower()) }
 
+    /// Reset Settings: every kind plays at 1× again (D2).
+    func resetSpeeds() {
+        for kind in PlaybackKind.allCases { defaults.removeObject(forKey: kind.speedDefaultsKey) }
+        speed = .normal
+        output.rate = Float(speed.rate)
+    }
+
     // MARK: Position
 
-    /// The position interpolated between polls while playing (`polled + elapsed × rate`), for the display link.
+    /// Steps back smaller than this are jitter (the output renders in buffers), not a move (D10).
+    private static let jitter = 0.05
+
+    /// The position interpolated between polls while playing (`polled + elapsed × rate`), for the display link. It
+    /// waits at the start of a segment until that segment is heard.
     var smoothPosition: Double {
-        guard isPlaying else { return position }
+        guard isPlaying, heard else { return position }
         let elapsed = (ContinuousClock.now - lastPoll) / .seconds(1)
         return min(position + max(elapsed, 0) * speed.rate, duration)
     }
@@ -216,6 +246,7 @@ import Observation
         }
         segmentStart = frame
         lastPoll = .now
+        heard = false
         return true
     }
 
@@ -248,8 +279,11 @@ import Observation
 
     private func poll() {
         guard isPlaying, let played = output.playedFrames else { return }
-        position = min(Double(segmentStart + played) / Double(SpeechAudioFormat.sampleRate), duration)
+        let polled = min(Double(segmentStart + played) / Double(SpeechAudioFormat.sampleRate), duration)
+        let shown = smoothPosition
+        position = polled < shown && shown - polled < Self.jitter ? shown : polled
         lastPoll = .now
+        heard = true
     }
 
     private func remember(_ id: String, _ seconds: Double) {
@@ -276,12 +310,12 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
 
     func spokenWords(near seconds: Double) -> [String] {
         guard let timeline, timeline.isUsable else { return [] }
-        return timeline.words(near: Int(seconds * 1000))
+        return timeline.words(near: Self.milliseconds(seconds))
     }
 
     func readingHighlight(at seconds: Double) -> ReadingHighlight? {
         guard let timeline, timeline.isUsable else { return nil }
-        let milliseconds = Int(seconds * 1000)
+        let milliseconds = Self.milliseconds(seconds)
         let current = timeline.current(at: milliseconds)
         return ReadingHighlight(
             playedUpperBound: timeline.playedUpperBound(at: milliseconds),
@@ -298,6 +332,16 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
             timeline.entry(containing: location) ?? (location > 0 ? timeline.entry(containing: location - 1) : nil)
         return index.map { Double(timeline.entries[$0].startMilliseconds) / 1000 }
     }
+
+    func wordStart(from seconds: Double, forward: Bool) -> Double? {
+        guard let timeline, timeline.isUsable else { return nil }
+        let milliseconds = Self.milliseconds(seconds)
+        return (forward ? timeline.start(after: milliseconds) : timeline.start(before: milliseconds))
+            .map { Double($0) / 1000 }
+    }
+
+    /// Rounded, because `Int(1.001 * 1000)` is 1000: a word's own start must find that word.
+    private static func milliseconds(_ seconds: Double) -> Int { Int((seconds * 1000).rounded()) }
 }
 
 /// The live output: `AVAudioPlayerNode` → `AVAudioUnitTimePitch` (pitch 0) → main mixer, which converts 16 kHz mono
@@ -310,6 +354,7 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
     private var observer: NSObjectProtocol?
     /// Tests render offline into this format, with no device (PlayerPositionRenderTests).
     private let offlineFormat: AVAudioFormat?
+    static let offlineQuantum: AVAudioFrameCount = 256
     var onInterruption: (@MainActor () -> Void)?
 
     init(offlineFormat: AVAudioFormat? = nil) {
@@ -338,7 +383,8 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
         timePitch.pitch = 0
         timePitch.rate = rate
         if let offlineFormat {
-            try engine.enableManualRenderingMode(.offline, format: offlineFormat, maximumFrameCount: 4_096)
+            try engine.enableManualRenderingMode(
+                .offline, format: offlineFormat, maximumFrameCount: Self.offlineQuantum)
         }
         engine.attach(node)
         engine.attach(timePitch)
@@ -356,15 +402,16 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
         return (engine, node)
     }
 
-    /// Renders `frames` output frames offline (tests only).
-    func renderOffline(frames: Int) throws {
+    /// Renders `frames` output frames offline, one quantum at a time, and hands each to `rendered` (tests only).
+    func renderOffline(frames: Int, rendered: (AVAudioPCMBuffer) -> Void = { _ in }) throws {
         guard let engine, let format = offlineFormat,
-            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_096)
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.offlineQuantum)
         else { return }
         var left = frames
         while left > 0 {
-            let count = AVAudioFrameCount(min(left, 4_096))
+            let count = min(AVAudioFrameCount(left), Self.offlineQuantum)
             _ = try engine.renderOffline(count, to: buffer)
+            rendered(buffer)
             left -= Int(count)
         }
     }
@@ -387,7 +434,13 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
     var playedFrames: Int? {
         guard let node, let renderTime = node.lastRenderTime, let time = node.playerTime(forNodeTime: renderTime)
         else { return nil }
-        let latency = (timePitch?.latency ?? 0) * time.sampleRate * Double(rate)
-        return max(0, Int(Double(time.sampleTime) - latency))
+        let heard = Double(time.sampleTime) - latency * time.sampleRate * Double(rate)
+        return heard > 0 ? Int(heard) : nil
+    }
+
+    /// Seconds from the player node to the ear: the time pitch's own latency and the output device's (Bluetooth adds
+    /// 150 ms and more).
+    var latency: Double {
+        (timePitch?.latency ?? 0) + (offlineFormat == nil ? engine?.outputNode.presentationLatency ?? 0 : 0)
     }
 }

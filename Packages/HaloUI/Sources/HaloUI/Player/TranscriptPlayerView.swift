@@ -64,6 +64,13 @@ import SwiftUI
         updateClock()
     }
 
+    /// No recording is shown: the clock stops and the old state is gone, so nothing acts on it.
+    func clear() {
+        state = nil
+        speedChip.closePopover()
+        updateClock()
+    }
+
     /// Reads the source's position now (seek, pause, load).
     public func refreshPosition() {
         let position = source?.playbackPosition ?? 0

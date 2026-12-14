@@ -84,11 +84,15 @@ The player SHALL seek by clicking or dragging on the waveform, by clicking a tim
 - **THEN** the player is paused at 0:00, the text fades back to plain ink, and the next Play starts from the start
 
 ### Requirement: Position at every speed
-The position SHALL count recording time, not output time, at every speed, verified against the real player node and time pitch graph in offline manual rendering, and SHALL be kept as a cached value while paused and after an output configuration change.
+The position SHALL count recording time, not output time, at every speed, verified against the real player node and time pitch graph in offline manual rendering, SHALL follow what is heard (less the time pitch unit's and the output device's latency, and holding at the start of a segment until it is heard), and SHALL be kept as a cached value while paused and after an output configuration change.
 
 #### Scenario: Position at 3x
 - **WHEN** the player graph renders 1 s of output at 3× after a seek to 0:02 in offline manual rendering
-- **THEN** the reported position is 0:05 within one render quantum
+- **THEN** the reported position is 0:05 less the graph's latency in recording time, within one render quantum
+
+#### Scenario: Bluetooth output
+- **WHEN** playback starts on an output with 200 ms of latency
+- **THEN** the playhead waits about 200 ms and then moves with the sound, and never runs ahead and steps back
 
 #### Scenario: Paused position
 - **WHEN** playback is paused at 0:07 and the engine has stopped rendering
@@ -293,11 +297,15 @@ For a paused or idle player, a word click SHALL be applied only after the double
 - **THEN** after the double-click interval the waveform's playhead moves to that word, the text stays plain ink, and Space plays from that word
 
 ### Requirement: The page keeps the current word in view
-While playing, when the current word's line leaves the visible text area, the view SHALL scroll it to a third of the way down over 220 ms. A user scroll while playing SHALL stop following and show Jump to Playing, which SHALL scroll back and resume following; any seek SHALL resume following. Reduce Motion SHALL make the scroll instant.
+While playing, when the current word's line leaves the visible text area, the view SHALL scroll it to a third of the way down over 220 ms. A user scroll (trackpad, wheel, scroller, Page Up and Down, Home and End) while playing SHALL stop following and show Jump to Playing, which SHALL scroll back and resume following; any seek SHALL resume following. Reduce Motion SHALL make the scroll instant.
 
 #### Scenario: Following
 - **WHEN** a long dictation plays past the bottom of the visible text
 - **THEN** the view scrolls so the current word's line sits a third of the way down below the player
+
+#### Scenario: One scroll at a time
+- **WHEN** following starts a scroll and the next frames arrive while it runs, or the current word is in the last lines of the document
+- **THEN** no second scroll starts for the same place
 
 #### Scenario: The user scrolls away
 - **WHEN** the user scrolls up while it plays
@@ -329,11 +337,11 @@ The player's bare controls (the speed control, and in Part B the skip, Skip Sile
 - **THEN** a soft neutral fill appears behind "1×" with no outline, and the tooltip reads "Playback speed ([ and ]). Option-click for 1×."
 
 ### Requirement: Controls menu
-A Controls menu SHALL list Play or Pause (Space), Skip Back 5 Seconds (⌥⌘←), Skip Forward 5 Seconds (⌥⌘→), Slower (`[`), Faster (`]`) and Jump to Playing. The chords SHALL be registered in the library shortcut table and pass the collision tests.
+A Controls menu SHALL list Play or Pause, Skip Back 5 Seconds (⌥⌘←), Skip Forward 5 Seconds (⌥⌘→), Slower (`[`), Faster (`]`) and Jump to Playing. Play or Pause SHALL show no chord, because a bare Space menu equivalent would take Space from a focused button; Space plays or pauses in the list, the reading text and the focused waveform. The chords SHALL be registered in the library shortcut table and pass the collision tests.
 
 #### Scenario: Menu lists the keys
 - **WHEN** the user opens the Controls menu with a dictation shown
-- **THEN** each item shows its key and is enabled
+- **THEN** each item except Play or Pause and Jump to Playing shows its key, and the items that can act are enabled
 
 ### Requirement: Controls menu validation
 Controls menu items SHALL be enabled only while the main window is key, a playable dictation is shown or selected, and focus is on the Dictations list, the reading text, the detail or a player control. A disabled item SHALL leave the key to the focused control.
@@ -347,7 +355,7 @@ Controls menu items SHALL be enabled only while the main window is key, a playab
 - **THEN** Copy is pressed and playback does not change
 
 ### Requirement: Keys in the reading text and on the waveform
-Space in the reading text SHALL play or pause, and Page Down SHALL still page. With the waveform focused, ← and → SHALL seek 5 s, ⌥← and ⌥→ SHALL move to the previous or next timed word, and Home and End SHALL go to the start and end.
+Space in the reading text SHALL play or pause, and Page Down SHALL still page. With the waveform focused, ← and → SHALL seek 5 s, ⌥← and ⌥→ SHALL move to the previous or next timed word (and do nothing when the recording is untimed), and Home and End SHALL go to the start and end.
 
 #### Scenario: Space after clicking a word
 - **WHEN** the user clicks a word in a playing dictation and presses Space
@@ -407,6 +415,13 @@ The player SHALL read and decrypt a dictation's audio into memory when its detai
 - **WHEN** a dictation is played from start to end
 - **THEN** the player opens no file for writing
 
+### Requirement: A Retry outlives its detail
+A Retry or Transcribe started from the detail SHALL finish when the user opens another dictation: when the lent recording was unloaded it SHALL read its own copy, zeroed when the pass ends.
+
+#### Scenario: Moving on during a Retry
+- **WHEN** the user presses Retry and opens another dictation before it finishes
+- **THEN** the Retry still finishes and replaces that dictation's transcript
+
 ### Requirement: Decrypted audio is zeroed
 The store's reader SHALL zero each frame's plaintext after decoding it. On unload the owner's storage SHALL be overwritten with zeros, and each data chunk built for the timing pass SHALL be zeroed after it is sent. Copies Halo cannot reach (inside CryptoKit, the XPC transport and the speech service, and AVFoundation's render path) are outside this guarantee and SHALL be listed in the design.
 
@@ -419,21 +434,18 @@ The store's reader SHALL zero each frame's plaintext after decoding it. On unloa
 - **THEN** the chunk it built reads as zeros after the send
 
 ### Requirement: Expired audio
-When a dictation's audio was removed by retention, the detail SHALL show its transcript and, in place of the player, one line naming the removal date and the window: "Audio removed on December 8, after 7 days. The transcript stays.", or for audio kept until transcription, "Audio removed after transcription on December 1. The transcript stays."
+When a dictation's audio was removed by retention, the detail SHALL show its transcript and, in place of the player, the line "Audio deleted. The text stays." The line SHALL NOT name a window or a date, because the store keeps neither once the audio is gone and the setting may have changed since.
 
 #### Scenario: Removed after the window
-- **WHEN** a dictation from December 1 has its audio removed by a 7 day window
-- **THEN** the detail shows the transcript and "Audio removed on December 8, after 7 days. The transcript stays." and no player
-
-### Requirement: Removal date
-The removal date SHALL be the creation date plus the current audio window, or the creation date when audio is kept until transcription, formatted for the Mac's locale with the year only when it is not the current year.
-
-#### Scenario: Last year
-- **WHEN** the removal date is in a previous year
-- **THEN** the line includes the year
+- **WHEN** a dictation's audio was removed by the audio window
+- **THEN** the detail shows the transcript and "Audio deleted. The text stays." and no player
 
 ### Requirement: Unreadable and untimed audio
-Unreadable audio SHALL keep the line "Audio can't be read." with no player. A dictation whose language no engine can time SHALL play with the waveform and plain ink text, and no error SHALL be shown.
+Audio found damaged, or that cannot be read when the detail opens, SHALL show the line "Audio can't be read." with no player, never a row that stays in its loading state. A dictation whose language no engine can time SHALL play with the waveform and plain ink text, and no error SHALL be shown.
+
+#### Scenario: The recording cannot be read
+- **WHEN** a dictation's detail opens and its recording fails to decrypt or is missing
+- **THEN** the player row goes away and the detail says "Audio can't be read.", and opening the dictation again tries again
 
 #### Scenario: Untimed but playable
 - **WHEN** no engine can time the dictation's language
