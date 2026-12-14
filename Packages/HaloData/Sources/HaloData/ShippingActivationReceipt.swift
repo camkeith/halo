@@ -217,12 +217,12 @@ struct ShippingActivationReceipt: Sendable {
                     _ = try FS.openPrivateFile(name, in: library, device: opened.st_dev)
                 }
             }
-            for folder in ShippingRelocationSource.managedFolders {
+            for folder in ShippingRelocationSource.audioFolders {
                 guard let directory = try ShippingLibraryLease.openDirectory(folder, in: library.fileDescriptor)
                 else { continue }
                 try FS.checkPrivate(FS.status(directory), directory: true, device: opened.st_dev)
                 for name in try FS.names(directory) {
-                    guard ShippingRelocationSource.isManagedFile(name, in: folder) else {
+                    guard ShippingRelocationSource.isAudioFile(name) else {
                         throw StoreError.invalidPath
                     }
                     _ = try FS.openPrivateFile(name, in: directory, device: opened.st_dev)

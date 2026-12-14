@@ -742,7 +742,7 @@ extension ShippingStagingWorkspace {
 
     /// Opens only an already committed synthetic destination. There is no source or recovery-secret provider.
     static func openCommittedStore(
-        in destination: URL, access: ShippingKeyPairAuthority.Access, includesAsk: Bool,
+        in destination: URL, access: ShippingKeyPairAuthority.Access,
         checkpoint: (ActivationStep) throws -> Void = { _ in }
     ) async throws -> LocalStore {
         try await access.withPair { installed in
@@ -753,7 +753,7 @@ extension ShippingStagingWorkspace {
                 mount: ShippingActivationReceipt.Mount.observe(lease.library))
             guard let library = try receipt.committed(sync: ShippingActivationReceipt.sync, checkpoint: checkpoint)
             else { throw StoreError.invalidPath }
-            return try await LocalStore.openCommitted(library, includesAsk: includesAsk)
+            return try await LocalStore.openCommitted(library)
         }
     }
 

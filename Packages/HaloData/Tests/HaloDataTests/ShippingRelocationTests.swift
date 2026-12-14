@@ -955,7 +955,7 @@ import Testing
             try FileManager.default.removeItem(at: recovery)
             var barriers: [ShippingStagingWorkspace.ActivationStep] = []
             let store = try await ShippingStagingWorkspace.openCommittedStore(
-                in: destination, access: access, includesAsk: true,
+                in: destination, access: access,
                 checkpoint: { step in
                     barriers.append(step)
                     #expect(throws: ShippingKeyPairAuthority.Failure.busy) { try authority.replace { pair } }
@@ -963,7 +963,7 @@ import Testing
                     #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: library) }
                 })
             #expect(barriers == [.syncParent, .syncDevice])
-            #expect(store.storageDirectory.path == library.path)
+            #expect(await store.root.path == library.path)
             #expect(try await store.withDatabase { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM dictation") } == 1)
             #expect(await store.audioKey == audio)
             #expect(!FileManager.default.fileExists(atPath: recovery.path))
@@ -985,18 +985,18 @@ import Testing
                     mount: ShippingActivationReceipt.Mount.observe(parent.library))
                 let admission = try #require(
                     try activation.committed(sync: ShippingActivationReceipt.sync, checkpoint: { _ in }))
-                let reopened = try await LocalStore.openCommitted(admission, includesAsk: true)
+                let reopened = try await LocalStore.openCommitted(admission)
                 #expect(
                     try await reopened.withDatabase {
                         try String.fetchOne($0, sql: "SELECT title FROM note WHERE id = ?", arguments: [note])
                     } == "Admitted writer")
                 await #expect(throws: StoreError.notOpen) {
-                    _ = try await LocalStore.openCommitted(admission, includesAsk: true)
+                    _ = try await LocalStore.openCommitted(admission)
                 }
                 await reopened.close()
                 _ = try ShippingLibraryLease.open(at: library)
                 await #expect(throws: StoreError.notOpen) {
-                    _ = try await LocalStore.openCommitted(admission, includesAsk: true)
+                    _ = try await LocalStore.openCommitted(admission)
                 }
             }
             #expect(try Data(contentsOf: receipt) == receiptBytes)
@@ -1016,7 +1016,7 @@ import Testing
 
             await #expect(throws: StoreError.invalidPath) {
                 _ = try await ShippingStagingWorkspace.openCommittedStore(
-                    in: destination, access: access, includesAsk: true)
+                    in: destination, access: access)
             }
             #expect(!manager.fileExists(atPath: receipt.path))
             #expect(try sourceState(library) == before)
@@ -1025,7 +1025,7 @@ import Testing
             let foreign = try Data(contentsOf: receipt)
             await #expect(throws: StoreError.invalidPath) {
                 _ = try await ShippingStagingWorkspace.openCommittedStore(
-                    in: destination, access: access, includesAsk: true)
+                    in: destination, access: access)
             }
             #expect(try Data(contentsOf: receipt) == foreign)
             #expect(mode(of: receipt) == 0o600)
@@ -1048,7 +1048,7 @@ import Testing
                 var replaced: [String: FileState]?
                 await #expect(throws: StoreError.invalidPath) {
                     _ = try await ShippingStagingWorkspace.openCommittedStore(
-                        in: destination, access: access, includesAsk: true,
+                        in: destination, access: access,
                         checkpoint: { step in
                             guard step == .syncDevice else { return }
                             let original = replaceLibrary ? library : location
@@ -1090,7 +1090,7 @@ import Testing
                 try manager.createSymbolicLink(at: unsafe, withDestinationURL: control)
                 await #expect(throws: StoreError.invalidPath) {
                     _ = try await ShippingStagingWorkspace.openCommittedStore(
-                        in: destination, access: access, includesAsk: true)
+                        in: destination, access: access)
                 }
                 #expect(try manager.destinationOfSymbolicLink(atPath: unsafe.path) == control.path)
                 #expect(try Data(contentsOf: control) == sentinel)
@@ -1101,21 +1101,21 @@ import Testing
             try #require(holder.status == "held")
             await #expect(throws: POSIXError(.EWOULDBLOCK)) {
                 _ = try await ShippingStagingWorkspace.openCommittedStore(
-                    in: destination, access: access, includesAsk: true)
+                    in: destination, access: access)
             }
             try holder.finish()
 
             try authority.setLocked(true)
             await #expect(throws: ShippingKeyPairAuthority.Failure.locked) {
                 _ = try await ShippingStagingWorkspace.openCommittedStore(
-                    in: destination, access: access, includesAsk: true,
+                    in: destination, access: access,
                     checkpoint: { _ in Issue.record("Locked authority reached a receipt barrier") })
             }
             try authority.setLocked(false)
             try authority.replace { pair }
             await #expect(throws: ShippingKeyPairAuthority.Failure.stale) {
                 _ = try await ShippingStagingWorkspace.openCommittedStore(
-                    in: destination, access: access, includesAsk: true,
+                    in: destination, access: access,
                     checkpoint: { _ in Issue.record("Stale authority reached a receipt barrier") })
             }
             #expect(try sourceState(library) == before)

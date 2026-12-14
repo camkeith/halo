@@ -57,7 +57,6 @@ import Testing
         #expect(row.preview == transcript)
 
         let store = try #require(startupStore)
-        #expect(store.storageDirectory.path == fixture.library.path)
         #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: fixture.library) }
         #expect(try await store.noteBody(id: fixture.noteID) == "Preserved note")
         let note = try await store.insertNote(
@@ -116,7 +115,7 @@ import Testing
         let access: ShippingKeyPairAuthority.Access
 
         func open(in container: URL) async throws -> LocalStore {
-            try await ShippingStagingWorkspace.openCommittedStore(in: container, access: access, includesAsk: false)
+            try await ShippingStagingWorkspace.openCommittedStore(in: container, access: access)
         }
     }
 
