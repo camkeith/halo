@@ -209,6 +209,22 @@ import Testing
         #expect(host.frames().keys.filter { $0 == "send" }.count == 1)
     }
 
+    /// The window takes its minimum height from the composer's height at the narrowest proposal. The review of a long
+    /// query must not grow that past the window, which would push the whole window's content out of view.
+    @Test func reviewingALongWebQueryKeepsTheMinimumHeightSmall() {
+        var state = Self.state()
+        state.web = .init(
+            enabled: true, expanded: true,
+            review: .init(
+                provider: "SearXNG", endpoint: URL(string: "https://search.example.org/search")!,
+                query: String(repeating: "release checklist ", count: 28)),
+            canReview: true, invalidQuery: false)
+        let composer = AskComposerView(
+            text: .constant(""), state: state, actions: AskComposerActions(), isLongPaste: { _ in false })
+        let minimum = NSHostingController(rootView: composer).sizeThatFits(in: CGSize(width: 0, height: 0))
+        #expect(minimum.height < 560, "minimum \(minimum)")
+    }
+
     @Test func onlyIncreaseContrastDrawsTheComposerEdge() {
         let contrast = AskAppearance(increaseContrast: true)
         #expect(contrast.composerEdge(focused: false)?.token == AskAppearance.borderHC)

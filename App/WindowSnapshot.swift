@@ -476,11 +476,14 @@
                 starters: chats ? ["Summarize yesterday's dictations", "What did I dictate this morning?"] : [],
                 chats: recent)
             let composer = AskComposerState(
-                placeholder: "Ask about your dictations", shortPlaceholder: "Ask anything",
+                placeholder: "Ask anything", shortPlaceholder: "Ask anything",
                 lookIn: .init(
                     label: "Everything", symbol: "square.stack", narrowed: false, menu: LookInMenuInput(sections: [])),
                 model: .init(label: "Qwen3.5 9B", family: "Qwen3.5", tooltip: "Model (⇧⌘M)", items: []),
-                micTooltip: "Dictate (hold Fn)")
+                micTooltip: "Dictate (hold Fn)",
+                web: .init(
+                    enabled: false, expanded: false, review: nil, canReview: false, invalidQuery: false,
+                    needsSetup: true))
             return MainWindowController.makeWindow(
                 state: state,
                 ownerView: { item in

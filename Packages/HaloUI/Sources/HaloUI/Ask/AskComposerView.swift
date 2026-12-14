@@ -79,6 +79,9 @@ public struct AskComposerView: View {
                 .padding(.top, AskComposerMetrics.fieldToRow)
                 .padding([.horizontal, .bottom], AskComposerMetrics.inset)
         }
+        // A window measures its minimum at width 0, where wrapping text (a notice, the web query under review) would be
+        // one character wide and thousands of points tall.
+        .frame(minWidth: AskComposerMetrics.minWidth)
         .animation(appearance.animation(0.16), value: state.cards.isEmpty)
         .animation(appearance.animation(HaloTokens.Motion.quick), value: state.notice)
         .background { shape.fill(HaloTokens.Color.selection.color) }
@@ -236,8 +239,10 @@ public struct AskComposerView: View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             HStack {
                 webAction(web.enabled ? "Turn Web off" : "Turn Web on", action: actions.toggleWeb)
+                    .padding(.leading, -HaloTokens.Spacing.sm)
                 Spacer(minLength: 0)
                 webAction("Close Web", action: actions.closeWebPanel)
+                    .padding(.trailing, -HaloTokens.Spacing.sm)
             }
             if web.enabled {
                 if web.offline {
@@ -277,6 +282,7 @@ public struct AskComposerView: View {
                             .haloTextStyle(HaloTokens.Typography.callout)
                     }
                     webAction("Review query", enabled: web.canReview && !webQuery.isEmpty, action: actions.reviewWeb)
+                        .padding(.leading, -HaloTokens.Spacing.sm)
                 }
             }
         }
@@ -289,7 +295,7 @@ public struct AskComposerView: View {
     }
 
     @ViewBuilder private func webReviewActions(canSubmit: Bool) -> some View {
-        webAction("Edit query", action: actions.editWebQuery)
+        webAction("Edit query", action: actions.editWebQuery).padding(.leading, -HaloTokens.Spacing.sm)
         webAction("Search and Send", enabled: canSubmit, role: .primary, action: actions.submitWeb)
     }
 

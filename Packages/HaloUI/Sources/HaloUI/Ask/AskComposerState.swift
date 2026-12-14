@@ -369,6 +369,8 @@ public enum AskComposerMetrics {
     public static let controlGap: CGFloat = 4
     public static let micToSend: CGFloat = 8
     public static let lookInMinWidth: CGFloat = 96
+    /// The narrowest composer whose control row still fits.
+    public static let minWidth: CGFloat = 320
     /// 16 + 20 + 4 + 32 + 8.
     public static let oneLineHeight: CGFloat =
         fieldInset + HaloTokens.Typography.readingHuman.lineHeight + fieldToRow + control + inset

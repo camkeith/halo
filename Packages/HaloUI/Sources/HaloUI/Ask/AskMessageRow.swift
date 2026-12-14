@@ -93,6 +93,11 @@ struct AskInlineButton: NSViewRepresentable {
         context.coordinator.action = action
     }
 
+    /// The title's own width, so a row of these never stretches them.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context: Context) -> CGSize? {
+        nsView.intrinsicContentSize
+    }
+
     final class Coordinator: NSObject {
         var action: (() -> Void)?
         @objc func press() { action?() }
