@@ -457,7 +457,16 @@
                     if jump { AskJumpToLatest(jump: {}) }
                     AskComposerView(
                         text: .constant(text), state: composer, actions: AskComposerActions(),
-                        isLongPaste: { _ in false })
+                        isLongPaste: { _ in false }
+                    )
+                    // As in AskOwnerView: ground from the composer's middle to the window's bottom edge.
+                    .background {
+                        VStack(spacing: 0) {
+                            Color.clear
+                            HaloTokens.Color.ground.color
+                        }
+                        .padding(.bottom, -HaloTokens.Layout.contentInset)
+                    }
                 }
                 .frame(maxWidth: min(width ?? HaloTokens.Layout.readingMeasure, HaloTokens.Layout.readingMeasure))
                 .padding(HaloTokens.Layout.contentInset)
