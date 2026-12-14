@@ -228,7 +228,7 @@ import Testing
         let status = NotchMenuParityTests.menu(.init(transcript: rig.last), tools: statusTools)
         rig.statusItemHidden = true
         rig.statusMenu = status.menu
-        rig.rig.update { $0.lastOutcome = .failed(.notInserted(.secureField, appName: "Safari")) }
+        rig.rig.update { $0.lastTranscriptDisposition = .passwordField }
 
         let menu = rig.tools.moreMenu()
         #expect(menu.item(withTitle: "Paste Last Transcript as Spoken") == nil)

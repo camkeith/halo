@@ -197,7 +197,6 @@ import Testing
             (.failed(.copiedInstead(.noTextField, appName: nil)), .copied),
             (.failed(.copiedInstead(.couldNotType, appName: "Notes")), .copied),
             (.failed(.notInserted(.focusChanged, appName: nil)), .held),
-            (.failed(.notInserted(.secureField, appName: nil)), .held),
             (.cancelled, .cancelled),
             (.discarded, .cancelled),
             (.failed(.transcriptionFailed), .failed),
@@ -220,6 +219,112 @@ import Testing
             #expect(DictationHistory.outcomeCode(outcome) == code)
             #expect(try await fixture.store.dictation(id: Self.key(id))?.outcome == code)
         }
+        // A secure-field outcome still maps to held, but its session is never stored (fix-secure-field-history D3).
+        let secure = DictationOutcome.failed(.notInserted(.secureField, appName: nil))
+        #expect(DictationHistory.outcomeCode(secure) == .held)
+        let secureID = UUID()
+        Self.session(history.sink, id: secureID, words: "words", outcome: secure, samples: historySamples(1_600))
+        await history.flush()
+        #expect(try await fixture.store.dictation(id: Self.key(secureID)) == nil)
+    }
+
+    private static let searchCalendar = Calendar(identifier: .gregorian)
+
+    private static func searchHits(_ store: LocalStore, _ word: String) async throws -> Int {
+        let query = SearchQuery.parse(word, visibleKinds: [.dictation])
+        let results = try await store.searchLibrary(query, kinds: [.dictation], calendar: searchCalendar)
+        return results.groups.reduce(0) { $0 + $1.hits.count }
+    }
+
+    /// The D3 backstop: a session that reached `transcribed` and then settled at a password field is shredded, rows,
+    /// audio and search entry alike (fix-secure-field-history).
+    @Test func aTranscribedSecureFieldSessionIsShredded() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let changes = await history.changes()
+        let marker = "zirconquill\(UInt32.random(in: 100_000...999_999))"
+        let control = "basaltwren\(UInt32.random(in: 100_000...999_999))"
+        let kept = UUID()
+        Self.session(
+            history.sink, id: kept, words: "send \(control) today", outcome: .inserted(.verified),
+            samples: historySamples(1_600))
+        let id = UUID()
+        let sink = history.sink
+        sink.began(Self.start(id))
+        for chunk in 0..<20 { sink.audio(id, historySamples(1_600, offset: chunk)) }
+        sink.transcribed(id, DictationHistoryText(transcript: historyTranscript("hunter \(marker)")))
+        await history.flush()
+        // Before it settles, the words are stored, searchable and backed by audio.
+        let recordingID = try #require(try await fixture.store.dictation(id: Self.key(id))?.recordingID)
+        #expect(fixture.audioFiles().contains { $0.contains(recordingID) })
+        #expect(try await Self.searchHits(fixture.store, marker) == 1)
+
+        sink.settled(id, .failed(.notInserted(.secureField, appName: nil)))
+        await history.flush()
+        await history.post(.reloaded)
+
+        #expect(try await fixture.store.dictation(id: Self.key(id)) == nil)
+        #expect(try await fixture.store.recordingCount(subject: .dictation, subjectID: Self.key(id)) == 0)
+        #expect(!fixture.audioFiles().contains { $0.contains(recordingID) })
+        // The search entry is gone; the kept dictation's word is still found, so the search itself works.
+        #expect(try await Self.searchHits(fixture.store, control) == 1)
+        #expect(try await Self.searchHits(fixture.store, marker) == 0)
+        var seen: [DictationHistoryChange] = []
+        for await change in changes {
+            if change == .reloaded { break }
+            seen.append(change)
+        }
+        #expect(seen == [.changed(id: Self.key(kept)), .removed(id: Self.key(id))])
+    }
+
+    /// The controller's order for a password field found at release (fix-secure-field-history D1, D6): `began`,
+    /// sealed audio frames, then `discarded` with no `transcribed`.
+    @Test func aSecureFieldAtReleaseLeavesNoRowOrFrame() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let id = UUID()
+        let sink = history.sink
+        sink.willCapture()
+        sink.began(Self.start(id))
+        for chunk in 0..<25 { sink.audio(id, historySamples(1_600, offset: chunk)) }
+        await history.flush()
+        // Two sealed frames are on disk before the refusal.
+        #expect(try await fixture.store.dictation(id: Self.key(id))?.state == .recording)
+        #expect(!fixture.audioFiles().isEmpty)
+
+        sink.discarded(id)
+        await history.flush()
+        #expect(try await fixture.store.dictation(id: Self.key(id)) == nil)
+        #expect(try await fixture.store.recordingCount(subject: .dictation, subjectID: Self.key(id)) == 0)
+        #expect(try await fixture.store.dictationSummaries(before: nil, limit: 10).isEmpty)
+        #expect(fixture.audioFiles().isEmpty)
+    }
+
+    /// The controller's order for a password field found at key-down (fix-secure-field-history D6): `began`, less than
+    /// a second of audio, `discarded`.
+    @Test func aSecureFieldAtKeyDownLeavesNothing() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let id = UUID()
+        let sink = history.sink
+        sink.willCapture()
+        sink.began(Self.start(id))
+        for chunk in 0..<3 { sink.audio(id, historySamples(1_600, offset: chunk)) }
+        await history.flush()
+        #expect(try await fixture.store.dictation(id: Self.key(id))?.state == .recording)
+
+        sink.discarded(id)
+        await history.flush()
+        #expect(try await fixture.store.dictation(id: Self.key(id)) == nil)
+        #expect(try await fixture.store.recordingCount(subject: .dictation, subjectID: Self.key(id)) == 0)
+        #expect(try await fixture.store.dictationSummaries(before: nil, limit: 10).isEmpty)
+        #expect(fixture.audioFiles().isEmpty)
     }
 
     @Test func dontKeepJournalsThenLeavesNothing() async throws {
@@ -408,7 +513,13 @@ import Testing
         Self.session(
             history.sink, id: id, words: "send \(marker) today", outcome: .inserted(.verified),
             samples: historySamples(24_000))
+        // A password-field session with the marker (fix-secure-field-history D9).
+        let secureID = UUID()
+        Self.session(
+            history.sink, id: secureID, words: "hunter \(marker)",
+            outcome: .failed(.notInserted(.secureField, appName: nil)), samples: historySamples(24_000))
         await history.flush()
+        #expect(try await fixture.store.dictation(id: Self.key(secureID)) == nil)
         try await fixture.store.applyDictationRetention(
             keepSeconds: 30 * 86_400, audioSeconds: nil, untilTranscribed: false, at: Date())
         let speech = ScriptedSpeech([.success("again \(marker)")])
@@ -455,11 +566,13 @@ import Testing
                     matching: NSPredicate(format: "subsystem == %@", HaloLog.subsystem))) ?? AnySequence([]))
                 .compactMap { ($0 as? OSLogEntryLog)?.composedMessage }
             return messages.contains("history journal open") && messages.contains { $0.hasPrefix("history retry") }
+                && messages.contains("history discard reason=secureField")
         }
         #expect(messages.contains("history journal open"))
         #expect(messages.contains { $0.hasPrefix("history journal finish frames=") })
         #expect(messages.contains { $0.hasPrefix("retention dictations=") })
         #expect(messages.contains("history retry engine=appleSpeech ok=1"))
+        #expect(messages.contains("history discard reason=secureField"))
         #expect(!messages.contains { $0.contains(marker) })
         for message in messages where message.hasPrefix("history") || message.hasPrefix("retention") {
             #expect(forms.contains { message.wholeMatch(of: $0) != nil }, "unexpected form: \(message)")

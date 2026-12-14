@@ -267,7 +267,7 @@ import Testing
             ),
             (
                 LastDictationInput(status: .passwordField, time: "14:02", endedAt: 0),
-                "Not typed into a password field", "14:02"
+                "Not typed into a password field, not kept", "14:02"
             ),
         ]
         for (last, fresh, stale) in cases {

@@ -232,9 +232,11 @@ public enum NoticeCatalog {
             home: .menuLine)
     }
 
-    /// D9: `notInserted(.secureField)`. Never offers Paste: the planner refuses secure fields.
+    /// D9: `notInserted(.secureField)`. Never offers Paste: the words were not kept (fix-secure-field-history D5).
     public static func d9() -> HaloNotice {
-        make(.d9, key: "outcome", .p1, .info, nil, "Not typed into a password field.", nil, nil, home: .menuLine)
+        make(
+            .d9, key: "outcome", .p1, .info, nil, "Not typed into a password field, and not kept.", nil, nil,
+            home: .menuLine)
     }
 
     /// D10: transcription failed with the audio kept. Retry runs in place; after a failed retry (`retried`)

@@ -172,7 +172,8 @@ actor DictationHistory {
     }
 
     /// The stored outcome for how a transcribed session ended (D1). `discarded` never follows `transcribed`; it is
-    /// stored as cancelled if it ever does.
+    /// stored as cancelled if it ever does. A secure-field outcome maps to `held` here but is never stored: `settle`
+    /// discards that session instead (fix-secure-field-history D3).
     static func outcomeCode(_ outcome: DictationOutcome) -> DictationOutcomeCode {
         switch outcome {
         case .inserted(.verified): .inserted
@@ -277,6 +278,11 @@ actor DictationHistory {
         guard let session = sessions[id] else { return }
         guard session.windows.keep else {
             await discard(id, reason: "notKept")
+            return
+        }
+        // A password-field target keeps nothing, even if a caller sent its words first (fix-secure-field-history D3).
+        if case .failed(.notInserted(.secureField, _)) = outcome {
+            await discard(id, reason: "secureField")
             return
         }
         sessions[id] = nil
