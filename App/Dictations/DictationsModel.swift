@@ -600,18 +600,20 @@ extension DictationsStore {
             return
         }
         player.load(id: id, kind: .dictation, audio: audio)
+        // In the same main-actor turn as the load, so Play while the envelope is computed starts the pass at once.
+        if !timings.contains(recordingID) {
+            pendingTiming = PendingTiming(
+                id: id, recordingID: recordingID, audio: audio, language: Self.language(found.language),
+                engine: found.engine.flatMap(SpeechEngineID.init))
+            playerTask = Task { [weak self, clock = environment.dwellClock] in
+                try? await clock.sleep(for: Self.timingDwell)
+                guard !Task.isCancelled else { return }
+                self?.startTiming()
+            }
+        }
         let envelope = await Task.detached(priority: .userInitiated) { audio.envelope() }.value
         player.setEnvelope(envelope, for: id)
         align(found)
-        guard !timings.contains(recordingID) else { return }
-        pendingTiming = PendingTiming(
-            id: id, recordingID: recordingID, audio: audio, language: Self.language(found.language),
-            engine: found.engine.flatMap(SpeechEngineID.init))
-        playerTask = Task { [weak self, clock = environment.dwellClock] in
-            try? await clock.sleep(for: Self.timingDwell)
-            guard !Task.isCancelled else { return }
-            self?.startTiming()
-        }
     }
 
     /// The word timing pass waits this long on a shown detail, so arrowing through the list starts none (D6).

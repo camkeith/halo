@@ -147,6 +147,8 @@ extension DictationsModelTests {
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
         #expect(player.isPlaying)
+        // Play starts the pass at once, even while the envelope is still being computed (the dwell never fires here).
+        #expect(model.timingPassesStarted == 1)
         #expect(await eventually { speech.timingBegins == 1 })
 
         capturing.on = true
@@ -199,6 +201,7 @@ extension DictationsModelTests {
             fixture.store, speech: speech.transcriber, player: player, dwellClock: TestClock())
         #expect(await eventually { player.loadedID == key })
         await model.play(id: key)
+        #expect(model.timingPassesStarted == 1)
         #expect(await eventually { model.hasWordTimes(recordingID: recording) })
         await model.delete(id: key)
         #expect(player.loadedID == nil)
