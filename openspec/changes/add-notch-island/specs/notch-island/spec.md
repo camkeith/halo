@@ -214,8 +214,8 @@ On failure (the target is unchanged after read-back, the paste failed, transcrip
 ### Requirement: Held dictation ending
 When a dictation is held for Paste Last Transcript and nothing was typed or copied (the user switched apps, paused too long, the Mac slept, or the field became a password field), the island SHALL end as a failure with a notice that says why, and SHALL NOT say "Couldn't type into" or "copied instead". Its action SHALL be Paste (Paste Last Transcript), or OK for a password field. VoiceOver SHALL hear the floating bar's sentence at high priority.
 
-#### Scenario: Switched apps during a hold
-- **WHEN** a push-to-talk dictation is held because the user switched apps before it was inserted
+#### Scenario: Switched apps while hands-free
+- **WHEN** a hands-free or toggle dictation is held because the user switched apps before it was inserted
 - **THEN** the notice "Not inserted: you switched apps." with a Paste action drops below the notch, nothing is copied, and VoiceOver says "Not inserted: you switched apps. Use Paste Last Transcript." at high priority
 
 #### Scenario: Paused too long or interrupted
