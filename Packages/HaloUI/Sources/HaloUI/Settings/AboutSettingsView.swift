@@ -43,6 +43,11 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "numerics", name: "Swift Numerics", detail: "Apache License 2.0."),
     ]
 
+    /// Only a Distribution build links Sparkle, so About lists it only beside the bundled notice.
+    public static let sparkle = Credit(
+        id: "sparkle", name: "Sparkle",
+        detail: "MIT license, with the notices of the code it includes. Included with Halo.")
+
     public init(version: String, build: String, models: [Credit]) {
         self.version = version
         self.build = build
@@ -135,7 +140,7 @@ public struct AboutSettingsView: View {
                 Text("Models")
             }
             Section {
-                ForEach(AboutSettingsViewState.software) { credit in
+                ForEach(credits) { credit in
                     VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                         Text(credit.name)
                             .haloTextStyle(HaloTokens.Typography.body)
@@ -150,6 +155,10 @@ public struct AboutSettingsView: View {
                 Text("Acknowledgements")
             }
         }
+    }
+
+    private var credits: [AboutSettingsViewState.Credit] {
+        AboutSettingsViewState.software + (actions.openSparkleNotice == nil ? [] : [AboutSettingsViewState.sparkle])
     }
 
     @ViewBuilder private var mark: some View {
