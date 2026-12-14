@@ -244,14 +244,6 @@
                                 actionTitle: "Get Model…"))
                     }
                 ),
-                (
-                    "ask-answer-ready-notice",
-                    {
-                        thread(
-                            nil,
-                            notice: .init(tone: .info, text: "Answer ready in Release planning", actionTitle: "Open"))
-                    }
-                ),
                 ("ask-composer-increase-contrast", { thread(nil, appearance: .init(increaseContrast: true)) }),
                 ("ask-composer-reduce-transparency", { thread(nil, appearance: .init(reduceTransparency: true)) }),
                 ("ask-thread-two-turns", { thread(reply(answer, result: generated), earlier: true) }),
