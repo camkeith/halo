@@ -752,7 +752,8 @@ final class LibraryWindowModel {
                     try await store.emptyTrash()
                     return []
                 }
-            })
+            },
+            deleteChat: { [weak self] id in self?.deleteChatImmediately(id) })
     }
 
     private func restoreTrashRows(_ rowIDs: [String]) {

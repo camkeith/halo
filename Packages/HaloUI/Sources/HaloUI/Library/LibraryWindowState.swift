@@ -117,6 +117,8 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteTag(id: String)
     case deleteNow(id: String, kind: ItemKind = .note)
     case emptyTrash
+    /// Delete Immediately…: the open chat, without Trash.
+    case deleteChat(id: String, title: String)
     public var id: Self { self }
 }
 
@@ -768,6 +770,12 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
+        case .deleteChat(_, let title):
+            return LibraryAlertCopy(
+                title: "Delete “\(title)” immediately?",
+                message: "All messages, versions, replies, and attachments in this chat will be removed. "
+                    + "This cannot be undone.",
+                confirm: "Delete Immediately", isDestructive: true)
         }
     }
 }

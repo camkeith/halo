@@ -35,6 +35,14 @@
             return [
                 ("ask-thread-answer", { thread(reply(answer, result: generated)) }),
                 (
+                    "ask-delete-immediately",
+                    {
+                        thread(
+                            reply(answer, result: generated),
+                            alert: .deleteChat(id: "chat", title: "Planning the next release"))
+                    }
+                ),
+                (
                     "ask-thread-streaming",
                     {
                         thread(
@@ -442,10 +450,11 @@
             appearance: AskAppearance = .init(), dropTarget: Bool = false, mic: AskComposerState.Mic = .idle,
             micPopover: AskComposerState.MicPopover? = nil, lookIn: AskComposerState.LookIn? = nil,
             notice: AskComposerState.Notice? = nil, width: CGFloat? = nil, earlier: Bool = false,
-            web: AskComposerState.Web? = nil
+            web: AskComposerState.Web? = nil, alert: LibraryAlert? = nil
         ) -> NSWindow {
             var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
             state.select(.section(.ask))
+            state.alert = alert
             let composer = composerState(
                 text: text, sendSlot: sendSlot, cards: composerCards, lookIn: lookIn, mic: mic,
                 micPopover: micPopover, dropTarget: dropTarget, historyHint: historyHint, notice: notice,

@@ -594,18 +594,33 @@ import Vision
             try await waitUntil { window.attachedSheet != nil }
             return try #require(window.attachedSheet?.contentView)
         }
-        func button(_ title: String, in sheet: NSView) throws -> NSButton {
-            try #require(allViews(in: sheet).compactMap { $0 as? NSButton }.first { $0.title == title })
+        // SwiftUI publishes the sheet's buttons only while an assistive client is on.
+        let app = NSApplication.shared
+        app.setValue(true, forKey: "accessibilityEnabled")
+        app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: true))
+        defer {
+            app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: false))
+            app.setValue(false, forKey: "accessibilityEnabled")
+        }
+        func press(_ title: String, in sheet: NSView) async throws {
+            var button: NSObject?
+            try await waitUntil {
+                sheet.layoutSubtreeIfNeeded()
+                button = accessibilityButton(title, in: sheet)
+                return button != nil
+            }
+            _ = button?.perform(NSSelectorFromString("accessibilityPerformPress"))
         }
 
         let sheet = try await startDelete()
-        let copy = allViews(in: sheet).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ")
-        #expect(copy.contains("Erase this chat"))
-        for kind in ["messages", "versions", "replies", "attachments"] { #expect(copy.contains(kind)) }
-        let cancel = try button("Cancel", in: sheet)
-        #expect(cancel.keyEquivalent == "\u{1b}")
-        #expect(try button("Delete Immediately", in: sheet).keyEquivalent.isEmpty)
-        cancel.performClick(nil)
+        let copy = library.state.copy(for: .deleteChat(id: id, title: "Erase this chat"))
+        #expect(library.state.alert == .deleteChat(id: id, title: "Erase this chat"))
+        #expect(copy.isDestructive && copy.title.contains("Erase this chat"))
+        for kind in ["messages", "versions", "replies", "attachments"] {
+            #expect(copy.message?.contains(kind) == true)
+        }
+        #expect(!controller.validateMenuItem(item))
+        try await press("Cancel", in: sheet)
         try await waitUntil { window.attachedSheet == nil }
         #expect(try await store.conversation(id: id) == original)
         #expect(try await store.trashRows().isEmpty)
@@ -624,7 +639,7 @@ import Vision
         try await runner.queueMessage(in: id, version: queued, attachments: [], model: model)
 
         let confirmation = try await startDelete()
-        try button("Delete Immediately", in: confirmation).performClick(nil)
+        try await press("Delete Immediately", in: confirmation)
         try await waitUntil { library.state.path.isEmpty }
         #expect(try await store.conversation(id: id) == nil)
         #expect(await runner.preview(in: id) == nil)
@@ -635,6 +650,24 @@ import Vision
         #expect(try await store.blob(hash: unique.hash) == nil)
         #expect(try await store.trashRows().isEmpty)
         #expect(window.undoManager?.canUndo == false)
+    }
+
+    /// SwiftUI's accessibility nodes answer the selectors without conforming to `NSAccessibilityProtocol`.
+    private func accessibilityButton(_ title: String, in element: NSObject, depth: Int = 0) -> NSObject? {
+        func attribute(_ name: String) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+        }
+        if attribute("accessibilityRole") as? String == NSAccessibility.Role.button.rawValue,
+            attribute("accessibilityLabel") as? String == title || attribute("accessibilityTitle") as? String == title
+        {
+            return element
+        }
+        guard depth < 40 else { return nil }
+        for case let child as NSObject in attribute("accessibilityChildren") as? [Any] ?? [] {
+            if let found = accessibilityButton(title, in: child, depth: depth + 1) { return found }
+        }
+        return nil
     }
 
     private func model(_ store: LocalStore) async -> LibraryWindowModel {

@@ -165,26 +165,14 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let title = await model.titleForChatDeletion(id), window.isVisible,
                 window.attachedSheet == nil, model.state.trashableChatIDs == [id]
             else { return }
-            let alert = Self.makeDeleteChatAlert(title: title)
-            guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
-            model.deleteChatImmediately(id)
+            model.state.alert = .deleteChat(id: id, title: title)
         }
-    }
-
-    static func makeDeleteChatAlert(title: String) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = "Delete “\(title)” immediately?"
-        alert.informativeText =
-            "All messages, versions, replies, and attachments in this chat will be removed. This cannot be undone."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Delete Immediately").hasDestructiveAction = true
-        return alert
     }
 
     private var chatForImmediateDeletion: String? {
         let ids = model.state.trashableChatIDs
         guard ask != nil, model.state.registry.shipped.contains(.ask), ids.count == 1,
-            model.state.overlay == nil, window.attachedSheet == nil, !confirmingChatDeletion,
+            model.state.overlay == nil, model.state.alert == nil, window.attachedSheet == nil, !confirmingChatDeletion,
             !(window.firstResponder is NSText)
         else { return nil }
         return ids.first

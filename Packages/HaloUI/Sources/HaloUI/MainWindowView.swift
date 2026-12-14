@@ -219,6 +219,8 @@ public struct MainWindowView: View {
             guard state.allowsEmptyTrash else { return }
             state.selection = []
             actions.emptyTrash()
+        case .deleteChat(let id, _):
+            actions.deleteChat(id)
         }
     }
 }
