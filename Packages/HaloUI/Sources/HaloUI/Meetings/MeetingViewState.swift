@@ -125,6 +125,8 @@ public struct MeetingViewInput: Equatable, Sendable {
     /// Resume is still offered after an automatic stop (2 minutes).
     public var canResume: Bool
     public var timeZone: TimeZone
+    /// The date order and hour cycle of the start and the hallmark's time (the Mac's own setting by default).
+    public var locale: Locale
 
     public init(
         id: String, title: String?, startedAt: Date, endedAt: Date? = nil, durationMilliseconds: Int,
@@ -133,7 +135,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
         segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [], finalEngine: String? = nil,
         finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
-        canResume: Bool = false, timeZone: TimeZone = .current
+        canResume: Bool = false, timeZone: TimeZone = .current, locale: Locale = .autoupdatingCurrent
     ) {
         self.id = id
         self.title = title
@@ -157,6 +159,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.audioKept = audioKept
         self.canResume = canResume
         self.timeZone = timeZone
+        self.locale = locale
     }
 }
 
@@ -344,14 +347,13 @@ public struct MeetingViewState: Equatable, Sendable {
         isLive && !items.contains { if case .row = $0 { true } else { false } } ? Self.nothingSaid : nil
     }
 
-    /// The start as "2026-12-04 15:42" in the meeting's time zone, in Martian Mono like every hallmark figure.
-    static func timestamp(_ date: Date, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: date)
+    /// The start as "12/04/2026 3:42 PM" (en_US) or "04/12/2026 15:42" (en_GB) in the meeting's time zone, in
+    /// Martian Mono like every hallmark figure.
+    static func timestamp(_ date: Date, timeZone: TimeZone, locale: Locale) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        calendar.locale = locale
+        return "\(LibraryFormat.numericDate(date, calendar: calendar)) \(clock(date, timeZone, locale))"
     }
 
     public static func make(_ input: MeetingViewInput) -> MeetingViewState {
@@ -360,7 +362,7 @@ public struct MeetingViewState: Equatable, Sendable {
         let isLive = input.phase == .recording || input.phase == .paused
         let title = input.title.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? defaultTitle
         let meta =
-            "\(timestamp(input.startedAt, timeZone: input.timeZone)) \u{00B7} "
+            "\(timestamp(input.startedAt, timeZone: input.timeZone, locale: input.locale)) \u{00B7} "
             + TimerFormat.meeting(input.durationMilliseconds / 1_000)
         let controls: MeetingRecordControls =
             switch input.phase {
@@ -488,7 +490,7 @@ public struct MeetingViewState: Equatable, Sendable {
         }
         let seconds = String(format: "%.1f s", Double(ms) / 1_000)
         return
-            "on this Mac \u{00B7} \(engine) \u{00B7} \(seconds) \u{00B7} \(clock(input.endedAt ?? input.startedAt, input.timeZone))"
+            "on this Mac \u{00B7} \(engine) \u{00B7} \(seconds) \u{00B7} \(clock(input.endedAt ?? input.startedAt, input.timeZone, input.locale))"
     }
 
     private static func gapText(_ reason: MeetingGapReason) -> String {
@@ -506,13 +508,12 @@ public struct MeetingViewState: Equatable, Sendable {
         return TimerFormat.meeting(seconds)
     }
 
-    /// `HH:mm` in `timeZone`.
-    static func clock(_ date: Date, _ timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date)
+    /// The time of day in the locale's hour cycle, hour unpadded: "2:44 PM" in en_US, "14:44" in en_GB.
+    static func clock(_ date: Date, _ timeZone: TimeZone, _ locale: Locale) -> String {
+        var style = Date.FormatStyle().hour(.defaultDigits(amPM: .abbreviated)).minute(.twoDigits)
+        style.locale = locale
+        style.timeZone = timeZone
+        // ICU puts a narrow no-break space before the day period; Martian Mono reads a plain space.
+        return date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
     }
 }

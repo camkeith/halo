@@ -15,7 +15,7 @@ import Testing
         var input = MeetingViewInput(
             id: "m1", title: "Weekly sync", startedAt: Self.start, durationMilliseconds: 2_530_000,
             language: Self.english, languages: [Self.english], phase: phase, segments: segments, gaps: gaps,
-            timeZone: Self.zone)
+            timeZone: Self.zone, locale: Locale(identifier: "en_US"))
         change(&input)
         return input
     }
@@ -195,7 +195,7 @@ import Testing
                 $0.finalMilliseconds = 1_400
                 $0.endedAt = Self.start
             })
-        #expect(state.hallmark == "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 1.4 s \u{00B7} 14:02")
+        #expect(state.hallmark == "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 1.4 s \u{00B7} 2:02 PM")
         let writing = MeetingViewState.make(input(phase: .writing))
         #expect(writing.hallmark == nil)
         #expect(writing.progress == "Writing the final transcript")
@@ -237,7 +237,10 @@ import Testing
     @Test func headerTitleMetaAndControls() {
         let state = MeetingViewState.make(input(phase: .recording) { $0.title = nil })
         #expect(state.title == "Meeting")
-        #expect(state.meta == "2026-12-07 14:02 \u{00B7} 0:42:10")
+        #expect(state.meta == "12/07/2026 2:02 PM \u{00B7} 0:42:10")
+        // The Mac's hour cycle and date order decide, never a fixed 24-hour pattern.
+        let british = MeetingViewState.make(input(phase: .recording) { $0.locale = Locale(identifier: "en_GB") })
+        #expect(british.meta.hasPrefix("07/12/2026 14:02 "))
         #expect(state.controls == .recording)
         #expect(MeetingViewState.make(input(phase: .paused)).controls == .paused)
         #expect(MeetingViewState.make(input { $0.canResume = true }).controls == .resumable)
