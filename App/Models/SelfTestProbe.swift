@@ -31,7 +31,9 @@
         }
 
         private static func run(writingTo url: URL) async {
-            let coordinator = ResourceCoordinator(store: .live())
+            // The probe only reads the store (`refresh()` makes no request), under the app's own Offline setting (D18).
+            let egress = ModelEgressSettings(defaults: .standard).policy
+            let coordinator = ResourceCoordinator(store: .live(egress: egress))
             await coordinator.refresh()
             let installed = ModelSelfTests.installedCheckIDs(readiness: coordinator.readiness)
             let speech = SpeechServiceClient.embedded()
