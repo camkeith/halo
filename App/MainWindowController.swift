@@ -106,6 +106,18 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         showAndPerform(.moveToTrash)
     }
 
+    /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
+    @objc func correctDictation(_ sender: Any?) {
+        guard let dictations, let id = correctableDictation else { return }
+        show()
+        LibraryOwnerViews.requestCorrect(id, library: model, dictations: dictations)
+    }
+
+    /// The dictation Edit › Correct Dictation… would open, or nil.
+    var correctableDictation: String? {
+        LibraryOwnerViews.correctableDictation(library: model, dictations: dictations)
+    }
+
     // MARK: Note commands (add-notes-editor D5, D14, D18)
 
     /// The note view showing in this window, if any.
@@ -205,6 +217,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// only while a note shows its editor.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
+        case #selector(AppDelegate.correctDictation(_:)):
+            return correctableDictation != nil
         case #selector(saveNoteVersion(_:)), #selector(insertNoteTemplate(_:)):
             guard let note = activeNote, note.diff == nil, note.asOf == nil else { return false }
             return menuItem.action != #selector(insertNoteTemplate(_:)) || note.mode == .source

@@ -139,6 +139,40 @@ import Testing
         #expect(try await fixture.store.readSamples(recordingID: recordingID) == samples)
     }
 
+    /// add-personalization D10, D23: the replacement log and the snapped raw text are stored with the words.
+    @Test func replacementsAndTheSnappedRawTextAreStored() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let id = UUID()
+        let sink = history.sink
+        sink.willCapture()
+        sink.began(Self.start(id))
+        sink.audio(id, historySamples(16_000))
+        let replacements = [
+            LoggedReplacement(
+                original: "Shivon", replacement: "Siobhan", kind: .fuzzy, source: .dictionary, occurrence: 0),
+            LoggedReplacement(
+                original: "PG vector", replacement: "pgvector", kind: .exact, source: .dictionary, occurrence: 0),
+        ]
+        sink.transcribed(
+            id,
+            DictationHistoryText(
+                transcript: historyTranscript("Send Siobhan the pgvector notes."),
+                rawText: "send Siobhan the pgvector notes", replacements: replacements))
+        sink.settled(id, .inserted(.verified))
+        await history.flush()
+
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        #expect(record.rawText == "send Siobhan the pgvector notes")
+        #expect(record.cleanedText == "Send Siobhan the pgvector notes.")
+        #expect(record.replacements.map(\.original) == ["Shivon", "PG vector"])
+        #expect(record.replacements.map(\.replacement) == ["Siobhan", "pgvector"])
+        #expect(record.replacements.map(\.kind) == [.fuzzy, .exact])
+        #expect(record.replacements.allSatisfy { $0.source == .dictionary && !$0.undone && $0.occurrence == 0 })
+    }
+
     @Test func everyOutcomeMapsToItsStoredCode() async throws {
         let table: [(DictationOutcome, DictationOutcomeCode)] = [
             (.inserted(.verified), .inserted),

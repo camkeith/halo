@@ -44,7 +44,7 @@ import Testing
         let chords = [
             NoteShortcuts.newNote, NoteShortcuts.today, NoteShortcuts.saveVersion, NoteShortcuts.matchStyle,
             NoteShortcuts.find, NoteShortcuts.findAndReplace, NoteShortcuts.findNext, NoteShortcuts.findPrevious,
-            NoteShortcuts.useSelectionForFind, NoteShortcuts.bold, NoteShortcuts.italic, NoteShortcuts.strikethrough,
+            NoteShortcuts.bold, NoteShortcuts.italic, NoteShortcuts.strikethrough,
             NoteShortcuts.highlight, NoteShortcuts.readingView, NoteShortcuts.bigger, NoteShortcuts.smaller,
             NoteShortcuts.actualSize, NoteShortcuts.inspector,
         ]

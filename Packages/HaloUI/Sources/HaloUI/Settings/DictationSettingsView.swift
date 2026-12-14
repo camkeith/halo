@@ -41,6 +41,7 @@ public struct DictationSettingsView: View {
                 CleanupSettingsSection(state: state.cleanup, actions: actions, appIcon: appIcon)
                 noField
                 microphone
+                learning
                 notch
             }
             .task {
@@ -63,6 +64,19 @@ public struct DictationSettingsView: View {
             }
         }
         .id(S.noFieldSectionID)
+    }
+
+    private var learning: some View {
+        Section(S.learningTitle) {
+            Toggle(isOn: binding(state.learn, actions.setLearn)) {
+                Text(S.learnTitle)
+                Text(S.learnFootnote)
+            }
+            Toggle(isOn: binding(state.screenNames, actions.setScreenNames)) {
+                Text(S.screenNamesTitle)
+                Text(S.screenNamesFootnote)
+            }
+        }
     }
 
     private var notch: some View {

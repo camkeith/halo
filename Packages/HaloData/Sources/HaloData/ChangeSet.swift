@@ -426,6 +426,12 @@ enum ChangeJournal {
         guard state == .available else {
             return UndoResult(changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil)
         }
+        if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
+            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
+            try db.execute(
+                sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
+            return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: nil)
+        }
         let fields = try storedFields(db, changeSetID: changeSetID)
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         if fields.allSatisfy({ $0.kind == "property" }) {
@@ -869,7 +875,7 @@ enum ChangeJournal {
         return String(decoding: try encoder.encode(ObjectRefs(objects: objects, count: count)), as: UTF8.self)
     }
 
-    private static func pinUntil(_ createdAt: String) throws -> String {
+    static func pinUntil(_ createdAt: String) throws -> String {
         guard let date = StoreTime.date(from: createdAt), let pinned = StoreTime.addingMonths(pinMonths, to: date)
         else { throw StoreError.invalidJournal }
         return StoreTime.string(from: pinned)
@@ -1222,7 +1228,35 @@ extension UndoResult {
     }
 }
 
-enum ChangeMessage {
+/// Change-set sentences and, for personalization keys, the Edit menu's undo names (add-personalization D16).
+public enum ChangeMessage {
+    /// The message keys of journaled dictionary, alias and snippet writes.
+    public static let personalizationKeys: [String] = [
+        "added-word", "edited-word", "starred-word", "removed-word", "learned-words", "taught-word",
+        "imported-words", "cleared-learned-words", "deleted-all-words", "added-snippet", "edited-snippet",
+        "removed-snippet", "imported-snippets",
+    ]
+
+    /// The action name for "Undo <name>", or nil for a key without one.
+    public static func undoName(forKey key: String) -> String? {
+        switch key {
+        case "added-word": "Add Word"
+        case "edited-word": "Edit Word"
+        case "starred-word": "Star Word"
+        case "removed-word": "Remove Word"
+        case "learned-words": "Learn Words"
+        case "taught-word": "Teach Word"
+        case "imported-words": "Import Words"
+        case "cleared-learned-words": "Clear Learned Words"
+        case "deleted-all-words": "Delete All Words"
+        case "added-snippet": "Add Snippet"
+        case "edited-snippet": "Edit Snippet"
+        case "removed-snippet": "Remove Snippet"
+        case "imported-snippets": "Import Snippets"
+        default: nil
+        }
+    }
+
     static func text(key: String, noteExists: Bool, title: String?) throws -> String {
         let live = noteExists ? title.flatMap { $0.isEmpty ? nil : $0 } : nil
         if key == "renamed-note" {
@@ -1279,6 +1313,19 @@ enum ChangeMessage {
         case "removed-history": "Removed a note from history"
         case "marked-own": "Marked a note as their own"
         case "undone": "Undid a note"
+        case "added-word": "Added a word"
+        case "edited-word": "Edited a word"
+        case "starred-word": "Starred a word"
+        case "removed-word": "Removed a word"
+        case "learned-words": "Learned words"
+        case "taught-word": "Taught a word"
+        case "imported-words": "Imported words"
+        case "cleared-learned-words": "Cleared learned words"
+        case "deleted-all-words": "Deleted all words"
+        case "added-snippet": "Added a snippet"
+        case "edited-snippet": "Edited a snippet"
+        case "removed-snippet": "Removed a snippet"
+        case "imported-snippets": "Imported snippets"
         case "changed-property-type": "Changed a property type"
         case "undid-property-type": "Undid a property type change"
         default: throw StoreError.invalidJournal

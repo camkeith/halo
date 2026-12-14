@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloPlatform
 import Synchronization
 import Testing
 
@@ -35,7 +36,8 @@ import Testing
     }
 
     func makeRecovery(
-        _ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory, cleanup: DictationRetryCleanup? = nil
+        _ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory, glossary: AppGlossary? = nil,
+        cleanup: DictationRetryCleanup? = nil
     ) -> DictationRecovery {
         let readiness = readiness
         let retry = DictationRetry(
@@ -46,7 +48,30 @@ import Testing
             })
         return DictationRecovery(
             store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock,
-            cleanup: cleanup)
+            cleanup: cleanup, vocabulary: { RetryVocabulary(glossary: glossary ?? .empty) })
+    }
+
+    /// add-personalization D23: the first transcription of a recovered dictation applies the current dictionary.
+    @Test func recoveryAppliesTheDictionary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let speech = ScriptedSpeech([.success("send it to Shivon")])
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let glossary = Glossary(entries: [
+            GlossaryEntry(
+                canonical: "Siobhan", source: .dictionary, starred: false, lastUsed: nil,
+                aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
+        ])
+        let recovery = makeRecovery(
+            store, speech: speech, history: history, glossary: AppGlossary(glossary: glossary, termWords: CommonWords())
+        )
+        readiness.ready.withLock { $0 = true }
+        await recovery.run()
+        let record = try #require(try await store.dictation(id: ids[0]))
+        #expect(record.rawText == "send it to Siobhan")
+        #expect(record.shownText == "send it to Siobhan")
+        #expect(record.replacements.map(\.original) == ["Shivon"])
     }
 
     /// The changes posted so far, read up to a sentinel posted now.
@@ -60,6 +85,40 @@ import Testing
             seen.append(change)
         }
         return seen
+    }
+
+    @Test(arguments: [false, true])
+    func showingDictationsKeepsRecoverySeenAfterTranscription(beforeAttachment: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let changes = await history.changes()
+        let recovery = makeRecovery(store, speech: ScriptedSpeech([.success("words")]), history: history)
+        let delegate = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        if beforeAttachment {
+            delegate.libraryModel.state.select(.section(.dictations))
+            delegate.libraryModel.state.select(.section(.home))
+        }
+        delegate.attachDictationRecovery(recovery)
+
+        let run = Task { await recovery.run() }
+        defer { run.cancel() }
+        try #require(await eventually { clock.sleepers == 1 })
+        #expect(recovery.hasUnseenRecovered == !beforeAttachment)
+        if !beforeAttachment { delegate.libraryModel.showDictations(selecting: nil) }
+        #expect(!recovery.hasUnseenRecovered)
+
+        readiness.ready.withLock { $0 = true }
+        clock.advance(by: DictationRecovery.firstWait)
+        await run.value
+
+        #expect(!recovery.hasUnseenRecovered)
+        #expect(recovery.newestRecoveredID == ids[0])
+        #expect(
+            await drained(changes, history) == [
+                .transcribing(id: ids[0]), .changed(id: ids[0]), .recoveredNotice(count: 1, newestID: ids[0]),
+            ])
     }
 
     @Test func recoveredItemsAreTranscribedInOrderOnceTheEngineIsReady() async throws {
@@ -104,6 +163,7 @@ import Testing
         // Recovery stores text only: it never writes the pasteboard (the inserter and Copy do), and it has no
         // controller, so `LastTranscript` cannot change.
         #expect(NSPasteboard.general.changeCount == pasteboard)
+        #expect(recovery.hasUnseenRecovered)
         recovery.markSeen()
         #expect(!recovery.hasUnseenRecovered)
     }

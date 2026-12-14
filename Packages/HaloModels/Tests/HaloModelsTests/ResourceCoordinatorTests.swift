@@ -1,8 +1,9 @@
 import CryptoKit
 import Foundation
 import HaloCore
-import HaloModels
 import Testing
+
+@testable import HaloModels
 
 /// `ResourceCoordinator` against `FakeModelFileSource`, each test in its own temporary root.
 @Suite @MainActor struct ResourceCoordinatorTests {
@@ -43,7 +44,11 @@ import Testing
         let contents: [(path: String, data: Data)]
         let spec: ModelSpec
         let source: FakeModelFileSource
-        var store: ModelStore { ModelStore(root: root, source: source, availableCapacity: { _ in .max }) }
+        var store: ModelStore {
+            ModelStore(
+                root: root, source: source, egress: ModelEgressPolicy(isOffline: false),
+                availableCapacity: { _ in .max })
+        }
         var installDirectory: URL { ModelStoreLocation.installDirectory(for: spec, root: root) }
         var staging: URL { ModelStoreLocation.stagingDirectory(for: spec, root: root) }
 
@@ -325,6 +330,52 @@ import Testing
         await coordinator.install(Self.id)?.value
         #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
         #expect(fixture.source.requestedPaths == [Self.paths[1]])
+    }
+
+    // MARK: - registration and stamps (add-llm-service D11, D12)
+
+    @Test func registeredSpecReadsMissingThenReadyAfterInstall() async throws {
+        let fixture = Fixture()
+        let coordinator = ResourceCoordinator(store: fixture.store, models: [])
+        #expect(coordinator.readiness[Self.id] == nil)
+        coordinator.register([fixture.spec])
+        coordinator.register([fixture.spec])
+        #expect(coordinator.readiness[Self.id] == .missing)
+
+        await coordinator.install(Self.id)?.value
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+    }
+
+    @Test func refreshTrustsAMatchingStampAndHashesAfterAMismatch() async throws {
+        let fixture = Fixture()
+        let coordinator = fixture.coordinator()
+        await coordinator.install(Self.id)?.value
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+
+        // Different bytes of the same size, written in place (same inode) with the modification time restored.
+        let file = fixture.installDirectory.appending(path: Self.paths[0])
+        var info = stat()
+        #expect(lstat(file.path, &info) == 0)
+        let descriptor = open(file.path, O_WRONLY)
+        #expect(descriptor >= 0)
+        let changed = Data(Self.contents[0].data.map { $0 ^ 0xFF })
+        let written = changed.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
+        var times = [info.st_atimespec, info.st_mtimespec]
+        #expect(futimens(descriptor, &times) == 0)
+        close(descriptor)
+        #expect(written == changed.count)
+        var after = stat()
+        #expect(lstat(file.path, &after) == 0)
+        #expect(after.st_ino == info.st_ino)
+
+        await coordinator.refresh()
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: file.path)
+        await coordinator.refresh()
+        #expect(coordinator.readiness[Self.id] == .failed(.integrity(.checksumMismatch(path: Self.paths[0]))))
+        #expect(fixture.source.requestedPaths == Self.paths)
     }
 
     /// Every regular file under `directory`, by relative path, with its bytes.

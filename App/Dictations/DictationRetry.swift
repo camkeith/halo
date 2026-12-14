@@ -139,6 +139,15 @@ actor DictationRetry {
     }
 }
 
+/// The dictionary and snippets a pass outside a dictation applies (Retry, Transcribe, launch recovery;
+/// add-personalization D23): as dictation last copied them, with no names on screen, no boosting and no clipboard read.
+@MainActor
+struct RetryVocabulary {
+    var glossary: AppGlossary = .empty
+    var snippets: SnippetSet = .empty
+    var commonWords: @MainActor (Set<String>, DictationLanguage) -> CommonWords = { _, _ in CommonWords() }
+}
+
 /// Cleans a retried or recovered transcript the way dictation does, with no caret context (add-dictation-cleanup
 /// D11): `DictationCleanup.run` with the user's cleanup settings, for the app the dictation went to.
 @MainActor
@@ -148,23 +157,38 @@ struct DictationRetryCleanup {
     let lowPower: @MainActor () -> Bool
     let clock: any InsertionClock
 
-    /// The store fields for a pass's words: the trimmed raw text and, with `cleanup`, the trimmed cleaned text, the
-    /// cleanup model and its milliseconds. Without `cleanup` the cleaned text is the raw text.
+    /// The store fields for a pass's words, through `DictationPersonalization` with `vocabulary` (add-personalization
+    /// D23): the snapped raw text, the text Halo would insert (cleaned with `cleanup`, else as snapped), the cleanup
+    /// model and its milliseconds, and the replacement log. A pass that cleans to nothing keeps its raw words.
     static func fields(
-        _ transcript: Transcript, bundleID: String?, cleanup: DictationRetryCleanup?
+        _ transcript: Transcript, bundleID: String?, cleanup: DictationRetryCleanup?,
+        vocabulary: RetryVocabulary = RetryVocabulary()
     ) async -> DictationTextFields {
-        let raw = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var fields = DictationTextFields(
-            rawText: raw, engine: transcript.engine.rawValue, language: transcript.language.rawValue,
-            audioMilliseconds: nil, decodeMilliseconds: transcript.decodeMilliseconds)
-        guard let cleanup else { return fields }
-        let cleaned = await DictationCleanup.run(
-            text: raw, language: transcript.language, bundleID: bundleID, context: nil, settings: cleanup.settings,
-            cleaner: cleanup.cleaner, lowPower: cleanup.lowPower(), clock: cleanup.clock)
-        let history = cleaned.historyFields
-        fields.cleanedText = history.cleanedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        fields.cleanupModel = history.cleanupModel
-        fields.cleanupMilliseconds = history.cleanupMilliseconds
-        return fields
+        let glossary = vocabulary.glossary
+        let lookups =
+            glossary.glossary.isEmpty
+            ? CommonWords() : vocabulary.commonWords(SnapPass.lookupWords(transcript.text), transcript.language)
+        let words = glossary.termWords.merging(lookups)
+        var cleaned: CleanedTranscript?
+        let personalized = await DictationPersonalization.run(
+            transcript: transcript, glossary: glossary.glossary, commonWords: words, snippets: vocabulary.snippets,
+            variables: SnippetVariables(date: Date(), clipboard: nil),
+            clean: { text in
+                guard let cleanup else { return CleanStep.identity(text) }
+                let result = await DictationCleanup.run(
+                    text: text, language: transcript.language, bundleID: bundleID, context: nil,
+                    settings: cleanup.settings, cleaner: cleanup.cleaner, lowPower: cleanup.lowPower(),
+                    clock: cleanup.clock, glossary: glossary.glossary, commonWords: words)
+                cleaned = result
+                return CleanStep(text: result.text, ruleText: result.ruleText, modelRan: result.route == .model)
+            })
+        let shown = personalized.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let history = cleaned?.historyFields
+        return DictationTextFields(
+            rawText: personalized.rawText, cleanedText: shown.isEmpty ? personalized.rawText : shown,
+            cleanupModel: history?.cleanupModel, cleanupMilliseconds: history?.cleanupMilliseconds,
+            engine: transcript.engine.rawValue, language: transcript.language.rawValue, audioMilliseconds: nil,
+            decodeMilliseconds: transcript.decodeMilliseconds,
+            replacements: DictationHistory.stored(personalized.replacements))
     }
 }

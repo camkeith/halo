@@ -27,21 +27,27 @@ public struct DictationHistoryStart: Sendable, Equatable {
 
 /// A session's words as history keeps them (D1, D3). `transcript.text` is the trimmed raw text; the cleanup fields
 /// come from `CleanedTranscript.historyFields` (add-dictation-cleanup D11), with `cleanedText` the trimmed text Halo
-/// inserts. A nil `cleanedText` means the cleaned text is the raw text.
+/// inserts. A nil `cleanedText` means the cleaned text is the raw text. `rawText` is the snapped text before cleanup
+/// with its snippets expanded, and `replacements` the changes personalization made, counted on the inserted text
+/// (add-personalization D10, D23).
 public struct DictationHistoryText: Sendable, Equatable {
     public var transcript: Transcript
     public var cleanedText: String?
     public var cleanupModel: String?
     public var cleanupMilliseconds: Int?
+    public var rawText: String?
+    public var replacements: [LoggedReplacement]
 
     public init(
         transcript: Transcript, cleanedText: String? = nil, cleanupModel: String? = nil,
-        cleanupMilliseconds: Int? = nil
+        cleanupMilliseconds: Int? = nil, rawText: String? = nil, replacements: [LoggedReplacement] = []
     ) {
         self.transcript = transcript
         self.cleanedText = cleanedText
         self.cleanupModel = cleanupModel
         self.cleanupMilliseconds = cleanupMilliseconds
+        self.rawText = rawText
+        self.replacements = replacements
     }
 }
 

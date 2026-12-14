@@ -15,10 +15,39 @@
             case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
             case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, searchResults
             case noMatches
+            /// Personalization (add-personalization D19).
+            case replacements, changes, replacementPopover, clipboardMissing, correct, learned, corrected
         }
 
-        static func window(_ sample: Sample) -> NSWindow {
-            LibraryFixtures.window(windowState(sample), ownerView: LibraryOwnerViews.fixed(state(sample)))
+        /// The window around `sample`; List draws the library's table of the same dictations.
+        static func window(_ sample: Sample, mode: LibraryViewMode = .timeline) -> NSWindow {
+            var state = windowState(sample)
+            state.modes[.dictations] = mode
+            let window = LibraryFixtures.window(state, ownerView: LibraryOwnerViews.fixed(Self.state(sample)))
+            switch sample {
+            case .changes: openDetail(window) { $0.changesExpanded = true }
+            case .replacementPopover: openDetail(window) { $0.showReplacement(ordinal: 1) }
+            case .clipboardMissing: openDetail(window) { $0.showReplacement(ordinal: 1) }
+            case .correct: openDetail(window) { $0.correcting = true }
+            default: break
+            }
+            return window
+        }
+
+        /// Opens part of the detail once the window has laid it out (a popover needs the words on screen).
+        private static func openDetail(
+            _ window: NSWindow, _ open: @escaping @MainActor (DictationDetailScrollView) -> Void
+        ) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let content = window.contentView, let detail = detailView(in: content) else { return }
+                open(detail)
+            }
+        }
+
+        private static func detailView(in view: NSView) -> DictationDetailScrollView? {
+            if let detail = view as? DictationDetailScrollView { return detail }
+            return view.subviews.lazy.compactMap { detailView(in: $0) }.first
         }
 
         /// The library window around a sample: on Dictations, its detail pushed when the sample is about one
@@ -32,15 +61,17 @@
             let state = state(sample)
             var window = LibraryFixtures.shipped(.section(.dictations))
             window.ownedSections = LibraryOwnerViews.sections
-            let hasRows = ![.empty, .historyOff, .locked, .loading].contains(sample)
-            window.snapshot = LibrarySnapshot(dictations: hasRows ? libraryItems : [])
+            // The library holds what the list shows, and the list reports its rows, as the live window does.
+            window.snapshot = LibrarySnapshot(dictations: libraryItems(listed(sample)))
+            window.ownerRowDates = [.dictations: state.sections.flatMap { $0.rows.map(\.createdAt) }]
             window.fixedNow = clock.now
             window.calendar.timeZone = timeZone
             switch sample {
             case .loading: window.load = .loading
             case .locked: window.load = .unavailable
             case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
-                .retrying, .retryFailed:
+                .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
+                .learned, .corrected:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
             case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
             }
@@ -57,20 +88,36 @@
         /// Home with the same sample dictations, as the live window lists them.
         static func homeWindow() -> NSWindow {
             var window = LibraryFixtures.shipped()
-            window.snapshot = LibrarySnapshot(dictations: libraryItems)
+            window.snapshot = LibrarySnapshot(dictations: libraryItems(items))
             window.fixedNow = clock.now
             window.calendar.timeZone = timeZone
             return LibraryFixtures.window(window)
         }
 
-        /// The samples as library rows: each preview, or "Audio only" before it is transcribed.
-        private static var libraryItems: [HaloUI.LibraryItem] {
+        /// The dictations a sample's list shows: none in the empty, history-off, locked and loading states, only the
+        /// recovered one while history is off.
+        static func listed(_ sample: Sample) -> [DictationDetailInput] {
+            switch sample {
+            case .empty, .historyOff, .locked, .loading: []
+            case .historyOffRecovered: [recoveredItem]
+            case .replacements, .changes, .replacementPopover, .correct: [personalized] + items
+            case .clipboardMissing: [clipboardItem] + items
+            case .learned: [learnedItem] + items
+            case .corrected: [correctedItem] + items
+            default: items
+            }
+        }
+
+        /// Dictations as library rows: each preview, or "Audio only" before it is transcribed, with the fineness the
+        /// list shows.
+        private static func libraryItems(_ items: [DictationDetailInput]) -> [HaloUI.LibraryItem] {
             items.map { item in
                 HaloUI.LibraryItem(
                     id: item.id, title: "Dictation", createdAt: item.createdAt, kind: .dictation,
                     preview: item.status == .done ? item.shownText : DictationsCopy.audioOnly,
-                    appName: item.appName, audioMilliseconds: item.audioMilliseconds, status: item.status,
-                    outcome: item.outcome, recovered: item.recovered)
+                    hasCopyText: !item.shownText.isEmpty, appName: item.appName,
+                    audioMilliseconds: item.audioMilliseconds, status: item.status,
+                    outcome: item.outcome, recovered: item.recovered, fineness: item.fineness)
             }
         }
 
@@ -120,7 +167,18 @@
                 build(selection: mail.id) { $0.transcription = .running }
             case .retryFailed:
                 build(selection: mail.id) { $0.transcription = .failed(engine: SpeechEngineID.parakeetV2.displayName) }
+            case .replacements, .changes, .replacementPopover, .correct: personal(personalized)
+            case .clipboardMissing: personal(clipboardItem)
+            case .learned: personal(learnedItem)
+            case .corrected: personal(correctedItem)
             }
+        }
+
+        /// The list with a personalized dictation on top, selected.
+        private static func personal(_ detail: DictationDetailInput) -> DictationsViewState {
+            DictationsViewState.build(
+                rows: ([detail] + items).map(row), selection: detail.id, detail: detail, chord: "Fn",
+                keepWindow: "30 days", clock: clock)
         }
 
         private static func build(
@@ -239,6 +297,70 @@
             status: .untranscribed, text: "")
 
         private static let items = [notes, mail, browser, messages, cleaned, recoveredItem, untranscribed]
+
+        // MARK: Personalized items (add-personalization D19)
+
+        /// Three kinds of replacement: a dictionary spelling, a name read on screen and a snippet.
+        private static var personalized: DictationDetailInput {
+            var input = item(
+                "fixture-personal", day: 3, hour: 15, minute: 12, app: "Mail", seconds: 14,
+                text: "um so Shivon Gallagher wants the pgvector numbers before Friday. Okonquo agreed. "
+                    + "calendar link",
+                cleaned: "Siobhan Gallagher wants the pgvector numbers before Friday. Okonkwo agreed. "
+                    + "https://calendly.com/halo-demo/30-minutes")
+            input.replacements = [
+                DictationReplacementInput(
+                    ordinal: 0, original: "Shivon Gallagher", replacement: "Siobhan Gallagher", kind: .alias,
+                    source: .dictionary),
+                DictationReplacementInput(
+                    ordinal: 1, original: "Okonquo", replacement: "Okonkwo", kind: .fuzzy, source: .screen,
+                    canAddToDictionary: true),
+                DictationReplacementInput(
+                    ordinal: 2, original: "calendar link", replacement: "https://calendly.com/halo-demo/30-minutes",
+                    kind: .snippet, source: .snippet),
+            ]
+            return input
+        }
+
+        /// A snippet whose `{clipboard}` found no text: its popover carries the clipboard line.
+        private static var clipboardItem: DictationDetailInput {
+            var input = item(
+                "fixture-clipboard", day: 3, hour: 15, minute: 40, app: "Slack", seconds: 5,
+                text: "thanks Marid share link", cleaned: "Thanks Mairéad. Here is the link:")
+            input.replacements = [
+                DictationReplacementInput(
+                    ordinal: 0, original: "Marid", replacement: "Mairéad", kind: .alias, source: .learned),
+                DictationReplacementInput(
+                    ordinal: 1, original: "share link", replacement: "Here is the link:", kind: .snippet,
+                    source: .snippet, clipboardMissing: true),
+            ]
+            return input
+        }
+
+        /// Corrected with Correct…: the corrected text and the spelling Halo learned from it, with Undo.
+        private static var learnedItem: DictationDetailInput {
+            var input = item(
+                "fixture-learned", day: 3, hour: 15, minute: 25, app: "Notes", seconds: 7,
+                text: "Shivon Gallagher and Nev will review the pgvector numbers on Friday.",
+                cleaned: "Siobhan Gallagher and Nev will review the pgvector numbers on Friday.")
+            input.correctedText = "Siobhan Gallagher and Niamh will review the pgvector numbers on Friday."
+            input.replacements = [
+                DictationReplacementInput(
+                    ordinal: 0, original: "Shivon Gallagher", replacement: "Siobhan Gallagher", kind: .alias,
+                    source: .dictionary)
+            ]
+            input.learned = [DictationLearnedPair(wrong: "Nev", right: "Niamh")]
+            return input
+        }
+
+        /// Corrected text shown; Undo AI Edit stays in place, turned off.
+        private static var correctedItem: DictationDetailInput {
+            var input = personalized
+            input.correctedText =
+                "Siobhan Gallagher wants the pgvector numbers before Friday; Okonkwo agreed. "
+                + "https://calendly.com/halo-demo/30-minutes"
+            return input
+        }
     }
 
 #endif

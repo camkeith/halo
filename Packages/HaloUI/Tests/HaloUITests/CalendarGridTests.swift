@@ -46,7 +46,7 @@ import Testing
         let grid = CalendarGrid.month(containing: date, calendar: sunday, items: items)
         let cell = grid.days.first { $0.date == date }!
         #expect(cell.items.map(\.title) == ["Item 0", "Item 1", "Item 2"])
-        #expect(cell.items[0].time == "8:00 AM")
+        #expect(cell.items[0].time == "08:00 AM")
         #expect(cell.overflow == 2)
         #expect(cell.overflowText == "+2 more")
         #expect(cell.kindCounts == [.dictation: 5])

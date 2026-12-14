@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the Settings Models pane shows for the speech and cleanup models installed today. Language models, search
-/// and the leaderboard are later panes' rows and are not represented here.
+/// What the Settings Models pane shows for the speech and cleanup models. Language models are
+/// `LanguageModelsViewState`'s; search and the leaderboard are later changes' rows and are not represented here.
 public struct ModelsSettingsViewState: Sendable, Equatable {
     public enum SpeechChoice: String, Sendable, Equatable, CaseIterable, Identifiable {
         case automatic, ultra, parakeetV2, appleSpeech
@@ -58,6 +58,11 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
 
     public var macLine: String
     public var speechChoice: SpeechChoice
+
+    /// The word-boosting model's row (add-personalization D16). It is never part of "Recommended for this Mac.", so
+    /// its checkbox row starts unchecked; the Dictionary pane's Download is its main path.
+    public static let boostingName = "Word boosting (Parakeet CTC 110M)"
+    public static let boostingRole = "Dictionary words"
     public var speechLine: String
     public var appleLine: String
     public var speechRows: [Row]
@@ -69,17 +74,19 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
     /// The one button under the list. Nil when every model is already installed.
     public var downloadTitle: String?
     public var downloadEnabled: Bool
+    public var downloadNotice: String?
 
     public static let speechTitle = "Speech"
     public static let cleanupTitle = "Cleanup"
     public static let storageTitle = "Storage"
-    public static let leavesMac = "Downloads leave this Mac: huggingface.co."
+    /// The one cartouche wording for the whole pane (add-llm-service D12).
+    public static let leavesMac = "Downloads leave this Mac: huggingface.co and its download network."
     public static let choiceTitle = "Dictation engine"
 
     public init(
         macLine: String, speechChoice: SpeechChoice, speechLine: String, appleLine: String, speechRows: [Row],
         cleanupRows: [Row], storageLine: String, storageItems: [StorageItem], recommendationLine: String?,
-        downloadTitle: String?, downloadEnabled: Bool
+        downloadTitle: String?, downloadEnabled: Bool, downloadNotice: String? = nil
     ) {
         self.macLine = macLine
         self.speechChoice = speechChoice
@@ -92,6 +99,7 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         self.recommendationLine = recommendationLine
         self.downloadTitle = downloadTitle
         self.downloadEnabled = downloadEnabled
+        self.downloadNotice = downloadNotice
     }
 }
 
@@ -158,11 +166,12 @@ public struct ModelsSettingsInput: Sendable, Equatable {
     public var models: [Model]
     /// False when `hw.memsize` could not be read.
     public var memoryKnown: Bool
+    public var modelDownloadsOffline: Bool
 
     public init(
         chip: String, memoryBytes: UInt64, freeBytes: Int64, choice: ModelsSettingsViewState.SpeechChoice,
         pinApplied: Bool, languageName: String, languageIsEnglish: Bool, routedName: String?,
-        appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true
+        appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true, modelDownloadsOffline: Bool = false
     ) {
         self.chip = chip
         self.memoryBytes = memoryBytes
@@ -175,6 +184,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         self.appleLanguageNames = appleLanguageNames
         self.models = models
         self.memoryKnown = memoryKnown
+        self.modelDownloadsOffline = modelDownloadsOffline
     }
 }
 
@@ -203,7 +213,8 @@ extension ModelsSettingsViewState {
                 ? (input.memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine) : nil,
             downloadTitle: boxes.isEmpty
                 ? nil : ModelDownloadCopy.title(count: chosen.count, bytes: chosenBytes(chosen, in: input)),
-            downloadEnabled: !chosen.isEmpty
+            downloadEnabled: !input.modelDownloadsOffline && !chosen.isEmpty,
+            downloadNotice: input.modelDownloadsOffline && !boxes.isEmpty ? ModelDownloadCopy.offlineLine : nil
         )
     }
 
@@ -354,7 +365,7 @@ extension ModelsSettingsViewState {
     }
 
     private static func confirmDownload(_ model: ModelsSettingsInput.Model) -> String {
-        "Re-download replaces the copy of \(model.name) on this Mac. The download leaves this Mac: huggingface.co."
+        "Re-download replaces the copy of \(model.name) on this Mac. The download leaves this Mac: huggingface.co and its download network."
     }
 
     private static func item(_ model: ModelsSettingsInput.Model) -> StorageItem {

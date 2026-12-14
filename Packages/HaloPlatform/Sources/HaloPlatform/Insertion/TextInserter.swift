@@ -201,6 +201,12 @@ public final class TextInserter {
         return snapshotter.start()
     }
 
+    /// Whether the clipboard policy lets Halo read the clipboard now: the same rule as the snapshot's, so a
+    /// snippet's `{clipboard}` never makes a macOS 27 Ask policy alert (add-personalization D14).
+    public var mayReadClipboard: Bool {
+        ClipboardPolicy.mayRestore(osVersion: osVersion, accessBehavior: pasteboard.accessBehavior)
+    }
+
     /// Copy Last Transcript (D9): a normal string with no nspasteboard markers, because the user
     /// chose to copy, carrying the launch's dictated marker (add-notes-editor D8).
     public func copy(_ text: String) {

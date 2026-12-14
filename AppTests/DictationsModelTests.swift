@@ -31,6 +31,14 @@ import Testing
         var lines: [String] = []
     }
 
+    final class RefusingPasteboard: PasteboardStore {
+        var changeCount: Int { 1 }
+        var accessBehavior: NSPasteboard.AccessBehavior { .default }
+        func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int { changeCount }
+        func clearContents() -> Int { changeCount }
+        func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool { false }
+    }
+
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-dictations-tests-\(UUID().uuidString)"))
     let last = LastTranscriptLink()
     let spoken = Spoken()
@@ -38,7 +46,9 @@ import Testing
     func makeModel(
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
-        isCapturing: @escaping @MainActor () -> Bool = { false }, cleanup: DictationRetryCleanup? = nil
+        isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
+        cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
+        copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -46,14 +56,49 @@ import Testing
             retry: DictationRetry(speech: speech, status: { Self.status }),
             player: player ?? DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()),
             history: history,
-            pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
+            pasteboard: PasteboardWriter(
+                pasteboard: copyPasteboard ?? pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
             settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
+                chord: chord,
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                isCapturing: isCapturing, clock: { Self.clock }, announce: { spoken.lines.append($0) }),
+                isCapturing: isCapturing, clock: { Self.clock }, copyClock: copyClock,
+                announce: { spoken.lines.append($0) },
+                glossary: { personal?.snapshot.glossary ?? .empty },
+                snippets: { personal?.snapshot.snippets ?? .empty },
+                commonWords: { words, language in
+                    personal?.checker.answers(for: words, language: language) ?? CommonWords()
+                },
+                learnFromCorrections: { personal?.learn.on ?? true },
+                personalization: { personal?.store }),
             cleanup: cleanup)
         await model.attach(store)
         return model
+    }
+
+    /// The dictionary over the test's library (add-personalization): the store, the main-actor snapshot it publishes
+    /// to, a spell checker that finds no word common, and the Learn from my corrections switch.
+    @MainActor struct Personal {
+        final class Switch {
+            var on = true
+        }
+
+        let store: PersonalizationStore
+        let snapshot: PersonalizationSnapshot
+        let checker: SpellCheckerCommonWords
+        let learn = Switch()
+
+        init(_ library: TemporaryStore) async {
+            let checker = rareWords()
+            let snapshot = PersonalizationSnapshot(commonWords: checker, language: { .en })
+            store = PersonalizationStore(
+                backend: library.store,
+                hooks: PersonalizationStore.Hooks(
+                    publish: { snapshot.publish($0) }, prepareBoosting: { _ in }, log: { _ in }))
+            self.snapshot = snapshot
+            self.checker = checker
+            await store.rebuild()
+        }
     }
 
     /// An interrupted-style dictation with one second of audio and no text yet.
@@ -69,7 +114,8 @@ import Testing
 
     /// A finished dictation with one second of audio, `minutesAgo` before `now`.
     @discardableResult func dictate(
-        _ store: LocalStore, _ raw: String, cleaned: String? = nil, minutesAgo: Double
+        _ store: LocalStore, _ raw: String, cleaned: String? = nil, minutesAgo: Double,
+        replacements: [StoredReplacement] = []
     ) async throws -> UUID {
         let id = UUID()
         try await store.beginDictationJournal(
@@ -80,8 +126,37 @@ import Testing
             id: id,
             text: DictationTextFields(
                 rawText: raw, cleanedText: cleaned, engine: SpeechEngineID.ultra.rawValue, language: "en",
-                audioMilliseconds: 1_000, decodeMilliseconds: 210))
+                audioMilliseconds: 1_000, decodeMilliseconds: 210, replacements: replacements))
         return id
+    }
+
+    @Test func aBlankCleanupCanCopyTheOriginalButABlankCorrectionCannotCopy() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let session = try await dictate(fixture.store, "original", cleaned: "\t", minutesAgo: 1)
+        let id = DictationHistory.key(session)
+        try await fixture.store.setAIEditUndone(id: id, true)
+        last.id = session
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        await model.toggleAIEdit(id: id)
+        #expect(last.replaced.isEmpty)
+        #expect(model.state.detail?.shownText == "original")
+        #expect(model.state.detail?.undoAIEdit == nil)
+        #expect(try await fixture.store.dictation(id: id)?.aiEditUndone == true)
+        await model.copy(id: id)
+        #expect(pasteboard.string(forType: .string) == "original")
+
+        try await fixture.store.setCorrectedText(id: id, text: "\t")
+        let correctedModel = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        #expect(correctedModel.state.detail?.shownText == "")
+        #expect(correctedModel.state.detail?.notices.contains(DictationsCopy.correctedByYou) == true)
+        await correctedModel.copy(id: id)
+        #expect(pasteboard.string(forType: .string) == "original")
+        #expect(correctedModel.state.copiedIDs.isEmpty)
+        #expect(spoken.lines == ["Copied"])
     }
 
     @Test func dictationsAreGroupedNewestFirst() async throws {
@@ -119,6 +194,73 @@ import Testing
         #expect(!types.contains(PasteboardWriter.concealedType))
         #expect(!types.contains(PasteboardWriter.transientType))
         pasteboard.releaseGlobally()
+    }
+
+    @Test func refusedCopyDoesNotConfirm() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "keep the source text", minutesAgo: 5))
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber, copyPasteboard: RefusingPasteboard())
+        await model.copy(id: id)
+        #expect(model.state.detail?.copyTitle == "Copy")
+        #expect(model.state.copiedIDs.isEmpty)
+        #expect(spoken.lines.isEmpty)
+    }
+
+    @Test func repeatedCopyRestartsConfirmationForTheSameDictation() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let id = DictationHistory.key(try await dictate(fixture.store, "copy these words twice", minutesAgo: 5))
+        let copyClock = TestClock()
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, copyClock: copyClock)
+
+        await model.copy(id: id)
+        try #require(await eventually { copyClock.sleepers == 1 })
+        copyClock.advance(by: .seconds(1))
+        await model.copy(id: id)
+        try #require(await eventually { copyClock.sleepers == 1 })
+        copyClock.advance(by: .seconds(1))
+        #expect(model.state.detail?.copyTitle == "Copied")
+        #expect(copyClock.sleepers == 1)
+        copyClock.advance(by: .seconds(1))
+        #expect(await eventually { model.state.detail?.copyTitle == "Copy" })
+        #expect(spoken.lines == ["Copied", "Copied"])
+    }
+
+    @Test func copyConfirmsOnAnUnselectedRow() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let older = DictationHistory.key(try await dictate(fixture.store, "copy the older text", minutesAgo: 10))
+        let newer = DictationHistory.key(try await dictate(fixture.store, "keep this detail open", minutesAgo: 5))
+        let copyClock = TestClock()
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, copyClock: copyClock)
+        try #require(model.state.selection == newer)
+        await model.copy(id: newer)
+        try #require(await eventually { copyClock.sleepers == 1 })
+        copyClock.advance(by: .seconds(1))
+
+        await model.copy(id: older)
+        #expect(model.state.copiedID == older)
+        #expect(model.state.copiedIDs == [older, newer])
+        #expect(model.state.selection == newer)
+        #expect(model.state.detail?.copyTitle == "Copied")
+        try #require(await eventually { copyClock.sleepers == 2 })
+        #expect(pasteboard.string(forType: .string) == "copy the older text")
+        copyClock.advance(by: .seconds(1))
+        try #require(await eventually { model.state.detail?.copyTitle == "Copy" })
+        #expect(model.state.copiedID == older)
+        #expect(model.state.copiedIDs == [older])
+        copyClock.advance(by: .seconds(1))
+        try #require(await eventually { model.state.copiedID == nil })
+        #expect(model.state.copiedIDs.isEmpty)
+        #expect(model.state.selection == newer)
     }
 
     @Test func deleteRemovesTheRowAndItsAudio() async throws {
@@ -247,7 +389,7 @@ import Testing
             cancel: { _ in })
         let model = await makeModel(fixture.store, speech: speech)
         let run = Task { await model.retry(id: id, engine: "appleSpeech") }
-        #expect(await eventually { model.state.detail?.progress != nil })
+        #expect(await eventually { model.state.detail?.progress != nil && !spoken.lines.isEmpty })
         #expect(model.state.detail?.progress == "Transcribing")
         // Retry and Delete stay in place, dimmed, so focus does not leave the footer.
         #expect(model.state.detail?.retry == [DictationEngineOption(id: "appleSpeech", name: "Apple Speech")])
@@ -375,10 +517,380 @@ import Testing
         #expect(await model.deleteAll() == false)
     }
 
-    @Test func chordFollowsTheGlobeKey() {
-        #expect(DictationsModel.chordName(key: .fn, globeFree: true) == "Fn")
-        #expect(DictationsModel.chordName(key: .fn, globeFree: false) == "Control and Option")
-        #expect(DictationsModel.chordName(key: .rightOption, globeFree: true) == "Right Option")
+    // MARK: Replacements, corrections and learning (add-personalization tasks 9.1 to 9.3)
+
+    static let shivon = StoredReplacement(
+        original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+
+    @Test func undoOfTheLastDictationsReplacementFollowsPasteLastAndStopsThePair() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        _ = try await personal.store.edit { try await $0.addWord(term: "Siobhan", aliases: ["Shivon"]) }
+        #expect(
+            SnapPass.apply(
+                "send it to Shivon", glossary: personal.snapshot.glossary.glossary,
+                commonWords: personal.snapshot.glossary.termWords
+            ).text == "send it to Siobhan")
+        let session = try await dictate(
+            fixture.store, "send it to Siobhan", minutesAgo: 5, replacements: [Self.shivon])
+        last.id = session
+        let id = DictationHistory.key(session)
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        #expect(model.state.detail?.markers.map(\.row) == ["Shivon \u{2192} Siobhan, from your dictionary"])
+
+        await model.undoReplacement(id: id, ordinal: 0)
+        #expect(model.state.detail?.shownText == "send it to Shivon")
+        #expect(model.state.detail?.markers.isEmpty == true)
+        #expect(last.replaced.map(\.1) == ["send it to Shivon"])
+        #expect(try await fixture.store.dictation(id: id)?.replacements.first?.undone == true)
+        // The rebuilt glossary carries the tombstone: the next dictation keeps "Shivon".
+        let next = SnapPass.apply(
+            "send it to Shivon", glossary: personal.snapshot.glossary.glossary,
+            commonWords: personal.snapshot.glossary.termWords)
+        #expect(next.text == "send it to Shivon")
+        #expect(next.replacements.isEmpty)
+    }
+
+    @Test func undoAllRestoresEveryReplacement() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        var second = Self.shivon
+        second.occurrence = 1
+        let id = DictationHistory.key(
+            try await dictate(
+                fixture.store, "Siobhan met Siobhan", minutesAgo: 5, replacements: [Self.shivon, second]))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        #expect(model.state.detail?.undoAll == true)
+        await model.undoAllReplacements(id: id)
+        #expect(model.state.detail?.shownText == "Shivon met Shivon")
+        #expect(model.state.detail?.markers.isEmpty == true)
+        // Not the last dictation: Paste Last Transcript is not touched.
+        #expect(last.replaced.isEmpty)
+    }
+
+    /// Undo All, Correct… and Add to Dictionary are each one Edit › Undo, with Redo (D10, D11).
+    @Test func undoAllIsUndoableFromTheEditMenu() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        var second = Self.shivon
+        second.occurrence = 1
+        let session = try await dictate(
+            fixture.store, "Siobhan met Siobhan", minutesAgo: 5, replacements: [Self.shivon, second])
+        last.id = session
+        let id = DictationHistory.key(session)
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.undoAllReplacements(id: id)
+        #expect(model.state.detail?.shownText == "Shivon met Shivon")
+        #expect(undo.undoActionName == "Restore All Spoken Words")
+        #expect(personal.snapshot.glossary.glossary.tombstones.count == 1)
+
+        undo.undo()
+        #expect(await eventually { model.state.detail?.shownText == "Siobhan met Siobhan" })
+        #expect(model.state.detail?.markers.count == 2)
+        #expect(last.replaced.last?.1 == "Siobhan met Siobhan")
+        #expect(await eventually { personal.snapshot.glossary.glossary.tombstones.isEmpty })
+        #expect(try await fixture.store.tombstones().isEmpty)
+
+        #expect(undo.canRedo)
+        undo.redo()
+        #expect(await eventually { model.state.detail?.shownText == "Shivon met Shivon" })
+        #expect(try await fixture.store.tombstones().count == 1)
+    }
+
+    @Test func aCorrectionIsUndoableFromTheEditMenu() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        let session = try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5)
+        last.id = session
+        let id = DictationHistory.key(session)
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.correct(id: id, text: "send it to Siobhan")
+        #expect(undo.undoActionName == "Correction")
+        #expect(try await fixture.store.dictionaryEntries().map(\.term) == ["Siobhan"])
+
+        undo.undo()
+        #expect(await eventually { model.state.detail?.shownText == "send it to Shivon" })
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == nil)
+        #expect(last.replaced.last?.1 == "send it to Shivon")
+        #expect(await eventuallyAsync { (try? await fixture.store.dictionaryEntries().isEmpty) == true })
+        #expect(model.state.detail?.learnedLine == nil)
+        #expect(model.state.detail?.notices.contains(DictationsCopy.correctedByYou) == false)
+
+        undo.redo()
+        #expect(await eventually { model.state.detail?.shownText == "send it to Siobhan" })
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == "send it to Siobhan")
+    }
+
+    @Test func anAddFromThePopoverIsUndoableFromTheEditMenu() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        _ = try await dictate(
+            fixture.store, "thanks Oluwaseun", minutesAgo: 5,
+            replacements: [
+                StoredReplacement(
+                    original: "Oluwasean", replacement: "Oluwaseun", occurrence: 0, kind: .fuzzy, source: .screen)
+            ])
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.addToDictionary(term: "Oluwaseun")
+        #expect(undo.undoActionName == "Add Word")
+        undo.undo()
+        #expect(await eventually { model.state.detail?.markers.first?.addToDictionary == true })
+        #expect(try await fixture.store.dictionaryEntries().isEmpty)
+        undo.redo()
+        #expect(await eventually { model.state.detail?.markers.first?.addToDictionary == false })
+        #expect(try await fixture.store.dictionaryEntries().map(\.term) == ["Oluwaseun"])
+    }
+
+    /// Edit › Correct Dictation… and the row menu's Correct… (⌘E) push the detail and open its sheet once (D11).
+    @Test func correctFromAMenuOpensTheDetailsSheetOnce() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        library.state.ownedSections = LibraryOwnerViews.sections
+        library.state.select(.section(.dictations))
+        #expect(model.canCorrect(id: id))
+        #expect(!model.canCorrect(id: "missing"))
+        #expect(LibraryOwnerViews.correctableDictation(library: library, dictations: model) == id)
+
+        LibraryOwnerViews.requestCorrect(id, library: library, dictations: model)
+        #expect(library.state.path == [.item(.dictation, id)])
+        #expect(await eventually { model.state.detail?.opensCorrect == true })
+        #expect(LibraryOwnerViews.correctableDictation(library: library, dictations: model) == id)
+        // Asking again while the detail shows does not push it twice.
+        LibraryOwnerViews.requestCorrect(id, library: library, dictations: model)
+        #expect(library.state.path == [.item(.dictation, id)])
+        model.actions.correctOpened()
+        #expect(model.state.detail?.opensCorrect == false)
+    }
+
+    @Test func aNameOnScreenIsAddedFromItsPopover() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        _ = try await dictate(
+            fixture.store, "thanks Oluwaseun", minutesAgo: 5,
+            replacements: [
+                StoredReplacement(
+                    original: "Oluwasean", replacement: "Oluwaseun", occurrence: 0, kind: .fuzzy, source: .screen)
+            ])
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        #expect(model.state.detail?.markers.first?.addToDictionary == true)
+        await model.addToDictionary(term: "Oluwaseun")
+        let entries = try await fixture.store.dictionaryEntries()
+        #expect(entries.map(\.term) == ["Oluwaseun"])
+        #expect(entries.first?.source == .manual)
+        #expect(model.state.detail?.markers.first?.addToDictionary == false)
+    }
+
+    @Test func aCorrectionStoresTheTextAndLearnsThePair() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        let session = try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5)
+        last.id = session
+        let id = DictationHistory.key(session)
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        #expect(model.state.detail?.correct == true)
+
+        await model.correct(id: id, text: "send it to Siobhan")
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == "send it to Siobhan")
+        #expect(model.state.detail?.shownText == "send it to Siobhan")
+        #expect(last.replaced.map(\.1) == ["send it to Siobhan"])
+        let entries = try await fixture.store.dictionaryEntries()
+        #expect(entries.map(\.term) == ["Siobhan"])
+        #expect(entries.first?.source == .learned)
+        let aliases = try await fixture.store.aliases(entryID: nil)
+        #expect(aliases.map(\.text) == ["Shivon"])
+        #expect(aliases.first?.learnedVia == .correction)
+        #expect(
+            model.state.detail?.learnedLine == "Halo will write \u{201C}Siobhan\u{201D} for \u{201C}Shivon\u{201D}.")
+
+        // Undo removes the pair and the line; the corrected text stays.
+        await model.undoLearned()
+        #expect(try await fixture.store.dictionaryEntries().isEmpty)
+        #expect(try await fixture.store.aliases(entryID: nil).isEmpty)
+        #expect(model.state.detail?.learnedLine == nil)
+        #expect(model.state.detail?.shownText == "send it to Siobhan")
+    }
+
+    @Test func theLearnedLineGoesWithTheSelection() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        let other = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 10))
+        let id = DictationHistory.key(try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        await model.correct(id: id, text: "send it to Siobhan")
+        #expect(model.state.detail?.learnedLine != nil)
+        await model.select(id: other)
+        await model.select(id: id)
+        #expect(model.state.detail?.learnedLine == nil)
+    }
+
+    @Test func learningOffStoresTheTextOnly() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        personal.learn.on = false
+        let id = DictationHistory.key(try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        await model.correct(id: id, text: "send it to Siobhan")
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == "send it to Siobhan")
+        #expect(try await fixture.store.dictionaryEntries().isEmpty)
+        #expect(model.state.detail?.learnedLine == nil)
+    }
+
+    @Test func aRewriteStoresTheTextAndLearnsNothing() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        let id = DictationHistory.key(try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        await model.correct(id: id, text: "Please call Maureen Whitfield tomorrow")
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == "Please call Maureen Whitfield tomorrow")
+        #expect(try await fixture.store.dictionaryEntries().isEmpty)
+        #expect(model.state.detail?.learnedLine == nil)
+    }
+
+    @Test func aRetryAppliesTheDictionary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        _ = try await personal.store.edit { try await $0.addWord(term: "Siobhan", aliases: ["Shivon"]) }
+        let id = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([.success("send it to Shivon")]).transcriber, personal: personal)
+        await model.retry(id: id, engine: "appleSpeech")
+        #expect(model.state.detail?.shownText == "send it to Siobhan")
+        let record = try #require(try await fixture.store.dictation(id: id))
+        #expect(record.rawText == "send it to Siobhan")
+        #expect(record.replacements.map(\.original) == ["Shivon"])
+        #expect(record.replacements.map(\.kind) == [.alias])
+        #expect(model.state.detail?.markers.count == 1)
+    }
+
+    @Test func aRetryOfACorrectedDictationAsksFirst() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        try await fixture.store.setCorrectedText(id: id, text: "zebra quartz corrected")
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([.success("violet harbor")]).transcriber)
+
+        await model.retry(id: id, engine: "appleSpeech")
+        #expect(model.state.detail?.retryConfirmation == "Retry replaces your corrected text.")
+        #expect(model.state.detail?.shownText == "zebra quartz corrected")
+        // Cancel changes nothing.
+        await model.confirmRetry(false)
+        #expect(model.state.detail?.retryConfirmation == nil)
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == "zebra quartz corrected")
+        #expect(try await fixture.store.dictation(id: id)?.previousText == nil)
+
+        await model.retry(id: id, engine: "appleSpeech")
+        await model.confirmRetry(true)
+        #expect(model.state.detail?.retryConfirmation == nil)
+        #expect(model.state.detail?.shownText == "violet harbor")
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == nil)
+    }
+
+    @Test func aRestoreClearsTheCorrectionAndTheReplacements() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        _ = try await personal.store.edit { try await $0.addWord(term: "Siobhan", aliases: ["Shivon"]) }
+        let id = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([.success("send it to Shivon")]).transcriber, personal: personal)
+        await model.retry(id: id, engine: "appleSpeech")
+        await model.correct(id: id, text: "send it to Siobhan today")
+        #expect(try await fixture.store.dictation(id: id)?.replacements.count == 1)
+        await model.restorePrevious(id: id)
+        let record = try #require(try await fixture.store.dictation(id: id))
+        #expect(record.correctedText == nil)
+        #expect(record.replacements.isEmpty)
+        #expect(model.state.detail?.shownText == "zebra quartz")
+        #expect(model.state.detail?.markers.isEmpty == true)
+    }
+
+    @Test func undoAIEditIsDisabledWhileCorrectedTextExists() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(
+            try await dictate(fixture.store, "send it to shivon", cleaned: "Send it to Shivon.", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        #expect(model.state.detail?.undoAIEdit == "Undo AI Edit")
+        #expect(model.state.sections.first?.rows.first?.menu.contains(.toggleAIEdit(undone: false)) == true)
+
+        await model.correct(id: id, text: "Send it to Siobhan.")
+        #expect(model.state.detail?.undoAIEdit == nil)
+        #expect(model.state.detail?.notices.contains(DictationsCopy.correctedByYou) == true)
+        #expect(model.state.sections.first?.rows.first?.menu.contains(.toggleAIEdit(undone: false)) == false)
+        await model.toggleAIEdit(id: id)
+        #expect(try await fixture.store.dictation(id: id)?.aiEditUndone == false)
+        #expect(model.state.detail?.shownText == "Send it to Siobhan.")
+    }
+
+    @Test func theUndoAIEditViewKeepsTheDictionarySpelling() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        // As history stores it: the raw text is the snapped text, so it has the dictionary's spelling (D23).
+        let id = DictationHistory.key(
+            try await dictate(
+                fixture.store, "ask Joaqu\u{ED}n about it", cleaned: "Ask Joaqu\u{ED}n about it.", minutesAgo: 5,
+                replacements: [
+                    StoredReplacement(
+                        original: "joaquin", replacement: "Joaqu\u{ED}n", occurrence: 0, kind: .exact,
+                        source: .dictionary)
+                ]))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        #expect(model.state.detail?.markers.count == 1)
+        await model.toggleAIEdit(id: id)
+        #expect(model.state.detail?.shownText == "ask Joaqu\u{ED}n about it")
+        #expect(model.state.detail?.markers.isEmpty == true)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+            DictationsModel.chordName(
+                key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
+        }
+
+        #expect(hint(.fn, globeFree: true) == "Fn")
+        let occupiedGlobeHint = controlOption && !voiceOverRunning ? "Control and Option" : "Fn"
+        #expect(hint(.fn, globeFree: false) == occupiedGlobeHint)
+        for globeFree in [false, true] {
+            #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
+            #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
+        }
+    }
+
+    @Test func emptyHintUpdatesForVoiceOverWithoutReloadingTheLibrary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: .fn, globeFree: false, controlOption: true, voiceOverRunning: voiceOverRunning)
+            })
+
+        let fallback = DictationsEmptyKind.empty(chord: "Control and Option", windowWords: "30 days")
+        #expect(model.state(voiceOverRunning: false).emptyKind == fallback)
+        #expect(model.state(voiceOverRunning: true).emptyKind == .empty(chord: "Fn", windowWords: "30 days"))
+        #expect(model.state(voiceOverRunning: false).emptyKind == fallback)
     }
 }
 
@@ -424,6 +936,18 @@ final class GatedReads: DictationsStore {
         try await store.restorePreviousTranscript(id: id)
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
+    func setCorrectedText(id: String, text: String?) async throws {
+        try await store.setCorrectedText(id: id, text: text)
+    }
+    func undoReplacement(dictationID: String, ordinal: Int, at time: Date) async throws -> String? {
+        try await store.undoReplacement(dictationID: dictationID, ordinal: ordinal, at: time)
+    }
+    func replacementMark(dictationID: String) async throws -> LocalStore.ReplacementMark? {
+        try await store.replacementMark(dictationID: dictationID)
+    }
+    func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String? {
+        try await store.restoreReplacements(mark)
+    }
     func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
     func deleteAllDictations() async throws { try await store.deleteAllDictations() }
 }
@@ -455,6 +979,18 @@ struct FailingStore: DictationsStore {
         try await store.restorePreviousTranscript(id: id)
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
+    func setCorrectedText(id: String, text: String?) async throws {
+        try await store.setCorrectedText(id: id, text: text)
+    }
+    func undoReplacement(dictationID: String, ordinal: Int, at time: Date) async throws -> String? {
+        try await store.undoReplacement(dictationID: dictationID, ordinal: ordinal, at: time)
+    }
+    func replacementMark(dictationID: String) async throws -> LocalStore.ReplacementMark? {
+        try await store.replacementMark(dictationID: dictationID)
+    }
+    func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String? {
+        try await store.restoreReplacements(mark)
+    }
     func deleteDictation(id: String) async throws { throw Failure() }
     func deleteAllDictations() async throws { throw Failure() }
 }

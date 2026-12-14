@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The floating dictation bar. It takes a value state and its actions (Open only acts on a notice that offers it).
+/// The floating dictation bar. It takes a value state and its actions (`open` is a notice's action: Open, Undo or
+/// Add; `cancel` is a confirmation's Cancel; each acts only on a notice that offers it).
 /// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
@@ -8,6 +9,7 @@ public struct FloatingBarView: View {
     private let pause: () -> Void
     private let hide: () -> Void
     private let open: () -> Void
+    private let cancel: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -19,13 +21,15 @@ public struct FloatingBarView: View {
         level: @escaping @MainActor () -> Double,
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
-        open: @escaping () -> Void = {}
+        open: @escaping () -> Void = {},
+        cancel: @escaping () -> Void = {}
     ) {
         self.model = model
         self.level = level
         self.pause = pause
         self.hide = hide
         self.open = open
+        self.cancel = cancel
     }
 
     private var motionReduced: Bool { reduceMotion || model.reduceMotion }
@@ -38,10 +42,7 @@ public struct FloatingBarView: View {
 
     public var body: some View {
         GlassEffectContainer {
-            content
-                .padding(HaloTokens.Spacing.xs)
-                .frame(width: model.size.width, height: model.size.height)
-                .background { plate }
+            plate
                 .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 6)
         }
@@ -148,10 +149,14 @@ public struct FloatingBarView: View {
                 }
             }
             Spacer(minLength: 0)
+            if let title = notice.cancelTitle {
+                Button(title, action: cancel)
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            }
             if let action = notice.actionTitle {
                 Button(action, action: open)
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                    .accessibilityHint("Opens Dictations")
+                    .accessibilityHint(notice.actionHint ?? "")
             }
         }
         // Clear of the bar's rounded ends, so the Open bezel never meets the edge.
@@ -175,11 +180,17 @@ public struct FloatingBarView: View {
     }
 
     @ViewBuilder private var plate: some View {
+        let foreground =
+            content
+            .padding(HaloTokens.Spacing.xs)
+            .frame(width: model.size.width, height: model.size.height)
         if reduceTransparency {
-            shape.fill(HaloTokens.Color.barTint.color)
-                .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
+            foreground.background {
+                shape.fill(HaloTokens.Color.barTint.color)
+                    .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
+            }
         } else {
-            Color.clear
+            foreground
                 .glassEffect(
                     .regular.tint(HaloTokens.Color.barTint.color.opacity(0.92)).interactive(),
                     in: shape)

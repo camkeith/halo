@@ -81,8 +81,12 @@ enum MainMenu {
             ]
         }
         items += notes ? [.separator(), findItem(), .separator()] : [.separator()]
-        items.append(
-            chordItem("Search Library", #selector(AppDelegate.searchLibrary(_:)), LibraryShortcuts.searchLibrary))
+        items += [
+            chordItem(
+                "Correct Dictation\u{2026}", #selector(AppDelegate.correctDictation(_:)),
+                LibraryShortcuts.correctDictation),
+            chordItem("Search Library", #selector(AppDelegate.searchLibrary(_:)), LibraryShortcuts.searchLibrary),
+        ]
         return menu("Edit", items)
     }
 
@@ -95,16 +99,18 @@ enum MainMenu {
             ("Find and Replace\u{2026}", NoteShortcuts.findAndReplace, .showReplaceInterface),
             ("Find Next", NoteShortcuts.findNext, .nextMatch),
             ("Find Previous", NoteShortcuts.findPrevious, .previousMatch),
-            ("Use Selection for Find", NoteShortcuts.useSelectionForFind, .setSearchString),
         ]
+        var items = finds.map { title, chord, action in
+            let item = chordItem(title, #selector(NSTextView.performTextFinderAction(_:)), chord)
+            item.tag = action.rawValue
+            return item
+        }
+        // No chord: ⌘E is Edit › Correct Dictation… (add-personalization D11), so it is not bound twice.
+        let selection = item("Use Selection for Find", #selector(NSTextView.performTextFinderAction(_:)))
+        selection.tag = NSTextFinder.Action.setSearchString.rawValue
+        items.append(selection)
         let holder = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
-        holder.submenu = menu(
-            "Find",
-            finds.map { title, chord, action in
-                let item = chordItem(title, #selector(NSTextView.performTextFinderAction(_:)), chord)
-                item.tag = action.rawValue
-                return item
-            })
+        holder.submenu = menu("Find", items)
         return holder
     }
 

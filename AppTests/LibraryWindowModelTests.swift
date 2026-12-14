@@ -1,12 +1,12 @@
 import AppKit
 import HaloCore
-import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 /// The live main window model (add-library-views D1, D3, D9, D12, D14, D20): search ordering, menu commands and
 /// their validation, Copy, Undo and Redo through the window's undo manager, and the unavailable state. Stores are
@@ -74,15 +74,52 @@ import Testing
         #expect(controller.validateMenuItem(modeItem(.calendar)))
     }
 
-    /// With Dictations owned, its root offers no mode in the View menu (D3, D18).
-    @Test func ownedDictationsOffersNoMode() {
+    /// With Dictations owned, the View menu offers its modes, Timeline (the owner's list) and List (DESIGN.md), and
+    /// not Calendar (D3, D18).
+    @Test func ownedDictationsOffersItsModes() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state.ownedSections = LibraryOwnerViews.sections
         let controller = MainWindowController(model: model)
         defer { controller.window.close() }
         model.perform(.section(.dictations))
-        #expect(!controller.validateMenuItem(modeItem(.timeline)))
-        #expect(!controller.validateMenuItem(modeItem(.list)))
+        #expect(controller.validateMenuItem(modeItem(.timeline)))
+        #expect(controller.validateMenuItem(modeItem(.list)))
+        #expect(!controller.validateMenuItem(modeItem(.calendar)))
+    }
+
+    /// The toolbar's count is the number of rows each Dictations sample shows, never the library's when they differ
+    /// (history off with one recovered dictation).
+    @Test func subtitleCountsTheRowsShown() {
+        let samples: [DictationsFixtures.Sample] = [
+            .empty, .historyOff, .historyOffRecovered, .locked, .loading, .list, .detail, .detailCleaned, .playing,
+            .recovered, .untranscribed, .audioExpired, .audioUnreadable, .retrying, .retryFailed,
+        ]
+        for sample in samples {
+            let rows = DictationsFixtures.state(sample).rowCount
+            let expected = rows == 0 ? "" : ItemKind.dictation.count(rows)
+            #expect(DictationsFixtures.windowState(sample).subtitle == expected, "\(sample)")
+        }
+        #expect(DictationsFixtures.windowState(.historyOffRecovered).subtitle == "1 dictation")
+    }
+
+    /// The Dictations list reports its rows and fineness: Home draws the fineness, and the toolbar counts the rows
+    /// the list shows.
+    @Test func dictationRowsReachTheLibrary() {
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        model.state = LibraryFixtures.state(registry: LibraryFixtures.shipping)
+        let id = model.state.snapshot.dictations[0].id
+        let fineness = DictationFineness(
+            perMille: 900, line: "90% your words, 10% cleaned up", compactLine: "90% your words",
+            popover: "fineness 900")
+        model.setDictationRows(fineness: [id: fineness], showFineness: true, rowDates: [LibraryFixtures.now])
+        #expect(model.state.snapshot.dictations[0].fineness == fineness)
+        #expect(model.state.snapshot.dictations.dropFirst().allSatisfy { $0.fineness == nil })
+        model.state.select(.section(.dictations))
+        #expect(model.state.subtitle == "1 dictation")
+        model.setDictationRows(fineness: [:], showFineness: false, rowDates: nil)
+        #expect(!model.state.showFineness)
+        #expect(model.state.snapshot.dictations[0].fineness == nil)
+        #expect(model.state.ownerRowDates.isEmpty)
     }
 
     /// Opening a dictation from Home goes to Dictations, which clears the recovered flag (add-dictation-history
@@ -96,6 +133,51 @@ import Testing
         #expect(model.state.destination == .section(.dictations))
         #expect(model.state.path == [.item(.dictation, "d1")])
         #expect(shown.value == 1)
+    }
+
+    @Test(arguments: [LibraryViewMode.timeline, .list])
+    func homeDictationTableWiresPrimaryClickAndKeepsKeyboardNavigation(mode: LibraryViewMode) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await fixture.store.insertDictation(
+            rawText: "Open this dictation from Home.", cleanedText: nil, bundleID: nil, createdAt: .now)
+        let dictations = await DictationsModelTests().makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let model = LibraryWindowModel(store: fixture.store, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        model.state.setMode(mode)
+        let controller = MainWindowController(model: model, dictations: dictations)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        NSApp.activate()
+        controller.show()
+
+        let rowIndex = mode == .timeline ? 2 : 0
+        let primaryClick = NSSelectorFromString("didClick:")
+        try await waitUntil {
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
+                table.rowView(atRow: rowIndex, makeIfNecessary: false)?.window === window
+            else { return false }
+            return table.action == primaryClick
+        }
+        let table = try #require(collectionTable(in: window))
+        #expect(table.action == primaryClick)
+        #expect((table.target as? NSObject)?.responds(to: primaryClick) == true)
+        try #require(window.makeFirstResponder(table))
+        let rowID = LibraryWindowState.rowID(.dictation, id)
+        table.selectRowIndexes(IndexSet(integer: rowIndex), byExtendingSelection: false)
+        try await waitUntil { model.state.selection == [rowID] }
+
+        window.sendEvent(Key.returnKey.event(in: window))
+        let openedRoute = LibraryRoute.item(.dictation, id)
+        try await waitUntil { model.state.path == [openedRoute] && dictations.state.detail?.id == id }
+        try #require(model.state.path == [openedRoute])
+        #expect(model.state.destination == .section(.home))
+        controller.perform(.back)
+        #expect(model.state.path.isEmpty)
+        #expect(model.state.destination == .section(.home))
+        #expect(model.state.selection == [rowID])
     }
 
     @Test func backIsDisabledAtRootAndKeepsPlace() {
@@ -138,7 +220,7 @@ import Testing
         actions.openModelSettings()
 
         model.setInputs(modelName: nil, dictationKeyName: "Fn", hasLastTranscript: false, copyLastTranscriptHint: nil)
-        #expect(model.state.footer.title == "Download a speech model")
+        #expect(model.state.footer.title == "Get a speech model")
         #expect(model.state.footer.subtitle == nil)
         actions.openModelSettings()
 
@@ -157,17 +239,19 @@ import Testing
             rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("io.github.camkeith.halo.tests.\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
+        let copyClock = TestClock()
         let model = LibraryWindowModel(
             store: store.store, defaults: LibraryTestStore.defaults(), pasteboard: pasteboard,
-            calendar: LibraryFixtures.calendar)
+            calendar: LibraryFixtures.calendar, copyClock: copyClock)
         var announced: [String] = []
         model.announce = { announced.append($0) }
         await model.storeOpened()
         #expect(model.state.load == .ready)
 
-        model.state.selection = [
+        let selected: Set<String> = [
             LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer),
         ]
+        model.state.selection = selected
         // The Timeline draws newest first, so the newer row comes first.
         #expect(model.state.selectedDictationIDs == [newer, older])
         await model.copyDictations(model.state.selectedDictationIDs)
@@ -177,6 +261,128 @@ import Testing
             model.state.copied == [
                 LibraryWindowState.rowID(.dictation, newer), LibraryWindowState.rowID(.dictation, older),
             ])
+
+        try await waitUntil { copyClock.sleepers == 2 }
+        copyClock.advance(by: .seconds(1))
+        let missing = UUID().uuidString.lowercased()
+        await model.copyDictations([newer, missing])
+        #expect(pasteboard.string(forType: .string) == "Book the venue walkthrough.")
+        #expect(announced == ["Copied 2 dictations", "Copied"])
+        #expect(model.state.selection == selected && model.state.copied == selected)
+        try await waitUntil { copyClock.sleepers == 2 }
+        await model.copyDictations([missing])
+        #expect(announced == ["Copied 2 dictations", "Copied"])
+        copyClock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied == [LibraryWindowState.rowID(.dictation, newer)] }
+        copyClock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied.isEmpty }
+        #expect(model.state.selection == selected)
+    }
+
+    @Test func copyingAnotherRowKeepsEachConfirmationUntilItsOwnDeadline() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let first = try await fixture.store.insertDictation(
+            rawText: "First", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let second = try await fixture.store.insertDictation(
+            rawText: "Second", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let board = NSPasteboard(name: .init("halo-library-copy-overlap-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let clock = TestClock()
+        let model = LibraryWindowModel(
+            store: fixture.store, defaults: LibraryTestStore.defaults(), pasteboard: board, copyClock: clock)
+        model.announce = { _ in }
+        await model.storeOpened()
+        let firstRow = LibraryWindowState.rowID(.dictation, first)
+        let secondRow = LibraryWindowState.rowID(.dictation, second)
+        model.state.selection = [firstRow]
+        await model.copyDictations([first])
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: .seconds(1))
+        await model.copyDictations([second])
+        #expect(model.state.copied == [firstRow, secondRow])
+        #expect(model.state.selection == [firstRow])
+        #expect(board.string(forType: .string) == "Second")
+        try await waitUntil { clock.sleepers == 2 }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied == [secondRow] }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied.isEmpty }
+        #expect(model.state.selection == [firstRow])
+    }
+
+    @Test func homeAndSearchCopyOnlyRowsWithStoredText() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let legacy = try await store.insertDictation(rawText: " \n", cleanedText: nil, bundleID: nil, createdAt: now)
+        let second = try await store.insertDictation(
+            rawText: "Second", cleanedText: nil, bundleID: nil, createdAt: now.addingTimeInterval(-2))
+        let audio = try await DictationsModelTests().untranscribed(store, at: now.addingTimeInterval(-1))
+        let payload = "\nDictation  "
+        let text = try await store.insertDictation(rawText: payload, cleanedText: "\t", bundleID: nil, createdAt: now)
+        let board = NSPasteboard(name: .init("halo-library-availability-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let model = LibraryWindowModel(store: store, defaults: LibraryTestStore.defaults(), pasteboard: board)
+        var announcements: [String] = []
+        model.announce = { announcements.append($0) }
+        await model.storeOpened()
+        let timeline = model.state.timelineDays.flatMap(\.rows)
+        #expect(Set(timeline.map(\.itemID)) == [legacy, audio, text, second])
+        #expect(timeline.filter(\.hasCopyText).map(\.itemID) == [text, second])
+        #expect(model.state.listRows.filter(\.hasCopyText).map(\.itemID) == [text, second])
+
+        let textRow = LibraryWindowState.rowID(.dictation, text)
+        let audioRows = Set([legacy, audio].map { LibraryWindowState.rowID(.dictation, $0) })
+        model.state.selection = audioRows
+        #expect(model.state.selectedDictationIDs.isEmpty)
+        let originalCount = board.changeCount
+        await model.copyDictations([audio, legacy])
+        #expect(board.changeCount == originalCount)
+        #expect(announcements.isEmpty)
+        #expect(model.state.copied.isEmpty)
+
+        model.state.lens.query = "type:dictation"
+        try await waitUntil { model.state.search?.query == "type:dictation" }
+        let searchRows = try #require(model.state.search?.groups.first?.rows)
+        #expect(Set(searchRows.map(\.itemID)) == [legacy, audio, text, second])
+        #expect(
+            searchRows.filter { model.state.item($0.kind, $0.itemID)?.hasCopyText == true }.map(\.itemID) == [
+                text, second,
+            ])
+        let secondRow = LibraryWindowState.rowID(.dictation, second)
+        model.state.selection = audioRows.union([textRow, secondRow])
+        #expect(model.state.selectedDictationIDs == [text, second])
+        await model.copyDictations([legacy, text, audio, second])
+        #expect(board.string(forType: .string) == payload + "\n\nSecond")
+        #expect(model.state.copied == [textRow, secondRow])
+        #expect(announcements == ["Copied 2 dictations"])
+
+        try await store.deleteDictation(id: second)
+        await model.copyDictations([second])
+        #expect(announcements == ["Copied 2 dictations"])
+        await model.reload()
+        try await waitUntil { model.state.search?.groups.first?.rows.count == 3 }
+        #expect(model.state.selectedDictationIDs == [text])
+    }
+
+    @Test func refusedRowCopyDoesNotConfirm() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let id = try await store.store.insertDictation(
+            rawText: "verse to copy", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let model = LibraryWindowModel(
+            store: store.store, defaults: LibraryTestStore.defaults(),
+            pasteboard: DictationsModelTests.RefusingPasteboard(), calendar: LibraryFixtures.calendar)
+        var announced: [String] = []
+        model.announce = { announced.append($0) }
+        await model.storeOpened()
+        try #require(model.state.load == .ready)
+
+        await model.copyDictations([id])
+        #expect(model.state.copied.isEmpty)
+        #expect(announced.isEmpty)
     }
 
     // MARK: Undo and Redo (D12)
@@ -195,6 +401,141 @@ import Testing
         undo.undo()
         try await waitUntil { try await store.store.trashRows().isEmpty }
         try await waitUntil { model.state.snapshot.notes.map(\.id) == [note] }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func groupedUndoOrRedoStopsAtAThrownWrite(isRedo: Bool, partiallyApplied: Bool) async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = LibraryFixtures.now
+        let untouched = try await store.insertNote(title: "Untouched fixture", body: "", createdAt: now)
+        let blocked = try await store.insertNote(title: "Blocked fixture", body: "", createdAt: now)
+        let completed = try await store.insertNote(title: "Completed fixture", body: "", createdAt: now)
+        let allNotes: Set<String> = [untouched, blocked, completed]
+        let model = LibraryWindowModel(
+            store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model)
+        defer { controller.window.close() }
+        let undo = try #require(controller.window.undoManager)
+        await model.storeOpened()
+
+        // Undo processes the original group in reverse. Its inverse reverses that order again on Redo.
+        let revertOrder = partiallyApplied ? [completed, blocked, untouched] : [blocked, completed, untouched]
+        model.moveToTrash(isRedo ? revertOrder : Array(revertOrder.reversed()))
+        try await waitUntil { undo.canUndo && Set(model.state.trash.map(\.id)) == allNotes }
+        if isRedo {
+            undo.undo()
+            try await waitUntil { undo.canRedo && Set(model.state.snapshot.notes.map(\.id)) == allNotes }
+        }
+
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TRIGGER refuse_grouped_revert BEFORE UPDATE OF trashed_at ON note
+                    WHEN OLD.title = 'Blocked fixture' AND NEW.trashed_at IS \(isRedo ? "NOT " : "")NULL
+                    BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+                    """)
+        }
+        if isRedo { undo.redo() } else { undo.undo() }
+
+        let changed: Set<String> = partiallyApplied ? [completed] : []
+        let expectedTrash = isRedo ? changed : allNotes.subtracting(changed)
+        let expectedNotes = allNotes.subtracting(expectedTrash)
+        try await waitUntil {
+            Set(model.state.trash.map(\.id)) == expectedTrash
+                && Set(model.state.snapshot.notes.map(\.id)) == expectedNotes
+                && (partiallyApplied || model.state.alert != nil)
+        }
+        let alert = try #require(model.state.alert)
+        let copy = model.state.copy(for: alert)
+        #expect(alert.isNotice && copy.confirm == "OK" && !copy.isDestructive)
+        #expect(copy.title == (isRedo ? "Redo stopped" : "Undo stopped"))
+        let inverse = isRedo ? "Undo" : "Redo"
+        let message =
+            partiallyApplied
+            ? "\(inverse) is available for the steps Halo completed."
+            : "This attempt added no \(inverse) command."
+        #expect(copy.message == message)
+        #expect(Set(try await store.trashRows().map(\.id)) == expectedTrash)
+        #expect(Set(try await store.libraryRows(.note).map(\.id)) == expectedNotes)
+        let inverseAvailable = isRedo ? undo.canUndo : undo.canRedo
+        try #require(inverseAvailable == partiallyApplied)
+        if partiallyApplied {
+            // Remove the failure injection before exercising the reciprocal action.
+            try await store.withWrite { db in try db.execute(sql: "DROP TRIGGER refuse_grouped_revert") }
+            model.state.alert = nil
+            if isRedo { undo.undo() } else { undo.redo() }
+            let originalTrash = isRedo ? Set<String>() : allNotes
+            try await waitUntil { Set(model.state.trash.map(\.id)) == originalTrash }
+            #expect(Set(try await store.trashRows().map(\.id)) == originalTrash)
+            #expect(Set(model.state.snapshot.notes.map(\.id)) == allNotes.subtracting(originalTrash))
+            #expect(model.state.alert == nil)
+        }
+        await store.close()
+    }
+
+    @Test func groupedUndoReportsRedoAfterKeepingAnAlreadyRestoredNote() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = LibraryFixtures.now
+        let blocked = try await store.insertNote(title: "Blocked fixture", body: "", createdAt: now)
+        let kept = try await store.insertNote(title: "Kept fixture", body: "", createdAt: now)
+        let (model, undo) = await notesModel(fixture)
+
+        model.moveToTrash([blocked, kept])
+        try await waitUntil { undo.canUndo && Set(model.state.trash.map(\.id)) == [blocked, kept] }
+        try await store.restoreNote(id: kept, at: now)
+        await model.reload()
+        #expect(model.state.snapshot.notes.map(\.id) == [kept])
+        #expect(model.state.trash.map(\.id) == [blocked])
+
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TRIGGER refuse_grouped_revert BEFORE UPDATE OF trashed_at ON note
+                    WHEN OLD.title = 'Blocked fixture' AND NEW.trashed_at IS NULL
+                    BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+                    """)
+        }
+        undo.undo()
+        try await waitUntil { model.state.alert != nil }
+        let alert = try #require(model.state.alert)
+        #expect(model.state.copy(for: alert).title == "Undo stopped")
+        #expect(model.state.copy(for: alert).message == "Redo is available for the steps Halo completed.")
+        #expect(undo.canRedo && undo.redoActionName == "Move to Trash")
+        #expect(model.state.snapshot.notes.map(\.id) == [kept])
+        #expect(model.state.trash.map(\.id) == [blocked])
+        #expect(try await store.libraryRows(.note).map(\.id) == [kept])
+        #expect(try await store.trashRows().map(\.id) == [blocked])
+        await store.close()
+    }
+
+    @Test func staleTrashConfirmationReloadsAndKeepsTheRestoredNote() async throws {
+        let keys = MemoryKeyStore()
+        let fixture = try await LibraryTestStore(keys: keys)
+        defer { fixture.remove() }
+        let root = StoreLocation.root(
+            applicationSupport: fixture.support, bundleIdentifier: "io.github.camkeith.halo.dev")
+        let peer = LocalStore(root: root, keys: keys)
+        try await peer.open()
+        let note = try await fixture.store.insertNote(
+            title: "Restored roadmap", body: "Plans", createdAt: LibraryFixtures.now)
+        try await fixture.store.trashNote(id: note, at: LibraryFixtures.now)
+        let (model, _) = await notesModel(fixture)
+        #expect(model.state.trash.map(\.id) == [note])
+
+        try await peer.restoreNote(id: note, at: LibraryFixtures.now.addingTimeInterval(1))
+        await peer.close()
+        #expect(model.state.trash.map(\.id) == [note])
+        model.makeActions().deleteNow(note)
+
+        try await waitUntil {
+            model.state.trash.isEmpty && model.state.snapshot.notes.map(\.id) == [note]
+        }
+        #expect(model.state.alert == nil)
+        await fixture.store.close()
     }
 
     @Test func undoRestore() async throws {
@@ -438,7 +779,7 @@ actor SearchStub {
         self.holdFirst = holdFirst
     }
 
-    nonisolated var search: LibrarySearch {
+    nonisolated var search: Halo.LibrarySearch {
         { [self] query, _, _, _ in await self.answer(query) }
     }
 

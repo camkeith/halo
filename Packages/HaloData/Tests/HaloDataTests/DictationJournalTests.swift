@@ -45,6 +45,34 @@ import Testing
         #expect(try await store.dictation(id: LocalStore.key(id))?.outcome == .inserted)
     }
 
+    @Test func journalWorksUnderRootDerivedFromDatabaseURL() async throws {
+        let physicalTemp = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        let destination = URL(fileURLWithPath: String(cString: physicalTemp), isDirectory: true)
+            .appending(path: "halo-journal-\(UUID())", directoryHint: .isDirectory)
+        free(physicalTemp)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let root = destination.appending(path: "HaloData.noindex/halo.db").deletingLastPathComponent()
+        let store = LocalStore(root: root, keys: MemoryKeyStore())
+        try await store.open()
+
+        for relative in [
+            "", "/Staging/clip.haloaudio", "Staging/../clip.haloaudio", "Staging/./clip.haloaudio",
+            "Staging//clip.haloaudio", "Staging\\clip.haloaudio",
+        ] {
+            await #expect(throws: StoreError.invalidPath) { try await store.fileURL(relative) }
+        }
+
+        let id = UUID()
+        let samples = sineSamples(AudioFile.samplesPerFrame)
+        try await beginJournal(store, id: id)
+        try await store.appendJournal(id: id, samples: samples)
+        try await store.finishDictationJournal(id: id, text: textFields("journal at the admitted root"))
+        let dictation = try #require(try await store.dictation(id: LocalStore.key(id)))
+        let recording = try #require(dictation.recordingID)
+        #expect(try await store.readSamples(recordingID: recording) == samples)
+        await store.close()
+    }
+
     @Test func discardLeavesNothing() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

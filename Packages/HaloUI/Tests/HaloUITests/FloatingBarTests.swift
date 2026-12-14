@@ -179,6 +179,56 @@ import Testing
         }
     }
 
+    /// add-personalization D12, D13, D17: what learning and Teach Halo did, each an info notice; learned offers Undo,
+    /// the clipboard confirmation offers Add and Cancel, and the three Teach Halo hints have no action.
+    @Test func personalizationNoticesSayWhatHaloLearned() {
+        let aliased = FloatingBarNotice.learned(term: "Siobhan", alias: "Shivon")
+        #expect(aliased.message == "Halo will write \u{201C}Siobhan\u{201D} for \u{201C}Shivon\u{201D}.")
+        #expect(aliased.actionTitle == "Undo")
+        #expect(aliased.cancelTitle == nil)
+        let added = FloatingBarNotice.learned(term: "pgvector", alias: nil)
+        #expect(added.message == "Added \u{201C}pgvector\u{201D} to your dictionary.")
+        #expect(added.actionTitle == "Undo")
+        let confirm = FloatingBarNotice.teachHaloConfirm(text: "Siobhan")
+        #expect(confirm.message == "Add \u{201C}Siobhan\u{201D} to your dictionary?")
+        #expect(confirm.actionTitle == "Add")
+        #expect(confirm.cancelTitle == "Cancel")
+        #expect(FloatingBarNotice.teachHaloNeedsSelection.message == "Select a word, then use Teach Halo.")
+        #expect(FloatingBarNotice.teachHaloNeedsCopy.message == "Copy the word, then use Teach Halo.")
+        #expect(
+            FloatingBarNotice.teachHaloTooLong.message == "Teach Halo works on a word or a name, up to three words.")
+        #expect(
+            FloatingBarNotice.teachHaloKnown(term: "Siobhan").message
+                == "\u{201C}Siobhan\u{201D} is already in your dictionary.")
+        #expect(
+            FloatingBarNotice.teachHaloLocked.message == "Halo's library is locked, so it can't add words right now.")
+        #expect(FloatingBarNotice.teachHaloFailed.message == "Couldn't add that word to your dictionary.")
+        #expect(FloatingBarNotice.teachHaloLocked.status == .attention)
+        #expect(FloatingBarNotice.teachHaloFailed.status == .problem)
+        for notice in [FloatingBarNotice.teachHaloKnown(term: "Siobhan"), .teachHaloLocked, .teachHaloFailed] {
+            #expect(notice.actionTitle == nil)
+            #expect(notice.cancelTitle == nil)
+        }
+        let hints: [FloatingBarNotice] = [
+            .teachHaloNeedsSelection, .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown(term: "Siobhan"),
+        ]
+        for notice in hints {
+            #expect(notice.actionTitle == nil)
+            #expect(notice.cancelTitle == nil)
+        }
+        for notice in hints + [aliased, added, confirm] {
+            #expect(notice.status == .info)
+            #expect(notice.detail == nil)
+            #expect(!notice.message.contains("\u{2014}"))
+        }
+        #expect(aliased.actionHint != nil)
+        #expect(confirm.actionHint != nil)
+        let model = FloatingBarReducer.step(.hidden, input(.failed(aliased), level: -80, at: t0))
+        #expect(model.kind == .notice(aliased))
+        #expect(model.size == CGSize(width: 320, height: 56))
+        #expect(model.accessibilityLabel == aliased.message)
+    }
+
     @Test func hideLastsUntilTheNextSession() {
         var hide = FloatingBarHide()
         let first = UUID()

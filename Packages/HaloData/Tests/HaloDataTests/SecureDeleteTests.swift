@@ -36,8 +36,6 @@ import Testing
         let key = Data((0..<32).map { UInt8($0) })
         var configuration = Configuration()
         configuration.prepareDatabase { db in
-            try db.execute(sql: "PRAGMA cipher_log_level = NONE")
-            try db.execute(sql: "PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256")
             try db.useRawKey(key)
             try db.execute(sql: "PRAGMA secure_delete = OFF")
         }

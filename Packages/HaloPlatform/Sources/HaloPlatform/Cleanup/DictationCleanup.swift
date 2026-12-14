@@ -13,9 +13,13 @@ public enum DictationCleanup {
     ///   - bundleID: the target app, for the rules-only list, the terminal rule and the email context.
     ///   - context: the caret context read at key-down, nil when none was read or it belongs to another element.
     ///   - lowPower: Low Power Mode is on.
+    ///   - glossary: the dictation's glossary, for snap 2, the glossary lock and the casing pass (add-personalization
+    ///     D7). It stays in the app: the model's request never carries it.
+    ///   - commonWords: the common-word answers snap 2 uses.
     @MainActor public static func run(
         text: String, language: DictationLanguage, bundleID: String?, context: CaretContext?,
-        settings: CleanupSettings, cleaner: DictationCleaner, lowPower: Bool, clock: any InsertionClock
+        settings: CleanupSettings, cleaner: DictationCleaner, lowPower: Bool, clock: any InsertionClock,
+        glossary: Glossary = .empty, commonWords: CommonWords = CommonWords()
     ) async -> CleanedTranscript {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let rulesOnlyApp = CleanupRouting.isRulesOnly(bundleID: bundleID, effectiveList: settings.effectiveRulesOnly)
@@ -31,21 +35,34 @@ public enum DictationCleanup {
         let start = clock.now
         let thrown = OSAllocatedUnfairLock(initialState: false)
         var outcome = await CleanupPipeline.run(
-            transcript: raw, language: language, route: route, reason: reason, control: control, terminal: terminal
+            transcript: raw, language: language, route: route, reason: reason, control: control, terminal: terminal,
+            glossary: glossary, commonWords: commonWords
         ) { request in
             await reply(to: request, cleaner: cleaner, clock: clock, thrown: thrown)
         }
         if outcome.reason == .modelFailed, thrown.withLock({ $0 }) { outcome.reason = .serviceUnavailable }
         let elapsed = clock.now - start
         var cleaned = outcome.text.trimmingCharacters(in: .whitespaces)
+        // The rule route's text of the same input, which a swallowed snippet trigger expands instead
+        // (add-personalization D14).
+        var ruleText =
+            outcome.route == .model
+            ? CleanupRules.finishStyle(CleanupRules.apply(raw, language: language, terminal: terminal), style: style)
+                .trimmingCharacters(in: .whitespaces)
+            : cleaned
         // With cleanup off the words stay as spoken, apart from the line commands. A rules-only app has no caret
-        // read and keeps the text as cleaned, French spacing included (D5).
+        // read and keeps the text as cleaned, French spacing included (D5). Glossary words keep their case.
         if route != .none, reason != .rulesOnlyApp {
-            cleaned = CasingPass.apply(cleaned, context: context, language: language, style: style)
+            let protected = glossary.casingWords
+            cleaned = CasingPass.apply(
+                cleaned, context: context, language: language, style: style, protected: protected)
+            ruleText = CasingPass.apply(
+                ruleText, context: context, language: language, style: style, protected: protected)
         }
         signposter.endInterval("cleanup", interval)
         return CleanedTranscript(
-            transcript: raw, text: cleaned, route: outcome.route, reason: outcome.reason, trip: outcome.trip,
+            transcript: raw, text: cleaned, ruleText: ruleText, route: outcome.route, reason: outcome.reason,
+            trip: outcome.trip,
             modelID: outcome.route == .model ? ModelRegistry.s1MiniQ4KM.id : nil,
             milliseconds: route == .none ? nil : milliseconds(elapsed))
     }

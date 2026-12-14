@@ -7,6 +7,8 @@ struct ModelCheckRow: View {
     let detail: String
     let checked: Bool
     let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -26,9 +28,16 @@ struct ModelCheckRow: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background {
+                if hovering && isEnabled {
+                    RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
+                        .fill(HaloTokens.Color.selection.color.opacity(0.6))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .accessibilityLabel(name)
         .accessibilityValue(checked ? "Checked" : "Not checked")
     }

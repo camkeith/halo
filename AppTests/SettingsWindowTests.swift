@@ -1,6 +1,8 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import HaloCore
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
@@ -21,12 +23,17 @@ import Testing
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
         var downloads: [String] = []
+        var browserURLs: [URL] = []
     }
 
     static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
             cleanup: SettingsFixtures.cleanup(),
+            personalization: PersonalizationSettings(
+                defaults: UserDefaults(suiteName: "halo.settings.personal.\(UUID().uuidString)")!),
+            personalStore: { nil },
+            commonWords: rareWords(),
             alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             history: HistorySettingsModel(settings: temporaryHistorySettings()),
             notes: NotesSettings(
@@ -64,13 +71,98 @@ import Testing
             resetSettings: {},
             copyReport: {},
             openLegal: { _ in },
-            openBrowser: { _ in },
+            openBrowser: { world.browserURLs.append($0) },
             apps: SettingsFixtures.apps,
             lowPower: LowPowerState(center: NotificationCenter(), read: { false }))
     }
 
     private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
     private static let resign = Notification(name: NSWindow.didResignKeyNotification)
+
+    @Test func closingSettingsDiscardsBothImportPreviews() throws {
+        let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
+        controller.dictionary.importData(Data("Pending word".utf8))
+        controller.snippets.importData(Data("Pending trigger,Pending expansion".utf8))
+        let word = try #require(controller.dictionary.state.pendingImport?.confirmationID)
+        let snippet = try #require(controller.snippets.state.pendingImport?.confirmationID)
+
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(controller.dictionary.state.pendingImport == nil)
+        #expect(controller.snippets.state.pendingImport == nil)
+        #expect(controller.dictionary.confirmImport(word) == nil)
+        #expect(controller.snippets.confirmImport(snippet) == nil)
+
+        // Settings keeps its pane models when the same window is used again.
+        controller.dictionary.importData(Data("Replacement word".utf8))
+        controller.snippets.importData(Data("Replacement trigger,Replacement expansion".utf8))
+        let replacementWord = try #require(controller.dictionary.state.pendingImport?.confirmationID)
+        let replacementSnippet = try #require(controller.snippets.state.pendingImport?.confirmationID)
+        controller.dictionary.actions.cancelImport(word)
+        controller.snippets.actions.cancelImport(snippet)
+        #expect(controller.dictionary.confirmImport(word) == nil)
+        #expect(controller.snippets.confirmImport(snippet) == nil)
+        #expect(controller.dictionary.state.pendingImport?.confirmationID == replacementWord)
+        #expect(controller.snippets.state.pendingImport?.confirmationID == replacementSnippet)
+    }
+
+    @Test(arguments: [false, true])
+    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(close: Bool) async throws {
+        let (requests, arrived) = AsyncStream.makeStream(of: CheckedContinuation<URL?, Never>.self)
+        defer { arrived.finish() }
+        var replies = requests.makeAsyncIterator()
+        let chooseFile: @MainActor () async -> URL? = { await withCheckedContinuation { arrived.yield($0) } }
+        let dictionary = DictionaryPaneModel(
+            environment: .init(
+                store: { nil }, commonWords: rareWords(), language: { .en }, boosting: { .ready },
+                downloadBoosting: {}, chooseFile: chooseFile))
+        let snippets = SnippetsPaneModel(environment: .init(store: { nil }, chooseFile: chooseFile))
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let older = directory.appending(path: "older.csv")
+        let newer = directory.appending(path: "newer.csv")
+        try Data("First,One\nSecond,Two".utf8).write(to: older)
+        try Data("Third,Three".utf8).write(to: newer)
+
+        let panes: [(choose: () -> Task<Void, Never>, discard: () -> Void, preview: () -> ImportSummary?)] = [
+            (dictionary.chooseImport, dictionary.discardImport, { dictionary.state.pendingImport }),
+            (snippets.chooseImport, snippets.discardImport, { snippets.state.pendingImport }),
+        ]
+        for pane in panes {
+            let firstTask = pane.choose()
+            let first = try #require(await replies.next())
+            if close {
+                pane.discard()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(pane.preview() == nil)
+            } else {
+                let secondTask = pane.choose()
+                let second = try #require(await replies.next())
+                second.resume(returning: newer)
+                await secondTask.value
+                let current = pane.preview()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(current?.adding == 1)
+                #expect(pane.preview()?.confirmationID == current?.confirmationID)
+            }
+        }
+    }
+
+    @Test func aboutLicenseActionsOpenTheirOwnGitHubPages() {
+        let world = FakeWorld()
+        let actions = AboutHost(sources: Self.sources(world)).actions
+
+        actions.openLicense()
+        #expect(world.browserURLs.map(\.absoluteString) == ["https://github.com/camkeith/halo/blob/develop/LICENSE"])
+
+        world.browserURLs.removeAll()
+        actions.openLicensing()
+        #expect(
+            world.browserURLs.map(\.absoluteString) == ["https://github.com/camkeith/halo/blob/develop/LICENSING.md"])
+    }
 
     @Test func closingTheLegalWindowDoesNotReleaseIt() {
         let window = LegalWindowController.makeWindow(
@@ -89,7 +181,11 @@ import Testing
         try await show(window)
 
         let content = try #require(window.contentView)
-        #expect(content.bounds.size == NSSize(width: 600, height: 620))
+        #expect(
+            content.bounds.size
+                == NSSize(
+                    width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight))
+        #expect(content.bounds.size == NSSize(width: 720, height: 620))
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.styleMask.contains(.titled))
@@ -98,8 +194,54 @@ import Testing
         #expect(tabs.tabStyle == .toolbar)
         #expect(
             tabs.tabViewItems.map(\.label)
-                == ["General", "Dictation", "Always-on", "Notes", "Models", "Privacy", "Advanced", "About"])
+                == [
+                    "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Notes", "Models", "Privacy",
+                    "Advanced", "About",
+                ])
         #expect(tabs.selectedTabViewItemIndex == 1)
+    }
+
+    /// Ten tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16,
+    /// add-notes-editor D21).
+    @Test func everyTabIsVisibleInTheToolbar() async throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        try await show(window)
+        let toolbar = try #require(window.toolbar)
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let labels = tabs.tabViewItems.map(\.label)
+        let visible = (toolbar.visibleItems ?? []).map(\.label).filter(labels.contains)
+        #expect(visible == labels, "visible \(visible)")
+        // `visibleItems` lists an item even when it sits under the window buttons, so the drawn items are measured
+        // too: ten, inside the window, clear of the zoom button. AppKit centers them; at 720 pt the leftmost
+        // starts 88 pt in (measured 2026-12-07; nine labels span 543 pt).
+        let frame = try #require(window.contentView?.superview)
+        let zoom = try #require(window.standardWindowButton(.zoomButton))
+        let zoomEdge = zoom.convert(zoom.bounds, to: nil).maxX
+        func viewers(_ view: NSView) -> [NSView] {
+            let mine = String(describing: type(of: view)).hasSuffix("ToolbarItemViewer") ? [view] : []
+            return mine + view.subviews.flatMap(viewers)
+        }
+        let drawn = viewers(frame).map { $0.convert($0.bounds, to: nil) }
+        #expect(drawn.count == labels.count)
+        for item in drawn {
+            #expect(item.minX > zoomEdge && item.maxX <= window.frame.width, "item \(NSStringFromRect(item))")
+        }
+    }
+
+    /// The live window lists the same ten tabs in the same order as the fixtures.
+    @Test func theLiveWindowHasTheTenTabs() throws {
+        let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
+        controller.show()
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(
+            tabs.tabViewItems.map(\.label) == [
+                "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Notes", "Models", "Privacy",
+                "Advanced", "About",
+            ])
+        #expect(window.undoManager === controller.undoManager)
     }
 
     /// AppKit would tint the selected tab with the graphite accent, dimmer than the others in dark (13.2 defect 5), so
@@ -112,11 +254,11 @@ import Testing
         let tabs = try #require(window.contentViewController as? SettingsTabViewController)
         let toolbar = try #require(window.toolbar)
         #expect(toolbar.displayMode == .iconOnly)
-        #expect(toolbar.items.count == 8)
+        #expect(toolbar.items.count == 10)
         #expect(toolbar.items.allSatisfy { $0.view is NSHostingView<SettingsTab> })
         #expect(tabs.selection.label == "Dictation")
 
-        tabs.selectedTabViewItemIndex = 5
+        tabs.selectedTabViewItemIndex = 7
         #expect(tabs.selection.label == "Privacy")
         #expect(toolbar.selectedItemIdentifier?.rawValue == "Privacy")
 
@@ -139,8 +281,145 @@ import Testing
                     pressure: type == .leftMouseDown ? 1 : 0))
             window.sendEvent(event)
         }
-        try await waitUntil { tabs.selectedTabViewItemIndex == 4 }
+        try await waitUntil { tabs.selectedTabViewItemIndex == 6 }
         #expect(tabs.selection.label == "Models")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "0"))
+    func mountedModelsChecklistTracksOffline() async throws {
+        let suite = "halo.settings.offline.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let speech = ModelRegistry.parakeetUltra
+        let cleanup = ModelRegistry.s1MiniQ4KM
+        let progress = OnboardingProgress(defaults: defaults)
+        progress.downloadSelection = [speech.id]
+        let choice = DownloadChoice(progress: progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        let network = ModelEgressSettings(defaults: defaults)
+        var requests: [[String]] = []
+        var sources = Self.sources(FakeWorld())
+        sources.network = network
+        sources.downloadChoice = choice
+        sources.downloadModels = { requests.append(choice.installOrder) }
+
+        func ownsForeground() -> Bool {
+            NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+        }
+        func foregroundReport() -> String {
+            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+            return
+                "policy=\(NSApp.activationPolicy().rawValue) active=\(NSApp.isActive) pid=\(getpid()) frontPID=\(frontPID)"
+                + " keyWindow=\(NSApp.keyWindow?.windowNumber ?? -1)"
+        }
+        func awaitOwnership(_ ready: () -> Bool, report: () -> String) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !ready() && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            try #require(ready(), "\(report())")
+        }
+
+        let originalPolicy = NSApp.activationPolicy()
+        if originalPolicy != .regular {
+            try #require(NSApp.setActivationPolicy(.regular), "\(foregroundReport())")
+        }
+        defer {
+            if originalPolicy != .regular { #expect(NSApp.setActivationPolicy(originalPolicy)) }
+        }
+        if !ownsForeground() { NSApp.activate() }
+        try await awaitOwnership(ownsForeground, report: foregroundReport)
+
+        let controller = SettingsWindowController(sources: sources)
+        controller.show(tab: "Models")
+        let window = try #require(controller.window)
+        defer { window.close() }
+        window.setAccessibilityIdentifier(suite)
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let tab = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
+        try #require(tab.label == "Models")
+        let pane = try #require(tab.viewController?.view)
+        func mounted() -> Bool {
+            ownsForeground() && window.isVisible && window.isKeyWindow && NSApp.keyWindow === window
+                && tabs.tabView.selectedTabViewItem === tab && pane.window === window
+        }
+        func mountReport() -> String {
+            let selected = tabs.tabView.selectedTabViewItem
+            return foregroundReport() + " targetWindow=\(window.windowNumber) visible=\(window.isVisible)"
+                + " key=\(window.isKeyWindow) sameKey=\(NSApp.keyWindow === window)"
+                + " tab=\(selected?.label ?? "nil") sameTab=\(selected === tab) paneWindow=\(pane.window?.windowNumber ?? -1)"
+                + " attached=\(pane.window === window) hasScroll=\(outermostScrollView(in: pane) != nil)"
+        }
+        try await awaitOwnership(
+            {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return mounted() && outermostScrollView(in: pane) != nil
+            }, report: mountReport)
+        let scroll = try #require(outermostScrollView(in: pane))
+        let document = try #require(scroll.documentView)
+        let app = AXUIElementCreateApplication(getpid())
+        var root: AXUIElement?
+        try await waitUntil {
+            let windows = axAttribute(app, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            root = windows.first { axAttribute($0, kAXIdentifierAttribute) as? String == suite }
+            return root != nil
+        }
+        let windowAX = try #require(root)
+
+        // A grouped Form can materialize rows as they enter the viewport.
+        func find(_ role: String, _ name: String) async throws -> AXUIElement? {
+            try #require(mounted(), "\(mountReport())")
+            if let match = namedAXElement(in: windowAX, role: role, name: name) { return match }
+            let page = max(scroll.documentVisibleRect.height / 2, 1)
+            for y in stride(from: document.bounds.minY, through: document.bounds.maxY, by: page) {
+                document.scrollToVisible(NSRect(x: document.bounds.midX, y: y, width: 1, height: page))
+                try await Task.sleep(for: .milliseconds(50))
+                if let match = namedAXElement(in: windowAX, role: role, name: name) { return match }
+            }
+            return nil
+        }
+
+        func button(_ name: String, enabled: Bool, value: String? = nil) async throws -> AXUIElement {
+            let found = try await find(kAXButtonRole, name)
+            try #require(found != nil, "Missing mounted button: \(name)")
+            var matched: AXUIElement?
+            try await waitUntil {
+                guard let element = namedAXElement(in: windowAX, role: kAXButtonRole, name: name),
+                    axAttribute(element, kAXEnabledAttribute) as? Bool == enabled,
+                    value == nil || axAttribute(element, kAXValueAttribute) as? String == value
+                else { return false }
+                matched = element
+                return true
+            }
+            try #require(mounted(), "\(mountReport())")
+            return try #require(matched, "Unexpected mounted state for \(name)")
+        }
+
+        let initial = ModelDownloadCopy.title(count: 1, bytes: speech.totalBytes)
+        let edited = ModelDownloadCopy.title(count: 1, bytes: cleanup.totalBytes)
+        _ = try await button(initial, enabled: true)
+        let initialNotice = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
+        #expect(initialNotice == nil)
+        network.setOffline(true)
+        _ = try await button(initial, enabled: false)
+        let notice = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
+        try #require(notice != nil)
+        let uncheck = try await button(speech.displayName, enabled: true, value: "Checked")
+        try #require(AXUIElementPerformAction(uncheck, kAXPressAction as CFString) == .success)
+        _ = try await button(speech.displayName, enabled: true, value: "Not checked")
+        let check = try await button(cleanup.displayName, enabled: true, value: "Not checked")
+        try #require(AXUIElementPerformAction(check, kAXPressAction as CFString) == .success)
+        _ = try await button(cleanup.displayName, enabled: true, value: "Checked")
+        _ = try await button(edited, enabled: false)
+
+        network.setOffline(false)
+        _ = try await button(edited, enabled: true)
+        let cleared = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
+        #expect(cleared == nil)
+        try #require(requests.isEmpty && choice.installOrder == [cleanup.id])
+        let download = try await button(edited, enabled: true)
+        try #require(AXUIElementPerformAction(download, kAXPressAction as CFString) == .success)
+        try await waitUntil { !requests.isEmpty }
+        #expect(requests == [[cleanup.id]])
     }
 
     @Test func oneWindowAfterTwoOpens() throws {
@@ -284,4 +563,26 @@ import Testing
     }
     let outermost = ([view] + descendants(view)).compactMap { $0 as? NSScrollView }.filter { !nested($0) }
     return outermost.count == 1 ? outermost[0] : nil
+}
+
+@MainActor private func axAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
+}
+
+@MainActor private func namedAXElement(in root: AXUIElement, role: String, name: String) -> AXUIElement? {
+    var pending = [root]
+    var seen = Set<AXUIElement>()
+    while let element = pending.popLast() {
+        guard seen.insert(element).inserted else { continue }
+        if axAttribute(element, kAXRoleAttribute) as? String == role {
+            let attributes =
+                role == kAXStaticTextRole
+                ? [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute]
+                : [kAXDescriptionAttribute, kAXTitleAttribute]
+            if attributes.contains(where: { axAttribute(element, $0) as? String == name }) { return element }
+        }
+        pending.append(contentsOf: axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+    }
+    return nil
 }

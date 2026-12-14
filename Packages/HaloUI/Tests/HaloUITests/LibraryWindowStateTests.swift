@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import struct SwiftUI.Binding
+
 @testable import HaloUI
 
 /// The window state the views draw and change (design.md D2 to D7, D10, D13).
@@ -22,8 +24,12 @@ import Testing
                 LibraryItem(id: "n2", title: "Draft", createdAt: now.addingTimeInterval(-120), tagIDs: ["t2"]),
             ],
             dictations: [
-                LibraryItem(id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-30), preview: "Send it"),
-                LibraryItem(id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-90), preview: "Call Ana"),
+                LibraryItem(
+                    id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-30), preview: "Send it",
+                    hasCopyText: true),
+                LibraryItem(
+                    id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-90), preview: "Call Ana",
+                    hasCopyText: true),
             ],
             folders: [
                 LibraryFolder(id: "f0", name: "Work", noteCount: 0),
@@ -83,13 +89,40 @@ import Testing
         #expect(state.title == "#project")
     }
 
-    @Test func copyFollowsRowOrder() {
+    @Test @MainActor func copyFollowsRowOrder() throws {
         var state = state(.shipping)
-        state.selection = ["dictation:d2", "dictation:d1"]
+        let binding = Binding(get: { state }, set: { state = $0 })
+        state.snapshot.dictations.append(LibraryItem(id: "audio", title: "Dictation", createdAt: now))
+        var copied: [String] = []
+        let actions = LibraryActions(copyDictations: { copied = $0 })
+        let timeline = state.timelineDays.flatMap(\.rows)
+        let audio = try #require(timeline.first { $0.itemID == "audio" })
+        #expect(copyAction(audio.hasCopyText, id: audio.itemID, actions: actions) == nil)
+        let row = try #require(state.listRows.first { $0.itemID == "d1" })
+        let standalone = try #require(copyAction(row.hasCopyText, id: row.itemID, actions: actions))
+        standalone()
+        #expect(copied == ["d1"])
+        #expect(state.selection.isEmpty)
+
+        state.selection = ["dictation:audio"]
+        #expect(copySelectionCommand(state: binding, actions: actions) == nil)
+        #expect(state.copyableDictationIDs(in: state.orderedSelection).isEmpty)
+        state.selection = ["dictation:d2", "dictation:audio", "dictation:d1"]
         #expect(state.selectedDictationIDs == ["d1", "d2"])
         state.listSort = ListSort(key: .created, ascending: true)
         state.setMode(.list)
         #expect(state.selectedDictationIDs == ["d2", "d1"])
+        let command = try #require(copySelectionCommand(state: binding, actions: actions))
+        _ = command()
+        #expect(copied == ["d2", "d1"])
+        #expect(state.copyableDictationIDs(in: state.orderedSelection) == ["d2", "d1"])
+        state.selection = ["dictation:d1"]
+        _ = command()
+        #expect(copied == ["d1"])
+        copied.removeAll()
+        state.selection = ["dictation:audio"]
+        _ = command()
+        #expect(copied.isEmpty)
     }
 
     @Test func paletteTargets() {
@@ -139,7 +172,7 @@ import Testing
 
     @Test func footer() {
         #expect(LibraryFooter(modelName: "Parakeet Ultra").subtitle == "On this Mac")
-        #expect(LibraryFooter().title == "Download a speech model")
+        #expect(LibraryFooter().title == "Get a speech model")
         #expect(LibraryFooter().subtitle == nil)
     }
 
@@ -236,21 +269,91 @@ import Testing
         #expect(state.path == [.item(.dictation, "d1"), .item(.dictation, "d2")])
     }
 
-    /// An owner's section root draws its own view: no mode applies there, from the menu or the palette, and a range
-    /// set on Home does not narrow its count (D3).
-    @Test func anOwnedSectionRootHasNoModesAndNoRange() {
+    @Test func homeTimelineAndSearchDictationsOpenOverHome() {
+        var state = state(.shipping)
+        state.ownedSections = [.dictations]
+        state.setMode(.timeline)
+        state.selection = ["dictation:d1"]
+        let route = LibraryRoute.item(.dictation, "d1")
+
+        state.openRow(route)
+        state.openRow(route)
+        #expect(state.path == [route])
+        #expect(state.destination == .section(.home))
+
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.selection == ["dictation:d1"])
+
+        state.lens.query = "demo"
+        state.openRow(route)
+        #expect(state.destination == .section(.home))
+        #expect(state.path == [route])
+
+        state.openRow(.item(.dictation, "d2"))
+        #expect(state.path == [route])
+
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.lens.query == "demo")
+        #expect(state.selection == ["dictation:d1"])
+    }
+
+    /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root
+    /// being its Timeline, and its count is the rows the owner reports inside the Lens range (D3, D18).
+    @Test func anOwnedSectionRootHasItsModesAndTheLens() {
         var state = state(LibraryTestSupport.dictationsOnly)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
         #expect(state.subtitle == "1 dictation")
         state.select(.section(.dictations))
-        #expect(state.availableModes.isEmpty)
-        state.setMode(.list)
-        #expect(state.modes[.dictations] == nil)
+        #expect(state.availableModes == [.timeline, .list])
         #expect(
-            !PaletteCommand.available(in: state.paletteContext).contains {
-                if case .viewAs = $0 { true } else { false }
+            PaletteCommand.available(in: state.paletteContext).contains {
+                if case .viewAs(.list) = $0 { true } else { false }
             })
+        // The owner lists one row in the range; the library holds two dictations in all.
+        state.ownerRowDates = [.dictations: [now.addingTimeInterval(-30), now.addingTimeInterval(-3_600)]]
+        #expect(state.subtitle == "1 dictation")
+        state.lens.range = nil
         #expect(state.subtitle == "2 dictations")
+        state.ownerRowDates = [.dictations: []]
+        #expect(state.subtitle == "")
+        // List draws the library's table, so it counts the library.
+        state.setMode(.list)
+        #expect(state.modes[.dictations] == .list)
+        #expect(state.subtitle == "2 dictations")
+    }
+
+    /// Home's header names the key and this calendar week's dictations and time spoken.
+    @Test func homeHeaderCountsThisWeek() {
+        let snapshot = LibrarySnapshot(dictations: [
+            LibraryItem(
+                id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-60), kind: .dictation,
+                audioMilliseconds: 12_000),
+            LibraryItem(
+                id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-3_600), kind: .dictation,
+                audioMilliseconds: 50_000),
+            // Two weeks earlier: not this week.
+            LibraryItem(
+                id: "d3", title: "Dictation", createdAt: now.addingTimeInterval(-14 * 24 * 3_600), kind: .dictation,
+                audioMilliseconds: 9_000),
+        ])
+        var state = state(.shipping, snapshot: snapshot)
+        state.dictationKeyName = "Right Option"
+        let header = state.homeHeader
+        #expect(header?.keyName == "Right Option")
+        #expect(header?.week == "2 dictations \u{00B7} 1:02")
+        #expect(
+            header?.accessibilityLabel
+                == "Hold Right Option to dictate in any app. This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
+        #expect(state.homeHeader == nil)
+        state.lens.range = nil
+        state.setMode(.list)
+        #expect(state.homeHeader == nil)
+        state.setMode(.timeline)
+        state.select(.section(.dictations))
+        #expect(state.homeHeader == nil)
     }
 }

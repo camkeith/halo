@@ -48,11 +48,41 @@ enum LibraryOwnerViews {
         }
     }
 
+    /// Correct… for `id` from a menu (add-personalization D11): pushes its detail unless it shows, and asks the
+    /// detail for the sheet.
+    static func requestCorrect(_ id: String, library: LibraryWindowModel, dictations: DictationsModel) {
+        guard dictations.canCorrect(id: id) else { return }
+        if library.state.path.last != .item(.dictation, id) { library.state.open(.item(.dictation, id)) }
+        dictations.requestCorrect(id: id)
+    }
+
+    /// The dictation Edit › Correct Dictation… acts on: the shown detail's, or the list's selection in Dictations;
+    /// nil when there is none or it has no text to correct.
+    static func correctableDictation(library: LibraryWindowModel, dictations: DictationsModel?) -> String? {
+        guard let dictations, library.state.overlay == nil else { return nil }
+        let id: String? =
+            if case .item(.dictation, let item)? = library.state.path.last {
+                item
+            } else if library.state.path.isEmpty, library.state.destination == .section(.dictations) {
+                dictations.selection
+            } else {
+                nil
+            }
+        return id.flatMap { dictations.canCorrect(id: $0) ? $0 : nil }
+    }
+
     /// The model's actions, with Open pushing the detail and a successful Delete popping the deleted dictation's
     /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
-        actions.open = { [weak library] id in library?.state.open(.item(.dictation, id)) }
+        actions.open = { [weak library] id in
+            guard let library, library.state.path.isEmpty else { return }
+            library.state.open(.item(.dictation, id))
+        }
+        actions.requestCorrect = { [weak library, weak dictations] id in
+            guard let library, let dictations else { return }
+            requestCorrect(id, library: library, dictations: dictations)
+        }
         actions.delete = { [weak library, weak dictations] id in
             Task {
                 guard let dictations else { return }
@@ -68,12 +98,14 @@ enum LibraryOwnerViews {
 /// The Dictations section root over the live model. The window's toolbar field searches the library, and its
 /// results replace this root while a query is active (D3, D9); ⌘F in the list focuses that field.
 private struct DictationsSectionRoot: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
     let model: DictationsModel
     let actions: DictationsActions
     let focusSearch: @MainActor () -> Void
 
     var body: some View {
-        DictationListView(state: model.state, actions: actions, focusSearch: focusSearch)
+        DictationListView(
+            state: model.state(voiceOverRunning: voiceOverRunning), actions: actions, focusSearch: focusSearch)
     }
 }
 

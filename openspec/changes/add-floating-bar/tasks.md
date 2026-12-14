@@ -13,6 +13,7 @@
 
 - [x] 3.1 Draw the states in `HourglassMarkView` and `FloatingBarView`: bottom fill, ink-3 streak with no shadow, 240 ms half turn, pause badge, Reduce Motion glyphs, VoiceOver labels. Wire `FloatingBarController` to `DictationState` from `AppDelegate` only when live dictation exists.
 - [x] 3.2 Register `floating-bar-listening`, `floating-bar-writing`, `floating-bar-ready`, `floating-bar-paused` and `floating-bar-notice` in `WindowSnapshot`. Do not run `make snapshots` in this session.
+- [ ] 3.3 Verify floating-bar notice contrast in light and dark. Apply regular glass to the sized foreground and keep the solid plate for Reduce Transparency. Run both appearances of `FloatingBarSnapshotTests.longNoticeCopyIsVisible` on the base and candidate with the fixture visible and nonkey. Separately review the live nonactivating panel and its Reduce Transparency plate through a capture path that honors its sharing policy (issue #118).
 
 ## 4. Docs
 

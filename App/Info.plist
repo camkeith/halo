@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Add to Halo Dictionary</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>addToDictionary</string>
+			<key>NSPortName</key>
+			<string>Halo</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<!-- NSPasteboardTypeString: plain text, with no return type. -->
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

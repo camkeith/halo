@@ -12,11 +12,12 @@ final class IslandPanel: NSPanel {
 
     init(frame: NSRect) {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         collectionBehavior = [
             .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle,
         ]
         isFloatingPanel = true
+        // AppKit resets the window level when it starts floating.
+        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         hidesOnDeactivate = false
         hasShadow = false
         isOpaque = false
@@ -78,6 +79,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             case open(String?)
             /// Today's note, where a no-field dictation was saved (add-notes-editor D17).
             case openToday
+            /// A learning or Teach Halo notice's Undo or Add (add-personalization D17).
+            case personal
         }
 
         var kind: NoticeKind
@@ -98,6 +101,10 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private var noFieldSavedTo: NoFieldDestinations = []
     /// The recovered notice's count and the dictation its Open selects (D4).
     private var recovered: (count: Int, id: String)?
+    /// The learning or Teach Halo notice on the island, and one asked for during a dictation, shown when the island
+    /// is back at rest (add-personalization D17).
+    private var personal: PersonalNotice?
+    private var pendingPersonal: PersonalNotice?
     private var machine = IslandMachine()
     private var hover = HoverGate()
     private var strike = StrikeDirector()
@@ -165,6 +172,23 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         guard machine.capture == .fault(.noField) else { return }
         noFieldSavedTo = noFieldDestinations()
         refresh()
+    }
+
+    /// Shows a learning or Teach Halo notice from rest; during a dictation it waits until the island is at rest again
+    /// (add-personalization D12, D17). A confirmation has no Cancel here: letting it close is Cancel.
+    func showPersonal(_ notice: PersonalNotice) {
+        pendingPersonal = notice
+        flushPersonal()
+        refresh()
+    }
+
+    private func flushPersonal() {
+        guard let notice = pendingPersonal, machine.capture == .rest else { return }
+        pendingPersonal = nil
+        personal = notice
+        post(machine.handle(.personal(message: notice.notice.message)))
+        guard machine.capture == .fault(.personal) else { return }
+        armNotice()
     }
 
     /// Builds the three panels. Nothing is ordered front until the island is the surface and there is something to draw.
@@ -317,6 +341,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             return
         }
         drive(dictation.state)
+        flushPersonal()
         guard let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen), geometry.allowsIsland
         else {
             hidePanels()
@@ -563,6 +588,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             return Notice(
                 kind: .noField, title: FloatingBarNotice.recovered(count: recovered?.count ?? 1).message,
                 action: "Open", effect: .open(recovered?.id))
+        case .personal:
+            let notice = personal?.notice ?? .teachHaloNeedsSelection
+            return Notice(
+                kind: .noField, title: notice.message, action: notice.actionTitle ?? "OK",
+                effect: notice.actionTitle == nil ? .dismiss : .personal)
         }
     }
 
@@ -907,6 +937,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             case .paste: dictation.pasteLast()
             case .open(let id): openDictations(id)
             case .openToday: openToday()
+            case .personal: personal?.action?()
             case .dismiss, nil: break
             }
             dismissNotice()

@@ -101,6 +101,42 @@ import Testing
         #expect(empty.recommendationLine == nil)
     }
 
+    @Test func offlineChecklistKeepsTheSelectionAndExplainsDownloadAvailability() {
+        var facts = input(models: [
+            model(phase: .missing), model(id: "cleanup", kind: .cleanup, phase: .missing),
+        ])
+        facts.modelDownloadsOffline = true
+        let offline = ModelsSettingsViewState.make(facts)
+        #expect(offline.speechRows[0].checked)
+        #expect(offline.cleanupRows[0].checked)
+        #expect(!offline.downloadEnabled)
+        #expect(offline.downloadNotice == ModelDownloadCopy.offlineLine)
+
+        facts.models[0].checked = false
+        facts.models[1].checked = false
+        let cleared = ModelsSettingsViewState.make(facts)
+        #expect(cleared.downloadTitle == "Select a model")
+        #expect(!cleared.downloadEnabled)
+        #expect(cleared.downloadNotice == ModelDownloadCopy.offlineLine)
+
+        facts.models[1].checked = true
+        facts.modelDownloadsOffline = false
+        let online = ModelsSettingsViewState.make(facts)
+        #expect(!online.speechRows[0].checked)
+        #expect(online.cleanupRows[0].checked)
+        #expect(online.downloadEnabled)
+        #expect(online.downloadNotice == nil)
+    }
+
+    @Test func offlineNoticeAppearsOnlyWhenThereIsAChecklist() {
+        var facts = input(models: [model(phase: .ready)])
+        facts.modelDownloadsOffline = true
+        let installed = ModelsSettingsViewState.make(facts)
+        #expect(installed.downloadTitle == nil)
+        #expect(installed.downloadNotice == nil)
+        #expect(!installed.downloadEnabled)
+    }
+
     @Test func v2PinOnGermanSaysEnglishOnly() {
         let state = ModelsSettingsViewState.make(
             input(choice: .parakeetV2, english: false, routed: "Parakeet Ultra", models: []))
@@ -119,6 +155,33 @@ import Testing
         #expect(!text.localizedStandardContains("search"))
         #expect(!text.localizedStandardContains("leaderboard"))
         #expect(!text.localizedStandardContains("Get Models"))
-        #expect(ModelsSettingsViewState.leavesMac == "Downloads leave this Mac: huggingface.co.")
+        #expect(
+            ModelsSettingsViewState.leavesMac == "Downloads leave this Mac: huggingface.co and its download network.")
+    }
+
+    /// The word-boosting row (add-personalization D16): labelled for what it does, an unchecked checkbox row while
+    /// it is not downloaded, outside the recommendation; once installed, size, revision and hallmark like the others.
+    @Test func theBoostingRowStartsUncheckedOutsideTheRecommendation() {
+        let ultra = model(id: "parakeet-ultra-coreml", required: nil, inUse: false, phase: .missing, recommended: true)
+        let boosting = model(
+            id: "parakeet-ctc-110m-coreml", name: ModelsSettingsViewState.boostingName,
+            role: ModelsSettingsViewState.boostingRole, bytes: 102_802_455, required: nil, inUse: false,
+            phase: .missing, recommended: false, checked: false)
+        let state = ModelsSettingsViewState.make(input(models: [ultra, boosting]))
+        let row = state.speechRows[1]
+        #expect(row.name == "Word boosting (Parakeet CTC 110M)")
+        #expect(row.showsCheckbox)
+        #expect(!row.checked)
+        #expect(row.checkDetail == "Dictionary words · 102.8 MB")
+        #expect(row.removeEnabled)
+        #expect(state.recommendationLine == "Recommended for this Mac.")
+        #expect(state.downloadTitle == "Download 1 model (632.0 MB)")
+
+        var installed = boosting
+        installed.phase = .ready
+        let ready = ModelsSettingsViewState.make(input(models: [installed])).speechRows[0]
+        #expect(!ready.showsCheckbox)
+        #expect(ready.hallmark == "on this Mac · SHA-256 315ba01f")
+        #expect(ready.revision == "95eaa59a39d4")
     }
 }

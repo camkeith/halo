@@ -195,10 +195,11 @@ enum NoteDrag {
 }
 
 /// The footer (D2): the installed dictation model in Martian Mono over "On this Mac", which opens Settings › Models;
-/// with no model, a secondary button "Download a speech model" that opens it, since dictation needs one.
+/// with no model, a secondary button "Get a speech model" that opens it, since dictation needs one.
 private struct SidebarFooter: View {
     let footer: LibraryFooter
     let open: @MainActor () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Group {
@@ -216,18 +217,29 @@ private struct SidebarFooter: View {
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        if hovering {
+                            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                                .fill(HaloTokens.Color.selection.color.opacity(0.6))
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .contentShape(Rectangle())
+                    .onHover { hovering = $0 }
                 }
                 .buttonStyle(.plain)
             } else {
                 Button(action: open) {
                     Label(footer.title, systemImage: "arrow.down.circle")
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        // The footer takes the column's width and never asks for more, so the sidebar keeps its width whatever the
+        // footer says (a status change never moves the layout).
+        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, HaloTokens.Layout.contentInset)
         .padding(.vertical, HaloTokens.Spacing.md)
         .accessibilityLabel(footer.accessibilityLabel)

@@ -8,13 +8,10 @@ CONFIG ?= Debug
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
-# The signer of the last successful build or test of $(CONFIG): a SHA-1 or adhoc (add-dev-signing D4).
-SIGNER_STAMP := $(DERIVED)/signer-$(CONFIG)
 
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
-	-destination 'platform=macOS,arch=arm64' -derivedDataPath $(DERIVED) \
-	-clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
+	-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
 	$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO) $(BUILD_SETTINGS)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
@@ -28,9 +25,9 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 # Astro runs from website/ with its telemetry off, never through npx (add-website D29).
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
-.PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check
+.PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
+	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
+	g0 g0-check personalization-eval-data
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -57,19 +54,12 @@ generate:
 	fi
 
 # Creates or updates the pins; every other xcodebuild call resolves only from Package.resolved.
-resolve:
-	xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme Halo \
-		-derivedDataPath $(DERIVED) -clonedSourcePackagesDirPath .spm
+resolve clean:
+	$(PYTHON) -I Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)"
 
-# Debug signs with the local identity when `make dev-signing` has run, ad hoc otherwise (add-dev-signing D4).
-# Xcode does not re-copy an embedded service whose only change is its signature, so a build whose
-# signer differs from the last one removes the embedded services first.
-build:
-	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
-	echo "signing: $${identity:-ad hoc}"; \
-	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
-	set -x; xcodebuild build $(XCODEBUILD_FLAGS) $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
-		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
+# The driver verifies the pinned MLX sources and keeps signer cleanup and build outputs under one lock.
+build test test-tsan:
+	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
 
 run: build
 	open $(APP)
@@ -77,29 +67,6 @@ run: build
 # Run on a plain `make build` product, before `make test` turns the app into a test host (D12).
 smoke:
 	Scripts/smoke-check.sh $(APP) $(CONFIG)
-
-# Keeps .spm and .tools.
-clean:
-	rm -rf build
-
-# The capture tests are skipped on CI runners (fix-main-window-chrome D8).
-test:
-	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
-	echo "signing: $${identity:-ad hoc}"; \
-	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
-	set -x; rm -rf build/Test.xcresult; \
-	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
-		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
-
-# Same suite as `make test`, with ThreadSanitizer (add-notch-island task 4.3).
-test-tsan:
-	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
-	echo "signing: $${identity:-ad hoc}"; \
-	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
-	set -x; rm -rf build/TestTSan.xcresult; \
-	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )xcodebuild test $(XCODEBUILD_FLAGS) -enableThreadSanitizer YES \
-		-resultBundlePath build/TestTSan.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
-		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
 # Launched through LaunchServices so the app is activated and its windows are key; `open` hides the exit status,
@@ -116,8 +83,23 @@ snapshots:
 		echo "error: a window was not key, so its glass and selection are the inactive look; run again without switching apps" >&2; exit 1; fi
 	ls -1 build/snapshots
 
+test-mlx-preparation:
+	$(PYTHON) -I Scripts/test-prepare-mlx-build.py
+
 test-core:
 	swift test --package-path Packages/HaloCore
+
+# Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
+# build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
+# default -HaloGateModels root), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
+LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
+catalog:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
+	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
 
 # The dictation load gate (add-dictation-cleanup D13, synthesis D21): an optimized Debug build, three spoken fixtures,
 # then G0_PAIRS ABBA pairs of idle and G0_LOAD dictations into Halo's own G0 Target window and the gate report. It
@@ -159,6 +141,7 @@ lint:
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
 	Scripts/lint-guards.sh || status=1; \
+	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	exit $$status
 
 format:
@@ -204,6 +187,13 @@ infra-check:
 
 docs-check:
 	Scripts/docs-check.sh
+
+# Opt-in, network: the term-recall harness data (add-personalization D20), about 46 MB into the shared Hugging Face
+# cache, then WAVs and cases.json in build/eval/earnings22-dev. Needs uv (brew install uv); never run by CI or make test.
+personalization-eval-data:
+	@command -v uv >/dev/null || { echo "error: uv not found; install it with brew install uv" >&2; exit 1; }
+	uv run --isolated --no-project --python 3.12 --with pyarrow==26.0.1 --with huggingface_hub==2.5.0 \
+		python -I Evals/personalization/prep.py
 
 # A local self-signed identity for Debug builds, kept in its own keychain (add-dev-signing D3).
 dev-signing:

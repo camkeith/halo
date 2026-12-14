@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import HaloCore
+    import HaloUI
     import ScreenCaptureKit
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
@@ -128,11 +129,30 @@
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
+            ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
+            ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
+            ("settings-models-llm-downloading", { S.modelsWindow(language: LM.downloading) }),
+            // Scrolled to the paused and SHA-256 rows below the first fold.
+            ("settings-models-llm-downloading-lower", { S.modelsWindow(language: LM.downloading, scrollTo: 300) }),
+            ("settings-models-llm-checks", { S.modelsWindow(language: LM.checks) }),
+            ("settings-models-llm-none", { S.modelsWindow(language: LM.none) }),
+            // Scrolled to Best for this Mac, below the two installed rows.
+            ("settings-models-llm-16gb", { S.modelsWindow(language: LM.sixteen, scrollTo: 440) }),
+            ("settings-models-llm-8gb", { S.modelsWindow(language: LM.eightGB) }),
+            // Scrolled past This Mac, so the five stacked rows show.
+            ("settings-models-llm-states-upper", { S.modelsWindow(language: LM.states) }),
+            ("settings-models-llm-states", { S.modelsWindow(language: LM.states, scrollTo: 300) }),
+            ("settings-models-llm-restarted", { S.modelsWindow(language: LM.restarted) }),
+            ("settings-models-switch", { LM.switchWindow() }),
+            ("settings-models-catalog", { LM.catalogWindow() }),
+            ("settings-models-remove", { LM.removeWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
             ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
+            ("settings-about-license", { S.aboutLicenseWindow() }),
+            ("settings-about-credits", { S.aboutCreditsWindow() }),
             (
                 "legal-privacy",
                 { LegalWindowController.makeWindow(markdown: legal("privacy"), title: "Privacy Policy") }
@@ -140,6 +160,11 @@
             (
                 "legal-terms",
                 { LegalWindowController.makeWindow(markdown: legal("terms"), title: "Terms of Service") }
+            ),
+            // The Terms' license sections, which the full window shows below its first 640 pt (add-license D8).
+            (
+                "legal-terms-license",
+                { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
@@ -154,6 +179,7 @@
             ("dictations-locked", { D.window(.locked) }),
             ("dictations-loading", { D.window(.loading) }),
             ("dictations-list", { D.window(.list) }),
+            ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-detail", { D.window(.detail) }),
             ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
             ("dictations-fineness-popover", { D.finenessPopoverWindow() }),
@@ -167,6 +193,59 @@
             ("dictations-search-results", { D.window(.searchResults) }),
             ("dictations-no-matches", { D.window(.noMatches) }),
             ("main-window-home-dictations", { D.homeWindow() }),
+            // add-personalization D19: Dictionary, Snippets, the other panes, Dictations and the notices.
+            ("settings-dictionary", { S.dictionaryWindow() }),
+            ("settings-dictionary-empty", { S.dictionaryWindow(DictionarySettingsViewState(now: S.personalNow)) }),
+            ("settings-dictionary-learned", { S.dictionaryWindow(S.dictionaryLearnedState) }),
+            (
+                "settings-dictionary-suggestions-only",
+                { S.dictionaryWindow(S.dictionarySuggestionsOnlyState) }
+            ),
+            ("settings-dictionary-search", { S.dictionaryWindow(S.dictionarySearchState) }),
+            (
+                "settings-dictionary-duplicate",
+                { S.dictionaryWindow(S.dictionaryDuplicateState, opening: .newRow(word: "PG Vector", aliases: "")) }
+            ),
+            ("settings-dictionary-common-alias", { S.dictionaryWindow(S.dictionaryCommonAliasState) }),
+            ("settings-dictionary-boost-missing", { S.dictionaryWindow(boosting: .missing) }),
+            ("settings-dictionary-boost-downloading", { S.dictionaryWindow(boosting: .downloading(percent: 42)) }),
+            ("settings-dictionary-boost-checking", { S.dictionaryWindow(boosting: .checking) }),
+            ("settings-dictionary-boost-failed", { S.dictionaryWindow(boosting: .downloadFailed(.integrity)) }),
+            ("settings-dictionary-boost-starting", { S.dictionaryWindow(boosting: .starting) }),
+            ("settings-dictionary-boost-service-failed", { S.dictionaryWindow(boosting: .serviceFailed) }),
+            ("settings-dictionary-import", { S.dictionaryWindow(S.dictionaryImportState) }),
+            ("settings-dictionary-import-over-limit", { S.dictionaryWindow(S.dictionaryImportOverLimitState) }),
+            ("settings-dictionary-import-refused", { S.dictionaryWindow(S.dictionaryImportRefusedState) }),
+            ("settings-dictionary-clear-learned", { S.dictionaryWindow(S.dictionaryState, opening: .clearLearned) }),
+            ("settings-dictionary-delete-all", { S.dictionaryWindow(S.dictionaryState, opening: .deleteAll) }),
+            ("settings-snippets", { S.snippetsWindow() }),
+            ("settings-snippets-empty", { S.snippetsWindow(SnippetsSettingsViewState()) }),
+            ("settings-snippets-edit", { S.snippetsWindow(editor: S.snippetEditor) }),
+            ("settings-snippets-duplicate", { S.snippetsWindow(editor: S.snippetDuplicateEditor) }),
+            ("settings-snippets-too-long", { S.snippetsWindow(editor: S.snippetTooLongEditor) }),
+            ("settings-dictation-learning", { S.window(S.dictation, startsAtBottom: true) }),
+            ("settings-dictation-teach-shortcut", { S.window(S.dictation, shortcuts: S.teachShortcuts) }),
+            ("settings-privacy-personalization", { S.privacyBottomWindow() }),
+            ("settings-models-boosting", { S.modelsBoostingWindow(installed: false) }),
+            ("settings-models-boosting-installed", { S.modelsBoostingWindow(installed: true) }),
+            ("settings-about-attribution", { S.aboutBottomWindow() }),
+            ("dictations-replacements", { D.window(.replacements) }),
+            ("dictations-changes", { D.window(.changes) }),
+            ("dictations-replacement-popover", { D.window(.replacementPopover) }),
+            ("dictations-clipboard-missing", { D.window(.clipboardMissing) }),
+            ("dictations-correct", { D.window(.correct) }),
+            ("dictations-learned", { D.window(.learned) }),
+            ("dictations-corrected", { D.window(.corrected) }),
+            ("floating-bar-learned", { B.window(.personal(B.personal("learned"))) }),
+            ("floating-bar-teach-confirm", { B.window(.personal(B.personal("teach-confirm"))) }),
+            ("floating-bar-teach-needs-selection", { B.window(.personal(B.personal("teach-needs-selection"))) }),
+            ("floating-bar-teach-needs-copy", { B.window(.personal(B.personal("teach-needs-copy"))) }),
+            ("floating-bar-teach-too-long", { B.window(.personal(B.personal("teach-too-long"))) }),
+            ("island-learned", { IslandFixtures.window(B.personal("learned")) }),
+            ("island-teach-confirm", { IslandFixtures.window(B.personal("teach-confirm")) }),
+            ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
+            ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
+            ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
             // add-notes-editor D25: the live note view over a temporary library per window (`NoteFixtures`).
             ("notes-list", { L.window(L.shipped(.section(.notes), mode: .list)) }),
             ("notes-source", { N.window(.source) }),
@@ -213,8 +292,6 @@
             ),
             ("settings-notes", { S.notesWindow() }),
             ("settings-dictation-today", { S.dictationTodayWindow() }),
-            ("settings-privacy-text-services", { S.privacyTextServicesWindow() }),
-            ("settings-about-acknowledgements", { S.aboutAcknowledgementsWindow() }),
             ("floating-bar-no-field-both", { FloatingBarFixtures.window(.noField([.dictations, .today])) }),
             ("floating-bar-no-field-today", { FloatingBarFixtures.window(.noField(.today)) }),
             ("floating-bar-no-field-dictations", { FloatingBarFixtures.window(.noField(.dictations)) }),
@@ -229,10 +306,22 @@
             LegalBundle.markdown(name) ?? "# \(name)\n\nThis document isn't in this copy of Halo."
         }
 
+        /// The bundled Terms cut to its title plus "Permission to use the app" through the end of "Third-party
+        /// models and components", drawn by the same view as the real window.
+        private static var termsLicenseExcerpt: String {
+            let terms = legal("terms")
+            guard let start = terms.range(of: "## Permission to use the app"),
+                let end = terms.range(of: "## AI output can be wrong", range: start.upperBound..<terms.endIndex)
+            else { return terms }
+            return "# Terms of Service\n\n" + terms[start.lowerBound..<end.lowerBound]
+        }
+
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
         private typealias L = LibraryFixtures
         private typealias D = DictationsFixtures
+        private typealias LM = LanguageModelFixtures
+        private typealias B = FloatingBarFixtures
         private typealias N = NoteFixtures
 
         private enum SnapshotError: String, Error {
@@ -273,7 +362,8 @@
         /// When the run started or last wrote a PNG.
         private static var lastProgress = ContinuousClock.now
 
-        /// The window as composited on screen, at backing scale, in sRGB, without its shadow.
+        /// The window as composited on screen, at backing scale, in sRGB, without its shadow, with its attached sheet
+        /// and child windows (a popover) where they lie over it (add-personalization D19, add-notes-editor D25).
         static func capture(_ window: NSWindow) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
@@ -386,8 +476,8 @@
                     try await Task.sleep(for: .seconds(1.5))
                     // The Settings guide never becomes key by design (D15), so its line says so instead.
                     let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
-                    // A sheet is part of its window: with one attached, the sheet holds key.
-                    var isKey = window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                    // With a sheet or a popover open, that window is key in place of its parent.
+                    var isKey = related(window).contains(where: \.isKeyWindow)
                     // Another app can take activation mid-run; ask again for up to 15 s, and let the glass settle
                     // once the window is key again. While a person works in another app it stays theirs, so after
                     // one window stays inactive the later ones ask once: the run ends and fails on key=false.
@@ -396,7 +486,7 @@
                             window.makeKeyAndOrderFront(nil)
                             takeActivation()
                             try await Task.sleep(for: .milliseconds(500))
-                            isKey = window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                            isKey = related(window).contains(where: \.isKeyWindow)
                         }
                         keyRefused = !isKey
                         if isKey { try await Task.sleep(for: .seconds(1)) }
@@ -424,6 +514,11 @@
         /// SwiftUI views went on updating with every key change, until the main thread spent more than 90 s
         /// between PNGs late in a run.
         static func dismiss(_ window: NSWindow) {
+            if let sheet = window.attachedSheet {
+                window.endSheet(sheet)
+                retainedWindows.append(sheet)
+            }
+            for child in window.childWindows ?? [] { child.orderOut(nil) }
             window.animationBehavior = .none
             window.isReleasedWhenClosed = false
             window.orderOut(nil)

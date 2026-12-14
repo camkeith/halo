@@ -285,13 +285,64 @@ import Testing
         await eventually("ultra ready") { await state(engine, .ultra) == .ready }
         let (_, session) = try await engine.beginSession(language: .en, kind: .history).get()
         await session.append([Float](repeating: 0, count: 1_600))
-        // Detached low, like AneSchedulerTests.historyPassRunsAtUtility: awaiting from the suite would escalate it.
-        let done = Mutex(false)
-        Task.detached(priority: .low) {
+        try await atLowPriority {
             _ = try await session.finish()
-            done.withLock { $0 = true }
         }
-        await eventually("history final ran") { done.withLock { $0 } }
         #expect(ultra.calls.withLock { $0.transcribePriorities.last } == .utility)
+    }
+
+    // MARK: Word boosting (add-personalization D6)
+
+    private func makeBoostedEngine(_ backend: FakeBoostBackend, deadline: @escaping BoostDeadline) -> SpeechEngine {
+        SpeechEngine(
+            loader: makeLoader().load, apple: apple, clock: clock.read, root: store.root, specs: store.specs,
+            keepAlive: keepAlive.hook, boostBackend: backend, boostSpec: store.boostSpec, boostDeadline: deadline)
+    }
+
+    @Test func statusReportsTheBoostingModel() async throws {
+        defer { store.remove() }
+        try store.installBoost()
+        let engine = makeBoostedEngine(FakeBoostBackend(), deadline: {})
+        #expect(await engine.prepare().boosting == .notInstalled)
+        await engine.boosting.request(enabled: true).value
+        #expect(await engine.prepare().boosting == .ready)
+        await engine.boosting.request(enabled: false).value
+        #expect(await engine.status.boosting == .notInstalled)
+    }
+
+    @Test func vocabularyNotReadyAfterTheDeadlineIsLoggedAsLate() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        try store.installBoost()
+        let build = Gate()
+        let model = FakeBoostModel(session: FakeBoostSession(), gate: build)
+        let engine = makeBoostedEngine(FakeBoostBackend(makeModel: { model }), deadline: {})
+        _ = await engine.prepare()
+        await engine.boosting.request(enabled: true).value
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        let pending = PendingBoost()
+        let (_, session) = try await engine.beginSession(language: .en, boost: pending).get()
+        let boosting = engine.boosting
+        pending.start { await boosting.makeSession(terms: [BoostTerm(text: "siobhan")]) }
+        await session.append([Float](repeating: 0, count: 1_600))
+        let result = try await session.finish()
+        #expect(result.boost == .skipped(.late))
+        // The responder passes that reason to the log builder.
+        #expect(SpeechServiceResponder.boostLine(result.boost) == PersonalizationLogLine.boostSkipped(.late))
+        build.open()
+    }
+
+    @Test func boostLinesUseTheBuildersWithCountsOnly() {
+        let replacements = [BoostReplacement(original: "shivon", replacement: "siobhan")]
+        #expect(
+            SpeechServiceResponder.boostLine(.rescored(replacements: replacements, milliseconds: 21))
+                == PersonalizationLogLine.boostResult(replacements: 1, milliseconds: 21))
+        #expect(SpeechServiceResponder.boostLine(nil) == nil)
+        #expect(SpeechServiceResponder.boostReplacements(.skipped(.late)) == nil)
+        #expect(
+            SpeechServiceResponder.boostReplacements(.rescored(replacements: replacements, milliseconds: nil))
+                == replacements)
+        let line = SpeechServiceResponder.boostLine(.rescored(replacements: replacements, milliseconds: 21)) ?? ""
+        #expect(!line.contains("siobhan") && !line.contains("shivon"))
     }
 }

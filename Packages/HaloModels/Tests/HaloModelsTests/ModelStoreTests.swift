@@ -1,9 +1,10 @@
 import CryptoKit
 import Foundation
 import HaloCore
-import HaloModels
 import Synchronization
 import Testing
+
+@testable import HaloModels
 
 /// `ModelStore` against `FakeModelFileSource`, each test in its own temporary root.
 @Suite struct ModelStoreTests {
@@ -32,7 +33,11 @@ import Testing
     private final class Fixture: Sendable {
         let root = FileManager.default.temporaryDirectory.appending(path: "halo-store-\(UUID().uuidString)")
         let source = FakeModelFileSource(files: Dictionary(uniqueKeysWithValues: ModelStoreTests.contents))
-        var store: ModelStore { ModelStore(root: root, source: source, availableCapacity: { _ in .max }) }
+        var store: ModelStore {
+            ModelStore(
+                root: root, source: source, egress: ModelEgressPolicy(isOffline: false),
+                availableCapacity: { _ in .max })
+        }
         var installDirectory: URL { ModelStoreLocation.installDirectory(for: ModelStoreTests.spec, root: root) }
         var staging: URL { ModelStoreLocation.stagingDirectory(for: ModelStoreTests.spec, root: root) }
 
@@ -151,7 +156,9 @@ import Testing
             id: "large", repo: "halo-test/large", revision: Self.spec.revision,
             files: [ModelFile(path: "big.bin", size: 1_100_000_000, sha256: String(repeating: "0", count: 64))],
             license: "test", attribution: "test")
-        let store = ModelStore(root: fixture.root, source: fixture.source, availableCapacity: { _ in 1_500_000_000 })
+        let store = ModelStore(
+            root: fixture.root, source: fixture.source, egress: ModelEgressPolicy(isOffline: false),
+            availableCapacity: { _ in 1_500_000_000 })
         await #expect(
             throws: ModelStoreFailure.insufficientSpace(requiredBytes: 2_173_741_824, availableBytes: 1_500_000_000)
         ) {
@@ -286,5 +293,43 @@ import Testing
         #expect(!fixture.exists(fixture.installDirectory))
         #expect(fixture.store.stagedByteCount(Self.spec) == 0)
         #expect(await fixture.store.verifyInstalled(Self.spec) == .notInstalled)
+    }
+
+    // MARK: - stamps (add-llm-service D11)
+
+    @Test func installWritesAStampOutsideTheInstallDirectory() async throws {
+        let fixture = Fixture()
+        let directory = try await fixture.install()
+        let stampFile = ModelStoreLocation.stampFile(for: Self.spec, root: fixture.root)
+        #expect(fixture.exists(stampFile))
+        #expect(!stampFile.standardizedFileURL.path.hasPrefix(directory.standardizedFileURL.path + "/"))
+        #expect(VerifiedStamp.read(from: stampFile)?.matches(spec: Self.spec, directory: directory) == true)
+    }
+
+    @Test func checkStampIsVerifiedWhenUntouchedAndNilAfterATouch() async throws {
+        let fixture = Fixture()
+        #expect(fixture.store.checkStamp(Self.spec) == nil)
+        let directory = try await fixture.install()
+        #expect(fixture.store.checkStamp(Self.spec) == .verified(directory))
+
+        let file = directory.appending(path: Self.paths[1])
+        let modified = try #require(
+            try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        try FileManager.default.setAttributes(
+            [.modificationDate: modified.addingTimeInterval(10)], ofItemAtPath: file.path)
+        #expect(fixture.store.checkStamp(Self.spec) == nil)
+    }
+
+    @Test func verifyInstalledWritesAStampAndRemoveDeletesIt() async throws {
+        let fixture = Fixture()
+        let directory = try await fixture.install()
+        let stampFile = ModelStoreLocation.stampFile(for: Self.spec, root: fixture.root)
+        try FileManager.default.removeItem(at: stampFile)
+        #expect(fixture.store.checkStamp(Self.spec) == nil)
+        #expect(await fixture.store.verifyInstalled(Self.spec) == .verified(directory))
+        #expect(fixture.store.checkStamp(Self.spec) == .verified(directory))
+
+        try await fixture.store.remove(Self.spec)
+        #expect(!fixture.exists(stampFile))
     }
 }
