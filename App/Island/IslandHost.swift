@@ -307,7 +307,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         }
     }
 
-    private func refresh() {
+    func refresh() {
         let preference = HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic
         let staged = IslandSettings(
             showHaloIn: preference, showLatency: settings.showLatency, showLastDictation: settings.showLastDictation)
@@ -426,11 +426,19 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
                 return
             }
             post(step)
-        case .copiedInstead(_, let appName), .notInserted(_, let appName):
+        case .notInserted:
+            if let hold = IslandHold(failure) { driveHold(hold) }
+        case .copiedInstead(_, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
             post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
         }
         armNotice()
+    }
+
+    /// A dictation held for Paste Last: nothing was typed or copied, so it is not "Couldn't type into".
+    private func driveHold(_ hold: IslandHold) {
+        guard machine.capture != .fault(.held(hold)) else { return }
+        post(machine.handle(.held(hold)))
     }
 
     private func post(_ step: IslandStep) {
@@ -560,6 +568,10 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case .pasteboardRejected:
             return Notice(
                 kind: .couldNotType, title: "Couldn't write to the clipboard.", action: "Paste", effect: .paste)
+        case .held(let hold):
+            return Notice(
+                kind: .couldNotType, title: hold.title, action: hold.offersPaste ? "Paste" : "OK",
+                effect: hold.offersPaste ? .paste : .dismiss)
         case .noField:
             let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
             let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
@@ -593,10 +605,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let capturing =
             Self.capturing(dictation.state) || machine.capture == .listening || machine.capture == .paused
             || machine.capture == .warming || machine.capture == .processing
+        let key = settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
         return DialModel(
             layout: capturing ? .capturing : .rest, showLastDictation: live.showLastDictation,
             hasLastDictation: dictation.lastTranscript != nil, increaseContrast: increaseContrast,
-            chord: Self.chord(settings.key), stateLabel: machine.accessibilityValue,
+            chord: key?.displayName, stateLabel: machine.accessibilityValue,
             accessibilityValue: machine.accessibilityValue, lastText: dictation.lastTranscript?.text ?? "",
             hallmark: hallmarkText(), paused: machine.capture == .paused)
     }
@@ -701,15 +714,22 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let frame = screen.frame
         let reader = axReader
         Task { @MainActor in
-            let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
-                IslandFullScreenProbe.fact(pid: pid, screen: frame)
+            let fact: IslandFullScreenFact
+            if pid == ProcessInfo.processInfo.processIdentifier {
+                // Halo's own window is read from AppKit, never through AX: macOS answers an AX read of Halo's own pid
+                // in process on the reader's thread, where AppKit must not run (add-dictation D20).
+                fact = IslandFullScreenProbe.ownFact(
+                    keyWindowIsFullScreen: NSApp.keyWindow?.styleMask.contains(.fullScreen))
+            } else {
+                let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
+                    IslandFullScreenProbe.fact(pid: pid, screen: frame)
+                }
+                switch outcome {
+                case .value(let value): fact = value
+                case .unknown: fact = .timeout
+                }
             }
             guard generation == self.probeGeneration else { return }
-            let fact: IslandFullScreenFact
-            switch outcome {
-            case .value(let value): fact = value
-            case .unknown: fact = .timeout
-            }
             let click = IslandFullScreen.clickOnly(fact, menuBarAutoHides: false)
             self.hover.setClickOnly(click)
             if let screen = self.pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {
@@ -944,14 +964,6 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         }
     }
 
-    private static func chord(_ key: DictationKey) -> String {
-        switch key {
-        case .fn: "Fn"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
-        }
-    }
-
     private static func modelIdentifier() -> String {
         var size = 0
         sysctlbyname("hw.model", nil, &size, nil, 0)
@@ -974,5 +986,20 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let floor = MicrophoneCapture.floor
         let clamped = min(0, max(floor, db))
         return (clamped - floor) / (0 - floor)
+    }
+}
+
+extension IslandHold {
+    /// The hold a dictation failure is: a dictation kept for Paste Last with nothing typed or copied. Nil for every
+    /// other failure, including a refused clipboard write (QA round 1 F3: holds were shown as "Couldn't type into").
+    init?(_ failure: DictationFailure) {
+        guard case .notInserted(let reason, _) = failure else { return nil }
+        switch reason {
+        case .focusChanged: self = .focusChanged
+        case .pausedTooLong: self = .pausedTooLong
+        case .interrupted: self = .interrupted
+        case .secureField: self = .secureField
+        case .pasteboardRejected: return nil
+        }
     }
 }

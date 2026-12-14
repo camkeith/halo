@@ -82,9 +82,12 @@ public struct DialControl: Sendable, Equatable, Identifiable {
 }
 
 public enum DialCatalog {
-    public static func rest(chord: String) -> [DialControl] {
-        [
-            DialControl(id: "dictate", help: "Start dictation, \(chord)", symbol: nil, labelled: true),
+    public static func rest(chord: String?) -> [DialControl] {
+        let dictateHelp =
+            chord.map { "Start dictation, \($0)" }
+            ?? "Start dictation. VoiceOver uses Control and Option."
+        return [
+            DialControl(id: "dictate", help: dictateHelp, symbol: nil, labelled: true),
             DialControl(id: "repaste", help: "Paste last dictation again", symbol: "text.insert", labelled: false),
             DialControl(id: "copy", help: "Copy last dictation", symbol: "doc.on.doc", labelled: false),
             DialControl(id: "record", help: "Record a meeting", symbol: "record.circle", labelled: false),
@@ -135,7 +138,7 @@ public struct DialModel: Sendable, Equatable {
     public var hasLastDictation: Bool
     public var hoveredID: String?
     public var increaseContrast: Bool
-    public var chord: String
+    public var chord: String?
     public var transcriptWords: [String]
     public var stateLabel: String
     public var accessibilityValue: String
@@ -145,7 +148,7 @@ public struct DialModel: Sendable, Equatable {
 
     public init(
         layout: Layout = .rest, showLastDictation: Bool = true, hasLastDictation: Bool = true,
-        hoveredID: String? = nil, increaseContrast: Bool = false, chord: String = "Fn",
+        hoveredID: String? = nil, increaseContrast: Bool = false, chord: String? = "Fn",
         transcriptWords: [String] = [], stateLabel: String = "Listening", accessibilityValue: String = "Rest",
         lastText: String = "", hallmark: String = "on this Mac", paused: Bool = false
     ) {
@@ -168,6 +171,10 @@ public struct DialModel: Sendable, Equatable {
         case .rest: DialCatalog.rest(chord: chord)
         case .capturing: DialCatalog.capturing(paused: paused)
         }
+    }
+
+    public var dictationInstruction: String {
+        chord.map { "Hold \($0) to dictate" } ?? "VoiceOver uses Control and Option."
     }
 
     public var showsHallmark: Bool { layout == .rest && showLastDictation && hasLastDictation }
