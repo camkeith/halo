@@ -36,7 +36,7 @@ Settings, Help and Welcome open that text inside this build, so it states what t
 
 ### D6. Reset
 
-Run Setup Again clears onboarding completion, the saved step and skipped steps, then shows Welcome. Models and dictation settings stay. Reset Settings and Reset All Settings call `DictationSettings.resetDictation()` (language, key, microphone, speech pin). The login item registration is left alone. Delete Downloaded Models removes every registry install and its staging. The UI confirms each destructive action.
+Run Setup Again clears onboarding completion, the saved step and skipped steps, then shows Welcome. Models and dictation settings stay. Reset Settings (Privacy and Advanced share the name and the question) calls `DictationSettings.resetDictation()` (language, key, microphone, speech pin) and `LiveShortcuts.resetToDefaults()` (every recorded shortcut back to its default; Pause stays disabled for Halo's own registration), then refreshes every surface that shows a chord, the open Keyboard Shortcuts window included. The login item registration is left alone. Delete Downloaded Models removes every registry install and its staging. The UI confirms each destructive action.
 
 ### D7. Windows
 
