@@ -13,6 +13,10 @@ public struct FloatingBarView: View {
     private let cancel: () -> Void
     private let stop: () -> Void
     private let noticeAction: (MeetingNoticeAction) -> Void
+    /// True when the host draws the material behind the bar (the live `FloatingBarPanel`). The view then draws the
+    /// stone tint as a plain fill instead of its own glass, which in that clear panel adapts to the windows behind it
+    /// and washed a light bar over a dark window out to 2.60:1 (DESIGN.md, Reduce Transparency; issue #118).
+    private let hostMaterial: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -27,7 +31,8 @@ public struct FloatingBarView: View {
         open: @escaping () -> Void = {},
         cancel: @escaping () -> Void = {},
         stop: @escaping () -> Void = {},
-        noticeAction: @escaping (MeetingNoticeAction) -> Void = { _ in }
+        noticeAction: @escaping (MeetingNoticeAction) -> Void = { _ in },
+        hostMaterial: Bool = false
     ) {
         self.model = model
         self.level = level
@@ -37,6 +42,7 @@ public struct FloatingBarView: View {
         self.cancel = cancel
         self.stop = stop
         self.noticeAction = noticeAction
+        self.hostMaterial = hostMaterial
     }
 
     private var motionReduced: Bool { reduceMotion || model.reduceMotion }
@@ -262,6 +268,8 @@ public struct FloatingBarView: View {
                 shape.fill(HaloTokens.Color.barTint.color)
                     .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
             }
+        } else if hostMaterial {
+            foreground.background { shape.fill(HaloTokens.Color.barTint.color.opacity(0.92)) }
         } else {
             foreground
                 .glassEffect(

@@ -202,6 +202,16 @@
             ),
             ("floating-bar-meeting-paused", { FloatingBarFixtures.window(.meeting(.paused(elapsed: 754))) }),
             ("floating-bar-meeting-offer", { notice(.offer(appName: "Zoom")) }),
+            // The same three in the production `FloatingBarPanel` host (issue #118).
+            (
+                "floating-bar-meeting-panel-recording",
+                { FloatingBarFixtures.panel(.meeting(.recording(elapsed: 754, level: -18))) }
+            ),
+            ("floating-bar-meeting-panel-paused", { FloatingBarFixtures.panel(.meeting(.paused(elapsed: 754))) }),
+            (
+                "floating-bar-meeting-panel-offer",
+                { FloatingBarFixtures.panel(.meetingNotice(.offer(appName: "Zoom"))) }
+            ),
             ("floating-bar-meeting-stopped-call-ended", { notice(.stopped(.callEnded, nobodySpoke: false)) }),
             ("floating-bar-meeting-stopped-calendar-ended", { notice(.stopped(.calendarEnded, nobodySpoke: false)) }),
             ("floating-bar-meeting-stopped-silence", { notice(.stopped(.silence, nobodySpoke: false)) }),
@@ -238,6 +248,7 @@
             ("meeting-setup-models", { M.window(.models) }),
             ("settings-meetings", { S.meetingsWindow(installed: false) }),
             ("settings-meetings-installed", { S.meetingsWindow(installed: true) }),
+            ("settings-meetings-top", { S.meetingsWindow(installed: false, atTop: true) }),
             ("settings-privacy-meetings", { S.privacyMeetingsWindow(shortening: false) }),
             ("settings-privacy-meetings-shorten", { S.privacyMeetingsWindow(shortening: true) }),
             // add-personalization D19: Dictionary, Snippets, the other panes, Dictations and the notices.
@@ -407,12 +418,22 @@
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
 
+        /// `-HaloSnapshotOnly <prefix>[,<prefix>...]` limits a run to the entries whose names start with one of the
+        /// prefixes, for re-checking one surface; `make snapshots` never passes it, so the full run stays the gate.
+        static var selectedWindows: [(name: String, make: @MainActor () -> NSWindow)] {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-HaloSnapshotOnly"), arguments.indices.contains(index + 1)
+            else { return windows }
+            let prefixes = arguments[index + 1].split(separator: ",").map(String.init)
+            return windows.filter { entry in prefixes.contains { entry.name.hasPrefix($0) } }
+        }
+
         private static func run(folder: String) async throws {
             // `open` launches with `/` as the working directory, so a relative folder is refused.
             guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
             let directory = URL(filePath: folder, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            for entry in windows {
+            for entry in selectedWindows {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
                     // No open or close animation. AppKit's window transform animation crashes
@@ -422,6 +443,8 @@
                     window.isReleasedWhenClosed = false
                     // The window's own appearance; the system appearance is never touched.
                     window.appearance = NSAppearance(named: appearance)
+                    // A child panel (the production bar host) follows the app, not its parent, so it is set too.
+                    for child in window.childWindows ?? [] { child.appearance = window.appearance }
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
                     // places the window on a Space that is not showing and the capture fails.
                     window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])

@@ -222,6 +222,13 @@ Privacy SHALL show Keep my meeting audio (default 30 days), Keep call audio (def
 - **WHEN** `make snapshots` runs on this change
 - **THEN** every new entry has a light and a dark PNG under `build/snapshots/`, no line reports `key=false`, and the run reports done
 
+### Requirement: The meeting bar in its production panel
+The live `FloatingBarPanel`, which is never key, SHALL draw the bar's material with AppKit behind the content and the stone tint as a plain fill, so the bar reads the same over any window. `App/WindowSnapshot.swift` SHALL register Meeting recording, Meeting paused and the offer in that panel over a plain window, in light and dark.
+
+#### Scenario: The live bar stays legible over any window
+- **WHEN** the meeting bar records in the production `FloatingBarPanel`, in light or dark, over a light or a dark window
+- **THEN** its "Recording" label and its timer measure at least 4.5:1 against the bar
+
 ### Requirement: Snapshots of meeting dialogs and the library host
 `App/WindowSnapshot.swift` SHALL register the Delete Meeting confirmation and the Rename Call Audio sheet and, when the seam is on the branch, the main window with a meeting selected (ground under the floating sidebar and toolbar), each in light and dark.
 

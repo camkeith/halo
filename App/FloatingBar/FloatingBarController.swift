@@ -387,7 +387,40 @@ enum FloatingBarStateMap {
         acceptsMouseMovedEvents = true
         sharingType = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        contentView = hosting
+        contentView = Self.container(hosting: hosting, size: contentRect(forFrameRect: frame).size)
+    }
+
+    /// The bar's material, drawn by AppKit in the always-active state behind the SwiftUI content, which then
+    /// draws only the stone tint (`hostMaterial`). SwiftUI glass in this clear, borderless, never-key panel adapts to
+    /// the windows behind it instead of carrying its 92 percent tint: a light bar over a dark window measured 2.60:1
+    /// for the meeting label (issue #118; DESIGN.md, Reduce Transparency).
+    private static func container(hosting: NSView, size: NSSize) -> NSView {
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        let material = NSVisualEffectView()
+        material.material = .hudWindow
+        material.blendingMode = .behindWindow
+        material.state = .active
+        material.maskImage = roundedMask(radius: HaloTokens.Radius.xl)
+        material.frame = container.bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
+        material.autoresizingMask = [.width, .height]
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(material)
+        container.addSubview(hosting)
+        return container
+    }
+
+    /// A stretchable rounded rectangle; only its alpha is used.
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        mask.resizingMode = .stretch
+        return mask
     }
 
     func update(model: FloatingBarModel, actions: Actions) {
@@ -397,7 +430,7 @@ enum FloatingBarStateMap {
     private static func view(_ model: FloatingBarModel, _ actions: Actions) -> FloatingBarView {
         FloatingBarView(
             model: model, level: actions.level, pause: actions.pause, hide: actions.hide, open: actions.open,
-            cancel: actions.cancel, stop: actions.stop, noticeAction: actions.noticeAction)
+            cancel: actions.cancel, stop: actions.stop, noticeAction: actions.noticeAction, hostMaterial: true)
     }
 
     /// Puts the visible bar at the bottom center of the pointer's screen, the first time and whenever the

@@ -119,9 +119,10 @@
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
         /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
-        static func meetingsWindow(installed: Bool) -> NSWindow {
+        /// The Meetings pane at its model rows, or with `atTop` at its first rows (detection and auto-stop).
+        static func meetingsWindow(installed: Bool, atTop: Bool = false) -> NSWindow {
             let window = SettingsFixtures.window(
-                dictation, startsAtBottom: true, meetings: meetingsState(installed: installed))
+                dictation, startsAtBottom: !atTop, meetings: meetingsState(installed: installed))
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
             return window
         }
