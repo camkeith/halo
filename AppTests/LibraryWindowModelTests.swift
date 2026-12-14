@@ -696,7 +696,7 @@ import Testing
             return
         }
         #expect(copy.title == "Your Mac is out of space")
-        #expect(copy.sentence == "Your dictations are still on this Mac. Free up some space, then try again.")
+        #expect(copy.sentence == "Your meetings and dictations are still on this Mac. Free up some space, then try again.")
         #expect(copy.action == .tryAgain)
 
         await model.tryAgain()

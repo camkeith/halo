@@ -144,7 +144,7 @@ import Testing
         // QA RES-3: a full disk is named, with what to do, and Try Again stays.
         let full = EmptyStateCopy.unavailable(registry: .shipping, outOfSpace: true)
         #expect(full.title == "Your Mac is out of space")
-        #expect(full.sentence == "Your dictations are still on this Mac. Free up some space, then try again.")
+        #expect(full.sentence == "Your meetings and dictations are still on this Mac. Free up some space, then try again.")
         #expect(full.action == .tryAgain)
     }
 
