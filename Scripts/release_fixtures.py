@@ -46,6 +46,28 @@ PACKAGE_ONLY_CASES = {
 }
 
 
+CHOICE_ARMS = {".undecided", ".automatic", ".manual"}
+UPDATE_POLICY_ARMS = {
+    "everyStrictKeyIsRequired(_:)": {f'"{key}"' for key in (
+        "SUFeedURL", "SUPublicEDKey", "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction",
+        "SUSignedFeedFailureExpirationInterval", "SUAllowsAutomaticUpdates", "SUEnableAutomaticChecks")},
+    "unsafeFeedURLsAreRefused(_:)": {f'"{url}"' for url in (
+        "", "http://camkeith.github.io/halo/appcast.xml", "https://example.invalid/halo-offline/appcast.xml",
+        "https://user:pass@camkeith.github.io/appcast.xml", "https://camkeith.github.io/appcast.xml?x=1",
+        "https://camkeith.github.io/appcast.xml#top", "https://camkeith.github.io:8443/appcast.xml",
+        "https://localhost/appcast.xml", "https://camkeith.github.io", "https://camkeith.github.io/a b.xml")},
+    "malformedPublicKeysAreRefused(_:)": {f'"{key}"' for key in (
+        "", "not base64", "AAAA", "A" * 42 + "==", "A" * 44, "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw")},
+    "offlineRefusesEveryCheckWithoutChangingTheChoice(_:)": CHOICE_ARMS,
+    "aBuildWithoutSettingsNeverContactsAnything(_:)": CHOICE_ARMS,
+}
+UPDATE_POLICY_CASES = (
+    "strictSettingsAreAccepted()", "plainDistributionHasNoUpdater()", "weakenedValuesAreRefused()",
+    "noRequestBeforeTheFirstAnswer()", "automaticChecksAfterContinue()", "turnedOffKeepsLabeledManualChecks()",
+    *UPDATE_POLICY_ARMS,
+)
+
+
 SUITES = {
     "harness": (
         "test_release_fixtures.FixtureGateTests.test_unknown_suite",
@@ -356,6 +378,7 @@ SUITES = {
         "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_update_metadata",
         "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_source_or_artifact_receipts",
     ),
+    "update-policy": tuple(f"HaloCoreTests.UpdatePolicyTests/{case}" for case in UPDATE_POLICY_CASES),
     "rehearsal": (
         "test_release_rehearsal.NoticesTests.test_each_shipping_pin_and_vendored_source_appears_once",
         "test_release_rehearsal.NoticesTests.test_missing_license_fails_closed",
@@ -410,6 +433,12 @@ def run_peers():
 def run_relocation():
     records = run_package_tests("HaloData", "ShippingRelocationTests")
     return package_statuses(records, SUITES["relocation"], lambda _: set())
+
+
+def run_update_policy():
+    records = run_package_tests("HaloCore", "UpdatePolicyTests")
+    return package_statuses(records, SUITES["update-policy"],
+                            lambda key: UPDATE_POLICY_ARMS.get(key.split("/", 1)[1], set()))
 
 
 def run_model_relocation():
@@ -527,8 +556,9 @@ def main(suite):
             print(f"release-fixtures: peer suite failed: {error}", file=sys.stderr)
             return 1
         successful = all(status == "passed" for status in statuses.values())
-    elif suite in ("location", "relocation", "models"):
-        runners = {"location": run_location, "relocation": run_relocation, "models": run_model_relocation}
+    elif suite in ("location", "relocation", "models", "update-policy"):
+        runners = {"location": run_location, "relocation": run_relocation, "models": run_model_relocation,
+                   "update-policy": run_update_policy}
         try:
             statuses = runners[suite]()
         except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
