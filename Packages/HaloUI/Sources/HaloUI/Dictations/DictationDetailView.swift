@@ -147,17 +147,12 @@ public final class DictationDetailScrollView: NSScrollView {
         jumpButton.target = self
         jumpButton.action = #selector(jumpToPlaying(_:))
         jumpButton.isHidden = true
-        jumpButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(jumpButton)
 
         var constraints = [
             stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             stack.topAnchor.constraint(equalTo: contentView.topAnchor),
-        ]
-        constraints += [
-            jumpButton.centerXAnchor.constraint(equalTo: centerXAnchor),
-            jumpButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -HaloTokens.Spacing.lg),
         ]
         constraints.append(playerSlot.heightAnchor.constraint(equalToConstant: TranscriptPlayerView.height))
         for view in [header, playerSlot, textView, footer] as [NSView] {
@@ -248,6 +243,16 @@ public final class DictationDetailScrollView: NSScrollView {
         playerRow.frame = frame
         playerView.frame = NSRect(x: 0, y: pad, width: slot.width, height: slot.height)
         playerRow.isStuck = y > slot.minY - pad
+    }
+
+    /// `NSScrollView` lays out its own subviews here and applies no constraints to an added one, so Jump to Playing is
+    /// placed by hand: centered, `lg` above the bottom of the detail.
+    public override func tile() {
+        super.tile()
+        let size = jumpButton.fittingSize
+        let y = isFlipped ? bounds.maxY - HaloTokens.Spacing.lg - size.height : bounds.minY + HaloTokens.Spacing.lg
+        jumpButton.frame = NSRect(
+            x: (bounds.midX - size.width / 2).rounded(), y: y, width: size.width, height: size.height)
     }
 
     public override func reflectScrolledClipView(_ clipView: NSClipView) {

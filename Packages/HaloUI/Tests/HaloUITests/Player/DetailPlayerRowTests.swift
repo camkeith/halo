@@ -74,6 +74,23 @@ import Testing
         #expect(scroll.textView.textLayoutManager != nil)
     }
 
+    /// A user scroll while playing shows Jump to Playing centered at the bottom of the detail, not at its origin.
+    @Test func jumpToPlayingSitsCenteredAtTheBottom() throws {
+        let playing = TranscriptPlayerState(id: "a", duration: 12, isPlaying: true, isEngaged: true)
+        let (window, scroll) = try host(Self.longText, player: playing)
+        defer { window.close() }
+        let wheel = try #require(
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
+        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        scroll.layoutSubtreeIfNeeded()
+        let button = scroll.jumpButton
+        #expect(!button.isHidden)
+        #expect(button.frame.width > 0)
+        #expect(abs(button.frame.midX - scroll.bounds.midX) < 1)
+        let fromBottom = scroll.isFlipped ? scroll.bounds.maxY - button.frame.maxY : button.frame.minY
+        #expect(abs(fromBottom - HaloTokens.Spacing.lg) < 1)
+    }
+
     @Test func theRowHasNoStrokeOrShadowAndTheGroundFill() throws {
         let (window, scroll) = try host(Self.longText, player: TranscriptPlayerState(id: "a", duration: 12))
         defer { window.close() }
