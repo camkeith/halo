@@ -295,7 +295,7 @@ Snapshots (light and dark, whole window, `App/WindowSnapshot.swift`, fixtures in
 - Citation popover: dictation with Play; note without audio; deleted source ("This source was deleted.").
 - Composer: image, PDF, text and pasted cards; drop target (state 25); composer dictation (live capsule listening and writing); mic popover (state 27); Look in open with two sources; Look in after the collapse to Everything; widths 360 and 760 in the worst state (cards, long Look in label, queued); Increase Contrast; Reduce Transparency.
 - Pasted text editor; preview panel on a PDF, an image, pasted text and an unreadable kind.
-- Answer ready notice in the main window; the quit alert; Delete All Chats and Keep chats shortening confirmations.
+- The Answer ready and failure toasts (`notification-toast-ask-*`, D40); the quit alert; Delete All Chats and Keep chats shortening confirmations.
 - Chat list with writing, waiting and unread rows; Trash with a chat.
 - Settings › Ask (default, chord refused with the recorder open, storage line); Settings › Models with the offer on.
 - Quick Ask: empty, first-summons placeholder, after first send, at the cap, at 360 wide, a writing reply, Increase Contrast.
