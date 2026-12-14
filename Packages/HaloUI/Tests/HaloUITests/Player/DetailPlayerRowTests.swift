@@ -89,6 +89,12 @@ import Testing
         #expect(abs(button.frame.midX - scroll.bounds.midX) < 1)
         let fromBottom = scroll.isFlipped ? scroll.bounds.maxY - button.frame.maxY : button.frame.minY
         #expect(abs(fromBottom - HaloTokens.Spacing.lg) < 1)
+
+        // Under the floating sidebar the column starts after the left inset, so the button centers on the column.
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 200, bottom: 0, right: 0)
+        scroll.tile()
+        #expect(abs(button.frame.midX - (200 + (scroll.bounds.width - 200) / 2)) < 1)
     }
 
     @Test func theRowHasNoStrokeOrShadowAndTheGroundFill() throws {

@@ -246,13 +246,15 @@ public final class DictationDetailScrollView: NSScrollView {
     }
 
     /// `NSScrollView` lays out its own subviews here and applies no constraints to an added one, so Jump to Playing is
-    /// placed by hand: centered, `lg` above the bottom of the detail.
+    /// placed by hand: centered on the column (inside the insets of the floating sidebar), `lg` above the bottom.
     public override func tile() {
         super.tile()
         let size = jumpButton.fittingSize
+        let left = bounds.minX + contentInsets.left
+        let center = left + (bounds.maxX - contentInsets.right - left) / 2
         let y = isFlipped ? bounds.maxY - HaloTokens.Spacing.lg - size.height : bounds.minY + HaloTokens.Spacing.lg
         jumpButton.frame = NSRect(
-            x: (bounds.midX - size.width / 2).rounded(), y: y, width: size.width, height: size.height)
+            x: (center - size.width / 2).rounded(), y: y, width: size.width, height: size.height)
     }
 
     public override func reflectScrolledClipView(_ clipView: NSClipView) {
