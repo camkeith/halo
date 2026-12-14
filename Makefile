@@ -27,7 +27,8 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check \
+	release-local
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -329,3 +330,14 @@ dev-signing:
 
 dev-signing-remove:
 	Scripts/dev-signing.sh remove
+
+# Lead only: a Release build, its smoke checks (ad hoc, before re-signing), then Developer ID signing, notarization and
+# stapling of the app and a DMG under build/release-local/. Publishes nothing; the only upload is Apple's notary
+# service. TEAM_ID, SIGN_IDENTITY and NOTARY_PROFILE (a notarytool keychain profile) have no defaults.
+release-local:
+	@test -n "$(TEAM_ID)" && test -n "$(SIGN_IDENTITY)" && test -n "$(NOTARY_PROFILE)" || \
+		{ echo "error: set TEAM_ID, SIGN_IDENTITY and NOTARY_PROFILE" >&2; exit 2; }
+	$(MAKE) --no-print-directory build CONFIG=Release
+	$(MAKE) --no-print-directory smoke CONFIG=Release
+	TEAM_ID='$(TEAM_ID)' SIGN_IDENTITY='$(SIGN_IDENTITY)' NOTARY_PROFILE='$(NOTARY_PROFILE)' \
+		Scripts/release-local.sh $(DERIVED)/Build/Products/Release/Halo.app build/release-local
