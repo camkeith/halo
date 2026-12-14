@@ -12,6 +12,7 @@
 - [x] 2.2 Add `TestHostFocus` as the test bundle's principal class. Verify: `TestHostFocusTests` pass while another app is frontmost, and fail without the principal class.
 - [x] 2.3 Run every `HaloAppTests` suite on a Mac in use. Verify: no failure and no off-Space known issue.
 - [ ] 2.4 Run the Date Picker and Calendar suites from pull request #52 with this change on a Mac in use. Verify: no key-window failure.
+- [ ] 2.5 Remove the frontmost-app wait from the opt-in `SettingsWindowTests.mountedModelsChecklistTracksOffline`. Verify: it passes with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=0` while another app is frontmost.
 
 ## 3. Finish
 

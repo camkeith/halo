@@ -10,6 +10,7 @@ The Xcode 27 canary also fails on every push to develop: `AppTests/NotchPresenti
 
 - The app test bundle gets a principal class, `TestHostFocus`, that puts the test host in the state of the frontmost app before the first test, without taking the Mac's real focus.
 - Tests for that state: a window is key whichever app is frontmost, another app coming forward does not take it, and a popover takes the keyboard and gives it back.
+- The opt-in `SettingsWindowTests.mountedModelsChecklistTracksOffline` no longer waits for Halo to be the frontmost app.
 - `FullScreenReads` in `NotchPresentingTests` is isolated to the main actor.
 - The timeline looks for the list that contains its whole frame, not only its height.
 - The canary workflow makes the Xcode it tests the system default, as `ci.yml` already does.
@@ -17,7 +18,7 @@ The Xcode 27 canary also fails on every push to develop: `AppTests/NotchPresenti
 ## Out of scope
 
 - The pull request workflow: the runner, its slots and its labels stay as they are.
-- Tests that ask `NSWorkspace` which app is frontmost. The host does not change that answer.
+- What `NSWorkspace` reports as the frontmost app. The host does not change that answer.
 
 ## Magic moment
 

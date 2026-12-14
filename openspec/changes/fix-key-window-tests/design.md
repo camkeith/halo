@@ -22,6 +22,8 @@ Measured on macOS 26.1 with a small AppKit program, started while another app wa
 
 WindowServer tells an app that it became active with an `appKitDefined` event, subtype `applicationActivated`. `TestHostFocus` sends that event to `NSApp` itself. AppKit then sets `isActive` and lets windows become key exactly as in the frontmost app, with public API only. The real focus does not move, so a person's typing stays in their app. A local event monitor drops `applicationDeactivated`, so a real change of app cannot take the key window in the middle of a test.
 
+No test needs the real focus any more. The calls to `NSApp.activate()` are gone from the test suites, and the opt-in `SettingsWindowTests.mountedModelsChecklistTracksOffline`, which waited up to 8 s for `NSWorkspace.frontmostApplication` to be Halo, checks its own key window instead.
+
 AppKit clears the active state once, when it takes the app's first event, so `TestHostFocus` takes one event first.
 
 ### D3: The host is an accessory app
@@ -48,5 +50,5 @@ A background view gives `RailViewport` the list's scroll view, which the opening
 
 ## Risks
 
-- Test windows are drawn over the app a person is using, full screen apps included, for as long as each test shows them. Before, `NSApp.activate()` could also take the keyboard or switch Spaces; tests that still call it can do so when macOS allows it.
+- Test windows are drawn over the app a person is using, full screen apps included, for as long as each test shows them. Before, `NSApp.activate()` could also take the keyboard or switch Spaces; app code under test that calls it can still do so when macOS allows it.
 - `NSWorkspace.frontmostApplication` still names the real frontmost app. A test must check `isKeyWindow`, not that Halo is frontmost.
