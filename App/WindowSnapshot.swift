@@ -111,6 +111,8 @@
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
             ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
             ("settings-general", { S.generalWindow() }),
+            ("settings-general-updates", { S.generalUpdatesWindow(offline: false) }),
+            ("settings-general-updates-offline", { S.generalUpdatesWindow(offline: true) }),
             ("settings-dictation", { S.window(S.dictation) }),
             ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),
             ("settings-dictation-attention", { S.window(S.dictationAttention) }),

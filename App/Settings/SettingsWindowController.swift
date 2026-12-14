@@ -29,6 +29,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
         var network: ModelEgressSettings? = nil
+        /// Update checks; nil, or a controller without feed settings, hides the Updates rows.
+        var updates: UpdateController? = nil
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -236,7 +238,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func makeLiveWindow() -> NSWindow {
         let panes = [
-            Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
+            Tab(
+                label: "General", symbol: "gearshape",
+                view: AnyView(GeneralHost(live: live, updates: sources.updates, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -268,7 +272,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 live.loginItem = sources.loginItem.status()
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
-            rerunSetup: { [weak self] in self?.sources.resetOnboarding() })
+            rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
+            setAutomaticUpdates: { [weak self] on in self?.sources.updates?.choose(on ? .automatic : .manual) },
+            checkForUpdates: { [weak self] in self?.sources.updates?.checkNow() })
     }
 
     var dictationActions: DictationSettingsActions {
@@ -499,10 +505,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
 private struct GeneralHost: View {
     let live: SettingsLive
+    let updates: UpdateController?
     let actions: GeneralSettingsActions
 
     var body: some View {
-        GeneralSettingsView(state: GeneralSettingsViewState(loginItem: live.loginItem), actions: actions)
+        GeneralSettingsView(
+            state: GeneralSettingsViewState(loginItem: live.loginItem, updates: updates?.settingsState),
+            actions: actions)
     }
 }
 

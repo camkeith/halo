@@ -10,5 +10,5 @@ import AppKit
 #endif
 app.delegate = appDelegate
 app.setActivationPolicy(.regular)
-app.mainMenu = MainMenu.make()
+app.mainMenu = MainMenu.make(checksForUpdates: appDelegate.updates.policy.isAvailable)
 withExtendedLifetime(appDelegate) { app.run() }

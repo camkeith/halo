@@ -24,7 +24,8 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
-            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil, showsSparkleNotice: Bool = false
+            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil, showsSparkleNotice: Bool = false,
+            updates: GeneralSettingsViewState.Updates? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -35,7 +36,8 @@
                 },
                 appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
             let general = GeneralSettingsView(
-                state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+                state: GeneralSettingsViewState(loginItem: loginItem, updates: updates),
+                actions: GeneralSettingsActions())
             let dictionaryView = DictionarySettingsView(
                 state: dictionary, actions: DictionarySettingsActions(), opening: opening)
             let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
@@ -110,6 +112,14 @@
 
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
+
+        /// General in a Distribution build with feed settings: the Updates rows, online or Offline (D6).
+        static func generalUpdatesWindow(offline: Bool) -> NSWindow {
+            let window = SettingsFixtures.window(dictation, updates: .init(automatic: !offline, offline: offline))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            scrollToEnd(window)
+            return window
+        }
 
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
         static func alwaysOnWindow() -> NSWindow { paneWindow(4) }

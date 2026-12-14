@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
     let modelEgressSettings: ModelEgressSettings
+    /// Update checks (add-release-pipeline D6): no controls and no driver unless the build carries strict feed settings.
+    private(set) lazy var updates = UpdateController.live(egress: modelEgressSettings, defaults: .standard)
     private lazy var downloadChoice = DownloadChoice(progress: progress, memoryBytes: HardwareMemory.bytes)
     /// The encrypted library; nil for a test host and a snapshot run, which never open it (add-local-store D10).
     private var localStore: LocalStore?
@@ -205,6 +207,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task {
                 await self.openStore()
             }
+        }
+    #else
+        /// The shipping lane binds its committed library before AppKit runs (`AppLaunch`). Speech, dictation and the
+        /// model roots wait on the provisioned topology (OD6); this composition shows the library and offers updates,
+        /// asking the first-contact question before the updater starts (D6, OD7 defaults).
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            do {
+                try HaloFonts.registerBundledFonts()
+            } catch {
+                HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
+            }
+            showMainWindow()
+            updates.launch()
+            updates.askIfNeeded()
         }
     #endif
 
@@ -571,6 +587,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 alwaysOn: alwaysOn,
                 history: historySettingsModel,
                 network: modelEgressSettings,
+                updates: updates,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
                 listener: { controller.listener },
@@ -692,6 +709,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showAbout(_ sender: Any?) {
         showSettings(tab: "About")
+    }
+
+    /// Check for Updates… (Distribution with feed settings only): asks the first-contact question if it is open.
+    @objc func checkForUpdates(_ sender: Any?) {
+        updates.checkNow()
     }
 
     @objc func showPrivacyPolicy(_ sender: Any?) {
@@ -920,6 +942,9 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
+        }
+        if menuItem.action == #selector(checkForUpdates(_:)) {
+            return updates.policy.canCheckNow
         }
         return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }

@@ -5,7 +5,8 @@ import HaloUI
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
-    static func make(registry: LibrarySectionRegistry = .shipping) -> NSMenu {
+    /// `checksForUpdates` adds Check for Updates…, only in a build that can update (add-release-pipeline D6).
+    static func make(registry: LibrarySectionRegistry = .shipping, checksForUpdates: Bool = false) -> NSMenu {
         let windowMenu = menu(
             "Window",
             [
@@ -28,7 +29,9 @@ enum MainMenu {
         let mainMenu = NSMenu()
         // The File menu holds only note commands, so it exists only when Notes ship.
         let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
-        for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
+        for submenu in [appMenu(checksForUpdates: checksForUpdates)] + fileMenu + [
+            editMenu(), viewMenu(registry: registry), windowMenu, helpMenu,
+        ] {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
@@ -36,11 +39,11 @@ enum MainMenu {
         return mainMenu
     }
 
-    private static func appMenu() -> NSMenu {
-        menu(
+    private static func appMenu(checksForUpdates: Bool) -> NSMenu {
+        let updates = checksForUpdates ? [item(UpdateCopy.menuTitle, #selector(AppDelegate.checkForUpdates(_:)))] : []
+        return menu(
             "Halo",
-            [
-                item("About Halo", #selector(AppDelegate.showAbout(_:))),
+            [item("About Halo", #selector(AppDelegate.showAbout(_:)))] + updates + [
                 .separator(),
                 // Opens the Settings window (add-dictation D11).
                 item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
