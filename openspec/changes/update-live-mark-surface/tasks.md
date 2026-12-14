@@ -31,7 +31,7 @@
 
 ## 6. Snapshots, docs and gates
 
-- [ ] 6.1 Run `make snapshots ONLY=floating-bar,live-mark,onboarding,notch`. Verify: the listening entries are flat; no new entry is needed.
+- [x] 6.1 Run the mark's snapshot entries. Verify: the listening entries are flat; no new entry is needed. Recorded 2026-12-14: `make snapshots ONLY=floating-bar-listening,floating-bar-ready,floating-bar-paused,live-mark,onboarding-microphone-good,onboarding-microphone-loud,notch-capture` finished with every window key. `live-mark-family` in light and dark, the bar, the plate and the notch's Listening and Warming were reviewed and show flat edges. They were not compared pixel by pixel with pre-change PNGs.
 - [x] 6.2 Update CLAUDE.md section 2, README.md, `Packages/HaloUI/CLAUDE.md` and `Design/Brand/README.md`. Verify: `make docs-check` passes.
 - [ ] 6.3 Run the full gate. Verify: `make lint`, `make build`, `make smoke`, `make test` and `make docs-check` pass.
 - [x] 6.4 Propose `update-website-live-mark-surface` for the website demo using the `motion.live.surface` tokens (D10). Verify: the change exists under `openspec/changes/` and passes `openspec validate --strict`.
