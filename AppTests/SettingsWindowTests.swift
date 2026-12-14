@@ -43,6 +43,7 @@ import Testing
             inactiveSeconds: { 0 },
             environment: { SettingsFixtures.environment },
             fetchSpeech: { SettingsFixtures.readySpeech },
+            readSpeech: { SettingsFixtures.readySpeech },
             ultraDownloading: { false },
             makeCapture: {
                 let capture = OnboardingModelTests.FakeCapture()
@@ -553,6 +554,30 @@ import Testing
         #expect(capture.stops == 1)
     }
 
+    /// Becoming key asks `prepare` once, then follows a load with `status` reads. `prepare` marks a model that is not
+    /// installed loading again, so polling it asked every second while the window was open (QA DIAG-5).
+    @Test func speechFollowsLoadsWithoutPreparingAgain() async throws {
+        let calls = SpeechCalls()
+        var sources = Self.sources(FakeWorld())
+        sources.fetchSpeech = {
+            calls.prepares += 1
+            return SpeechServiceStatus(engines: [.ultra: .loading, .parakeetV2: .loading], appleLanguages: [.en])
+        }
+        sources.readSpeech = {
+            calls.reads += 1
+            return SpeechServiceStatus(
+                engines: [.ultra: .notInstalled, .parakeetV2: .notInstalled], appleLanguages: [.en])
+        }
+        let controller = SettingsWindowController(sources: sources)
+        defer { controller.windowWillClose(Notification(name: NSWindow.willCloseNotification)) }
+        controller.windowDidBecomeKey(Self.key)
+        try await waitUntil { calls.reads == 1 }
+        // Long enough for another round of the once-a-second loop.
+        try await Task.sleep(for: .milliseconds(1_500))
+        #expect(calls.prepares == 1)
+        #expect(calls.reads == 1)
+    }
+
     /// Help › Acknowledgements opens About scrolled to its Acknowledgements section, not at the top (QA DIAG-12).
     @Test func acknowledgementsScrollsAboutToItsSection() async throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
@@ -654,6 +679,12 @@ import Testing
     window.orderFront(nil)
     window.contentView?.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(200))
+}
+
+/// Counts the Settings window's speech asks.
+@MainActor private final class SpeechCalls {
+    var prepares = 0
+    var reads = 0
 }
 
 /// Polls `condition` on the main actor for up to 5 s.

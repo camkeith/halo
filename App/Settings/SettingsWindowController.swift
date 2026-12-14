@@ -38,8 +38,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var dictationRunning: @MainActor () -> Bool
         var inactiveSeconds: @MainActor () -> TimeInterval
         var environment: @MainActor () -> InputEnvironment
-        /// Asks the speech service for its status.
+        /// Asks the speech service for its status and starts any load not running yet (`prepare`).
         var fetchSpeech: @MainActor () async -> SpeechServiceStatus?
+        /// Reads the speech service's status without starting a load, to follow loads already running (`status`).
+        var readSpeech: @MainActor () async -> SpeechServiceStatus?
         /// Parakeet Ultra's download or verification runs (observable through `ResourceCoordinator`).
         var ultraDownloading: @MainActor () -> Bool
         var makeCapture: @MainActor () -> any MicrophoneCapturing
@@ -418,15 +420,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if environment != live.environment { live.environment = environment }
     }
 
-    /// Asks the speech service now, then once a second while Parakeet Ultra or S1-mini loads, or for up to 30 s while
-    /// the boosting model starts.
+    /// Asks the speech service now, then reads its status once a second while Parakeet Ultra or S1-mini loads, or for
+    /// up to 30 s while the boosting model starts. Only the first ask is `prepare`: it marks a model that is not
+    /// installed or failed loading again, so polling it would never end while the window is open and would restart a
+    /// failed load every second (QA DIAG-5).
     private func refreshSpeech() {
         guard speechTask == nil else { return }
         speechTask = Task { [weak self] in
             var boostingPolls = 0
+            var first = true
             while !Task.isCancelled {
-                guard let fetch = self?.sources.fetchSpeech else { return }
-                let status = await fetch()
+                guard let ask = first ? self?.sources.fetchSpeech : self?.sources.readSpeech else { return }
+                first = false
+                let status = await ask()
                 guard let self, !Task.isCancelled else { return }
                 if let status { live.speech = status }
                 let boosting = boostingStarting(status) && boostingPolls < 30

@@ -106,19 +106,24 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
-    /// Asks the speech service for its status now, then once a second while an engine is loading.
+    /// Asks the speech service for its status now (`prepare`, which starts any load not yet running), then reads it
+    /// once a second while an engine is loading.
     private func refreshSpeech() {
         guard let speech, speechTask == nil else { return }
         speechTask = Task { [weak self] in
-            while !Task.isCancelled {
-                let status = try? await speech.prepare()
-                guard let self else { return }
-                live.speech = status
-                live.speechAnswered = true
-                guard status?.engines.values.contains(.loading) == true else { break }
-                try? await Task.sleep(for: .seconds(1))
+            let status = try? await speech.prepare()
+            guard let self, !Task.isCancelled else { return }
+            live.speech = status
+            live.speechAnswered = true
+            // Follows the loads with `status()`: `prepare` would mark a missing Parakeet v2 or a failed model loading
+            // again on every call, so the window would ask every second while open and restart a failed load.
+            if let status {
+                await speech.followLoads(from: status) { @MainActor [weak self] next in
+                    self?.live.speech = next
+                }
             }
-            self?.speechTask = nil
+            // A closed window cancelled this task and cleared it; a reopened one may already run the next.
+            if !Task.isCancelled { speechTask = nil }
         }
     }
 

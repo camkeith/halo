@@ -194,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 speechStatus = status
                 await retry?.noteStatus(status)
                 updateDictationStatus()
-                Task { await followSpeechLoads(status) }
+                Task { await followSpeechLoads(from: status) }
                 let engines = SpeechEngineID.allCases.compactMap { id in
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
@@ -715,6 +715,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.speechStatus = status
                     return status
                 },
+                readSpeech: { [weak self] in
+                    guard let status = try? await speech.status() else { return nil }
+                    self?.speechStatus = status
+                    return status
+                },
                 ultraDownloading: {
                     switch coordinator?.readiness[ultra] {
                     case .downloading, .verifying: true
@@ -1193,26 +1198,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// When the status has no engine for the dictation language, or a speech engine is still loading, asks the service
     /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
+    /// Only a missing engine asks `prepare`, which starts a load again; a load in progress is only read.
     private func refreshSpeechStatusIfNotReady() {
         guard let speechClient, let dictation, let speechStatus,
             Self.speechStatusIsSettling(speechStatus, language: dictation.settings.language)
         else { return }
+        let missing = speechStatus.engine(for: dictation.settings.language) == nil
         Task {
-            guard let status = try? await speechClient.prepare() else { return }
+            let status: SpeechServiceStatus?
+            if missing {
+                status = try? await speechClient.prepare()
+            } else {
+                status = try? await speechClient.status()
+            }
+            guard let status else { return }
             await noteSpeechStatus(status)
         }
     }
 
-    /// After the launch `prepare`, asks the service once a second while a speech engine loads, so the status menu's
-    /// engine line and retry follow Parakeet as it becomes ready (QA DIAG-5). Apple Speech can serve the language
-    /// while Parakeet loads, so a missing engine alone does not cover this.
-    private func followSpeechLoads(_ status: SpeechServiceStatus) async {
-        var status = status
-        while status.engines.values.contains(.loading) {
-            try? await Task.sleep(for: .seconds(1))
-            guard let speechClient, let next = try? await speechClient.prepare() else { return }
-            status = next
-            await noteSpeechStatus(next)
+    /// After the launch `prepare`, reads the service's status once a second while a speech engine loads, so the
+    /// status menu's engine line and retry follow Parakeet as it becomes ready (QA DIAG-5). Apple Speech can serve
+    /// the language while Parakeet loads, so a missing engine alone does not cover this. It reads with `status()`,
+    /// never `prepare()`: `prepare` marks a model that is not installed or failed loading again, so the loop would
+    /// never end and would restart a failed load every second.
+    private func followSpeechLoads(from status: SpeechServiceStatus) async {
+        guard let speechClient else { return }
+        await speechClient.followLoads(from: status) { @MainActor [weak self] next in
+            await self?.noteSpeechStatus(next)
         }
     }
 
@@ -1224,7 +1236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The status may still change: no engine serves `language` yet, or a speech engine is loading.
     static func speechStatusIsSettling(_ status: SpeechServiceStatus, language: DictationLanguage) -> Bool {
-        status.engine(for: language) == nil || status.engines.values.contains(.loading)
+        status.engine(for: language) == nil || status.isLoading
     }
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
