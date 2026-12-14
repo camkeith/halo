@@ -203,26 +203,25 @@ struct RealModelTests {
         let wholeStart = clock.now
         let whole = try await runner.transcribeWords(samples, language: .en)
         let wholeMs = Int((clock.now - wholeStart) / .milliseconds(1))
-        // The blocks decoded directly at the test's priority, outside the scheduler: separates the block split's own
-        // cost from the priority of `meetingRepass` jobs.
-        let ends = MeetingRepass.blockEnds(samples)
-        let directStart = clock.now
+        // The previous layout as a control (issue #117): 30 s blocks, each decoded by FluidAudio as its own windows
+        // with overlap, through the scheduler.
+        let controlStart = clock.now
+        let controlScheduler = AneScheduler()
+        var controlBlocks = 0
         var blockStart = 0
-        for end in ends {
-            _ = try await runner.transcribeWords(Array(samples[blockStart..<end]), language: .en)
-            blockStart = end
-        }
-        let directMs = Int((clock.now - directStart) / .milliseconds(1))
-        // K4's fallback, 60 s blocks, timed through the scheduler for the lead's block-length decision.
-        let fallbackStart = clock.now
-        let fallbackScheduler = AneScheduler()
-        for start in stride(from: 0, to: samples.count, by: 60 * SpeechAudioFormat.sampleRate) {
-            let block = Array(samples[start..<min(samples.count, start + 60 * SpeechAudioFormat.sampleRate)])
-            _ = try await fallbackScheduler.run(.meetingRepass, engine: .ultra) {
+        while blockStart < samples.count {
+            let rest = samples.count - blockStart
+            let limit = 30 * SpeechAudioFormat.sampleRate
+            let count = rest <= limit ? rest : MeetingRepass.splitPoint(samples[blockStart...], limit: limit)
+            let block = Array(samples[blockStart..<blockStart + count])
+            _ = try await controlScheduler.run(.meetingRepass, engine: .ultra) {
                 try await runner.transcribeWords(block, language: .en)
             }
+            blockStart += count
+            controlBlocks += 1
         }
-        let fallbackMs = Int((clock.now - fallbackStart) / .milliseconds(1))
+        let controlMs = Int((clock.now - controlStart) / .milliseconds(1))
+        let ends = MeetingRepass.blockEnds(samples)
         let repass = MeetingRepass(
             decoder: .parakeet(runner), scheduler: AneScheduler(), engine: .ultra, language: .en, echo: nil,
             voice: nil, gatedRanges: [], echoNotRemoved: false)
@@ -237,9 +236,11 @@ struct RealModelTests {
             Self.normalized(transcript.segments.map(\.text).joined(separator: " ")), reference)
         let wholeWER = Self.wordErrorRate(Self.normalized(whole.map(\.text).joined(separator: " ")), reference)
         print(
-            "RealModelTests: repass 600 s in \(ends.count) blocks asrMs=\(transcript.decodeMilliseconds) blocksDirectMs=\(directMs) sixtySecondBlocksMs=\(fallbackMs) wholeFileMs=\(wholeMs) blockWER=\(blockWER) wholeWER=\(wholeWER) differencePoints=\((blockWER - wholeWER) * 100) on \(Self.machine())"
+            "RealModelTests: repass 600 s in \(ends.count) blocks of two pieces asrMs=\(transcript.decodeMilliseconds) thirtySecondWindowedControlMs=\(controlMs) in \(controlBlocks) blocks wholeFileMs=\(wholeMs) blockWER=\(blockWER) wholeWER=\(wholeWER) differencePoints=\((blockWER - wholeWER) * 100) on \(Self.machine())"
         )
         #expect(transcript.decodeMilliseconds <= 3_000)
+        // K4: the split may cost at most 0.3 points of WER against one whole-file call.
+        #expect((blockWER - wholeWER) * 100 <= 0.3)
         #expect(!transcript.segments.isEmpty)
         try expectUltraUnchanged()
     }

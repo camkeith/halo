@@ -5,8 +5,8 @@ import Testing
 
 @testable import HaloSpeechEngine
 
-/// The post-meeting pass with fake decoders (add-meeting-capture D11): block boundaries, timeline offsets, gating,
-/// Apple routing and failure.
+/// The post-meeting pass with fake decoders (add-meeting-capture D11): piece and block boundaries, timeline offsets,
+/// gating, Apple routing and failure.
 @Suite(.timeLimit(.minutes(1))) struct MeetingRepassTests {
     static let second = SpeechAudioFormat.sampleRate
 
@@ -43,46 +43,100 @@ import Testing
         return transcript
     }
 
+    static let silences = [13.5, 27, 40.5, 54, 67.5]
+
     @Test func blockBoundaries() {
-        let samples = Self.audio(seconds: 75, silences: [27.5, 56])
-        let ends = MeetingRepass.blockEnds(samples)
-        #expect(ends.count == 3)
-        #expect(ends.last == samples.count)
+        let samples = Self.audio(seconds: 75, silences: Self.silences)
+        let plan = MeetingRepass.plan(samples)
+        let pieceEnds = plan.flatMap { $0 }
+        #expect(plan.map(\.count) == [2, 2, 2])
+        #expect(pieceEnds.last == samples.count)
         var start = 0
-        for end in ends {
-            #expect(end - start <= MeetingRepass.blockSamples)
+        for end in pieceEnds {
+            #expect(end - start <= MeetingRepass.pieceSamples)
             start = end
         }
-        for (end, silence) in zip(ends.dropLast(), [27.5, 56.0]) {
-            #expect(abs(Double(end) / Double(Self.second) - silence) < 0.15, "block ends at \(end)")
+        start = 0
+        for end in MeetingRepass.blockEnds(samples) {
+            #expect(end - start <= 30 * Self.second)
+            start = end
+        }
+        for (end, silence) in zip(pieceEnds.dropLast(), Self.silences) {
+            #expect(abs(Double(end) / Double(Self.second) - silence) < 0.15, "piece ends at \(end)")
             #expect(samples[end] == 0)
         }
+        #expect(MeetingRepass.blockEnds(samples).count == 3)
     }
 
-    @Test func blocksEndWithinTheLastFourSecondsOfSteadyAudio() {
+    @Test func piecesEndWithinTheLastFourSecondsOfSteadyAudio() {
         let samples = [Float](repeating: 0.5, count: 70 * Self.second)
-        let ends = MeetingRepass.blockEnds(samples)
-        // A tie picks the earliest quiet window: 26 s plus half of 200 ms.
-        #expect(ends.first == 26 * Self.second + Self.second / 10)
-        #expect(ends.allSatisfy { $0 > 0 })
+        let plan = MeetingRepass.plan(samples)
+        // A tie picks the earliest quiet window: 11 s plus half of 200 ms, so a block of two is 22.2 s.
+        #expect(plan.first == [11 * Self.second + Self.second / 10, 22 * Self.second + Self.second / 5])
+        #expect(plan.allSatisfy { $0.count <= 2 })
     }
 
-    @Test func eachBlockIsOneRepassJobWithTimesOnTheTrack() async throws {
+    /// While the track is open, a block waits until its second piece's end is known: a rest of 15 s or less could
+    /// still move it.
+    @Test func aBlockWaitsForItsSecondPiecesEnd() {
+        let samples = Self.audio(seconds: 28, silences: [13.5])
+        #expect(MeetingRepass.nextBlock(samples[...], final: false) == nil)
+        // The earliest all-silent 200 ms window of the silence at 13.35 to 13.65 s starts at 13.35 s: its middle is 13.45 s.
+        #expect(MeetingRepass.nextBlock(samples[...], final: true) == [215_200, 232_800])
+        let longer = Self.audio(seconds: 32, silences: [13.5, 27])
+        #expect(MeetingRepass.nextBlock(longer[...], final: false) == [215_200, 216_000])
+        #expect(MeetingRepass.nextBlock(Array(longer.prefix(10 * Self.second))[...], final: false) == nil)
+        #expect(MeetingRepass.nextBlock([Float]()[...], final: true) == nil)
+    }
+
+    @Test func eachPieceRunsInsideARepassJobWithTimesOnTheTrack() async throws {
         let runner = FakeRunner(words: { call, _ in
-            [TimedWord(text: "block\(call).", startMilliseconds: 1_000, endMilliseconds: 1_500)]
+            [TimedWord(text: "piece\(call).", startMilliseconds: 1_000, endMilliseconds: 1_500)]
         })
-        let samples = Self.audio(seconds: 75, silences: [27.5, 56])
+        let samples = Self.audio(seconds: 75, silences: Self.silences)
         let session = await Self.repass(runner)
         await Self.feed(session, samples)
         let transcript = try Self.transcript(await session.finish())
-        let starts = MeetingRepass.blockEnds(samples).dropLast().map { $0 * 1_000 / Self.second }
+        let starts = MeetingRepass.plan(samples).flatMap { $0 }.dropLast().map { $0 * 1_000 / Self.second }
         #expect(transcript.segments.map(\.startMilliseconds) == [1_000] + starts.map { $0 + 1_000 })
-        #expect(transcript.segments.map(\.text) == ["block0.", "block1.", "block2."])
+        #expect(transcript.segments.map(\.text) == (0..<6).map { "piece\($0)." })
         #expect(transcript.segments.allSatisfy { !$0.gated })
         #expect(transcript.audioMilliseconds == 75_000)
         let calls = runner.calls.withLock { $0 }
-        #expect(calls.wordJobs == [.meetingRepass, .meetingRepass, .meetingRepass])
+        #expect(calls.wordJobs == [AneJobKind?](repeating: .meetingRepass, count: 6))
         #expect(calls.wordInputs.flatMap { $0 } == samples)
+        #expect(calls.wordInputs.allSatisfy { $0.count <= MeetingRepass.pieceSamples })
+    }
+
+    final class Flag: Sendable {
+        let value = Mutex(false)
+    }
+
+    /// One scheduler job per block: both pieces of a block run inside the job it started, and the next block is a new
+    /// job, so the P3 gate (a dictation or a live meeting opening) holds it until the gate clears.
+    @Test func aBlocksTwoPiecesShareOneJobAndTheNextBlockWaitsForTheGate() async throws {
+        let gate = Gate()
+        let blocked = Flag()
+        let scheduler = AneScheduler(postJobsBlocked: { blocked.value.withLock { $0 } })
+        let runner = FakeRunner(transcribeGate: gate)
+        let samples = Self.audio(seconds: 75, silences: Self.silences)
+        let session = MeetingRepass(
+            decoder: .parakeet(runner), scheduler: scheduler, engine: .ultra, language: .en, echo: nil, voice: nil,
+            gatedRanges: [], echoNotRemoved: false)
+        let feeding = Task { await Self.feed(session, samples) }
+        await eventually("the first piece is decoding") { runner.calls.withLock { $0.wordInputs.count } == 1 }
+        blocked.value.withLock { $0 = true }
+        gate.open()
+        await eventually("the second piece ran in the same job") {
+            runner.calls.withLock { $0.wordInputs.count } == 2
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(runner.calls.withLock { $0.wordInputs.count } == 2)
+        blocked.value.withLock { $0 = false }
+        await scheduler.dispatchIfIdle()
+        await feeding.value
+        _ = await session.finish()
+        #expect(runner.calls.withLock { $0.wordInputs.count } == 6)
     }
 
     @Test func aGatedBlockKeepsOnlySpeechWindowsAndMarksItsSegments() async throws {
@@ -95,7 +149,9 @@ import Testing
             runner, gated: [MeetingTimeRange(startMilliseconds: 0, endMilliseconds: 20_000)], voice: FakeVoice())
         await Self.feed(session, samples)
         let transcript = try Self.transcript(await session.finish())
-        #expect(transcript.segments.map(\.gated) == [true, false])
+        #expect(transcript.segments.count == runner.calls.withLock { $0.wordInputs.count })
+        #expect(transcript.segments.contains { $0.gated } && transcript.segments.contains { !$0.gated })
+        #expect(transcript.segments.allSatisfy { $0.gated == ($0.startMilliseconds < 20_000) })
         let decoded = runner.calls.withLock { $0.wordInputs }.flatMap { $0 }
         #expect(decoded.count == samples.count)
         // Inside the gated span no leakage window survives; after it, every sample is untouched.
@@ -125,11 +181,12 @@ import Testing
     }
 
     @Test func aFailingDecoderReportsWhereItStopped() async throws {
+        // Call 2 is the first piece of the second block.
         let runner = FakeRunner(words: { call, _ in
-            if call == 1 { throw FakeError() }
+            if call == 2 { throw FakeError() }
             return [TimedWord(text: "fine.", startMilliseconds: 0, endMilliseconds: 500)]
         })
-        let samples = Self.audio(seconds: 75, silences: [27.5, 56])
+        let samples = Self.audio(seconds: 75, silences: Self.silences)
         let session = await Self.repass(runner)
         await Self.feed(session, samples)
         guard case .failed(let failure) = await session.finish() else {
@@ -138,7 +195,7 @@ import Testing
         }
         let firstEnd = try #require(MeetingRepass.blockEnds(samples).first)
         #expect(failure.stoppedMilliseconds == firstEnd * 1_000 / Self.second)
-        #expect(runner.calls.withLock { $0.wordInputs.count } == 2)
+        #expect(runner.calls.withLock { $0.wordInputs.count } == 3)
     }
 
     @Test func japaneseRoutesToTheAppleEngine() async throws {

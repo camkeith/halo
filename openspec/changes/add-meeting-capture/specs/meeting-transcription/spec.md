@@ -109,15 +109,23 @@ The service SHALL run VAD on each live track with one stream state and a remaind
 - **THEN** no gating happens
 
 ### Requirement: Post-meeting batch pass
-After stop or recovery, each kept track SHALL use the language's final engine (batch Ultra with library defaults for Ultra languages). Each `meetingRepass` job SHALL cover at most 30 s, ending at the lowest-RMS 200 ms in the last 4 s before that limit. Ultra ASR SHALL take at most 3 s per 10 minutes on the M4 Max.
+After stop or recovery, each kept track SHALL use the language's final engine (batch Ultra with library defaults for Ultra languages). The track SHALL be split into pieces of at most 15 s, each ending at the lowest-RMS 200 ms in its last 4 s unless it ends the track. Each `meetingRepass` job SHALL cover one block of at most two pieces, decoded concurrently for Ultra. Ultra ASR SHALL take at most 3 s per 10 minutes on the M4 Max.
 
 #### Scenario: Block boundaries
-- **WHEN** 75 s of synthetic audio with silences at 27.5 s and 56 s is split
-- **THEN** the blocks end inside those silences and no block exceeds 30 s
+- **WHEN** 75 s of synthetic audio with silences at 13.5 s, 27 s, 40.5 s, 54 s and 67.5 s is split
+- **THEN** the pieces end inside those silences, no piece exceeds 15 s, and the three blocks of two pieces each end inside the silences at 27 s and 54 s and at the track's end
+
+#### Scenario: One job per block
+- **WHEN** a block's first piece is decoding and a dictation opens before the block's second piece starts
+- **THEN** the second piece runs inside the same job, and the next block starts only after the dictation's P3 gate clears
 
 #### Scenario: Budget (opt-in)
 - **WHEN** `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` runs the repass budget test on a 10-minute fixture on the M4 Max
 - **THEN** the measured ASR time is at most 3 s and is recorded with chip, macOS build and power state
+
+#### Scenario: Split costs little accuracy (opt-in)
+- **WHEN** the same run decodes the fixture as blocks and as one whole-file call
+- **THEN** the blocks' WER is at most 0.3 points above the whole-file WER
 
 ### Requirement: Atomic final transcript publication
 Only after every track with kept audio finishes decoding SHALL one transaction replace the previous segments of all reprocessed tracks, update final metadata, and mark the meeting `done`.

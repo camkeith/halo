@@ -42,8 +42,20 @@ public protocol ParakeetRunner: Sendable {
     /// One pass with the library defaults (one window up to 15 s, FluidAudio's own 15 s windows with overlap beyond)
     /// that returns each word with its times from the start of `samples` (add-meeting-capture D9, D11).
     func transcribeWords(_ samples: [Float], language: DictationLanguage) async throws -> [TimedWord]
+    /// Each piece (at most 15 s, one encoder window) decoded independently, concurrently where the runner can, with
+    /// each piece's words timed from the start of that piece (add-meeting-capture D11).
+    func transcribePieces(_ pieces: [[Float]], language: DictationLanguage) async throws -> [[TimedWord]]
     /// Runs the encoder once so the model is resident on the ANE (D6).
     func prewarm() async throws
+}
+
+extension ParakeetRunner {
+    /// One `transcribeWords` call per piece, in order.
+    public func transcribePieces(_ pieces: [[Float]], language: DictationLanguage) async throws -> [[TimedWord]] {
+        var results: [[TimedWord]] = []
+        for piece in pieces { results.append(try await transcribeWords(piece, language: language)) }
+        return results
+    }
 }
 
 /// One recognized word and its times in milliseconds from the start of the decoded audio.

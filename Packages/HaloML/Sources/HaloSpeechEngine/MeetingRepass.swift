@@ -3,10 +3,16 @@ import HaloCore
 
 /// The post-meeting pass over one stored track (add-meeting-capture D10, D11). The app streams the track in order
 /// (and, for a Me track on speakers, the Others track as the echo reference); the pass removes echo inside the speaker
-/// spans, keeps only voice windows inside the bleed-gated spans, splits the audio into blocks of at most 30 s that each
-/// end at the quietest 200 ms of their last 4 s, and decodes each block as one `meetingRepass` scheduler job inside a
-/// `meetingRepassBlock` signpost: Parakeet with the library defaults, or Apple `SpeechTranscriber` for the languages
-/// only it serves. Segments carry track-timeline times. A failure stops the pass and reports where it stopped.
+/// spans, keeps only voice windows inside the bleed-gated spans, and splits the audio into pieces of at most 15 s (one
+/// encoder window each) that each end at the quietest 200 ms of their last 4 s. Two pieces make a block of at most
+/// 30 s, decoded as one `meetingRepass` scheduler job inside a `meetingRepassBlock` signpost: Parakeet with its two
+/// pieces decoding at once, or Apple `SpeechTranscriber` over the whole block for the languages only it serves.
+/// Segments carry track-timeline times. A failure stops the pass and reports where it stopped.
+///
+/// Why pieces (issue #117): FluidAudio 0.18.5 decodes a 30 s block as three full 15 s windows (silence-aligned starts
+/// and an end-aligned last window), and the encoder calls of a block's windows run one after another on the ANE, so a
+/// 30 s block cost about three encoder windows plus the last window's decoder loop. Two single-window pieces cost two
+/// encoder windows plus one decoder loop, for the same 30 s bound on the job a dictation can wait behind.
 actor MeetingRepass: MeetingSessionHandling {
     /// The engine that decodes the blocks.
     enum Decoder: Sendable {
@@ -14,7 +20,10 @@ actor MeetingRepass: MeetingSessionHandling {
         case apple(any SpeechRecognizerBackend)
     }
 
-    static let blockSamples = 30 * SpeechAudioFormat.sampleRate
+    /// One encoder window: FluidAudio decodes audio up to this length as a single window (`maxModelSamples`).
+    static let pieceSamples = 15 * SpeechAudioFormat.sampleRate
+    static let piecesPerBlock = 2
+    static let blockSamples = piecesPerBlock * pieceSamples
     static let searchSamples = 4 * SpeechAudioFormat.sampleRate
     static let quietSamples = SpeechAudioFormat.sampleRate / 5
     static let hopSamples = SpeechAudioFormat.sampleRate / 100
@@ -140,26 +149,41 @@ actor MeetingRepass: MeetingSessionHandling {
         } else {
             pending += samples
         }
-        while pending.count >= Self.blockSamples || (final && !pending.isEmpty) {
-            // More audio may follow a full block, so it splits; only the track's end takes the rest whole.
-            let count = final && pending.count <= Self.blockSamples ? pending.count : Self.splitPoint(pending[...])
-            try await decodeBlock(count: count)
+        while let pieces = Self.nextBlock(pending[...], final: final) {
+            try await decodeBlock(pieces: pieces)
         }
     }
 
-    private func decodeBlock(count: Int) async throws {
+    /// Decodes the next block, given as the lengths of its pieces from the start of `pending`.
+    private func decodeBlock(pieces: [Int]) async throws {
+        let count = pieces.reduce(0, +)
         let block = Array(pending[0..<count])
+        var slices: [[Float]] = []
+        var pieceStarts: [Int] = []
+        var start = 0
+        for length in pieces {
+            slices.append(Array(block[start..<start + length]))
+            pieceStarts.append(start * 1_000 / SpeechAudioFormat.sampleRate)
+            start += length
+        }
         let offset = blockStart * 1_000 / SpeechAudioFormat.sampleRate
         let (decoder, language) = (decoder, language)
         let clock = ContinuousClock()
         let began = clock.now
-        let words = try await scheduler.run(.meetingRepass, engine: engine) {
+        let words = try await scheduler.run(.meetingRepass, engine: engine) { [slices, pieceStarts] in
             let signposter = HaloLog.signposter
             let interval = signposter.beginInterval("meetingRepassBlock", id: signposter.makeSignpostID())
             defer { signposter.endInterval("meetingRepassBlock", interval) }
             switch decoder {
             case .parakeet(let runner):
-                return try await runner.transcribeWords(block, language: language)
+                let decoded = try await runner.transcribePieces(slices, language: language)
+                return zip(decoded, pieceStarts).flatMap { words, pieceStart in
+                    words.map {
+                        TimedWord(
+                            text: $0.text, startMilliseconds: $0.startMilliseconds + pieceStart,
+                            endMilliseconds: $0.endMilliseconds + pieceStart)
+                    }
+                }
             case .apple(let backend):
                 // Apple returns text only: the block is one span.
                 let session = try await backend.makeSession(language: language)
@@ -188,12 +212,33 @@ actor MeetingRepass: MeetingSessionHandling {
         blockStart += count
     }
 
-    /// Where a block that starts at `samples.startIndex` and holds at least 30 s ends: the middle of the quietest
-    /// 200 ms (lowest energy, the earliest on a tie) among the windows that start every 10 ms in its last 4 s, so a
-    /// boundary falls between words on normal speech and no block exceeds 30 s. Returns a count from the start.
-    static func splitPoint(_ samples: ArraySlice<Float>) -> Int {
+    /// The pieces of the next block of `samples` (their lengths from its start), or nil while more audio must arrive:
+    /// up to two pieces, each split by `splitPoint` while more than 15 s remain; only the track's end (`final`) takes a
+    /// shorter rest whole.
+    static func nextBlock(_ samples: ArraySlice<Float>, final: Bool) -> [Int]? {
+        var pieces: [Int] = []
+        var start = samples.startIndex
+        while pieces.count < piecesPerBlock, start < samples.endIndex {
+            let rest = samples.endIndex - start
+            if rest <= pieceSamples {
+                // More audio may follow, and it would move this piece's end: wait, unless the track has ended.
+                guard final else { return nil }
+                pieces.append(rest)
+            } else {
+                pieces.append(splitPoint(samples[start...]))
+            }
+            start += pieces[pieces.count - 1]
+        }
+        return pieces.isEmpty ? nil : pieces
+    }
+
+    /// Where a piece that starts at `samples.startIndex` and has more than `limit` samples after it ends: the middle of
+    /// the quietest 200 ms (lowest energy, the earliest on a tie) among the windows that start every 10 ms in its last
+    /// 4 s, so a boundary falls between words on normal speech and no piece exceeds `limit` (15 s, one encoder window).
+    /// Returns a count from the start.
+    static func splitPoint(_ samples: ArraySlice<Float>, limit: Int = pieceSamples) -> Int {
         let base = samples.startIndex
-        let searchStart = blockSamples - searchSamples
+        let searchStart = limit - searchSamples
         var squares = [Double](repeating: 0, count: searchSamples + 1)
         for index in 0..<searchSamples {
             let sample = Double(samples[base + searchStart + index])
@@ -213,13 +258,21 @@ actor MeetingRepass: MeetingSessionHandling {
 
     /// The block ends a whole track would get, as sample positions (the last is the track's end).
     static func blockEnds(_ samples: [Float]) -> [Int] {
-        var ends: [Int] = []
+        plan(samples).map { $0.last ?? 0 }
+    }
+
+    /// The piece ends of every block a whole track would get, as sample positions.
+    static func plan(_ samples: [Float]) -> [[Int]] {
+        var blocks: [[Int]] = []
         var start = 0
-        while start < samples.count {
-            let rest = samples.count - start
-            start += rest <= blockSamples ? rest : splitPoint(samples[start...])
-            ends.append(start)
+        while let pieces = nextBlock(samples[start...], final: true) {
+            var ends: [Int] = []
+            for length in pieces {
+                start += length
+                ends.append(start)
+            }
+            blocks.append(ends)
         }
-        return ends
+        return blocks
     }
 }
