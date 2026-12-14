@@ -193,6 +193,29 @@ public final class TextInserter {
         return result
     }
 
+    #if DEBUG
+        /// A benchmark write may target only its scratch document. There is no keyed or clipboard fallback.
+        public func insertInScratch(
+            _ text: String, target: InsertionTarget, write: (ElementToken) async -> DebugScratchWrite
+        ) async -> DebugScratchInsertion {
+            guard target.appClass == .native, let element = target.element, !element.isSecure else {
+                return .wrongTarget
+            }
+            switch await write(element.token) {
+            case .wrongTarget:
+                return .wrongTarget
+            case .failed:
+                return .failed
+            case .wrote(let before):
+                let result = InsertionResult(
+                    route: .axWrite(fallback: .refused), appClass: target.appClass, outcome: .failed(.nothingHeard))
+                guard let verified = await finishAXWrite(result, token: element.token, before: before, text: text)
+                else { return .failed }
+                return .completed(verified)
+            }
+        }
+    #endif
+
     /// Starts the session's clipboard snapshot on the snapshotter's queue when the clipboard policy lets Halo read
     /// it (D7, D8); nil when it does not, so a macOS 27 Ask policy never sees a read.
     public func beginSnapshot() -> PendingSnapshot? {
@@ -248,16 +271,10 @@ public final class TextInserter {
             guard wrote else {
                 return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
             }
-            result.dispatchedAt = clock.now
-            let verify = await readBack(token, before: before, window: Self.axReadBackWindow, immediate: true) {
-                Self.writeLanded($0, before: before, text: text)
-            }
-            // Unchanged: the write was a silent no-op, so the keyed route runs once. Changed
-            // but not matching: never written again, because a second write can duplicate.
-            if verify == .failed {
+            guard let verified = await finishAXWrite(result, token: token, before: before, text: text) else {
                 return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
             }
-            settle(verify, &result)
+            return (verified, nil)
         case .paste(let keyCode):
             let terminal = target.appClass == .terminal
             let shaped = terminal ? TerminalText.shape(text) : text
@@ -315,6 +332,20 @@ public final class TextInserter {
             }
         }
         return (result, nil)
+    }
+
+    private func finishAXWrite(
+        _ original: InsertionResult, token: ElementToken, before: TextState?, text: String
+    ) async -> InsertionResult? {
+        var result = original
+        result.dispatchedAt = clock.now
+        let verify = await readBack(token, before: before, window: Self.axReadBackWindow, immediate: true) {
+            Self.writeLanded($0, before: before, text: text)
+        }
+        // An unchanged field permits the ordinary route's fallback. A changed but unverified field is never written again.
+        guard verify != .failed else { return nil }
+        settle(verify, &result)
+        return result
     }
 
     /// The field was not changed. The caller cancels a snapshot that no route used.

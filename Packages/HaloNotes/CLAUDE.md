@@ -35,7 +35,7 @@ The Halo Markdown profile in pure Swift: parsing notes into plain `Sendable` val
 - Edits are byte exact: every edit returns a `TextChange`, and bytes outside its replacements are identical to the input (line endings, front matter formatting, unknown YAML and a byte order mark included). Each edit suite asserts it.
 - Parsing never changes text: the depth 0 blocks and the gaps between them tile the input, and two parses of the same input are equal.
 - Titles, aliases, tag levels and property names compare through `HaloCore`'s `TitleKey`, never a case-insensitive `String` compare or SQLite `lower()`.
-- Confinement: only files under `Packages/HaloNotes/` (its sources and its own tests) import `Markdown`, and only this manifest names swift-markdown or swift-cmark (lint guard 14, `notesConfinement`). Only `Halo.app` links HaloNotes, directly and through `HaloUI`; no XPC service imports it (smoke check 18, `notesConfinement`). `HaloAppTests` imports it without linking it (`link: false`).
+- Confinement: only files under `Packages/HaloNotes/` (its sources and its own tests) import `Markdown`, and only this manifest names swift-markdown or swift-cmark (lint guard 15, `notesConfinement`). Only `Halo.app` links HaloNotes, directly and through `HaloUI`; no XPC service imports it (smoke check 18, `notesConfinement`). `HaloAppTests` imports it without linking it (`link: false`).
 - Never log a title, body, link target, tag, property name or value, alias, attachment name or host. `HaloLog.notes` lines carry codes, counts and durations only (the guard rejects interpolations of `title`, `body`, `text`, `name`, `path`, `host` and `alias`).
 
 ## Tests
@@ -48,4 +48,4 @@ The Halo Markdown profile in pure Swift: parsing notes into plain `Sendable` val
 
 - `swift test --package-path Packages/HaloNotes` runs the package suites without Xcode.
 - `make test` runs every HaloNotes suite through the Halo scheme (`HaloNotes/HaloNotesTests`), as CI does.
-- `make lint` runs guard 14 (`notesConfinement`); `make smoke` runs check 18.
+- `make lint` runs guard 15 (`notesConfinement`); `make smoke` runs check 18.

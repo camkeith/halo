@@ -1,7 +1,8 @@
 ---
-// The features page (add-website D3, D4): the hero, six sections and the footer, with every
-// string of D4. Each demonstration is a React island hydrated about one viewport before it scrolls
-// in (D31), whose server render is its end frame; the bar state strip is static markup.
+// The features page (add-website D3, D4): the hero, six sections, the Benchmarks section
+// (add-asr-benchmarks D12) and the footer, with every string of D4. Each demonstration is a React
+// island hydrated about one viewport before it scrolls in (D31), whose server render is its end
+// frame; the bar state strip is static markup.
 import Base from '../layouts/Base.astro';
 import Plate from '../components/Plate.astro';
 import Link from '../components/Link.astro';
@@ -14,6 +15,7 @@ import BarNotch from '../islands/BarNotch';
 import OnThisMac from '../islands/OnThisMac';
 import { Glyph } from '../islands/lib/marks';
 import { LiveMark } from '../islands/lib/live';
+import Benchmarks from '../components/Benchmarks.astro';
 import { availability, repository } from '../site';
 
 // Hydrate about one viewport early, so arming happens out of view (D31, K20).
@@ -155,5 +157,7 @@ const steps = [
         </Plate>
       </div>
     </section>
+
+    <Benchmarks />
   </main>
 </Base>
