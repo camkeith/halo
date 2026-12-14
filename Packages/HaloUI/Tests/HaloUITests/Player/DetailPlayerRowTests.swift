@@ -220,6 +220,41 @@ import Testing
         #expect(still.layer?.animationKeys() == nil)
     }
 
+    /// The fill follows its word when the text reflows (a window resize or the sidebar), not only on the next word.
+    @Test func theFillFollowsItsWordWhenTheTextReflows() throws {
+        let reading = Self.reading("alpha beta gamma delta epsilon zeta eta theta", width: 600)
+        let text = reading.string as NSString
+        let theta = text.range(of: "theta")
+        reading.apply(ReadingHighlight(playedUpperBound: NSMaxRange(theta), current: theta), rate: 1)
+        let wide = try #require(reading.rect(ofTextRange: theta))
+        #expect(abs(reading.currentFill.frame.minY - wide.minY) < 0.5)
+
+        reading.setFrameSize(NSSize(width: 90, height: 400))
+        reading.layout()
+        let narrow = try #require(reading.rect(ofTextRange: theta))
+        #expect(narrow.minY > wide.minY)
+        #expect(abs(reading.currentFill.frame.minY - narrow.minY) < 0.5)
+        #expect(abs(reading.currentFill.frame.minX - (narrow.minX - 2)) < 0.5)
+    }
+
+    /// Like a system slider, the contour and the speed chip join the Tab loop only with keyboard navigation on, so a
+    /// window never opens with the contour's ring drawn at rest; a click still focuses them.
+    @Test func theContourAndChipJoinTheTabLoopOnlyWithKeyboardNavigation() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.titled], backing: .buffered,
+            defer: true)
+        window.isReleasedWhenClosed = false
+        let views: [NSView] = [
+            WaveformView(frame: NSRect(x: 0, y: 0, width: 400, height: 60)),
+            SpeedChip(frame: NSRect(x: 420, y: 0, width: 60, height: 28)),
+        ]
+        for view in views {
+            window.contentView?.addSubview(view)
+            #expect(view.acceptsFirstResponder)
+            #expect(view.canBecomeKeyView == NSApp.isFullKeyboardAccessEnabled)
+        }
+    }
+
     // MARK: Glide planner
 
     @Test func theFillJumpsToAWordOnTheNextLineFragment() throws {

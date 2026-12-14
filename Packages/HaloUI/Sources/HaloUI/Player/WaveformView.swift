@@ -51,6 +51,8 @@ import QuartzCore
 
     public override var isFlipped: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
+    /// Tab reaches it only with keyboard navigation on, like a system slider, so a window never opens with its ring.
+    public override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled && super.canBecomeKeyView }
     public override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: Self.contourHeight + Self.rulerHeight)
     }

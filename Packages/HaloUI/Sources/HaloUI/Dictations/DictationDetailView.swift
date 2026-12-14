@@ -737,6 +737,19 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     override func layout() {
         super.layout()
         if abs(frame.height - intrinsicContentSize.height) > 0.5 { invalidateIntrinsicContentSize() }
+        placeFillAfterReflow()
+    }
+
+    /// A reflow (a window resize, the sidebar) moves the current word, so its fill and underline move with it at once.
+    private func placeFillAfterReflow() {
+        guard let currentRange, !currentFill.isHidden, let rect = rect(ofTextRange: currentRange) else { return }
+        let frame = rect.insetBy(dx: -2, dy: 0)
+        guard frame != currentFill.frame else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        currentFill.frame = frame
+        contrastUnderline.frame = CGRect(x: rect.minX, y: rect.maxY - 1.5, width: rect.width, height: 1.5)
+        CATransaction.commit()
     }
 }
 
