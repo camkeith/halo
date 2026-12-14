@@ -3,9 +3,12 @@ import SwiftUI
 /// The floating dictation bar. It takes a value state and its actions (`open` is a notice's action: Open, Undo or
 /// Add; `cancel` is a confirmation's Cancel; each acts only on a notice that offers it).
 /// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
+/// `rehearsal` draws the same shapes and motion without gold, for the onboarding demo and practice, which do not
+/// listen (add-onboarding-shortcuts D6); the live panel never sets it.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
+    private let rehearsal: Bool
     private let pause: () -> Void
     private let hide: () -> Void
     private let open: () -> Void
@@ -21,10 +24,12 @@ public struct FloatingBarView: View {
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
         open: @escaping () -> Void = {},
-        cancel: @escaping () -> Void = {}
+        cancel: @escaping () -> Void = {},
+        rehearsal: Bool = false
     ) {
         self.model = model
         self.level = level
+        self.rehearsal = rehearsal
         self.pause = pause
         self.hide = hide
         self.open = open
@@ -107,7 +112,7 @@ public struct FloatingBarView: View {
     }
 
     private var mark: some View {
-        LiveMarkView(model: model, level: level)
+        LiveMarkView(model: model, level: level, rehearsal: rehearsal)
             .frame(width: 28, height: 28)
             .accessibilityHidden(true)
     }
@@ -174,12 +179,14 @@ public struct FloatingBarView: View {
         .accessibilityLabel(label)
     }
 
+    /// The rehearsal bar sits on the onboarding plate's stone, so it takes the solid plate: glass there has nothing
+    /// to refract and, in the window captures, drew over the mark and the label.
     @ViewBuilder private var plate: some View {
         let foreground =
             content
             .padding(HaloTokens.Spacing.xs)
             .frame(width: model.size.width, height: model.size.height)
-        if reduceTransparency {
+        if reduceTransparency || rehearsal {
             foreground.background {
                 shape.fill(HaloTokens.Color.barTint.color)
                     .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))

@@ -242,6 +242,7 @@ public struct DictationsEmptyStateView: View {
     private func perform(_ action: DictationsEmptyKind.Action) {
         switch action {
         case .openPrivacySettings: actions.openPrivacySettings()
+        case .openDictationSettings: actions.openDictationSettings()
         case .openDiagnostics: actions.openDiagnostics()
         }
     }
