@@ -350,14 +350,11 @@ import Testing
         #expect(filtered.selection == "a")
     }
 
-    @Test func copyReadsCopiedAndAFailedDeleteSaysSo() {
+    @Test func copyReadsCopied() {
         #expect(detailState(detail()).copyTitle == "Copy")
         var copied = detail()
         copied.copied = true
         #expect(detailState(copied).copyTitle == "Copied")
-        var failed = detail()
-        failed.deleteFailed = true
-        #expect(detailState(failed).failureLine == DictationsCopy.deleteFailed)
     }
 
     // MARK: Accessibility, keyboard and menu
@@ -451,7 +448,7 @@ import Testing
         for kind in kinds { strings += [kind.title, kind.sentence, kind.actionTitle].compactMap { $0 } }
         strings += [
             DictationsCopy.deleteTitle, DictationsCopy.deleteMessage, DictationsCopy.deleteButton,
-            DictationsCopy.audioOnly, DictationsCopy.copied, DictationsCopy.deleteFailed,
+            DictationsCopy.audioOnly, DictationsCopy.copied,
             DictationsCopy.transcribed,
         ]
         for text in strings {

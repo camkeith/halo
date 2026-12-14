@@ -561,20 +561,84 @@ struct DictationControllerTests {
         #expect(await rig.waitForListening())
         controller.shortcutPressed(.toggleDictation)
         #expect(await rig.waitFor { $0 == .failed(.copiedInstead(.typingOff, appName: "Notes")) })
+        // On headphones (the rig's route) "Listening" is spoken; a key-down within 3 s of an announcement
+        // interrupts it with a single space (improve-notch-island D18).
         #expect(
             rig.announcements == [
-                "Listening", "Listening", "Dictation paused", "Text inserted into Notes", "Listening",
-                "Couldn't type here. Copied instead.",
+                "Listening", " ", "Listening", "Dictation paused", "Inserted into Notes", " ", "Listening",
             ])
+        #expect(rig.tones == 0)
     }
 
-    @Test func clipboardRejectionAnnouncesFailureAndKeepsTheTranscriptForPasteLast() async throws {
+    @Test func onSpeakersVoiceOverHearsATone() async {
+        rig.headphones = false
+        rig.voiceOver = true
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(rig.tones == 1)
+        #expect(rig.announcements.isEmpty)
+        controller.cancelFromMenu()
+        #expect(await rig.waitForIdle())
+        #expect(rig.announcements == ["Dictation cancelled"])
+    }
+
+    @Test func aRetriedTranscriptReplacesOnlyItsOwnFailedTranscription() async throws {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        let stale = LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false, sessionID: UUID())
+        #expect(!controller.adoptRetriedTranscript(stale))
+        #expect(controller.lastTranscript == nil)
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == words)
+        #expect(controller.lastOutcome == nil)
+        // Once the failure is no longer the last outcome, a later retry changes nothing.
+        #expect(!controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == words)
+    }
+
+    @Test func anActiveDictationPreventsAdoptingThePreviousFailure() async throws {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        #expect(controller.canFinishRetry(sessionID: session))
+
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+        #expect(!controller.canFinishRetry(sessionID: session))
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(!controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == nil)
+        controller.cancelFromMenu()
+        rig.fnUp()
+        #expect(await rig.waitForIdle())
+    }
+
+    /// The failure is spoken by its toast (add-app-notification-toasts), not by the controller; each rejection,
+    /// including an identical Paste Last retry, gets a fresh rejection ID the toast observes.
+    @Test func clipboardRejectionKeepsTheTranscriptAndMarksEveryAttempt() async throws {
         rig.scope = .notGranted
         rig.pasteboard.rejectsPlainWrites = true
         controller.startListening()
         await dictate()
         #expect(await rig.waitFor { $0 == .failed(.notInserted(.pasteboardRejected, appName: "Notes")) })
-        #expect(rig.announcements == ["Listening", "Couldn't write to the clipboard. Use Paste Last Transcript."])
+        #expect(!rig.announcements.contains { $0.contains("clipboard") })
+        #expect(controller.lastOutcomeSessionID != nil)
         #expect(controller.lastTranscript?.text == "hello there")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
@@ -584,10 +648,8 @@ struct DictationControllerTests {
         #expect(await eventually { controller.pasteboardRejectionID != firstFailure })
         let retryFailure = try #require(controller.pasteboardRejectionID)
         #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
-        #expect(
-            rig.announcements.suffix(2).allSatisfy {
-                $0 == "Couldn't write to the clipboard. Use Paste Last Transcript."
-            })
+        // No dictation session owns a Paste Last outcome.
+        #expect(controller.lastOutcomeSessionID == nil)
         #expect(rig.world.snapshot.events.isEmpty)
 
         rig.scope = .full
@@ -648,7 +710,8 @@ struct DictationControllerTests {
         #expect(controller.state == .failed(.notInserted(.pasteboardRejected, appName: nil)))
         #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: nil)))
         #expect(controller.pasteboardRejectionID != nil)
-        #expect(rig.announcements.last == "Couldn't write to the clipboard. Use Paste Last Transcript.")
+        // The app posts the clipboard toast for the new rejection ID, and the toast carries the announcement
+        // (add-app-notification-toasts); the controller never says "Copied" for it.
         #expect(!rig.announcements.contains("Copied"))
     }
 
@@ -724,7 +787,7 @@ struct DictationControllerTests {
         var sink: DictationHistorySink {
             DictationHistorySink(
                 willCapture: {}, began: { _ in }, audio: { _, _ in },
-                // Weak: a session can settle after its test returned and freed this log.
+                // Weak: a test can end while the controller still settles its last dictation.
                 transcribed: { [weak self] id, text in self?.texts.append((id, text)) },
                 settled: { [weak self] _, outcome in self?.settled.append(outcome) },
                 untranscribed: { _ in }, discarded: { _ in })

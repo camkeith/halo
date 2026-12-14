@@ -8,6 +8,8 @@ import SwiftUI
 /// unselected tabs (add-dictation 13.2, defect 5); DESIGN.md also says nothing is drawn in accent-tinted text. The
 /// system still draws its neutral selection pill; the selected tab is ink and the others ink-3, in both appearances.
 final class SettingsTabViewController: NSTabViewController {
+    static let selectionDidChange = Notification.Name("HaloSettingsTabSelectionDidChange")
+
     /// The selected tab's label, which the tab views read.
     @Observable final class Selection {
         var label: String?
@@ -51,9 +53,12 @@ final class SettingsTabViewController: NSTabViewController {
 
     private func syncSelection() {
         let index = selectedTabViewItemIndex
-        selection.label = tabViewItems.indices.contains(index) ? tabViewItems[index].label : nil
+        let label = tabViewItems.indices.contains(index) ? tabViewItems[index].label : nil
         // The window is named for the selected pane, the way macOS settings windows are.
-        if isViewLoaded, let window = view.window, let label = selection.label { window.title = label }
+        if isViewLoaded, let window = view.window, let label { window.title = label }
+        guard selection.label != label else { return }
+        selection.label = label
+        NotificationCenter.default.post(name: Self.selectionDidChange, object: self)
     }
 }
 

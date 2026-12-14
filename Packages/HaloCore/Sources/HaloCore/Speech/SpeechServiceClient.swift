@@ -74,9 +74,20 @@ public actor SpeechServiceClient {
         }
         switch outcome {
         case .started(let engine):
-            openSessions[request.sessionID] = acceptedUnder.withLock { $0 } ?? interruptions.withLock { $0 }
+            sessionAccepted(request.sessionID, under: acceptedUnder.withLock { $0 } ?? interruptions.withLock { $0 })
             return engine
         case .failed(let error): throw error
+        }
+    }
+
+    /// Records a session the service accepted, with the interruption count its reply was read under. A count below
+    /// the current one means that service died after its reply was read, and the interruption's hop may already
+    /// have run without this session, so it is lost at once (QA RES-4, #175).
+    func sessionAccepted(_ id: UUID, under count: Int) {
+        if count < interruptions.withLock({ $0 }) {
+            lostSessions.insert(id)
+        } else {
+            openSessions[id] = count
         }
     }
 

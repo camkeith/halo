@@ -5,7 +5,7 @@
 
     /// The live mark's family window for `make snapshots` (onboarding-live-mark D2, D13): the bar's 28 pt well and the
     /// plate's 96 pt mark side by side for each state, live and under Reduce Motion, plus the notch island's
-    /// renderer for comparison. Fixed values only; nothing is live except each mark's own display link.
+    /// rendition of the same mark for comparison. Fixed values only; nothing is live except each mark's own display link.
     @MainActor enum LiveMarkFixtures {
         enum Sample: CaseIterable {
             case quiet, good, loud, writing, ready, paused, failed
@@ -30,9 +30,6 @@
                 }
             }
         }
-
-        /// Illustrative (upper, lower) lobe levels for the island's wing mark.
-        static let notchPairs: [(low: CGFloat, high: CGFloat)] = [(0.3, 0.1), (0.6, 0.4), (0.9, 0.7)]
 
         static func familyWindow() -> NSWindow {
             let hosting = NSHostingView(rootView: FamilyView())
@@ -65,7 +62,7 @@
             case .writing: return writing
             case .ready: return step(writing, .inserted, at: 3)
             case .paused: return step(listening, .paused, at: 2)
-            case .failed: return step(writing, .failed(.transcriptionFailed), at: 3)
+            case .failed: return step(writing, .notice(NoticeCatalog.d11()), at: 3)
             }
         }
     }
@@ -121,22 +118,23 @@
             .frame(width: 120, alignment: .leading)
         }
 
+        /// The notch draws the same shared mark on the hull, with the island's ghost (improve-notch-island D11).
         private var notch: some View {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
-                Text("Notch (island renderer, unchanged)")
+                Text("Notch (shared mark on the hull)")
                     .haloTextStyle(HaloTokens.Typography.headline)
                     .foregroundStyle(HaloTokens.Color.ink.color)
                 HStack(spacing: HaloTokens.Spacing.lg) {
-                    ForEach(LiveMarkFixtures.notchPairs.indices, id: \.self) { index in
-                        let pair = LiveMarkFixtures.notchPairs[index]
+                    ForEach(LiveMarkFixtures.Sample.allCases, id: \.self) { sample in
+                        let level = sample.level
                         ZStack {
                             Capsule().fill(HaloTokens.Color.islandHull.color)
-                            if let image = MeterRibbon.image(low: pair.low, high: pair.high) {
-                                Image(decorative: image, scale: 2)
-                                    .frame(width: MeterRibbon.box.width, height: MeterRibbon.box.height)
-                            }
+                            NotchWingMark(
+                                model: LiveMarkFixtures.model(sample, reduceMotion: false), level: { level },
+                                ghostOpacity: HaloTokens.Island.ghostOpacity)
                         }
                         .frame(width: 56, height: 28)
+                        .environment(\.colorScheme, .dark)
                     }
                 }
             }

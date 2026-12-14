@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where capture UI appears (design.md §10, D15). Pure; fixture-tested.
+/// Where capture UI appears (improve-notch-island D3, report 17 §2.7). Pure; fixture-tested.
 public enum HaloSurfacePreference: String, Sendable, Equatable {
     case automatic
     case notch
@@ -13,18 +13,11 @@ public enum HaloSurface: String, Sendable, Equatable {
 }
 
 public struct SurfaceSelector: Sendable, Equatable {
-    /// Notched MacBook Pro / Air model ids from Apple's identification pages.
-    /// Unknown and hardware-Dynamic-Island models stay off this list (floating bar).
-    public static let notchedModelAllowlist: Set<String> = [
-        // MBP 14/16 2021: https://support.apple.com/en-us/108052
-        "Mac14,5", "Mac14,6", "Mac14,7", "Mac14,9", "Mac14,10",
-        // MBP 14/16 2023: https://support.apple.com/en-us/118852
-        "Mac15,3", "Mac15,6", "Mac15,7", "Mac15,8", "Mac15,9", "Mac15,10", "Mac15,11",
-        // MBP 14/16 2024: https://support.apple.com/en-us/120500 ; this Mac Mac16,5 is [H]
-        "Mac16,1", "Mac16,5", "Mac16,6", "Mac16,7", "Mac16,8",
-        // MBA 13/15 with notch: https://support.apple.com/en-us/108054
-        "Mac14,2", "Mac14,15", "Mac15,12", "Mac15,13",
-    ]
+    /// Macs that draw their own island, where a second black shape is never right. Apple's "Identify your
+    /// MacBook Pro model" (https://support.apple.com/en-us/108052, accessed 2026-12-07) lists these ids as the
+    /// 2026 MacBook Pro; that they draw a system island is from MacRumors' launch report (2026-10-28). Halo
+    /// detects every other notch at runtime from `NSScreen`, with no list of allowed models (D3).
+    public static let systemIslandModels: Set<String> = ["Mac17,10", "Mac17,11", "Mac17,12", "Mac17,13"]
 
     public var preference: HaloSurfacePreference
     public var modelIdentifier: String
@@ -40,29 +33,22 @@ public struct SurfaceSelector: Sendable, Equatable {
         self.longRunningCaptureActive = longRunningCaptureActive
     }
 
-    public func surface(
-        pointerGeometry: NotchGeometry?, builtInGeometry: NotchGeometry?,
-        pointerIsBuiltIn: Bool, clamshell: Bool
-    ) -> HaloSurface {
+    /// Picks the surface. `pointerMetrics` is the notched built-in screen holding the pointer (nil when the
+    /// pointer is on an external display, or the screen has no auxiliary areas, as when mirroring);
+    /// `builtInMetrics` is the notched built-in screen wherever the pointer is.
+    public func surface(pointerMetrics: NotchMetrics?, builtInMetrics: NotchMetrics?, clamshell: Bool) -> HaloSurface {
         if longRunningCaptureActive { return .floatingBar }
         if preference == .floatingBar { return .floatingBar }
         if clamshell { return .floatingBar }
-        guard Self.notchedModelAllowlist.contains(modelIdentifier) else {
-            return .floatingBar
-        }
+        // The deny list wins over "Show Halo in: Notch".
+        if Self.systemIslandModels.contains(modelIdentifier) { return .floatingBar }
 
-        let notchPreferred = preference == .notch
-        if notchPreferred {
-            guard let builtIn = builtInGeometry, builtIn.allowsIsland else {
-                return .floatingBar
-            }
+        if preference == .notch {
+            guard let builtIn = builtInMetrics, builtIn.allowsIsland else { return .floatingBar }
             return .island
         }
-
-        // Automatic: island only when the pointer's display is a notched built-in that allows it.
-        guard pointerIsBuiltIn, let geometry = pointerGeometry, geometry.allowsIsland else {
-            return .floatingBar
-        }
+        // Automatic: the island only when the pointer is on a notched built-in screen that allows it.
+        guard let pointer = pointerMetrics, pointer.allowsIsland else { return .floatingBar }
         return .island
     }
 }
