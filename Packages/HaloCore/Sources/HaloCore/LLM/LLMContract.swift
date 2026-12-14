@@ -303,6 +303,7 @@ extension LLMReply: LLMJSONMessage {}
     /// One way. `requestID` is an `LLMRequest.id` UUID string.
     func cancel(requestID: String)
     /// One way, ordered by `sequence`; a repeated `held` with the same sequence is the heartbeat (D9).
+    /// Model work requires an initial update and waits for preceding updates to be applied on its connection.
     func setDictationGuard(held: Bool, sequence: UInt64)
     /// `spec` is a `ModelSpec`; replies `LLMReply<QuickCheckResult>`.
     func quickCheck(_ spec: Data, withReply reply: @escaping @Sendable (Data) -> Void)

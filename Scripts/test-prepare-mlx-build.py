@@ -26,6 +26,8 @@ if args == ["-version"]:
 packages = Path(arg("-clonedSourcePackagesDirPath"))
 if packages == Path(".spm"):
     assert args[0] == "-resolvePackageDependencies" and "-onlyUsePackageVersionsFromResolvedFile" not in args
+    if arg("-scheme") == "Distribution":
+        assert arg("-packageAuthorizationProvider") == "netrc"
     assert not Path("active").exists()
     Path("maintained").touch()
     sys.exit()
@@ -92,6 +94,8 @@ else:
             variant = "Objects-normal-tsan" if "-enableThreadSanitizer" in args else "Objects-normal"
             root = next((Path(arg.split("=", 1)[1]) for arg in args if arg.startswith("OBJROOT=")),
                         dd / "Build/Intermediates.noindex")
+            if args[0] == "archive":
+                root /= "ArchiveIntermediates/Distribution/IntermediateBuildFilesPath"
             version = os.environ.get("FAKE_XCODE_VERSION", "Xcode 26.0.1")
             target = "Cmlx-t.build" if version.startswith("Xcode 27.") else "Cmlx.build"
             objects = root / "mlx-swift.build" / arg("-configuration") / target / variant / architecture
@@ -144,6 +148,7 @@ class GuardedBuild(unittest.TestCase):
         scripts = self.root / "Scripts"
         scripts.mkdir()
         shutil.copy(ROOT / "Scripts/prepare-mlx-build.py", scripts)
+        shutil.copy(ROOT / "Scripts/mlx_backport.py", scripts)
         signer = scripts / "dev-signing.sh"
         write_file(signer, '#!/bin/sh\necho "${FIXTURE_SIGNER-fixture-signer}"\n')
         signer.chmod(0o755)
@@ -177,6 +182,11 @@ class GuardedBuild(unittest.TestCase):
         write_file(self.lock, json.dumps({"pins": [{"identity": k, "state": {"revision": v}} for k, v in pins.items()]}))
         write_file(folder / "provenance.json", json.dumps(
             {"pins": pins, "core": core_head, "patch": sha(patch), "before": before, "after": after}))
+        git(self.root, "init", "-q")
+        git(self.root, "config", "user.email", "test@example.invalid")
+        git(self.root, "config", "user.name", "Fixture")
+        git(self.root, "add", "Scripts/prepare-mlx-build.py", "Scripts/mlx_backport.py", "Scripts/patches")
+        git(self.root, "commit", "-qm", "pin build inputs")
         self.original_lock = sha(self.lock)
 
     def command(self, *args, success=True, env=None):
@@ -491,6 +501,69 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
         self.assertTrue((other / "mlx-Debug-test.json").is_file())
         self.assertTrue((self.root / "build/Test.xcresult").is_dir())
 
+    def test_release_builds_preserve_policy_and_require_archive_objects(self):
+        write_file(self.root / "Scripts/dev-signing.sh", "#!/bin/sh\nexit 99\n")
+        self.command("resolve", "SCHEME=Distribution")
+        derived = self.root / "build" / "DerivedData"
+        for configuration in ("Debug", "Release"):
+            self.command("release-lane-build", "CONFIG=" + configuration)
+            cmd = json.loads((self.root / "calls").read_text().splitlines()[-1])
+            self.assertIn("CODE_SIGNING_ALLOWED=NO", cmd)
+            self.assertNotIn("CODE_SIGN_STYLE=Manual", cmd)
+            self.assertFalse((derived / ("signer-" + configuration)).exists())
+        for override in ("CODE_SIGNING_ALLOWED=YES", "-xcconfig override", "-skipPackageUpdates",
+                         "-clonedSourcePackagesDirPath .spm", "-destination other", "-showBuildSettings", "-jobs -dry-run"):
+            self.command("release-lane-build", "BUILD_SETTINGS=" + override, success=False)
+        archive = ["release-lane-archive", f"LANE_DERIVED={derived}"]
+        calls = self.root / "calls"
+        prior_calls = calls.read_bytes()
+        for key, value in (("OBJROOT", "/different/objects"), ("EXCLUDED_ARCHS", "arm64")):
+            with self.subTest(environment=key):
+                self.command(*archive, env=dict(self.env, **{key: value}), success=False)
+        self.assertEqual(calls.read_bytes(), prior_calls)
+        ordinary = derived / "Build/Intermediates.noindex/mlx-swift.build"
+        shutil.copytree(ordinary / "Release", ordinary / "Distribution")
+        (self.root / "warm").touch()
+        self.assertIn("missing Cmlx compiler evidence", self.command(*archive, success=False))
+        (self.root / "warm").unlink()
+        self.command(*archive)
+        cmd = json.loads((self.root / "calls").read_text().splitlines()[-1])
+        for flag in ("ARCHS=arm64", "CODE_SIGNING_ALLOWED=NO", "OTHER_SWIFT_FLAGS=$(inherited) -DHALO_DISTRIBUTION"):
+            self.assertIn(flag, cmd)
+        receipt = derived / "mlx-Distribution-release-lane-archive.json"
+        data = json.loads(receipt.read_bytes())
+        deps = derived / data["compiler"]["scheduler"]["directory"] / "scheduler.d"
+        deps.write_text(deps.read_text() + " /elsewhere/mlx/scheduler.h")
+        (self.root / "warm").touch()
+        self.assertIn("unexpected checkout", self.command(*archive, success=False))
+        self.assertFalse(receipt.exists())
+        patch = self.root / "Scripts/patches/mlx-0.31.4/paired.patch"
+        patch.write_bytes(patch.read_bytes() + b"\n")
+        manifest = patch.with_name("provenance.json")
+        data = json.loads(manifest.read_bytes())
+        data["patch"] = sha(patch)
+        manifest.write_text(json.dumps(data))
+        self.assertIn("MLX build input differs from the requested commit", self.command(*archive, success=False))
+
+    def test_hosted_build_for_testing_keeps_manual_ad_hoc_signing(self):
+        write_file(self.root / "Scripts/dev-signing.sh", "#!/bin/sh\nexit 99\n")
+        derived = self.root / "build/DerivedData"
+        command = ["/usr/bin/python3", "-I", "-B", "Scripts/prepare-mlx-build.py", "build-for-testing", "Debug",
+                   str(derived), "-project", "Halo.xcodeproj", "-scheme", "Halo", "-configuration", "Debug",
+                   "-derivedDataPath", str(derived), "-destination", "platform=macOS,arch=arm64",
+                   "-packageAuthorizationProvider", "netrc", "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual"]
+        subprocess.run(command, cwd=self.root, env=self.env, check=True, capture_output=True)
+        cmd = json.loads((self.root / "calls").read_text().splitlines()[-1])
+        self.assertEqual(cmd[0], "build-for-testing")
+        self.assertIn("CODE_SIGN_IDENTITY=-", cmd)
+        self.assertIn("CODE_SIGN_STYLE=Manual", cmd)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", cmd)
+        self.assertTrue((derived / "mlx-Debug-build-for-testing.json").is_file())
+        result = subprocess.run([*command[:-1], "CODE_SIGN_STYLE=Automatic"], cwd=self.root, env=self.env,
+                                capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"incorrect release fixture policy", result.stderr)
+
     def test_output_lock_and_toolchain(self):
         procs = [subprocess.Popen(["make", "test"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   env=dict(self.env, FAKE_XCODE_VERSION=version), text=True)
@@ -502,25 +575,38 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
         self.assertEqual(sha(self.lock), self.original_lock)
 
     def test_xcode_27_uses_its_own_target_evidence(self):
-        self.command("build")
-        derived = self.root / "build/DerivedData"
-        receipt = derived / "mlx-Debug-build.json"
-        ordinary_source = json.loads(receipt.read_text())["source"]
-
         xcode27 = dict(self.env, FAKE_XCODE_VERSION="Xcode 27.2\nBuild version 27B52")
-        self.command("build", env=xcode27)
-        updated = json.loads(receipt.read_text())
-        self.assertNotEqual(updated["source"], ordinary_source)
-        (self.root / "warm").touch()
-        self.command("build", env=xcode27)
-        self.assertEqual(json.loads(receipt.read_text()), updated)
+        for action, configuration, setting in (("build", "Debug", "DERIVED"),
+                                                ("release-lane-build", "Debug", "DERIVED"),
+                                                ("release-lane-archive", "Distribution", "LANE_DERIVED")):
+            with self.subTest(action=action):
+                derived = self.root / "build" / action
+                command = (action, f"{setting}={derived}")
+                receipt = derived / f"mlx-{configuration}-{action}.json"
+                self.command(*command)
+                ordinary = json.loads(receipt.read_text())
+                intermediates = derived / "Build/Intermediates.noindex"
+                if action == "release-lane-archive":
+                    intermediates /= "ArchiveIntermediates/Distribution/IntermediateBuildFilesPath"
+                objects = intermediates / "mlx-swift.build" / configuration
+                self.assertEqual(ordinary["compiler"]["allocator"]["directory"],
+                                 str((objects / "Cmlx.build/Objects-normal/arm64").relative_to(derived)))
 
-        objects = derived / "Build/Intermediates.noindex/mlx-swift.build/Debug"
-        (objects / "Cmlx-t.build/Objects-normal/arm64/allocator.d").unlink()
-        self.assertTrue((objects / "Cmlx.build/Objects-normal/arm64/allocator.d").is_file())
-        message = self.command("build", env=xcode27, success=False)
-        self.assertIn("missing Cmlx compiler evidence for allocator", message)
-        self.assertFalse(receipt.exists())
+                self.command(*command, env=xcode27)
+                updated = json.loads(receipt.read_text())
+                self.assertNotEqual(updated["source"], ordinary["source"])
+                self.assertEqual(updated["compiler"]["allocator"]["directory"],
+                                 str((objects / "Cmlx-t.build/Objects-normal/arm64").relative_to(derived)))
+                (self.root / "warm").touch()
+                self.command(*command, env=xcode27)
+                self.assertEqual(json.loads(receipt.read_text()), updated)
+
+                (objects / "Cmlx-t.build/Objects-normal/arm64/allocator.d").unlink()
+                self.assertTrue((objects / "Cmlx.build/Objects-normal/arm64/allocator.d").is_file())
+                message = self.command(*command, env=xcode27, success=False)
+                self.assertIn("missing Cmlx compiler evidence for allocator", message)
+                self.assertFalse(receipt.exists())
+                (self.root / "warm").unlink()
 
     def test_maintenance_waits_for_build(self):
         self.command("build")

@@ -2,6 +2,11 @@
 # except its Package.resolved.
 name: Halo
 
+configs:
+  Debug: debug
+  Release: release
+  Distribution: release
+
 settings:
   base:
     ARCHS: arm64
@@ -26,6 +31,10 @@ settings:
     # Xcode injects get-task-allow by default; Release signatures carry only the entitlements files (D10).
     Release:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+    Distribution:
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      CODE_SIGN_IDENTITY: Developer ID Application
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HALO_DISTRIBUTION
 
 packages:
   HaloCore:
@@ -40,9 +49,12 @@ packages:
     path: Packages/HaloPlatform
   HaloData:
     path: Packages/HaloData
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 
-targets:
-  Halo:
+targetTemplates:
+  HaloApplication:
     type: application
     platform: macOS
     sources:
@@ -88,6 +100,28 @@ targets:
           CODE_SIGN_ENTITLEMENTS: App/Halo-Debug.entitlements
         Release:
           CODE_SIGN_ENTITLEMENTS: App/Halo.entitlements
+        Distribution:
+          CODE_SIGN_ENTITLEMENTS: App/Halo.entitlements
+
+targets:
+  Halo:
+    templates: [HaloApplication]
+
+  HaloDistribution:
+    templates: [HaloApplication]
+    productName: Halo
+    sources:
+      - path: docs/third-party/Sparkle-LICENSE.txt
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: Halo
+    dependencies:
+      - package: Sparkle
+        link: true
+        # Xcode embeds the linked binary framework. The explicit XcodeGen copy phase
+        # looks for a bare Sparkle product that the binary package never creates.
+        embed: false
 
   HaloSpeech:
     type: xpc-service
@@ -132,6 +166,14 @@ targets:
     sources:
       - path: AppTests
         type: syncedFolder
+      # Run the same anonymous-peer fixtures in the actual Halo test host without shipping test code.
+      - path: Packages/HaloCore/Tests/HaloCoreTests
+        includes:
+          - PeerSigningPolicyTests.swift
+          - SpeechServiceClientTests.swift
+          - LLMServiceClientTests.swift
+          - LLMContractTests.swift
+          - TestListeners.swift
     dependencies:
       - target: Halo
       # Built and importable, not linked: symbols come from the Halo test host (D3, build review B2).
@@ -158,6 +200,10 @@ schemes:
     build:
       targets:
         Halo: all
+    profile:
+      config: Release
+    archive:
+      config: Release
     test:
       targets:
         - HaloAppTests
@@ -172,3 +218,10 @@ schemes:
       environmentVariables:
         HF_TOKEN: halo-test-token
         HF_ENDPOINT: https://example.invalid
+
+  Distribution:
+    build:
+      targets:
+        HaloDistribution: [archive]
+    archive:
+      config: Distribution

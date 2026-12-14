@@ -1,11 +1,23 @@
 import SwiftUI
 
 /// What the Settings window's General pane shows (add-dictation design.md D11, D14): "Open Halo at login", bound to
-/// the login item's status, and the Notices rows (improve-notch-island D20).
+/// the login item's status, the Notices rows (improve-notch-island D20), and the Updates rows in a build that can
+/// update (add-release-pipeline D6).
 public struct GeneralSettingsViewState: Sendable, Equatable {
     /// `SMAppService.Status` as the pane needs it.
     public enum LoginItem: String, Sendable, Equatable, CaseIterable {
         case enabled, notRegistered, requiresApproval, notFound
+    }
+
+    /// The Updates section; only a Distribution build with strict feed settings has one.
+    public struct Updates: Sendable, Equatable {
+        public var automatic: Bool
+        public var offline: Bool
+
+        public init(automatic: Bool, offline: Bool) {
+            self.automatic = automatic
+            self.offline = offline
+        }
     }
 
     /// "Keep notices on screen" (improve-notch-island D20). Raw values match the stored `notices.keepOnScreen`.
@@ -61,11 +73,15 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     /// Halo's menu bar icon is parked behind the camera housing (improve-notch-island D7).
     public var menuBarIconHidden: Bool
     public var notices: Notices
+    public var updates: Updates?
 
-    public init(loginItem: LoginItem, menuBarIconHidden: Bool = false, notices: Notices = Notices()) {
+    public init(
+        loginItem: LoginItem, menuBarIconHidden: Bool = false, notices: Notices = Notices(), updates: Updates? = nil
+    ) {
         self.loginItem = loginItem
         self.menuBarIconHidden = menuBarIconHidden
         self.notices = notices
+        self.updates = updates
     }
 
     public static let noticesTitle = "Notices"
@@ -105,6 +121,9 @@ public struct GeneralSettingsActions: Sendable {
     public var setOpenAtLogin: @MainActor @Sendable (Bool) -> Void
     public var openLoginItems: @MainActor @Sendable () -> Void
     public var rerunSetup: @MainActor @Sendable () -> Void
+    /// Records an explicit choice: on is automatic checks, off keeps labeled manual checks.
+    public var setAutomaticUpdates: @MainActor @Sendable (Bool) -> Void
+    public var checkForUpdates: @MainActor @Sendable () -> Void
     public var openMenuBarSettings: @MainActor @Sendable () -> Void
     public var setShowAttention: @MainActor @Sendable (Bool) -> Void
     public var setShowBackground: @MainActor @Sendable (Bool) -> Void
@@ -115,6 +134,8 @@ public struct GeneralSettingsActions: Sendable {
         setOpenAtLogin: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         openLoginItems: @escaping @MainActor @Sendable () -> Void = {},
         rerunSetup: @escaping @MainActor @Sendable () -> Void = {},
+        setAutomaticUpdates: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        checkForUpdates: @escaping @MainActor @Sendable () -> Void = {},
         openMenuBarSettings: @escaping @MainActor @Sendable () -> Void = {},
         setShowAttention: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setShowBackground: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
@@ -125,6 +146,8 @@ public struct GeneralSettingsActions: Sendable {
         self.setOpenAtLogin = setOpenAtLogin
         self.openLoginItems = openLoginItems
         self.rerunSetup = rerunSetup
+        self.setAutomaticUpdates = setAutomaticUpdates
+        self.checkForUpdates = checkForUpdates
         self.openMenuBarSettings = openMenuBarSettings
         self.setShowAttention = setShowAttention
         self.setShowBackground = setShowBackground
@@ -176,6 +199,23 @@ public struct GeneralSettingsView: View {
                 }
             } header: {
                 Text(S.menuBarTitle)
+            }
+            if let updates = state.updates {
+                Section {
+                    Toggle(UpdateCopy.toggleTitle, isOn: binding(updates.automatic, actions.setAutomaticUpdates))
+                    Button(UpdateCopy.checkNowTitle) { actions.checkForUpdates() }
+                        .disabled(updates.offline)
+                    if updates.offline {
+                        SettingsLine(text: UpdateCopy.offlineLine)
+                    }
+                } header: {
+                    Text(UpdateCopy.settingsTitle)
+                } footer: {
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                        LeavesMacCartouche(UpdateCopy.destinationLine)
+                        SettingsLine(text: UpdateCopy.disclosureBody)
+                    }
+                }
             }
             Section {
                 Button(S.rerunTitle) { confirmSetup = true }

@@ -29,6 +29,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
         var network: ModelEgressSettings? = nil
+        /// Update checks; nil, or a controller without feed settings, hides the Updates rows.
+        var updates: UpdateController? = nil
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -265,7 +267,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let panes = [
             Tab(
                 label: "General", symbol: "gearshape",
-                view: AnyView(GeneralHost(live: live, settings: sources.settings, actions: generalActions))),
+                view: AnyView(
+                    GeneralHost(
+                        live: live, settings: sources.settings, updates: sources.updates, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -316,6 +320,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
             rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
+            setAutomaticUpdates: { [weak self] on in self?.sources.updates?.choose(on ? .automatic : .manual) },
+            checkForUpdates: { [weak self] in self?.sources.updates?.checkNow() },
             openMenuBarSettings: {
                 if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
             },
@@ -587,13 +593,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 private struct GeneralHost: View {
     let live: SettingsLive
     let settings: DictationSettings
+    let updates: UpdateController?
     let actions: GeneralSettingsActions
 
     var body: some View {
         GeneralSettingsView(
             state: GeneralSettingsViewState(
                 loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden,
-                notices: Self.notices(settings)),
+                notices: Self.notices(settings), updates: updates?.settingsState),
             actions: actions)
     }
 
@@ -772,7 +779,13 @@ struct AboutHost: View {
             openSource: { sources.openBrowser(Self.source) },
             openIssues: { sources.openBrowser(Self.issues) },
             openLicense: { sources.openBrowser(Self.license) },
-            openLicensing: { sources.openBrowser(Self.licensing) })
+            openLicensing: { sources.openBrowser(Self.licensing) },
+            openThirdPartyNotices: AboutPaneBuilder.noticeAction("ThirdPartyNotices") { notices in
+                LegalWindowController.shared.showThirdPartyNotices(notices)
+            },
+            openSparkleNotice: AboutPaneBuilder.noticeAction("Sparkle-LICENSE") { notice in
+                LegalWindowController.shared.showSparkleNotice(notice)
+            })
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!
