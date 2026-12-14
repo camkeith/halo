@@ -280,6 +280,11 @@
             ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
             ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
+            // Dictations held for Paste Last (add-notch-island "Held dictation ending").
+            ("island-held-switched-apps", { IslandFixtures.window(IslandHold.focusChanged) }),
+            ("island-held-paused-too-long", { IslandFixtures.window(IslandHold.pausedTooLong) }),
+            ("island-held-interrupted", { IslandFixtures.window(IslandHold.interrupted) }),
+            ("island-held-password-field", { IslandFixtures.window(IslandHold.secureField) }),
         ]
 
         private static func legal(_ name: String) -> String {
