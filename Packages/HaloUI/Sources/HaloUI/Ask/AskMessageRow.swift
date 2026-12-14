@@ -76,15 +76,22 @@ struct AskVersions: View {
 /// A text action that participates directly in the window's AppKit key loop.
 struct AskInlineButton: NSViewRepresentable {
     let title: String
+    /// The label alone, like `AskPlainButtonStyle`, instead of the small filled capsule.
+    var plain = false
     let action: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSButton {
         let button = AskWashButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
-        button.bezelStyle = .inline
-        button.controlSize = .small
-        button.washRadius = nil
+        if plain {
+            button.isBordered = false
+            button.font = .systemFont(ofSize: NSFont.systemFontSize)
+        } else {
+            button.bezelStyle = .inline
+            button.controlSize = .small
+            button.washRadius = nil
+        }
         return button
     }
 
@@ -95,7 +102,8 @@ struct AskInlineButton: NSViewRepresentable {
 
     /// The title's own width, so a row of these never stretches them.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context: Context) -> CGSize? {
-        nsView.intrinsicContentSize
+        let size = nsView.intrinsicContentSize
+        return plain ? CGSize(width: size.width + 2 * HaloTokens.Spacing.sm, height: max(size.height, 24)) : size
     }
 
     final class Coordinator: NSObject {
@@ -208,7 +216,7 @@ public struct AskMessageRow: View {
                                 .onExitCommand { perform(.cancel) }
                             HStack {
                                 if canAddFiles {
-                                    Button("Add Files…") { perform(.addFiles) }.askControlStyle(plain)
+                                    AskInlineButton(title: "Add Files…", plain: true) { perform(.addFiles) }
                                 }
                                 Button(message.lookIn.label) {
                                     if let view = anchor.view {
