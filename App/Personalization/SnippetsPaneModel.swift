@@ -117,18 +117,19 @@ import Observation
     func importFile(at url: URL) {
         importRequest = nil
         switch VocabularyImport.readFile(at: url) {
-        case .success(let data): importData(data)
+        case .success(let data): importData(data, format: VocabularyImport.Format(fileExtension: url.pathExtension))
         case .failure(let reason):
             pendingImport = nil
             importRefusal = ImportRefusal(message: reason.message(for: .snippets))
         }
     }
 
-    func importData(_ data: Data) {
+    func importData(_ data: Data, format: VocabularyImport.Format? = nil) {
         importRequest = nil
         pendingImport = nil
         importRefusal = nil
-        let result = VocabularyImport.parse(data: data, kind: .snippets, existing: Set(snippets.map(\.key)))
+        let result = VocabularyImport.parse(
+            data: data, kind: .snippets, existing: Set(snippets.map(\.key)), format: format)
         if let refusal = result.refusal {
             importRefusal = ImportRefusal(message: refusal.message(for: .snippets))
             return
@@ -141,7 +142,9 @@ import Observation
         else { return nil }
         pendingImport = nil
         return Task {
-            let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+            let skipped =
+                pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+                + pending.summary.typedShortcuts
             let wrote = await write("imported-snippets") { try await $0.importSnippets(pending.rows) }
             if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
         }

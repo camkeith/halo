@@ -98,6 +98,13 @@ The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of a
 - **WHEN** the file has 1,500 rows
 - **THEN** the sheet says Halo imports up to 1,000 at a time and that importing the file again adds the rest, and nothing is written until the user confirms the first 1,000; the 1,000 counts only rows that are new, so a second import of the same file adds the next 500
 
+### Requirement: Import format follows the file extension
+Halo SHALL read a `.csv` file as CSV and a `.tsv` or `.tab` file as TSV. Any other dictionary file SHALL be a plain-text list with one entry per line, commas kept, unless a line has a tab. A plain-text snippet file SHALL be read as CSV, because a snippet needs two columns.
+
+#### Scenario: Plain-text word list with a comma
+- **WHEN** the user imports a `.txt` dictionary file whose line is "Acme, Inc."
+- **THEN** the sheet offers one word, "Acme, Inc.", and no sounds-like spelling
+
 ### Requirement: Import is confirmed and undoable
 Import SHALL recognize an optional header row, treat two dictionary columns as a wrong spelling and its right spelling, skip duplicates, empty rows and over-length rows with counts, show a confirmation sheet with those counts before writing, and write one undoable change set per import.
 
