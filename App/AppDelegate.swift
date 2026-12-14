@@ -628,6 +628,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let status = try await speech.prepare()
                 await self?.recordSpeechStatus(status)
                 return status
+            },
+            readStatus: { [weak self] in
+                let status = try await speech.status()
+                await self?.recordSpeechStatus(status)
+                return status
             }, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)

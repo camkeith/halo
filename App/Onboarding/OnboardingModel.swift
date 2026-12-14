@@ -77,6 +77,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     private var selectionTick = 0
     private var installer: any ModelInstalling { installs.installer }
     @ObservationIgnored private let prepare: @Sendable () async throws -> SpeechServiceStatus
+    /// Reads the speech service's status without starting a load.
+    @ObservationIgnored private let readStatus: @Sendable () async throws -> SpeechServiceStatus
     @ObservationIgnored private let dictation: OnboardingDictation
     @ObservationIgnored private let practiceNote: PracticeNote
     /// Try it stores it as the dictation language on entry when none is stored (add-dictation D12).
@@ -136,6 +138,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         makeCapture: @escaping () -> any OnboardingMicrophoneCapture,
         installs: OnboardingInstalls,
         prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+        readStatus: @escaping @Sendable () async throws -> SpeechServiceStatus,
         transcriber: DictationTranscriber,
         dictation: OnboardingDictation,
         practiceNote: PracticeNote,
@@ -160,6 +163,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         self.installs = installs
         self.choice = choice ?? DownloadChoice(progress: progress, memoryBytes: memoryBytes)
         self.prepare = prepare
+        self.readStatus = readStatus
         self.dictation = dictation
         self.practiceNote = practiceNote
         self.defaultLanguage = defaultLanguage
@@ -469,16 +473,20 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         }
     }
 
-    /// Calls `prepare()` every `enginePollInterval` until Parakeet Ultra reads ready or failed, for at most
-    /// `engineTimeout`; failing or timing out shows "Parakeet Ultra couldn't start." with Try Again.
+    /// Calls `prepare()`, then reads the status every `enginePollInterval` until Parakeet Ultra reads ready or
+    /// failed, for at most `engineTimeout`; failing or timing out shows "Parakeet Ultra couldn't start." with Try
+    /// Again. `prepare()` marks a failed model loading and starts its load again, so it is asked only while no load is
+    /// known to run: polling it would restart a failed load every interval and never see the failure (issue #189).
     private func pollEngine() {
         enginePoll?.cancel()
         ultraEngine = .loading
-        enginePoll = Task { [weak self, clock, prepare, enginePollInterval, engineTimeout] in
+        enginePoll = Task { [weak self, clock, prepare, readStatus, enginePollInterval, engineTimeout] in
             let elapsed = clock.stopwatch()
+            var loading = false
             while !Task.isCancelled {
-                let status = try? await prepare()
+                let status = try? await (loading ? readStatus() : prepare())
                 guard !Task.isCancelled, let self else { return }
+                loading = status?.engines[.ultra] == .loading
                 if let status { speechStatus = status }
                 switch status?.engines[.ultra] {
                 case .ready?:

@@ -167,6 +167,15 @@ report clockTimes "$(
         App Packages/HaloUI/Sources
 )"
 
+# 16. No destructive button in a system dialog (issues #119 and #177): its label measured 2.152:1 in Aqua and 2.833:1 in
+#     Dark Aqua. A destructive confirmation uses HaloUI's HaloDestructiveConfirmation sheet. Each file is matched whole:
+#     the dialog's parenthesized arguments, then its actions closure.
+DIALOGS='\.(?:alert|confirmationDialog)\s*(\((?:[^()]++|(?1))*+\))\s*(\{(?:[^{}]++|(?2))*+\})'
+report destructiveDialogs "$(DIALOGS="$DIALOGS" find App Packages/HaloUI/Sources Packages/HaloPlatform/Sources -name '*.swift' \
+    -exec perl -0777 -ne 'while (/$ENV{DIALOGS}/g) { my ($at, $actions) = ($-[0], $2);
+        print "$ARGV:", 1 + (substr($_, 0, $at) =~ tr/\n//), ":\n" if $actions =~ /\.destructive\b/ }' {} + \
+    | sort -t: -k1,1 -k2,2n)"
+
 # 14. No benchmark audio or Parquet in git, and the vendored leaderboard normalizer stays byte-identical to the
 #     SHA-256 values in its NOTICE.md (add-asr-benchmarks D3, D6).
 bench_vendor=Evals/asr-bench/vendor/open_asr_leaderboard

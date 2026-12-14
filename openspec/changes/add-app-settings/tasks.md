@@ -25,3 +25,11 @@
 
 - [ ] 5.1 `make snapshots` for the new panes and the legal windows, light and dark. Needs an idle Mac. Not run in this change.
 - [ ] 5.2 `make test` launches Halo as the test host and was not run, so the hosted app tests were not executed. Package tests were run with `swift test`.
+
+## 6. QA round 1 tail
+
+- [x] 6.1 #177: the Models, Dictations and library destructive confirmations use `HaloDestructiveConfirmation`, with lint guard 16. Verify: `Scripts/lint-guards.sh` prints `ok destructiveDialogs` (it named six places before the change); `DestructiveConfirmationTests` (Escape cancels, the button acts once) and `WindowSnapshotRunTests/destructiveConfirmationsOpenHalosSheet` pass.
+- [x] 6.2 #181: Advanced's Copy Report reads "Copied" for a moment. Verify: `SettingsWindowTests/advancedCopyReportConfirms` and `PrivacySettingsViewStateTests/copyMatchesTheDesign` fail before the change and pass after it.
+- [x] 6.3 The Reset Settings question does not name Always-on. Verify: `SettingsInputsTests/bothResetButtonsShareOneNameAndQuestion` fails before the change and passes after it.
+- [x] 6.4 Snapshots in light and dark of `settings-models-remove`, `settings-models-remove-speech`, `settings-models-discard`, `settings-advanced-copied`, `dictations-list-delete`, `dictations-detail-delete` and `library-alert-empty-trash`, with each destructive label measured at 4.5:1 or better.
+  Note (2026-12-14): every window was key. The destructive label measured 6.17:1 in light and 6.06:1 in dark in all six confirmations.
