@@ -361,7 +361,7 @@ import Testing
             #expect(anim?.keyPath == "transform")
             #expect(abs(atan2(layer.transform.m12, layer.transform.m11) - .pi) < 0.01)
         }
-        let masked = layers(in: view) { $0.mask?.backgroundColor != nil }
+        let masked = layers(in: view) { $0.mask === view.levelMask }
         #expect(masked.count == 1)
         #expect(CATransform3DIsIdentity(masked[0].transform))
         #expect(rotatingAncestor(of: masked[0]) == false)
@@ -485,9 +485,8 @@ import Testing
         return byte(parts[0]) << 16 | byte(parts[1]) << 8 | byte(parts[2])
     }
 
-    private func ribbonFill(of view: NSView) -> CGFloat {
-        guard let mask = layers(in: view, where: { $0.mask?.backgroundColor != nil }).first?.mask else { return -1 }
-        return mask.bounds.height / HourglassSamples.canvas
+    private func ribbonFill(of view: HourglassMarkView) -> CGFloat {
+        view.fillHeight / HourglassSamples.canvas
     }
 
     private func rotatingAncestor(of layer: CALayer) -> Bool {
