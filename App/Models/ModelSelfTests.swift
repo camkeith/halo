@@ -87,7 +87,11 @@ struct SelfTestService: Sendable {
     /// The latest check of each model, keyed by model id (and `apple-speech-en` for the Apple Speech fallback).
     private(set) var checks: [String: ModelCheckPhase] = [:]
     /// The speech service's latest status from a `prepare()` or the poll; nil until one answers.
-    private(set) var speechStatus: SpeechServiceStatus?
+    private(set) var speechStatus: SpeechServiceStatus? {
+        didSet { if let speechStatus { onStatus(speechStatus) } }
+    }
+    /// Called with every status the checks read, so the notch and the menu know when an engine is ready.
+    @ObservationIgnored var onStatus: @MainActor (SpeechServiceStatus) -> Void = { _ in }
     /// How long each model's latest engine wait took, in milliseconds (the `selfTest load` figure; the probe, D13).
     @ObservationIgnored private(set) var loadMilliseconds: [String: Int] = [:]
 
@@ -418,6 +422,16 @@ struct SelfTestService: Sendable {
         if deleteRecord { store.remove(id) }
     }
 
+    /// Some model waits for its check or is in it, so only the checks may ask the service to load (D2 step 2).
+    var isChecking: Bool {
+        checks.values.contains { phase in
+            switch phase {
+            case .queued, .checking: true
+            case .passed, .failed: false
+            }
+        }
+    }
+
     private func isPending(_ id: String) -> Bool {
         loading[id] != nil || runnable.contains(id) || slowWaits[id] != nil
             || (running?.id == id && running?.removed == false)
@@ -659,7 +673,7 @@ struct SelfTestService: Sendable {
     }
 
     /// `finishSession` with the 30 s ceiling; a ceiling hit or a service error is `sessionFailed`, a thrown
-    /// connection error `connection`.
+    /// connection error or a session lost with its service `connection`.
     private func finishSession(_ sessionID: UUID) async -> FinishResult {
         let finish = service.finish
         let clock = clock
@@ -674,6 +688,9 @@ struct SelfTestService: Sendable {
                 let result: FinishResult
                 do {
                     result = .transcript(try await finish(sessionID))
+                } catch SpeechServiceError.sessionNotFound {
+                    // The service died with the session (QA RES-4), which says nothing lasting about the model.
+                    result = .failed(.connection)
                 } catch is SpeechServiceError {
                     result = .failed(.sessionFailed)
                 } catch {

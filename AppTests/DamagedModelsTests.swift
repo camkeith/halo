@@ -60,33 +60,54 @@ import Testing
         ]
         #expect(DamagedModels.ids(readiness: readiness) == [Self.ultra])
         #expect(DamagedModels.ids(readiness: [:]).isEmpty)
-        #expect(DamagedModels.notice(for: [], offline: false) == nil)
+        #expect(DamagedModels.toast(for: [], offline: false) == nil)
     }
 
-    @Test("the repair notice names the model, the download size and the host") func repairNoticeCopy() throws {
-        let notice = try #require(DamagedModels.notice(for: [Self.ultra], offline: false))
+    @Test("the repair toast names the model, the download size and the host") func repairToastCopy() throws {
+        var repairs = 0
+        let toast = try #require(
+            DamagedModels.toast(for: [Self.ultra], offline: false) {
+                repairs += 1
+                return true
+            })
         let size = ModelDownloadCopy.size(ModelRegistry.parakeetUltra.totalBytes)
-        #expect(notice.message == "Parakeet Ultra is damaged.")
-        #expect(notice.detail == "Repair: \(size) from huggingface.co")
-        #expect(notice.fullText == "Parakeet Ultra is damaged. Repair: \(size) from huggingface.co")
-        #expect(notice.actionTitle == "Repair")
-        #expect(notice.cancelTitle == "Not Now")
-        #expect(notice.status == .problem)
-        #expect(notice.width > FloatingBarFrame.noticeSize.width)
+        #expect(toast.title == "Parakeet Ultra is damaged.")
+        #expect(toast.detail == "Repair: \(size) from huggingface.co")
+        #expect(toast.primary?.title == "Repair")
+        #expect(toast.secondary?.title == "Not Now")
+        #expect(toast.role == .error)
+        #expect(toast.tier == .p2)
+        // Not Now closes the toast and repairs nothing.
+        #expect(toast.secondary?.perform() == true)
+        #expect(repairs == 0)
+        #expect(toast.primary?.perform() == true)
+        #expect(repairs == 1)
     }
 
-    @Test("two damaged models share one notice and one total") func twoModelsShareOneNotice() throws {
-        let notice = try #require(DamagedModels.notice(for: [Self.ultra, Self.cleanup], offline: false))
+    @Test("two damaged models share one toast and one total") func twoModelsShareOneToast() throws {
+        let toast = try #require(DamagedModels.toast(for: [Self.ultra, Self.cleanup], offline: false))
         let total = ModelRegistry.parakeetUltra.totalBytes + ModelRegistry.s1MiniQ4KM.totalBytes
-        #expect(notice.message == "2 models are damaged.")
-        #expect(notice.detail == "Repair: \(ModelDownloadCopy.size(total)) from huggingface.co")
+        #expect(toast.title == "2 models are damaged.")
+        #expect(toast.detail == "Repair: \(ModelDownloadCopy.size(total)) from huggingface.co")
     }
 
     @Test("Offline offers no Repair") func offlineOffersNoRepair() throws {
-        let notice = try #require(DamagedModels.notice(for: [Self.ultra], offline: true))
-        #expect(notice.message == "Parakeet Ultra is damaged. Turn off Offline to repair it.")
-        #expect(notice.detail == nil)
-        #expect(notice.actionTitle == nil)
-        #expect(notice.cancelTitle == nil)
+        let toast = try #require(DamagedModels.toast(for: [Self.ultra], offline: true))
+        #expect(toast.title == "Parakeet Ultra is damaged.")
+        #expect(toast.detail == "Turn off Offline to repair it.")
+        #expect(toast.primary == nil)
+        #expect(toast.secondary == nil)
+    }
+
+    /// The repair toast speaks for a model damaged at launch, so the download notice M5 ("Halo discarded it.") does
+    /// not also show. A model that fails its check after a download still gets M5.
+    @Test("the download failure notice stays quiet about launch damage") func launchDamageIsQuiet() {
+        let readiness: [ModelSpec.ID: ModelReadiness] = [
+            Self.ultra: Self.damaged, Self.cleanup: .failed(.download(description: "timed out")),
+        ]
+        let ultraKey = NoticeCatalog.modelKey(Self.ultra)
+        #expect(DamagedModels.quietNoticeKeys(readiness: readiness, atLaunch: nil) == [ultraKey])
+        #expect(DamagedModels.quietNoticeKeys(readiness: readiness, atLaunch: [Self.ultra]) == [ultraKey])
+        #expect(DamagedModels.quietNoticeKeys(readiness: readiness, atLaunch: []).isEmpty)
     }
 }

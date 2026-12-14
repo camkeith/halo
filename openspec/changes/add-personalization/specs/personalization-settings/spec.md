@@ -98,6 +98,13 @@ The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of a
 - **WHEN** the file has 1,500 rows
 - **THEN** the sheet says Halo imports up to 1,000 at a time and that importing the file again adds the rest, and nothing is written until the user confirms the first 1,000; the 1,000 counts only rows that are new, so a second import of the same file adds the next 500
 
+### Requirement: Import format follows the file extension
+Halo SHALL read a `.csv` file as CSV and a `.tsv` or `.tab` file as TSV. Any other dictionary file SHALL be a plain-text list with one entry per line, commas kept, unless a line has a tab. A plain-text snippet file SHALL be read as CSV, because a snippet needs two columns.
+
+#### Scenario: Plain-text word list with a comma
+- **WHEN** the user imports a `.txt` dictionary file whose line is "Acme, Inc."
+- **THEN** the sheet offers one word, "Acme, Inc.", and no sounds-like spelling
+
 ### Requirement: Import is confirmed and undoable
 Import SHALL recognize an optional header row, treat two dictionary columns as a wrong spelling and its right spelling, skip duplicates, empty rows and over-length rows with counts, show a confirmation sheet with those counts before writing, and write one undoable change set per import.
 
@@ -143,11 +150,11 @@ Settings › Models SHALL list the word-boosting model with its size, revision a
 - **THEN** its row is labelled "Word boosting (Parakeet CTC 110M)" and its checkbox is unchecked
 
 ### Requirement: Every Settings tab fits the window
-The Settings window SHALL be wide enough to show all nine toolbar tabs (General, Dictation, Dictionary, Snippets, Always-on, Models, Privacy, Advanced, About) without an overflow menu, with its width taken from the design tokens.
+The Settings window SHALL be wide enough to show every toolbar tab without an overflow menu, with its width taken from the design tokens. Today it shows eight tabs (General, Dictation, Dictionary, Snippets, Models, Privacy, Advanced, About); Always-on gets its pane only when its feature ships (QA DIAG-7), and the 720 point width still fits that ninth tab.
 
 #### Scenario: Toolbar
 - **WHEN** the Settings window opens
-- **THEN** all nine tabs are visible in the toolbar
+- **THEN** every tab is visible in the toolbar
 
 ### Requirement: New screens render for review in light and dark
 Every new pane, sheet, alert, state, marker and notice of this change SHALL be registered as a whole-window snapshot entry, with sheets and alerts attached to their parent window, and render in light and dark through `make snapshots`, with the ground running under the toolbar with no band, no hairline the system would not draw, generous side insets, and nothing gold except a verified hallmark.

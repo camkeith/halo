@@ -118,9 +118,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return model.validate(menuItem, editingText: editing)
     }
 
-    /// Playback stops when the window closes (add-dictation-history D8).
+    /// Playback stops when the window closes (add-dictation-history D8), and so does the Timeline's minute clock.
     func windowWillClose(_ notification: Notification) {
         dictations?.stopPlayback()
+        model.setWindowVisible(false)
+    }
+
+    /// The Timeline's clock moves each minute only while the window is visible (improve-timeline D13).
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        model.setWindowVisible(window.occlusionState.contains(.visible))
     }
 
     // MARK: Focus around the overlay (D10)
@@ -151,17 +157,17 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private static func makeHosting<Content: View>(_ root: Content) -> NSWindow {
-        let hosting = NSHostingController(rootView: root)
-        // Bridges the navigation title and toolbar, including the sidebar toggle, to the window.
-        hosting.sceneBridgingOptions = .all
         // The window must exist before the hosting controller is assigned; NSWindow(contentViewController:)
         // leaves the title "Untitled" and the window without a toolbar.
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: .zero,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        let hosting = NSHostingController(rootView: window.contentWithToast(root))
+        // Bridges the navigation title and toolbar, including the sidebar toggle, to the window.
+        hosting.sceneBridgingOptions = .all
         window.contentViewController = hosting
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false

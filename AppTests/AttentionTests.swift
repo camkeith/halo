@@ -34,9 +34,10 @@ import Testing
 
     func attention(
         _ report: HealthReport, readiness: [ModelSpec.ID: ModelReadiness] = ready, skipped: Set<OnboardingStep> = [],
-        consent: Bool = true
+        consent: Bool = true, models: [String] = ModelRegistry.onboarding.map(\.id)
     ) -> Bool {
-        needsAttention(report: report, readiness: readiness, skipped: skipped, downloadConsent: consent)
+        needsAttention(
+            report: report, readiness: readiness, skipped: skipped, downloadConsent: consent, selectedModelIDs: models)
     }
 
     @Test func allGrantedNeedsNothing() {
@@ -61,6 +62,21 @@ import Testing
         let protectionOverride = Self.report(minor: 3, major: 27, inputMonitoring: false)
         #expect(attention(protectionOverride))
         #expect(!attention(protectionOverride, skipped: [.hotkey]))
+    }
+
+    /// macOS can refuse the key listener while its permission reads granted (add-dictation D13); the dictation key then
+    /// does nothing, so the menu asks for attention unless the hotkey step was skipped (QA DIAG-8).
+    @Test func aRefusedKeyListenerNeedsAttention() {
+        let report = Self.report()
+        #expect(report.hotkeyReady)
+        func attention(_ listener: ListenerState, skipped: Set<OnboardingStep> = []) -> Bool {
+            needsAttention(
+                report: report, readiness: Self.ready, skipped: skipped, downloadConsent: true, listener: listener)
+        }
+        #expect(attention(.failed))
+        #expect(!attention(.failed, skipped: [.hotkey]))
+        #expect(!attention(.listening))
+        #expect(!attention(.off))
     }
 
     @Test func modelsOnlyAfterConsent() {
@@ -95,6 +111,29 @@ import Testing
         #expect(
             !needsAttention(
                 report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true, failedChecks: []))
+    }
+    /// A word boosting check that was never downloaded, and a first-run model removed in Settings (which the
+    /// launch resume leaves out), do not keep "Halo Needs Attention" up forever (review of #184).
+    @Test func removedAndSettingsOnlyModelsNeedNoAttention() {
+        let suite = "AttentionTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let progress = OnboardingProgress(defaults: defaults)
+        let ultra = ModelRegistry.parakeetUltra.id
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        let choice = DownloadChoice(progress: progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        choice.toggle(boosting)
+        var readiness = Self.ready
+        readiness[boosting] = .missing
+        #expect(choice.installOrder.contains(boosting))
+        #expect(!choice.attentionOrder.contains(boosting))
+        #expect(!attention(Self.report(), readiness: readiness, models: choice.attentionOrder))
+
+        readiness[ultra] = .missing
+        #expect(attention(Self.report(), readiness: readiness, models: choice.attentionOrder))
+        progress.removedModels = [ultra]
+        #expect(choice.installOrder.contains(ultra))
+        #expect(!attention(Self.report(), readiness: readiness, models: choice.attentionOrder))
     }
 
     /// The status item keeps Open Halo once onboarding is complete, and Halo Needs Attention replaces Diagnostics…

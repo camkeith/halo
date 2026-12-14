@@ -131,43 +131,52 @@ extension PlateView {
     nonisolated static func isCompact(available: CGFloat, index: CGFloat, ledger: CGFloat) -> Bool {
         guard available > 0, ledger > 0 else { return false }
         let full =
-            HaloTokens.Spacing.xl + fullMark + HaloTokens.Spacing.xl3 + index + HaloTokens.Spacing.lg + ledger
+            HaloTokens.Spacing.xl + fullMark + HaloTokens.Spacing.lg + index + HaloTokens.Spacing.sm + ledger
         return full > available
     }
 
-    /// The mark (live during a microphone session, else glossy), the step index and the ledger; compact uses the
-    /// smaller mark and gap.
+    /// The mark (live during a microphone session, else glossy) or the Shortcuts step's demonstration, the step
+    /// index and the ledger; compact uses the smaller mark and gaps.
     private func content(compact: Bool, input: FloatingBarInput.Kind?) -> some View {
         let size = compact ? Self.compactMark : Self.fullMark
-        let stepsTop = compact ? HaloTokens.Spacing.lg : HaloTokens.Spacing.xl3
+        let markTop = compact ? HaloTokens.Spacing.lg : HaloTokens.Spacing.xl
+        // The Shortcuts step is a sixth numbered row (add-onboarding-shortcuts D1); this gap and the one above the
+        // ledger give back its 24 pt so the plate stays inside the 520 pt window with Welcome's model checklist.
+        let stepsTop = compact ? HaloTokens.Spacing.sm : HaloTokens.Spacing.lg
         return VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                if let input {
-                    let shown = shownMark(for: input)
-                    let verdict = state.currentStep == .microphone ? state.levelVerdict : nil
-                    let value = OnboardingLiveMark.accessibilityValue(shown.kind, verdict: verdict)
-                    LiveMarkView(model: shown, level: liveLevel, ribbonHeight: Self.liveRibbonHeight(for: size))
-                        .frame(width: size, height: size)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Halo")
-                        .accessibilityValue(value ?? "", isEnabled: value != nil)
-                        .transition(.opacity)
-                } else if let glossy = Self.glossyMark {
-                    Image(nsImage: glossy)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: size, height: size)
-                        .rotationEffect(.degrees(turn))
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
+            if state.currentStep == .shortcuts, let step = state.shortcuts {
+                // The Shortcuts step's demonstration stands where the mark stands (add-onboarding-shortcuts D6).
+                ShortcutsDemoStage(step: step, actions: actions.shortcuts)
+                    .padding(.top, markTop)
+            } else {
+                ZStack {
+                    if let input {
+                        let shown = shownMark(for: input)
+                        let verdict = state.currentStep == .microphone ? state.levelVerdict : nil
+                        let value = OnboardingLiveMark.accessibilityValue(shown.kind, verdict: verdict)
+                        LiveMarkView(model: shown, level: liveLevel, ribbonHeight: Self.liveRibbonHeight(for: size))
+                            .frame(width: size, height: size)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Halo")
+                            .accessibilityValue(value ?? "", isEnabled: value != nil)
+                            .transition(.opacity)
+                    } else if let glossy = Self.glossyMark {
+                        Image(nsImage: glossy)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: size, height: size)
+                            .rotationEffect(.degrees(turn))
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
                 }
+                .frame(width: size, height: size)
+                .animation(
+                    .easeInOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                    value: input == nil
+                )
+                .padding(.top, markTop)
             }
-            .frame(width: size, height: size)
-            .animation(
-                .easeInOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
-                value: input == nil
-            )
-            .padding(.top, HaloTokens.Spacing.xl)
             StepIndexView(state: state)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
@@ -175,7 +184,7 @@ extension PlateView {
                     indexHeight = $0
                 }
                 .padding(.top, stepsTop)
-            Spacer(minLength: HaloTokens.Spacing.lg)
+            Spacer(minLength: HaloTokens.Spacing.sm)
             LedgerView(
                 rows: state.plateLedger, recommendationLine: state.recommendationLine,
                 downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,
@@ -189,6 +198,72 @@ extension PlateView {
                 ledgerHeight = $0
             }
         }
+    }
+}
+
+/// The Shortcuts step's stage (add-onboarding-shortcuts D6): the instructed key's cap with Replay, the floating
+/// bar in rehearsal ink (never gold: nothing listens), and the two labels that take ink with the phase they show.
+/// The cap, the bar and the labels are one accessibility element; Replay is its own button.
+private struct ShortcutsDemoStage: View {
+    let step: ShortcutsStepState
+    let actions: ShortcutsStepActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var barVisible: Bool { step.bar.kind != .hidden }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            // No stack spacing besides the spacer's: `control` `option` and Replay fill the 220 pt column.
+            HStack(spacing: 0) {
+                KeyCapGroup(step.stageCaps, isDown: step.stageKeyDown)
+                    .accessibilityHidden(true)
+                Spacer(minLength: HaloTokens.Spacing.sm)
+                Button(action: actions.replay) {
+                    Label(ShortcutsStepState.replayTitle, systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+            }
+            // An overlay, so the labeled bar (236 pt, wider than the plate's 220 pt column) overhangs the plate's
+            // padding by 8 pt a side instead of widening the plate.
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: FloatingBarFrame.barHeight)
+                .overlay {
+                    if barVisible {
+                        FloatingBarView(
+                            model: step.bar, level: actions.level, pause: {}, hide: {}, rehearsal: true
+                        )
+                        // The bar's transparent shadow room overhangs the plate's padding, not the stage's rows.
+                        .padding(-FloatingBarFrame.shadowMargin)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)))
+                    }
+                }
+                .animation(
+                    .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                    value: barVisible
+                )
+                .accessibilityHidden(true)
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                ForEach(Array(step.stageLabels.enumerated()), id: \.offset) { index, label in
+                    if index > 0 { Spacer(minLength: HaloTokens.Spacing.sm) }
+                    Text(label.text)
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                        .foregroundStyle(
+                            (step.stageEmphasis == label.emphasis ? HaloTokens.Color.ink : HaloTokens.Color.ink3).color
+                        )
+                        .animation(
+                            .easeOut(
+                                duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                            value: step.stageEmphasis)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(ShortcutsStepState.demoAccessibilityLabel)
     }
 }
 
@@ -425,20 +500,18 @@ private struct LedgerRowView: View {
         case .checkAgain:
             Button(ModelCheckCopy.checkAgainTitle) { actions.checkModelAgain(row.id) }
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-        case .remove(let glyph):
-            removal(glyph: glyph)
+        case .remove(let status):
+            removal(status)
         case .none:
             EmptyView()
         }
     }
 
-    /// A downloaded model shows a remove control, with a check once it passed. The first click asks once; the
-    /// second deletes.
-    private func removal(glyph: Bool) -> some View {
+    /// A downloaded model shows its state glyph and a remove control. The first click asks once; the second
+    /// deletes.
+    private func removal(_ status: HealthStatus) -> some View {
         HStack(spacing: HaloTokens.Spacing.xs) {
-            if glyph {
-                StatusGlyph(.ready)
-            }
+            StatusGlyph(status)
             if confirmingRemoval {
                 Button("Remove") { actions.removeModel(row.id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
@@ -451,6 +524,7 @@ private struct LedgerRowView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .help(row.removeHelp)
                 .accessibilityLabel("Remove \(row.name)")
             }
         }

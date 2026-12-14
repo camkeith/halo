@@ -36,7 +36,9 @@ struct OnboardingInputs: Equatable {
     var anywhereWait: WaitReason?
     /// What the Any app step proved, for its primary action and the Complete row.
     var anywhereResult: AnywhereStep.Result?
+    /// The key Halo tells the user to press (add-onboarding-shortcuts D20), `DictationSettings.instructedKey`.
     var dictationKey: DictationKey = .fn
+    var voiceOver = false
     /// The input devices for the Microphone step's picker; nil hides it.
     var environment: InputEnvironment?
     var microphone: MicrophoneSelection = .automatic
@@ -51,6 +53,31 @@ struct OnboardingInputs: Equatable {
     /// False when `hw.memsize` could not be read.
     var memoryKnown = true
     var animateTurn = false
+    /// The shortcut sheet for the instructed key (add-onboarding-shortcuts D10), read by the Shortcuts step and
+    /// Complete's "Your shortcuts" block.
+    var sheet: ShortcutSheet?
+    /// The Shortcuts step's live values; nil off the step.
+    var shortcuts: ShortcutsInputs?
+
+    var dictationKeyBlockedByVoiceOver: Bool { voiceOver && dictationKey == .controlOption }
+}
+
+/// The Shortcuts step's live values (add-onboarding-shortcuts D3, D5 to D8): the stored key, the practice's keys,
+/// marks and rehearsal bar, the chord conflicts, VoiceOver and the open recorder.
+struct ShortcutsInputs: Equatable {
+    /// The stored dictation key: the selected card.
+    var selectedKey: DictationKey
+    var keysDown: Set<DictationKey> = []
+    /// Sheet row ids whose chord is held.
+    var chordsDown: Set<String> = []
+    var practiced: Set<String> = []
+    var emphasized: Set<String> = []
+    var conflicts: [ShortcutAction: ShortcutConflict] = [:]
+    var voiceOver = false
+    /// The action whose recorder is open.
+    var recording: ShortcutAction?
+    var demo: ShortcutsDemoPhase?
+    var bar = FloatingBarModel.hidden
 }
 
 extension OnboardingModel {
@@ -82,6 +109,7 @@ extension OnboardingModel {
             anywherePhase: anywherePhase(inputs),
             anywhereDone: inputs.anywhereResult != nil,
             dictationKey: inputs.dictationKey.displayName,
+            dictationKeyBlockedByVoiceOver: inputs.dictationKeyBlockedByVoiceOver,
             microphoneChoice: microphoneChoice(inputs, resolution: resolution),
             ledger: inputs.ledger,
             modelDownloadsOffline: inputs.modelDownloadsOffline,
@@ -89,8 +117,35 @@ extension OnboardingModel {
             memoryKnown: inputs.memoryKnown,
             completion: completion(inputs),
             guideLines: guideLines(inputs),
-            animateTurn: inputs.animateTurn
+            animateTurn: inputs.animateTurn,
+            shortcuts: shortcutsState(inputs),
+            completionSheet: inputs.sheet
         )
+    }
+
+    /// The Shortcuts step (add-onboarding-shortcuts D3, D5 to D8): nil off the step or without a sheet.
+    private static func shortcutsState(_ inputs: OnboardingInputs) -> ShortcutsStepState? {
+        guard inputs.step == .shortcuts, let sheet = inputs.sheet, let step = inputs.shortcuts else { return nil }
+        typealias Key = ShortcutsStepState.Key
+        let report = inputs.report
+        return ShortcutsStepState(
+            selectedKey: Key(rawValue: step.selectedKey.rawValue) ?? .fn,
+            instructedKey: Key(rawValue: inputs.dictationKey.rawValue),
+            sheet: sheet,
+            keysDown: Set(step.keysDown.compactMap { Key(rawValue: $0.rawValue) }),
+            chordsDown: step.chordsDown,
+            practiced: step.practiced,
+            emphasized: step.emphasized,
+            chordConflicts: Dictionary(
+                uniqueKeysWithValues: step.conflicts.compactMap { action, conflict in
+                    ShortcutsStepState.ChordConflict(rawValue: conflict.rawValue).map { (action.rawValue, $0) }
+                }),
+            globe: GlobeKey(rawValue: report.globe.rawValue) ?? .systemDefault,
+            globeGuideLines: SystemSettingsPane.keyboard.guideLines(regime: report.regime, appName: inputs.appName),
+            voiceOver: step.voiceOver,
+            recording: step.recording?.rawValue,
+            demo: step.demo,
+            bar: step.bar)
     }
 
     /// The device the step captures from, by the microphone setting (add-dictation D6, D12); nil without devices.
@@ -132,6 +187,7 @@ extension OnboardingModel {
         case .denied, .restricted: return .microphoneNeeded(denied: true)
         }
         if let wait = inputs.anywhereWait { return .waitingForModel(wait) }
+        if phase == .notNoticed && inputs.dictationKeyBlockedByVoiceOver { return .ready }
         return phase
     }
 
@@ -157,7 +213,7 @@ extension OnboardingModel {
         case .hotkey:
             if report.hotkeyReady { return .granted }
             return inputs.stale ? .stale : .notRequested
-        case .welcome, .anywhere, .complete:
+        case .welcome, .shortcuts, .anywhere, .complete:
             return .notRequested
         }
     }
@@ -208,8 +264,9 @@ extension OnboardingModel {
         }
     }
 
-    /// The Complete rows (D13): the permissions, each model's hallmark or state, and the fastest test when one
-    /// ran. A skipped typing or Fn step reads as information, not a problem, because it raises no attention later
+    /// The Complete rows (D13): the permissions, the "Your shortcuts" block with the key listener's status
+    /// (add-onboarding-shortcuts D9), each model's hallmark or state, and the fastest test when one ran. A skipped
+    /// typing or Input Monitoring step reads as information, not a problem, because it raises no attention later
     /// (D5 "Skip").
     private static func completion(_ inputs: OnboardingInputs) -> [CompletionRow] {
         let report = inputs.report
@@ -229,11 +286,16 @@ extension OnboardingModel {
             case .chosenAppsOnly: CompletionRow(name: "Typing", value: "Chosen apps only", kind: .status(.attention))
             case .notGranted: CompletionRow(name: "Typing", value: "Clipboard only", kind: .status(typingOff))
             }
-        let fnOff: HealthStatus = inputs.skipped.contains(.hotkey) ? .info : .attention
-        let fnKey =
-            report.hotkeyReady
-            ? CompletionRow(name: "Fn key", value: "Ready", kind: .status(.ready))
-            : CompletionRow(name: "Fn key", value: "Off", kind: .status(fnOff))
+        let listenerOff: HealthStatus = inputs.skipped.contains(.hotkey) ? .info : .attention
+        let shortcuts: CompletionRow
+        if !report.hotkeyReady {
+            shortcuts = CompletionRow(name: ShortcutsSummary.title, value: "Off", kind: .shortcuts(listenerOff))
+        } else if inputs.dictationKeyBlockedByVoiceOver {
+            shortcuts = CompletionRow(
+                name: ShortcutsSummary.title, value: "VoiceOver conflict", kind: .shortcuts(.attention))
+        } else {
+            shortcuts = CompletionRow(name: ShortcutsSummary.title, value: "Ready", kind: .shortcuts(.ready))
+        }
         let fastest = inputs.fastestTest.map {
             CompletionRow(name: "Fastest test", value: String(format: "%.2f s", $0), kind: .figure)
         }
@@ -246,7 +308,7 @@ extension OnboardingModel {
             case .copied: CompletionRow(name: "Any app", value: "Copied, not typed", kind: .status(.info))
             case nil: CompletionRow(name: "Any app", value: "Not tried", kind: .status(.info))
             }
-        return [microphone, typing, fnKey]
+        return [microphone, typing, shortcuts]
             + inputs.ledger.map { $0.completionRow(routedTo: inputs.routedAround[$0.id]) } + [fastest].compactMap { $0 }
             + [anywhere]
     }

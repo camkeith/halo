@@ -237,8 +237,16 @@ enum AboutPaneBuilder {
             version: version, build: build,
             models: (ModelRegistry.all + languageModels).map {
                 AboutSettingsViewState.Credit(
-                    id: $0.id, name: $0.displayName, detail: "\($0.license). \($0.attribution)")
+                    id: $0.id, name: $0.displayName,
+                    detail: creditDetail(license: $0.license, attribution: $0.attribution))
             })
+    }
+
+    /// "<license>. <attribution>", or the attribution alone when it already names the license in either spelling
+    /// ("CC-BY-4.0" and "CC BY 4.0"), so no credit states its license twice (QA DIAG-15).
+    static func creditDetail(license: String, attribution: String) -> String {
+        func folded(_ text: String) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        return folded(attribution).contains(folded(license)) ? attribution : "\(license). \(attribution)"
     }
 
     static func current(languageModels: [ModelSpec] = []) -> AboutSettingsViewState {

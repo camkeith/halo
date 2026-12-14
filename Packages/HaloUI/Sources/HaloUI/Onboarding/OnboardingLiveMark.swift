@@ -13,7 +13,8 @@ public enum OnboardingLiveMark {
             case .listening: return .listening(labeled: false)
             case .writing: return .finalizing
             case .result: return .inserted
-            case .message: return .failed(.transcriptionFailed)
+            // A failed attempt is the still ink-3 ribbon: a notice card draws no gold (D4).
+            case .message: return .notice(NoticeCatalog.d11())
             case .ready, .waitingForModel, .microphoneNeeded, .noInputDevice: return nil
             }
         default:

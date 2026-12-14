@@ -57,11 +57,11 @@ final class DictationWiring {
     ]
 
     /// `allowsModel` is the self-tests' S1-mini gate (add-model-self-test D10), read by dictation, Try it and history's
-    /// Retry through the one cleaner; `route` turns the stored pin into the engine sessions prefer (D9).
+    /// Retry through the one cleaner; `engineRoute` turns the stored pin into the engine sessions prefer (D9).
     init(
         monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub, history: DictationHistorySink,
         allowsModel: @escaping @Sendable () -> Bool,
-        route: @escaping @MainActor (SpeechEngineID?) -> SpeechEngineID?
+        engineRoute: @escaping @MainActor (SpeechEngineID?) -> SpeechEngineID?
     ) {
         self.monitor = monitor
         self.hub = hub
@@ -88,6 +88,10 @@ final class DictationWiring {
             sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility)
         self.inserter = inserter
         let shortcuts = DictationShortcuts.live
+        // The output route is read off the hotkey path and cached for the announcer (improve-notch-island D18).
+        let route = OutputRoute()
+        route.start()
+        let clock = SystemInsertionClock()
         controller = DictationController(
             DictationController.Dependencies(
                 source: tap,
@@ -108,10 +112,10 @@ final class DictationWiring {
                 frontmost: { FrontmostApp.current() },
                 isActive: { NSApp.isActive },
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
-                announcer: .live,
-                clock: SystemInsertionClock(),
+                announcer: .live(route: route, settings: settings, clock: clock),
+                clock: clock,
                 history: vocabulary.sink(wrapping: history),
-                preferredEngine: { route(settings.speechPin) },
+                preferredEngine: { engineRoute(settings.speechPin) },
                 personalization: personalization,
                 commonWords: commonWords,
                 glossary: { vocabulary.glossary },
@@ -120,9 +124,10 @@ final class DictationWiring {
                 learned: { _, pairs in vocabulary.learned(pairs) }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
-        shortcuts.install { [weak self] action in
+        shortcuts.handlers.dictation = { [weak self] action in
             if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
         }
+        shortcuts.install()
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()
             wiring.hub.systemWillSleep()

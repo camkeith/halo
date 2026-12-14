@@ -235,15 +235,15 @@ While S1-mini's latest check is failed, the app's `DictationCleaner` SHALL answe
 - **THEN** no cleanup request reaches the service and the dictation's cleanup reason is `modelNotReady`
 
 ### Requirement: Attention after onboarding
-After onboarding is complete, a check of a selected model that ends in a stored failure SHALL show one in-app notice on the bar or the island (whichever Show Halo in picks) with a Settings action that opens Settings › Models; Halo SHALL NOT notify through a status menu row. The failed check SHALL also keep the status item's "Halo Needs Attention" item as the lasting state.
+After onboarding is complete, a check of a selected model that ends in a stored failure SHALL show one in-app toast with a Settings action that opens Settings › Models; Halo SHALL NOT notify through a status menu row. The failed check SHALL also keep the status item's "Halo Needs Attention" item as the lasting state.
 
 #### Scenario: Ultra failed after an OS update
 - **WHEN** onboarding is complete and Ultra's re-run after an OS update failed with a transcript mismatch
-- **THEN** the bar or the island shows "Parakeet Ultra didn't pass its check on this Mac." with Settings, which opens Settings › Models, and `needsAttention` is true
+- **THEN** a toast reads "Parakeet Ultra didn't pass its check on this Mac." with Settings, which opens Settings › Models, and `needsAttention` is true
 
-#### Scenario: A transient failure shows no notice
-- **WHEN** a check ends with `connection` or `loadTimedOut`
-- **THEN** no notice shows, and the next launch checks again
+#### Scenario: A transient failure shows no toast
+- **WHEN** a check ends with `connection` (the speech service stopped, a session lost with it included) or `loadTimedOut`
+- **THEN** no toast shows, and the next launch checks again
 
 ### Requirement: Settings keeps a failed model honestly
 When Parakeet Ultra's or S1-mini's check failed, its Settings › Models row SHALL say Halo keeps it so Check Again can try it, rather than that dictation needs it.
@@ -293,11 +293,11 @@ The island's dial hallmark SHALL name the engine that typed the last dictation.
 - **THEN** the dial's hallmark reads "on this Mac · Apple Speech" with its time
 
 ### Requirement: A damaged model is repaired only when the user asks
-A model whose files fail their SHA-256 at launch SHALL NOT be downloaded again without an explicit user action. The launch resume of the saved checklist SHALL leave it out, and one notice on the bar or the island SHALL name the model, the download size and huggingface.co with Repair and Not Now. Repair SHALL install the model through the store; under Offline the notice SHALL offer no Repair and say to turn off Offline.
+A model whose files fail their SHA-256 at launch SHALL NOT be downloaded again without an explicit user action. The launch resume of the saved checklist SHALL leave it out, and one toast SHALL name the model, the download size and huggingface.co with Repair and Not Now. Repair SHALL install the model through the store; under Offline the toast SHALL offer no Repair and say to turn off Offline.
 
 #### Scenario: Parakeet Ultra is damaged at launch
 - **WHEN** Parakeet Ultra's files fail their SHA-256 at launch and onboarding consent was given
-- **THEN** no download starts, and the notice reads "Parakeet Ultra is damaged." with "Repair: 632.2 MB from huggingface.co", Repair and Not Now
+- **THEN** no download starts, and the toast reads "Parakeet Ultra is damaged." with "Repair: 632.2 MB from huggingface.co", Repair and Not Now
 
 #### Scenario: Repair
 - **WHEN** the user chooses Repair
@@ -305,4 +305,15 @@ A model whose files fail their SHA-256 at launch SHALL NOT be downloaded again w
 
 #### Scenario: Offline
 - **WHEN** Offline is on and a model is damaged at launch
-- **THEN** the notice reads "Parakeet Ultra is damaged. Turn off Offline to repair it." with no Repair
+- **THEN** the toast reads "Parakeet Ultra is damaged." and "Turn off Offline to repair it." with no Repair
+
+### Requirement: One notice speaks for a damaged model
+While the repair toast speaks for a model damaged at launch, the download failure notice ("Halo discarded it.") SHALL NOT also show for that model. It SHALL show when a later download of that model fails its check.
+
+#### Scenario: Damage found at launch
+- **WHEN** Parakeet Ultra's files fail their SHA-256 at launch
+- **THEN** only the repair toast shows
+
+#### Scenario: A repair download fails its check
+- **WHEN** the user chose Repair and the new download fails its SHA-256
+- **THEN** the download failure notice shows

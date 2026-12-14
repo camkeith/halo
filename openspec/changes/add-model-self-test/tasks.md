@@ -137,3 +137,9 @@ Conventions for every task:
 - [x] 16.3 A stored failure of a selected model after onboarding shows one in-app notice with Settings (D11). Verify: `FailedChecksTests` and `ModelSelfTestsTests` "mismatch fails" (calls `onFailure`) and "load timeout" (does not) pass.
 - [x] 16.4 Snapshots: register `floating-bar-model-check-failed` and `island-model-check-failed` and review them in light and dark. Verify: `make snapshots` writes them and the PNGs are reviewed (Records).
 - [x] 16.5 Docs and CI: README.md, CLAUDE.md (status bullet, snapshot count) and the HaloUI guide name the notice; `make lint`, `make docs-check` and `openspec validate add-model-self-test --strict` pass, and hosted `build-test` is green on the head.
+
+## 17. Merge of 2026-12-14
+
+- [ ] 17.1 Merge `origin/develop` at `0b68bde4` and resolve every conflict per D19. Verify: `git diff --name-only --diff-filter=U` prints nothing, `make build` succeeds, `swift test --package-path Packages/HaloUI` passes, and the focused `make test` suites named in Records pass.
+- [ ] 17.2 Docs: the snapshot totals in CLAUDE.md and README.md equal the registry; `make lint`, `make docs-check` and `openspec validate add-model-self-test --strict` pass.
+- [ ] 17.3 Snapshots: review `notification-toast-model-damaged`, `notification-toast-model-damaged-offline`, `notification-toast-model-check-failed`, `floating-bar-getting-ready`, `notch-dial-getting-ready` and the onboarding check entries in light and dark (they replace the bar and island notice entries of 15.5 and 16.4).

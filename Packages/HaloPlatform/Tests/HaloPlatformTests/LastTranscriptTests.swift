@@ -29,8 +29,6 @@ struct LastTranscriptTests {
         let id = try #require(await dictateCopied())
         let before = try #require(controller.lastTranscript)
         #expect(before.sessionID == id)
-        // The engine that typed it, which the island's hallmark names (add-model-self-test D16).
-        #expect(before.engine == .ultra)
         controller.replaceLastTranscript(id: id, text: "Hello there.")
         let after = try #require(controller.lastTranscript)
         #expect(after.text == "Hello there.")
@@ -46,6 +44,21 @@ struct LastTranscriptTests {
         controller.replaceLastTranscript(id: UUID(), text: "Hello there.")
         #expect(controller.lastTranscript == before)
         #expect(controller.lastTranscript?.text == "hello there")
+    }
+
+    @Test func deletingQueuedWordsDoesNotCancelAnUnrelatedPaste() async throws {
+        let id = try #require(await dictateCopied())
+        controller.replaceLastTranscript(id: id, text: "Deleted words.")
+        controller.pasteLast()
+        controller.forgetDictations([id])
+        #expect(controller.lastTranscript == nil)
+
+        let retained = try #require(await dictateCopied())
+        controller.replaceLastTranscript(id: retained, text: "Retained words.")
+        controller.pasteLast()
+        controller.forgetDictations([id])
+        #expect(controller.lastTranscript?.sessionID == retained)
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Retained words." })
     }
 
     @Test func pasteLastInsertsTheReplacedText() async throws {

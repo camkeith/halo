@@ -4,7 +4,7 @@ import Testing
 
 @testable import Halo
 
-/// A selected model that fails its check after onboarding gets one in-app notice (add-model-self-test D11).
+/// A selected model that fails its check after onboarding gets one in-app toast (add-model-self-test D11).
 @Suite @MainActor struct FailedChecksTests {
     private static let ultra = ModelRegistry.parakeetUltra.id
     private static let v2 = ModelRegistry.parakeetV2.id
@@ -19,14 +19,16 @@ import Testing
         #expect(FailedChecks.ids(selected: [Self.cleanup], checks: checks).isEmpty)
     }
 
-    @Test("one model is named, several are counted, and Settings is the action") func noticeCopy() throws {
-        let one = try #require(FailedChecks.notice(for: [Self.ultra]))
-        #expect(one == .modelCheckFailed(names: ["Parakeet Ultra"]))
-        #expect(one.message == "Parakeet Ultra didn't pass its check on this Mac.")
-        #expect(one.actionTitle == "Settings")
-        #expect(one.status == .problem)
-        let two = try #require(FailedChecks.notice(for: [Self.ultra, Self.cleanup]))
-        #expect(two.message == "2 models didn't pass their check on this Mac.")
-        #expect(FailedChecks.notice(for: []) == nil)
+    @Test("one model is named, several are counted, and Settings is the action") func toastCopy() throws {
+        var opened = 0
+        let one = try #require(FailedChecks.toast(for: [Self.ultra]) { opened += 1 })
+        #expect(one.title == "Parakeet Ultra didn't pass its check on this Mac.")
+        #expect(one.primary?.title == "Settings")
+        #expect(one.role == .error)
+        #expect(one.primary?.perform() == true)
+        #expect(opened == 1)
+        let two = try #require(FailedChecks.toast(for: [Self.ultra, Self.cleanup]))
+        #expect(two.title == "2 models didn't pass their check on this Mac.")
+        #expect(FailedChecks.toast(for: []) == nil)
     }
 }

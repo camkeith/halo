@@ -13,6 +13,16 @@ public actor SpeechServiceClient {
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
     /// while the user has a boostable term (add-personalization D6).
     private var boostingEnabled: Bool?
+    /// Counts interruptions. The interruption handler bumps it on the connection's queue before its hop to the
+    /// actor, and `beginSession` reads it when the service's reply arrives, so the hop can tell a session of the
+    /// service that died from one the relaunched service accepted in the gap (QA RES-4).
+    private let interruptions = OSAllocatedUnfairLock(initialState: 0)
+    /// Sessions the service accepted and the client has not finished or cancelled, each with the interruption count
+    /// its acceptance was read under.
+    private var openSessions: [UUID: Int] = [:]
+    /// Sessions that were open when the service was interrupted: they died with it, so their audio is dropped and
+    /// their finish fails at once instead of waiting behind the relaunched service's model loads (QA RES-4).
+    private var lostSessions: Set<UUID> = []
 
     /// The speech service embedded in the running app.
     public static func embedded() -> SpeechServiceClient {
@@ -45,10 +55,26 @@ public actor SpeechServiceClient {
         try await request { service, reply in service.prepare(withReply: reply) }
     }
 
-    /// The service's status as it stands. Unlike `prepare`, it starts no load and never restarts a failed one
-    /// (add-model-self-test D2 step 2).
+    /// The service's status as it is: starts no load, so a model that is not installed or failed reads as such.
     public func status() async throws -> SpeechServiceStatus {
         try await request { service, reply in service.status(withReply: reply) }
+    }
+
+    /// Follows the loads already running: from `status`, reads `status()` every `interval` while a speech engine is
+    /// loading and hands each read to `note`. It never calls `prepare`, which marks every model that is not installed
+    /// or failed loading again: polling that would never end on a Mac without Parakeet v2, and would restart a failed
+    /// load every interval (QA DIAG-5). Ends when nothing loads, a read fails or the task is cancelled.
+    public func followLoads(
+        from status: SpeechServiceStatus, interval: Duration = .seconds(1),
+        note: @Sendable (SpeechServiceStatus) async -> Void
+    ) async {
+        var status = status
+        while status.isLoading {
+            do { try await Task.sleep(for: interval) } catch { return }
+            guard let next = try? await self.status() else { return }
+            status = next
+            await note(next)
+        }
     }
 
     /// One way: warms the engine that would serve `language` (key-down), honoring `preferred` when it can serve.
@@ -59,17 +85,37 @@ public actor SpeechServiceClient {
     /// Opens a session; returns the engine chosen for its language.
     public func beginSession(_ request: SpeechSessionRequest) async throws -> SpeechEngineID {
         let data = try request.jsonData()
+        let interruptions = interruptions
+        let acceptedUnder = OSAllocatedUnfairLock<Int?>(initialState: nil)
         let outcome: SessionStartOutcome = try await self.request { service, reply in
-            service.beginSession(data, withReply: reply)
+            service.beginSession(data) { @Sendable data in
+                let count = interruptions.withLock { $0 }
+                acceptedUnder.withLock { $0 = count }
+                reply(data)
+            }
         }
         switch outcome {
-        case .started(let engine): return engine
+        case .started(let engine):
+            sessionAccepted(request.sessionID, under: acceptedUnder.withLock { $0 } ?? interruptions.withLock { $0 })
+            return engine
         case .failed(let error): throw error
         }
     }
 
-    /// One way: 16 kHz mono samples for an open session.
+    /// Records a session the service accepted, with the interruption count its reply was read under. A count below
+    /// the current one means that service died after its reply was read, and the interruption's hop may already
+    /// have run without this session, so it is lost at once (QA RES-4, #175).
+    func sessionAccepted(_ id: UUID, under count: Int) {
+        if count < interruptions.withLock({ $0 }) {
+            lostSessions.insert(id)
+        } else {
+            openSessions[id] = count
+        }
+    }
+
+    /// One way: 16 kHz mono samples for an open session. A session lost in an interruption takes no more audio.
     public func appendAudio(sessionID: UUID, samples: [Float]) {
+        guard !lostSessions.contains(sessionID) else { return }
         proxy()?.appendAudio(sessionID: sessionID.uuidString, samples: SpeechAudioFormat.data(from: samples))
     }
 
@@ -77,6 +123,8 @@ public actor SpeechServiceClient {
     /// `endOfSpeechToText` signpost and logs `historyPass` instead, so it never mixes into dictation latency
     /// (add-dictation-history D9); a `.selfTest` pass skips it too and logs `selfTest` (add-model-self-test D5).
     public func finishSession(sessionID: UUID, kind: SpeechSessionKind = .dictation) async throws -> Transcript {
+        openSessions[sessionID] = nil
+        if lostSessions.remove(sessionID) != nil { throw SpeechServiceError.sessionNotFound }
         let endInterval = kind == .history || kind == .selfTest ? nil : latencyInterval("endOfSpeechToText")
         defer { endInterval?() }
         let clock = ContinuousClock()
@@ -116,6 +164,8 @@ public actor SpeechServiceClient {
 
     /// One way: drops an open session.
     public func cancelSession(sessionID: UUID) {
+        openSessions[sessionID] = nil
+        if lostSessions.remove(sessionID) != nil { return }
         proxy()?.cancelSession(sessionID: sessionID.uuidString)
     }
 
@@ -133,12 +183,25 @@ public actor SpeechServiceClient {
     }
 
     /// Relaunches the service and restarts its loads before the next key-down (D2 "Interruption"), boosting's
-    /// included when it was enabled.
-    func connectionInterrupted() {
-        HaloLog.xpc.error("connection interrupted service=speech, sending prepare")
+    /// included when it was enabled. The sessions accepted before interruption `count` died with that service and
+    /// are marked lost; one the relaunched service accepted before this hop ran stays open (QA RES-4).
+    func connectionInterrupted(count: Int) {
+        let lost = openSessions.filter { $0.value < count }.keys
+        HaloLog.xpc.error(
+            "connection interrupted service=speech lostSessions=\(lost.count, privacy: .public), sending prepare")
+        for id in lost { openSessions[id] = nil }
+        lostSessions.formUnion(lost)
         let service = proxy()
         service?.prepare { _ in }
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
+    }
+
+    /// Counts one interruption and returns the new count; the interruption handler calls it before its hop.
+    nonisolated func countInterruption() -> Int {
+        interruptions.withLock {
+            $0 += 1
+            return $0
+        }
     }
 
     /// Whether the held connection has an interruption handler; tests read it.
@@ -167,7 +230,10 @@ public actor SpeechServiceClient {
         if let connection { return connection }
         let connection = XPCConnection.open(
             kind: .speech, endpoint: endpoint, interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
+            interruptionHandler: { @Sendable [weak self] in
+                guard let count = self?.countInterruption() else { return }
+                Task { await self?.connectionInterrupted(count: count) }
+            },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })

@@ -26,9 +26,9 @@ import Testing
             #expect(row(phase).control == .checkAgain)
         }
         #expect(row(.failed(message: "Didn't download.")).control == .tryAgain)
-        #expect(row(.ready(hallmark: "h")).control == .remove(glyph: true))
-        #expect(row(.checking(since: since)).control == .remove(glyph: false))
-        #expect(row(.checkQueued).control == .remove(glyph: false))
+        #expect(row(.ready(hallmark: "h")).control == .remove(.ready))
+        #expect(row(.checking(since: since)).control == .remove(.pending))
+        #expect(row(.checkQueued).control == .remove(.pending))
         #expect(row(.verifying).control == .none)
     }
 
@@ -206,7 +206,7 @@ import Testing
     @Test("the plate takes the smaller mark only when the ledger overflows") func plateCompactsOnlyOnOverflow() {
         #expect(!PlateView.isCompact(available: 0, index: 200, ledger: 0))
         #expect(!PlateView.isCompact(available: 700, index: 200, ledger: 150))
-        #expect(PlateView.isCompact(available: 500, index: 200, ledger: 150))
+        #expect(PlateView.isCompact(available: 480, index: 200, ledger: 150))
     }
 
     @Test("the live mark's ribbon keeps the plate's proportion in the smaller mark") func liveRibbonScalesWithTheMark()

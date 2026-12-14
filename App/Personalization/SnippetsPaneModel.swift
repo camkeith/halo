@@ -13,6 +13,7 @@ import Observation
         var store: @MainActor () -> PersonalizationStore?
         /// The import file the user chose, or nil.
         var chooseFile: @MainActor () async -> URL?
+        var postOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -26,7 +27,6 @@ import Observation
     var search = ""
     @ObservationIgnored private var importRequest: UUID?
     private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
-    private(set) var importRefusal: ImportRefusal?
     private(set) var failure: String?
     @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
 
@@ -42,7 +42,7 @@ import Observation
                     searchKeys: [$0.key, SnippetFold.key($0.expansion)])
             },
             search: search, searchKey: SnippetFold.key(search), pendingImport: pendingImport?.summary,
-            importRefusal: importRefusal, failure: failure, locked: environment.store() == nil)
+            failure: failure, locked: environment.store() == nil)
     }
 
     var actions: SnippetsSettingsActions {
@@ -51,12 +51,11 @@ import Observation
             editor: { [weak self] id in
                 self?.editor(id) ?? SnippetEditorState(triggerKey: SnippetFold.key, preview: { $0 })
             },
-            save: { [weak self] editor in await self?.save(editor) ?? false },
+            save: { [weak self] editor, open in await self?.save(editor, editorIsOpen: open) ?? false },
             remove: { [weak self] ids in Task { await self?.remove(ids) } },
             chooseImport: { [weak self] in self?.chooseImport() },
             confirmImport: { [weak self] id in self?.confirmImport(id) },
             cancelImport: { [weak self] id in self?.cancelImport(id) },
-            dismissImportRefusal: { [weak self] id in self?.dismissImportRefusal(id) },
             dismissFailure: { [weak self] in self?.failure = nil })
     }
 
@@ -87,14 +86,16 @@ import Observation
 
     // MARK: Writing
 
-    func save(_ editor: SnippetEditorState) async -> Bool {
+    func save(_ editor: SnippetEditorState, editorIsOpen: @MainActor () -> Bool = { true }) async -> Bool {
         let trigger = editor.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
         if let id = editor.id {
-            return await write("edited-snippet") {
+            return await write("edited-snippet", editorIsOpen: editorIsOpen) {
                 try await $0.editSnippet(id: id, trigger: trigger, expansion: editor.expansion)
             }
         }
-        return await write("added-snippet") { try await $0.addSnippet(trigger: trigger, expansion: editor.expansion) }
+        return await write("added-snippet", editorIsOpen: editorIsOpen) {
+            try await $0.addSnippet(trigger: trigger, expansion: editor.expansion)
+        }
     }
 
     func remove(_ ids: [String]) async {
@@ -117,23 +118,28 @@ import Observation
     func importFile(at url: URL) {
         importRequest = nil
         switch VocabularyImport.readFile(at: url) {
-        case .success(let data): importData(data)
+        case .success(let data): importData(data, format: VocabularyImport.Format(fileExtension: url.pathExtension))
         case .failure(let reason):
             pendingImport = nil
-            importRefusal = ImportRefusal(message: reason.message(for: .snippets))
+            environment.postOutcome(.refused(.snippets, reason))
         }
     }
 
-    func importData(_ data: Data) {
+    func importData(_ data: Data, format: VocabularyImport.Format? = nil) {
         importRequest = nil
         pendingImport = nil
-        importRefusal = nil
-        let result = VocabularyImport.parse(data: data, kind: .snippets, existing: Set(snippets.map(\.key)))
+        let result = VocabularyImport.parse(
+            data: data, kind: .snippets, existing: Set(snippets.map(\.key)), format: format)
         if let refusal = result.refusal {
-            importRefusal = ImportRefusal(message: refusal.message(for: .snippets))
+            environment.postOutcome(.refused(.snippets, refusal))
             return
         }
-        pendingImport = (DictionaryPaneModel.summary(result, kind: .snippets), result.rows)
+        let summary = DictionaryPaneModel.summary(result, kind: .snippets)
+        guard summary.canImport else {
+            environment.postOutcome(.nothingToImport(summary))
+            return
+        }
+        pendingImport = (summary, result.rows)
     }
 
     @discardableResult func confirmImport(_ id: UUID) -> Task<Void, Never>? {
@@ -141,7 +147,9 @@ import Observation
         else { return nil }
         pendingImport = nil
         return Task {
-            let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+            let skipped =
+                pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+                + pending.summary.typedShortcuts
             let wrote = await write("imported-snippets") { try await $0.importSnippets(pending.rows) }
             if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
         }
@@ -152,21 +160,15 @@ import Observation
         pendingImport = nil
     }
 
-    func dismissImportRefusal(_ id: UUID) {
-        guard importRefusal?.id == id else { return }
-        importRefusal = nil
-    }
-
     func discardImport() {
         importRequest = nil
         pendingImport = nil
-        importRefusal = nil
     }
 
     func undo(_ changeSetID: String) {
         undoWork = Task {
             if let store = environment.store() {
-                if await !store.undo(changeSetID) { failure = Self.undoFailure }
+                if await !store.undo(changeSetID) { environment.postOutcome(.undoFailed(.snippets)) }
             } else {
                 failure = Self.lockedFailure
             }
@@ -175,7 +177,8 @@ import Observation
     }
 
     @discardableResult private func write(
-        _ messageKey: String, _ body: @escaping @Sendable (LocalStore) async throws -> String?
+        _ messageKey: String, editorIsOpen: @MainActor () -> Bool = { false },
+        _ body: @escaping @Sendable (LocalStore) async throws -> String?
     ) async -> Bool {
         guard let store = environment.store() else {
             failure = Self.lockedFailure
@@ -187,14 +190,18 @@ import Observation
             }
             await reload()
             return true
-        } catch StoreError.duplicate {
-            failure = SnippetEditorState.duplicateMessage
-            return false
-        } catch StoreError.invalidText {
-            failure = Self.invalidFailure
-            return false
         } catch {
-            failure = Self.writeFailure
+            guard editorIsOpen() else {
+                environment.postOutcome(.saveFailed(.snippets))
+                return false
+            }
+            switch error {
+            case StoreError.duplicate:
+                failure = SnippetEditorState.duplicateMessage
+            case StoreError.invalidText:
+                failure = Self.invalidFailure
+            default: failure = Self.writeFailure
+            }
             return false
         }
     }

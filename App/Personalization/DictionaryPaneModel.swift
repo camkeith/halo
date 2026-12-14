@@ -23,6 +23,7 @@ import Observation
         var cancelBoosting: @MainActor () -> Void = {}
         /// The import file the user chose (an open panel on the Settings window), or nil.
         var chooseFile: @MainActor () async -> URL?
+        var postOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -39,7 +40,6 @@ import Observation
     private(set) var duplicate: DictionaryEntryRecord?
     @ObservationIgnored private var importRequest: UUID?
     private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
-    private(set) var importRefusal: ImportRefusal?
     private(set) var failure: String?
     /// The last Undo's work, so a test can wait for it.
     @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
@@ -62,14 +62,18 @@ import Observation
             rows: rows, suggestions: suggestions, filter: filter, search: search, searchKey: TermFold.key(search),
             boosting: environment.boosting(), boostingBytes: ModelRegistry.parakeetCtc110m.totalBytes,
             duplicate: duplicate.flatMap { entry in rows.first { $0.id == entry.id } },
-            pendingImport: pendingImport?.summary, importRefusal: importRefusal, failure: failure,
+            pendingImport: pendingImport?.summary, failure: failure,
             now: environment.now(), locked: environment.store() == nil)
     }
 
     var actions: DictionarySettingsActions {
         DictionarySettingsActions(
-            add: { [weak self] word, aliases in await self?.add(word, aliases: aliases) ?? false },
-            edit: { [weak self] id, word, aliases in await self?.edit(id, word: word, aliases: aliases) ?? false },
+            add: { [weak self] word, aliases, open in
+                await self?.add(word, aliases: aliases, editorIsOpen: open) ?? false
+            },
+            edit: { [weak self] id, word, aliases, open in
+                await self?.edit(id, word: word, aliases: aliases, editorIsOpen: open) ?? false
+            },
             setStarred: { [weak self] id, starred in Task { await self?.setStarred(id, starred) } },
             remove: { [weak self] ids in Task { await self?.remove(ids) } },
             setFilter: { [weak self] in self?.filter = $0 },
@@ -78,7 +82,6 @@ import Observation
             chooseImport: { [weak self] in self?.chooseImport() },
             confirmImport: { [weak self] id in self?.confirmImport(id) },
             cancelImport: { [weak self] id in self?.cancelImport(id) },
-            dismissImportRefusal: { [weak self] id in self?.dismissImportRefusal(id) },
             clearLearned: { [weak self] in Task { await self?.clearLearned() } },
             deleteAll: { [weak self] in Task { await self?.deleteAll() } },
             addSuggestion: { [weak self] id in Task { await self?.addSuggestion(id) } },
@@ -157,14 +160,20 @@ import Observation
 
     // MARK: Writing
 
-    func add(_ word: String, aliases: [String]) async -> Bool {
+    func add(_ word: String, aliases: [String], editorIsOpen: @MainActor () -> Bool = { true }) async -> Bool {
         duplicate = nil
-        return await write("added-word") { try await $0.addWord(term: word, aliases: aliases) }
+        return await write("added-word", editorIsOpen: editorIsOpen) {
+            try await $0.addWord(term: word, aliases: aliases)
+        }
     }
 
-    func edit(_ id: String, word: String, aliases: [String]) async -> Bool {
+    func edit(_ id: String, word: String, aliases: [String], editorIsOpen: @MainActor () -> Bool = { true }) async
+        -> Bool
+    {
         duplicate = nil
-        return await write("edited-word") { try await $0.editWord(id: id, term: word, aliases: aliases) }
+        return await write("edited-word", editorIsOpen: editorIsOpen) {
+            try await $0.editWord(id: id, term: word, aliases: aliases)
+        }
     }
 
     func setStarred(_ id: String, _ starred: Bool) async {
@@ -210,27 +219,37 @@ import Observation
         }
     }
 
+    /// Reads a chosen file, refusing one over the size limit before reading it (D15).
     func importFile(at url: URL) {
         importRequest = nil
         switch VocabularyImport.readFile(at: url) {
-        case .success(let data): importData(data)
+        case .success(let data): importData(data, format: VocabularyImport.Format(fileExtension: url.pathExtension))
         case .failure(let reason):
             pendingImport = nil
-            importRefusal = ImportRefusal(message: reason.message(for: .dictionary))
+            environment.postOutcome(.refused(.words, reason))
         }
     }
 
-    func importData(_ data: Data) {
+    func importData(_ data: Data, format: VocabularyImport.Format? = nil) {
         importRequest = nil
         pendingImport = nil
-        importRefusal = nil
+        // Spellings the library already has are duplicates too, so they are not offered as new.
+        let terms = Dictionary(records.entries.map { ($0.id, $0.term) }, uniquingKeysWith: { first, _ in first })
+        let spellings = records.aliases.compactMap { alias in
+            terms[alias.entryID].map { VocabularyImport.aliasKey(wrong: alias.text, right: $0) }
+        }
         let result = VocabularyImport.parse(
-            data: data, kind: .dictionary, existing: Set(records.entries.map(\.key)))
+            data: data, kind: .dictionary, existing: Set(records.entries.map(\.key) + spellings), format: format)
         if let refusal = result.refusal {
-            importRefusal = ImportRefusal(message: refusal.message(for: .dictionary))
+            environment.postOutcome(.refused(.words, refusal))
             return
         }
-        pendingImport = (Self.summary(result, kind: .words), result.rows)
+        let summary = Self.summary(result, kind: .words)
+        guard summary.canImport else {
+            environment.postOutcome(.nothingToImport(summary))
+            return
+        }
+        pendingImport = (summary, result.rows)
     }
 
     @discardableResult func confirmImport(_ id: UUID) -> Task<Void, Never>? {
@@ -249,21 +268,17 @@ import Observation
         pendingImport = nil
     }
 
-    func dismissImportRefusal(_ id: UUID) {
-        guard importRefusal?.id == id else { return }
-        importRefusal = nil
-    }
-
     func discardImport() {
         importRequest = nil
         pendingImport = nil
-        importRefusal = nil
     }
 
     static func summary(_ result: ImportResult, kind: ImportSummary.Kind) -> ImportSummary {
         ImportSummary(
-            kind: kind, adding: result.rows.count, duplicates: result.skipped[.duplicate] ?? 0,
-            tooLong: result.skipped[.tooLong] ?? 0, empty: result.skipped[.empty] ?? 0, overLimit: result.overLimit)
+            kind: kind, adding: kind == .words ? result.newWords : result.rows.count, spellings: result.spellings,
+            duplicates: result.skipped[.duplicate] ?? 0, tooLong: result.skipped[.tooLong] ?? 0,
+            empty: result.skipped[.empty] ?? 0, typedShortcuts: result.skipped[.typedShortcut] ?? 0,
+            overLimit: result.overLimit)
     }
 
     // MARK: Undo
@@ -272,7 +287,7 @@ import Observation
     func undo(_ changeSetID: String) {
         undoWork = Task {
             if let store = environment.store() {
-                if await !store.undo(changeSetID) { failure = Self.undoFailure }
+                if await !store.undo(changeSetID) { environment.postOutcome(.undoFailed(.words)) }
             } else {
                 failure = Self.lockedFailure
             }
@@ -283,7 +298,8 @@ import Observation
     /// Runs one write; a committed change set is registered for Undo under `messageKey` and the rows are read again.
     /// A duplicate selects the existing entry; any other failure is said in words.
     @discardableResult private func write(
-        _ messageKey: String?, _ body: @escaping @Sendable (LocalStore) async throws -> String?
+        _ messageKey: String?, editorIsOpen: @MainActor () -> Bool = { false },
+        _ body: @escaping @Sendable (LocalStore) async throws -> String?
     ) async -> Bool {
         guard let store = environment.store() else {
             failure = Self.lockedFailure
@@ -296,19 +312,27 @@ import Observation
             }
             await reload()
             return true
-        } catch StoreError.duplicate(let existing) {
-            let key = TermFold.key(existing)
-            duplicate = records.entries.first { $0.key == key }
-            if duplicate == nil {
-                await reload()
-                duplicate = records.entries.first { $0.key == key }
-            }
-            return false
-        } catch StoreError.invalidText {
-            failure = Self.tooLongFailure
-            return false
         } catch {
-            failure = Self.writeFailure
+            guard editorIsOpen() else {
+                environment.postOutcome(.saveFailed(.words))
+                return false
+            }
+            switch error {
+            case StoreError.duplicate(let existing):
+                let key = TermFold.key(existing)
+                duplicate = records.entries.first { $0.key == key }
+                if duplicate == nil {
+                    await reload()
+                    guard editorIsOpen() else {
+                        environment.postOutcome(.saveFailed(.words))
+                        return false
+                    }
+                    duplicate = records.entries.first { $0.key == key }
+                }
+            case StoreError.invalidText:
+                failure = Self.tooLongFailure
+            default: failure = Self.writeFailure
+            }
             return false
         }
     }

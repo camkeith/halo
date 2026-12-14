@@ -305,13 +305,19 @@ import Testing
         try #require(await eventually { harness.clock.sleepers == 1 })
         harness.service.update { $0.status.engines[.ultra] = .failed(description: "compile") }
 
-        let status = await AppDelegate.refreshSpeechStatus(harness.service)
+        #expect(harness.model.isChecking)
+        let status = await AppDelegate.refreshSpeechStatus(harness.service, checking: harness.model.isChecking)
         #expect(status?.engines[.ultra] == .failed(description: "compile"))
         harness.clock.advance(by: .seconds(181))
         #expect(await eventually { harness.phase(Self.ultra)?.isFailed == true })
         #expect(harness.phase(Self.ultra) == .failed(.loadFailed))
         #expect(harness.makeStore().records[Self.ultra]?.outcome == .failed(.loadFailed))
         #expect(harness.service.read { $0.prepares } == 1)
+
+        // With no check waiting, Settings starts a load that is not running, as `prepare` always did.
+        #expect(!harness.model.isChecking)
+        _ = await AppDelegate.refreshSpeechStatus(harness.service, checking: harness.model.isChecking)
+        #expect(harness.service.read { $0.prepares } == 2)
     }
 
     @Test("load timeout") func loadTimeout() async {
@@ -349,6 +355,27 @@ import Testing
         harness.start()
         #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
         #expect(harness.makeStore().records[Self.ultra]?.outcome == .passed(milliseconds: 71, engine: .ultra))
+    }
+
+    /// The speech client fails a session at once when its service dies (QA RES-4). That says nothing about the model.
+    @Test("a session lost with its service is not stored and raises no notice") func lostSessionIsNotStored() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let failing = harness.service.service
+        let model = ModelSelfTests(
+            installs: harness.installs,
+            service: SelfTestService(
+                prepare: failing.prepare, status: failing.status, begin: failing.begin, append: failing.append,
+                finish: { _ in throw SpeechServiceError.sessionNotFound }, cancel: failing.cancel,
+                cleanup: failing.cleanup),
+            store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
+            makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
+        var failures: [String] = []
+        model.onFailure = { failures.append($0) }
+        model.start()
+        #expect(await eventually { model.checks[Self.ultra] == .failed(.connection) })
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+        #expect(failures.isEmpty)
     }
 
     @Test("a registry model with no check gets no check, prepare or record") func modelWithoutACheckIsSkipped()

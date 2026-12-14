@@ -49,8 +49,6 @@ def fixture_tokens():
         "floatingBar": {"tintOpacity": 0.92},
         "island": {
             "ghostOpacity": 0.45,
-            "processingRibbonMarkLight": 0.6,
-            "processingRibbonMarkShadow": 0.72,
         },
         "contrastTests": {
             "text_4.5": {"fg": ["ink", "ink-2"], "bg": ["ground", "bar-tint"]},
@@ -957,7 +955,7 @@ class ContextTests(FixtureTests):
     def test_ribbon_hc_endpoints_use_dark_override_and_same_theme_fallback(self):
         result = self.result({"mark-light": {"darkHC": "#eeeeee"}}, self.add_history, status=0)
         rows = [line for line in result.stdout.splitlines() if line.startswith("Ribbon model:")]
-        self.assertEqual(len(rows), 8, rows)
+        self.assertEqual(len(rows), 4, rows)
         for effective, contrast in (("dark", "4.43"), ("darkHC", "3.94")):
             self.assertTrue(any(f"ghost light: mark-light on island-hull, {effective}, floor 3:1" in row
                                 and f"ratio {contrast}:1" in row and "pass" in row for row in rows), rows)
@@ -969,7 +967,7 @@ class ContextTests(FixtureTests):
     @staticmethod
     def add_history(tokens):
         # These historical values deliberately do not match the current opacity or ratio.
-        tokens["contrastTests"]["island_ghost_and_processing"] = {
+        tokens["contrastTests"]["island_ghost"] = {
             "bg": ["island-hull"], "renditions": {"ghost45": {"opacity": 0, "stops": {"mark-shadow": 21}}},
         }
 
@@ -985,32 +983,16 @@ class ContextTests(FixtureTests):
         self.assert_ribbon_failure(self.result(edit=lower), "ghost shadow", "mark-shadow", "dark", 1.75,
                                    both=True)
 
-    def test_processing_light_below_three_fails(self):
-        def lower(tokens):
-            self.add_history(tokens)
-            tokens["island"]["processingRibbonMarkLight"] = 0.30
-
-        self.assert_ribbon_failure(self.result(edit=lower), "processing light", "mark-light", "dark", 3,
-                                   both=True)
-
-    def test_processing_shadow_below_three_fails(self):
-        def lower(tokens):
-            self.add_history(tokens)
-            tokens["island"]["processingRibbonMarkShadow"] = 0.45
-
-        self.assert_ribbon_failure(self.result(edit=lower), "processing shadow", "mark-shadow", "dark", 3,
-                                   both=True)
-
     def assert_ribbon_failure(self, result, endpoint, stop, effective, floor, *, both=False):
         rows = [line for line in result.stderr.splitlines() if line.startswith("ribbon-contrast:")]
         self.assertEqual(len(rows), 2 if both else 1, rows)
-        self.finding(result, "ribbon-contrast:", "island_ghost_and_processing",
+        self.finding(result, "ribbon-contrast:", "island_ghost",
                      f"{endpoint}: {stop} on island-hull, {effective}, floor {floor}:1",
                      "ratio", "token model, not renderer evidence")
 
     def test_nonblack_dark_hull_does_not_yield_an_over_black_ribbon_verdict(self):
         result = self.result({"island-hull": {"darkHC": "#000001"}}, self.add_history)
-        self.assertRegex(result.stdout, r"Ribbon checks: expected=8 measured=4 passed=4 failed=0 incomplete=4")
+        self.assertRegex(result.stdout, r"Ribbon checks: expected=4 measured=2 passed=2 failed=0 incomplete=2")
         self.finding(result, "measurement-incomplete:", "ghost shadow: mark-shadow on island-hull, darkHC",
                      "requires opaque #000000; observed #000001", "token model, not renderer evidence")
 

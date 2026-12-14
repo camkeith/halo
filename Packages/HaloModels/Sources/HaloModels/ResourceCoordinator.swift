@@ -249,6 +249,17 @@ private final class GuardState: Sendable {
         enqueue(id)
     }
 
+    /// What a model row's Download button does, by readiness: a ready or failed copy downloads again through
+    /// staging, a queued or paused entry goes back through the queue so one download runs at a time (D12; a queued
+    /// one stays in place), and anything else installs, keeping staged bytes.
+    public func requestDownload(_ id: ModelSpec.ID) {
+        switch readiness[id] {
+        case .ready, .failed: redownload(id)
+        case .queued, .paused: resume(id)
+        case .missing, .downloading, .verifying, .none: install(id)
+        }
+    }
+
     private func parkDownloads() {
         for index in queue.indices { queue[index].paused = true }
         saveQueue()

@@ -7,6 +7,7 @@ import Testing
     @Test func dictationFormats() {
         #expect(TimerFormat.dictation(5) == "00:05")
         #expect(TimerFormat.dictation(59 * 60 + 59) == "59:59")
+        #expect(TimerFormat.dictation(62 * 60 + 10) == "1:02:10")
     }
 
     @Test func meetingFormats() {
@@ -16,7 +17,7 @@ import Testing
 
     @Test func passingOneHourWidensTheWingsOnce() {
         var machine = IslandMachine()
-        _ = machine.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: nil))
+        _ = machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: nil))
         let before = machine.handle(.tick(elapsed: 3_599))
         #expect(before.leading == HaloTokens.Island.wingCapturing)
         #expect(TimerFormat.dictation(3_599) == "59:59")
