@@ -356,7 +356,7 @@ import Testing
     func aFailedFinishIsReportedAsNotSaved(_ failure: StoreError) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(StoreDouble(fixture.store, failFinish: failure))
         let changes = await history.changes()
         let id = UUID()
