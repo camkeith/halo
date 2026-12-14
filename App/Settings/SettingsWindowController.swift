@@ -599,7 +599,7 @@ private struct DictationHost: View {
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
             lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
-            shortcuts: sources.shortcuts())
+            shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
         let _ = live.shortcutsRevision
         DictationSettingsView(
             state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,

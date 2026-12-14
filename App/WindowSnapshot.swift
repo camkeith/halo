@@ -190,6 +190,7 @@
                 { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
+            ("floating-bar-listening-hour", { FloatingBarFixtures.window(.listeningHour) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),

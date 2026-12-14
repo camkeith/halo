@@ -903,7 +903,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchTools = tools
         let notices = makeNotices(wiring)
         self.notices = notices
-        let bar = FloatingBarController(dictation: controller, notices: notices)
+        let bar = FloatingBarController(
+            dictation: controller, notices: notices,
+            pauseShortcut: { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.pauseDictation)) })
         floatingBar = bar
         notices.bar = bar
         notices.toast = notificationToasts
