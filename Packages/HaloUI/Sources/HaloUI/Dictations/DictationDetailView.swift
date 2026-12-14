@@ -114,6 +114,9 @@ public final class DictationDetailScrollView: NSScrollView {
         textView.isSelectable = true
         textView.isRichText = false
         textView.drawsBackground = false
+        // From the start: AppKit makes the layer only when the view first draws, too late for the current word's fill
+        // of a detail opened paused, which gets one position and no further frame.
+        textView.wantsLayer = true
         textView.textContainerInset = .zero
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainer?.widthTracksTextView = true

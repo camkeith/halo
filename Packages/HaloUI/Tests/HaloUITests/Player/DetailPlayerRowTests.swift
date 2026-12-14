@@ -474,6 +474,37 @@ import Testing
         #expect(scroll.followScrolls == stopped)
     }
 
+    /// A detail opened paused at a remembered position gets one position, before its first layout and with no display
+    /// link after it: the current word still has its fill, and its underline under Increase Contrast.
+    @Test func aDetailOpenedPausedShowsItsCurrentWord() throws {
+        PlayerMotion.contrastOverride = true
+        defer { PlayerMotion.contrastOverride = nil }
+        let source = FakePlaybackSource()
+        let range = NSRange(location: 5, length: 3)
+        source.highlight = ReadingHighlight(playedUpperBound: 8, current: range)
+        var actions = DictationsActions()
+        actions.playbackSource = { source }
+        let player = TranscriptPlayerState(id: "a", duration: 12, isEngaged: true, timed: true)
+        // As SwiftUI makes a pushed detail: updated first, in the window after.
+        let scroll = DictationDetailScrollView()
+        scroll.update(state: state(text: "Send the report today", player: player), actions: actions)
+        #expect(scroll.reading.currentFill.superlayer != nil)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = scroll
+        scroll.layoutSubtreeIfNeeded()
+        let reading = scroll.reading
+        let word = try #require(reading.rect(ofTextRange: range))
+        for layer in [reading.currentFill, reading.contrastUnderline] {
+            #expect(layer.superlayer === reading.layer)
+            #expect(!layer.isHidden)
+        }
+        #expect(abs(reading.currentFill.frame.minX - (word.minX - 2)) < 0.5)
+    }
+
     /// The fill's layer colors follow an appearance change while paused on a word.
     @Test func theFillFollowsTheAppearance() throws {
         let reading = Self.reading("Send the report today")
