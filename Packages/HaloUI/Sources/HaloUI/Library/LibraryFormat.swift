@@ -71,8 +71,18 @@ public enum LibraryFormat {
     }
 
     private static func pattern(_ template: String, calendar: Calendar) -> String {
-        DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: calendar.locale ?? .current) ?? template
+        let locale = calendar.locale ?? .current
+        let key = "\(locale.identifier)|\(template)"
+        if let hit = patterns.withLock({ $0[key] }) { return hit }
+        let made = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
+        patterns.withLock { $0[key] = made }
+        return made
     }
+
+    /// Patterns by locale and template, and English formatters by calendar, time zone and pattern: making either
+    /// costs far more than using one, and a Timeline build names hundreds of days (improve-timeline K5).
+    private static let patterns = Mutex<[String: String]>([:])
+    private static let formatters = Mutex<[String: DateFormatter]>([:])
 
     /// True when the locale writes the month before the day ("December 4").
     private static func monthFirst(_ calendar: Calendar) -> Bool {
@@ -83,12 +93,17 @@ public enum LibraryFormat {
 
     /// `pattern` as an exact `DateFormatter` pattern, in English, in the calendar's time zone.
     static func english(_ date: Date, _ pattern: String, calendar: Calendar) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        let key = "\(calendar.identifier)|\(calendar.timeZone.identifier)|\(pattern)"
+        return formatters.withLock { formatters in
+            if let formatter = formatters[key] { return formatter.string(from: date) }
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = calendar.timeZone
+            formatter.dateFormat = pattern
+            formatters[key] = formatter
+            return formatter.string(from: date)
+        }
     }
 
     /// A Timeline day header: "Today", "Yesterday", otherwise the weekday ("Friday").
