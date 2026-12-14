@@ -35,6 +35,6 @@ Run every command from the repository root of the worktree. Decisions are in des
 ## 6. Checks
 
 - [x] 6.1 `make lint`, `make docs-check`, `openspec validate --strict add-trash-everywhere`, `make test-core`, `swift test --package-path Packages/HaloData`, `swift test --package-path Packages/HaloUI`. Verify: each exits 0.
-- [ ] 6.2 `make build` and `make smoke` through the slot script. Verify: both exit 0.
-- [ ] 6.3 Hosted CI (`ci.yml` build-test) green on the pull request head. Verify: `gh pr checks` shows every check passing.
+- [x] 6.2 `make build` and `make smoke` through the slot script. Verify: both exit 0.
+- [x] 6.3 Hosted CI (`ci.yml` build-test) green on the pull request head. Verify: `gh pr checks` shows every check passing.
 - [ ] 6.4 (owner acceptance) In the real app: delete a dictation with the Delete key, Undo from the notice and with ⌘Z, Put Back from Trash with audio playing, Delete Immediately with VoiceOver reading the confirmation, Delete All Dictations to Trash and Undo.
