@@ -13,7 +13,7 @@ import Testing
 /// fills scroll view contents only for a connected assistive client. That needs the Accessibility grant the
 /// development host already holds for dictation; without it (a CI runner) the suite is skipped, never requested.
 @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct LibraryAccessibilityTests {
-    /// "03:42 PM, Send the pricing deck to Ana, dictation".
+    /// "3:42 PM, Send the pricing deck to Ana, dictation".
     private static let rowLabel = /^\d{1,2}:\d{2}\s?[AP]M, .+, (dictation|note|meeting)$/
     /// "Friday, December 4, 3 dictations" or "Sunday, December 6, nothing".
     private static let dayLabel =
@@ -92,6 +92,7 @@ import Testing
         _ = AXTree.read(windowIdentifier: identifier)
         try await Task.sleep(for: .milliseconds(500))
         let elements = AXTree.read(windowIdentifier: identifier)
+        if elements.count <= 1 { AXTree.reportEmptyTree(for: window, identifier: identifier) }
         return (window, elements)
     }
 
@@ -117,6 +118,8 @@ struct AXNode: Sendable {
     /// AXCloseButton and the like for the window's own buttons.
     let subrole: String
     let label: String
+    /// All textual AX descriptions, titles and values, including those masked by the preferred label.
+    let textValues: [String]
     let path: String
     /// A heading inside (a Timeline day header row).
     let isHeader: Bool
@@ -128,6 +131,38 @@ struct AXNode: Sendable {
 /// answers a request from its own process on the calling thread, and SwiftUI's tree must be read on the main actor
 /// (from another thread the read does not return).
 @MainActor enum AXTree {
+    /// Diagnose the hosted window and AX transport without dumping any window titles or content.
+    static func reportEmptyTree(for window: NSWindow, identifier: String) {
+        let app = AXUIElementCreateApplication(getpid())
+        AXUIElementSetMessagingTimeout(app, 2)
+        let enumerations = [kAXChildrenAttribute, kAXWindowsAttribute].map { attribute in
+            var value: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(app, attribute as CFString, &value)
+            let elements = (value as? [AnyObject]) ?? []
+            var idStatuses: [Int32] = []
+            var matchingChildren = "missing"
+            for object in elements {
+                let element = object as! AXUIElement
+                var id: CFTypeRef?
+                let status = AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &id)
+                idStatuses.append(status.rawValue)
+                if id as? String == identifier {
+                    var children: CFTypeRef?
+                    let childStatus =
+                        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+                    matchingChildren = "status=\(childStatus.rawValue) count=\((children as? [AnyObject])?.count ?? 0)"
+                }
+            }
+            return "\(attribute) status=\(error.rawValue) count=\(elements.count) idStatuses=\(idStatuses) "
+                + "fixtureChildren=\(matchingChildren)"
+        }
+        print(
+            "Hosted AX: trusted=\(AXIsProcessTrusted()) appActive=\(NSApp.isActive) "
+                + "policy=\(NSApp.activationPolicy().rawValue) appWindows=\(NSApp.windows.count) "
+                + "visible=\(window.isVisible) key=\(window.isKeyWindow); " + enumerations.joined(separator: "; ")
+        )
+    }
+
     static func read(windowIdentifier: String) -> [AXNode] {
         let pid = getpid()
         return walkWindow(pid: pid, identifier: windowIdentifier)
@@ -150,13 +185,17 @@ struct AXNode: Sendable {
     ) {
         guard depth < 40 else { return }
         let role = string(element, kAXRoleAttribute) ?? "AXUnknown"
-        let label = text(element)
+        let text = accessibleText(role: role) { string(element, $0) }
+        let label = text.label
         let here = path + "/" + role + (label.isEmpty ? "" : "(\(label))")
         var inner: [String] = []
         var header = false
         if role == "AXRow" || role == "AXButton" { collect(element, labels: &inner, header: &header, depth: 0) }
         let subrole = string(element, kAXSubroleAttribute) ?? ""
-        nodes.append(AXNode(role: role, subrole: subrole, label: label, path: here, isHeader: header, inner: inner))
+        nodes.append(
+            AXNode(
+                role: role, subrole: subrole, label: label, textValues: text.values, path: here, isHeader: header,
+                inner: inner))
         for child in children(of: element, attribute: kAXChildrenAttribute) {
             visit(child, path: here, depth: depth + 1, into: &nodes)
         }
@@ -170,7 +209,7 @@ struct AXNode: Sendable {
         for child in children(of: element, attribute: kAXChildrenAttribute) {
             let role = string(child, kAXRoleAttribute) ?? ""
             if role == "AXHeading" { header = true }
-            let label = text(child)
+            let label = accessibleText(role: role) { string(child, $0) }.label
             if !label.isEmpty && role != "AXGroup" && role != "AXCell" { labels.append(label) }
             collect(child, labels: &labels, header: &header, depth: depth + 1)
         }
@@ -178,14 +217,11 @@ struct AXNode: Sendable {
 
     /// What VoiceOver speaks as the name: the description (SwiftUI's label), else the title, else a static
     /// text's value.
-    private static func text(_ element: AXUIElement) -> String {
-        for attribute in [kAXDescriptionAttribute, kAXTitleAttribute] {
-            if let value = string(element, attribute), !value.isEmpty { return value }
-        }
-        if string(element, kAXRoleAttribute) == "AXStaticText", let value = string(element, kAXValueAttribute) {
-            return value
-        }
-        return ""
+    static func accessibleText(role: String, attribute: (String) -> String?) -> (label: String, values: [String]) {
+        let names = [kAXDescriptionAttribute, kAXTitleAttribute].compactMap(attribute).filter { !$0.isEmpty }
+        let value = attribute(kAXValueAttribute)
+        let label = names.first ?? (role == "AXStaticText" ? value : nil) ?? ""
+        return (label, names + [value].compactMap { $0 })
     }
 
     private static func string(_ element: AXUIElement, _ attribute: String) -> String? {

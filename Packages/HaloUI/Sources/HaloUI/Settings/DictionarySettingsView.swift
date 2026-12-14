@@ -71,35 +71,26 @@ public struct DictionarySettingsView: View {
         } footer: {
             footer
         }
-        .confirmationDialog(
-            confirm?.title ?? "", isPresented: confirming, titleVisibility: .visible, presenting: confirm
-        ) { confirm in
-            Button(confirm.title, role: .destructive) {
-                switch confirm {
-                case .clearLearned: actions.clearLearned()
-                case .deleteAll: actions.deleteAll()
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { confirm in
-            Text(confirm.message)
+        // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119).
+        .sheet(item: $confirm) { asked in
+            HaloDestructiveConfirmation(
+                title: asked.title, message: asked.message, confirmTitle: asked.title,
+                cancel: { confirm = nil },
+                confirm: {
+                    switch asked {
+                    case .clearLearned: actions.clearLearned()
+                    case .deleteAll: actions.deleteAll()
+                    }
+                    confirm = nil
+                })
         }
         .alert(
             state.pendingImport?.title ?? "", isPresented: importing, presenting: state.pendingImport
         ) { summary in
-            if summary.canImport {
-                Button(ImportSummary.importTitle) { actions.confirmImport(summary.confirmationID) }
-                Button("Cancel", role: .cancel) { actions.cancelImport(summary.confirmationID) }
-            } else {
-                Button("OK", role: .cancel) { actions.cancelImport(summary.confirmationID) }
-            }
+            Button(ImportSummary.importTitle) { actions.confirmImport(summary.confirmationID) }
+            Button("Cancel", role: .cancel) { actions.cancelImport(summary.confirmationID) }
         } message: { summary in
             Text(summary.message)
-        }
-        .alert(ImportSummary.refusedTitle, isPresented: refused, presenting: state.importRefusal) { refusal in
-            Button("OK", role: .cancel) { actions.dismissImportRefusal(refusal.id) }
-        } message: { refusal in
-            Text(refusal.message)
         }
         .alert(state.failure ?? "", isPresented: failed) {
             Button("OK", role: .cancel) { actions.dismissFailure() }
@@ -269,7 +260,7 @@ public struct DictionarySettingsView: View {
                     .labelsHidden()
                     .focused($focus, equals: .draftWord)
                     .onSubmit(commitDraft)
-                if let message = state.duplicateMessage {
+                if let message = state.duplicateMessage ?? state.failure {
                     note(message)
                 }
             }
@@ -287,7 +278,7 @@ public struct DictionarySettingsView: View {
                         .labelsHidden()
                         .focused($focus, equals: .editWord)
                         .onSubmit(commitEdit)
-                    if let message = state.duplicateMessage {
+                    if let message = state.duplicateMessage ?? state.failure {
                         note(message)
                     }
                 }
@@ -437,6 +428,7 @@ public struct DictionarySettingsView: View {
 
     private func startDraft() {
         actions.clearDuplicate()
+        actions.dismissFailure()
         editing = nil
         draft = Draft(id: Item.draftID)
         selection = []
@@ -451,13 +443,15 @@ public struct DictionarySettingsView: View {
             return
         }
         Task { @MainActor in
-            if await actions.add(word, draft.aliasList) { self.draft = nil }
+            let open = { @MainActor in self.draft?.session == draft.session }
+            if await actions.add(word, draft.aliasList, open), open() { cancelDraft() }
         }
     }
 
     private func cancelDraft() {
         draft = nil
         actions.clearDuplicate()
+        actions.dismissFailure()
     }
 
     private func editAction(for item: Item) -> (@MainActor () -> Void)? {
@@ -468,6 +462,7 @@ public struct DictionarySettingsView: View {
     private func startEditing(_ row: S.Row) {
         guard editing == nil, draft == nil else { return }
         actions.clearDuplicate()
+        actions.dismissFailure()
         draft = nil
         editing = Draft(id: row.id, word: row.word, aliases: row.soundsLike)
         Task { @MainActor in focus = .editWord }
@@ -481,13 +476,15 @@ public struct DictionarySettingsView: View {
             return
         }
         Task { @MainActor in
-            if await actions.edit(editing.id, word, editing.aliasList) { self.editing = nil }
+            let open = { @MainActor in self.editing?.session == editing.session }
+            if await actions.edit(editing.id, word, editing.aliasList, open), open() { cancelEdit() }
         }
     }
 
     private func cancelEdit() {
         editing = nil
         actions.clearDuplicate()
+        actions.dismissFailure()
     }
 
     private func draftField(_ path: WritableKeyPath<Draft, String>) -> Binding<String> {
@@ -506,34 +503,21 @@ public struct DictionarySettingsView: View {
         state.rows.map(\.id).filter { ids.contains($0) }
     }
 
-    private var confirming: Binding<Bool> {
-        Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })
-    }
-
     private var importing: Binding<Bool> {
         let id = state.pendingImport?.confirmationID
         let cancel = actions.cancelImport
         return Binding(
             get: { id != nil },
             set: { presented in
+                // Let the Import button claim its rows before processing AppKit's dismissal.
                 if !presented, let id { Task { @MainActor in cancel(id) } }
-            })
-    }
-
-    private var refused: Binding<Bool> {
-        let id = state.importRefusal?.id
-        let dismiss = actions.dismissImportRefusal
-        return Binding(
-            get: { id != nil },
-            set: { presented in
-                if !presented, let id { Task { @MainActor in dismiss(id) } }
             })
     }
 
     private var failed: Binding<Bool> {
         let dismiss = actions.dismissFailure
         return Binding(
-            get: { state.failure != nil },
+            get: { state.failure != nil && draft == nil && editing == nil },
             set: { presented in
                 if !presented { Task { @MainActor in dismiss() } }
             })
@@ -574,6 +558,7 @@ public struct DictionarySettingsView: View {
 
     /// The fields of the new row, or of the row being edited.
     struct Draft: Equatable {
+        let session = UUID()
         var id: String
         var word = ""
         /// The sounds-like spellings as typed, separated by commas.

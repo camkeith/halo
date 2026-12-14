@@ -46,6 +46,21 @@ struct LastTranscriptTests {
         #expect(controller.lastTranscript?.text == "hello there")
     }
 
+    @Test func deletingQueuedWordsDoesNotCancelAnUnrelatedPaste() async throws {
+        let id = try #require(await dictateCopied())
+        controller.replaceLastTranscript(id: id, text: "Deleted words.")
+        controller.pasteLast()
+        controller.forgetDictations([id])
+        #expect(controller.lastTranscript == nil)
+
+        let retained = try #require(await dictateCopied())
+        controller.replaceLastTranscript(id: retained, text: "Retained words.")
+        controller.pasteLast()
+        controller.forgetDictations([id])
+        #expect(controller.lastTranscript?.sessionID == retained)
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Retained words." })
+    }
+
     @Test func pasteLastInsertsTheReplacedText() async throws {
         let id = try #require(await dictateCopied())
         #expect(rig.world.snapshot.value.value == "Hi ")

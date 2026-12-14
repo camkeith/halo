@@ -36,7 +36,7 @@ Models SHALL list the speech and cleanup models from `ModelRegistry` with size, 
 #### Scenario: Required model
 
 - **WHEN** Parakeet Ultra is installed
-- **THEN** its row shows the SHA-256 hallmark and Remove is disabled
+- **THEN** its row shows the SHA-256 hallmark and the sentence that says why Halo needs it, and offers no Remove or Discard button
 
 #### Scenario: Optional model
 

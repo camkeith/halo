@@ -87,6 +87,28 @@ import Testing
         return seen
     }
 
+    @Test func recoveryToastAndMenuOpenTheSameSuccessfullyRecoveredItem() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (firstLaunch, ids) = try await interrupted(fixture, count: 2)
+        // The journals were recovered on the previous launch and still await transcription.
+        await firstLaunch.close()
+        let store = try await fixture.reopened()
+        #expect(await store.lastRecoveryCounts.recovered == 0)
+        readiness.ready.withLock { $0 = true }
+        let speech = ScriptedSpeech([.success("first words"), .failure(.engineFailed(description: ""))])
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let changes = await history.changes()
+        let recovery = makeRecovery(store, speech: speech, history: history)
+
+        await recovery.run()
+
+        #expect(recovery.hasUnseenRecovered)
+        #expect(recovery.newestRecoveredID == ids[0])
+        #expect(try await store.dictation(id: ids[1])?.state == .untranscribed)
+        #expect(await drained(changes, history).contains(.recoveredNotice(count: 1, newestID: ids[0])))
+    }
+
     @Test(arguments: [false, true])
     func showingDictationsKeepsRecoverySeenAfterTranscription(beforeAttachment: Bool) async throws {
         let fixture = try await TemporaryStore()

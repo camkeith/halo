@@ -23,6 +23,7 @@ import Testing
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
         var downloads: [String] = []
+        var removals: [String] = []
         var browserURLs: [URL] = []
     }
 
@@ -58,6 +59,7 @@ import Testing
             showDiagnostics: {},
             downloadModels: {},
             downloadModel: { world.downloads.append($0) },
+            removeModels: { world.removals.append(contentsOf: $0) },
             downloadChoice: DownloadChoice(
                 progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.choice.\(UUID())")!),
                 memoryBytes: 16 * HardwareModelTiers.gibibyte),
@@ -76,11 +78,10 @@ import Testing
 
     @Test func closingSettingsDiscardsBothImportPreviews() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
-        controller.dictionary.importData(Data("Pending word".utf8))
-        controller.snippets.importData(Data("Pending trigger,Pending expansion".utf8))
+        controller.dictionary.importData(Data("Private fixture".utf8))
+        controller.snippets.importData(Data("Private trigger,Private text".utf8))
         let word = try #require(controller.dictionary.state.pendingImport?.confirmationID)
         let snippet = try #require(controller.snippets.state.pendingImport?.confirmationID)
-
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         #expect(controller.dictionary.state.pendingImport == nil)
         #expect(controller.snippets.state.pendingImport == nil)
@@ -100,8 +101,54 @@ import Testing
         #expect(controller.snippets.state.pendingImport?.confirmationID == replacementSnippet)
     }
 
-    @Test(arguments: [false, true])
-    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(close: Bool) async throws {
+    @Test(arguments: [ImportSummary.Kind.words, .snippets])
+    func dismissingAnOlderImportRefusalKeepsTheReplacement(kind: ImportSummary.Kind) throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        var sources = Self.sources(FakeWorld())
+        sources.postPaneOutcome = { rig.notices.post($0.notice) }
+        let controller = SettingsWindowController(sources: sources)
+        let isDictionary = kind == .words
+        let importData: (Data) -> Void =
+            isDictionary ? { controller.dictionary.importData($0) } : { controller.snippets.importData($0) }
+        let preview = {
+            isDictionary ? controller.dictionary.state.pendingImport : controller.snippets.state.pendingImport
+        }
+        let expectedDetail =
+            isDictionary
+            ? "Halo can import plain text, CSV or TSV files." : "Halo imports files up to 3 MB."
+        let refused = isDictionary ? Data([0]) : Data(count: VocabularyImport.maximumBytes + 1)
+        let valid = Data((isDictionary ? "Replacement word" : "Replacement trigger,Replacement expansion").utf8)
+
+        importData(valid)
+        #expect(preview() != nil)
+        importData(refused)
+        let first = try #require(toast.shown)
+        #expect(first.notice.detail == expectedDetail)
+        #expect(preview() == nil)
+
+        importData(refused)
+        let replacement = try #require(toast.shown)
+        #expect(replacement.notice == first.notice)
+        #expect(replacement.presentationID != first.presentationID)
+        rig.notices.closeCard(presentationID: first.presentationID, surface: first.surface)
+        #expect(toast.shown?.presentationID == replacement.presentationID)
+
+        importData(valid)
+        let held = try #require(preview()?.confirmationID)
+        rig.notices.closeCard(presentationID: replacement.presentationID, surface: replacement.surface)
+        #expect(toast.shown == nil)
+        #expect(preview()?.confirmationID == held)
+    }
+
+    enum ImportRequestInvalidation: CaseIterable {
+        case close, newerPicker, directImport
+    }
+
+    @Test(arguments: ImportRequestInvalidation.allCases)
+    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(invalidation: ImportRequestInvalidation) async throws
+    {
         let (requests, arrived) = AsyncStream.makeStream(of: CheckedContinuation<URL?, Never>.self)
         defer { arrived.finish() }
         var replies = requests.makeAsyncIterator()
@@ -120,23 +167,41 @@ import Testing
         try Data("First,One\nSecond,Two".utf8).write(to: older)
         try Data("Third,Three".utf8).write(to: newer)
 
-        let panes: [(choose: () -> Task<Void, Never>, discard: () -> Void, preview: () -> ImportSummary?)] = [
-            (dictionary.chooseImport, dictionary.discardImport, { dictionary.state.pendingImport }),
-            (snippets.chooseImport, snippets.discardImport, { snippets.state.pendingImport }),
-        ]
+        let panes:
+            [(
+                choose: () -> Task<Void, Never>, discard: () -> Void, importData: (Data) -> Void,
+                preview: () -> ImportSummary?
+            )] = [
+                (
+                    dictionary.chooseImport, dictionary.discardImport, { dictionary.importData($0) },
+                    { dictionary.state.pendingImport }
+                ),
+                (
+                    snippets.chooseImport, snippets.discardImport, { snippets.importData($0) },
+                    { snippets.state.pendingImport }
+                ),
+            ]
         for pane in panes {
             let firstTask = pane.choose()
             let first = try #require(await replies.next())
-            if close {
+            switch invalidation {
+            case .close:
                 pane.discard()
                 first.resume(returning: older)
                 await firstTask.value
                 #expect(pane.preview() == nil)
-            } else {
+            case .newerPicker:
                 let secondTask = pane.choose()
                 let second = try #require(await replies.next())
                 second.resume(returning: newer)
                 await secondTask.value
+                let current = pane.preview()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(current?.adding == 1)
+                #expect(pane.preview()?.confirmationID == current?.confirmationID)
+            case .directImport:
+                pane.importData(Data("Direct,Import".utf8))
                 let current = pane.preview()
                 first.resume(returning: older)
                 await firstTask.value
@@ -194,6 +259,23 @@ import Testing
                     "About",
                 ])
         #expect(tabs.selectedTabViewItemIndex == 1)
+    }
+
+    /// The window is named for the selected pane, so VoiceOver, the Window menu and Mission Control can tell it apart.
+    @Test func theWindowIsNamedForTheSelectedPane() throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(window.title == "Dictation")
+        tabs.selectedTabViewItemIndex = 6
+        #expect(window.title == "Privacy")
+    }
+
+    /// An unselected tab under the pointer takes the hover fill; the selected tab keeps the system pill alone.
+    @Test func onlyAnUnselectedTabShowsTheHoverFill() {
+        #expect(SettingsTab.showsHoverFill(hovering: true, selected: false))
+        #expect(!SettingsTab.showsHoverFill(hovering: true, selected: true))
+        #expect(!SettingsTab.showsHoverFill(hovering: false, selected: false))
     }
 
     /// Nine tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16).
@@ -388,6 +470,23 @@ import Testing
             return try #require(matched, "Unexpected mounted state for \(name)")
         }
 
+        /// A checklist row is one checkbox named for the model, its role and its size (QA MODELS-9).
+        func checkbox(_ spec: ModelSpec, role: String, checked: Bool) async throws -> AXUIElement {
+            let name = ModelDownloadCopy.checkLabel(
+                name: spec.displayName, detail: "\(role) · \(ModelDownloadCopy.size(spec.totalBytes))")
+            let found = try await find(kAXCheckBoxRole, name)
+            try #require(found != nil, "Missing mounted checkbox: \(name)")
+            var matched: AXUIElement?
+            try await waitUntil {
+                guard let element = namedAXElement(in: windowAX, role: kAXCheckBoxRole, name: name),
+                    (axAttribute(element, kAXValueAttribute) as? NSNumber)?.boolValue == checked
+                else { return false }
+                matched = element
+                return true
+            }
+            return try #require(matched, "Unexpected mounted state for \(name)")
+        }
+
         let initial = ModelDownloadCopy.title(count: 1, bytes: speech.totalBytes)
         let edited = ModelDownloadCopy.title(count: 1, bytes: cleanup.totalBytes)
         _ = try await button(initial, enabled: true)
@@ -397,12 +496,12 @@ import Testing
         _ = try await button(initial, enabled: false)
         let notice = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
         try #require(notice != nil)
-        let uncheck = try await button(speech.displayName, enabled: true, value: "Checked")
+        let uncheck = try await checkbox(speech, role: "Dictation", checked: true)
         try #require(AXUIElementPerformAction(uncheck, kAXPressAction as CFString) == .success)
-        _ = try await button(speech.displayName, enabled: true, value: "Not checked")
-        let check = try await button(cleanup.displayName, enabled: true, value: "Not checked")
+        _ = try await checkbox(speech, role: "Dictation", checked: false)
+        let check = try await checkbox(cleanup, role: "Cleanup", checked: false)
         try #require(AXUIElementPerformAction(check, kAXPressAction as CFString) == .success)
-        _ = try await button(cleanup.displayName, enabled: true, value: "Checked")
+        _ = try await checkbox(cleanup, role: "Cleanup", checked: true)
         _ = try await button(edited, enabled: false)
 
         network.setOffline(false)

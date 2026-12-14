@@ -213,6 +213,51 @@ enum TestModels {
         #expect(fixture.coordinator().readiness[Self.a.id] == .missing)
     }
 
+    /// MODELS-8: a Download press on a queued or paused model (Settings › Dictionary's word boosting, a Models row)
+    /// goes back through the queue behind the running download instead of starting a second transfer beside it.
+    @Test func aDownloadRequestForAQueuedOrPausedModelKeepsOneDownloadAtATime() async throws {
+        let fixture = Fixture()
+        let held = Self.a.files[1].path
+        fixture.source.suspend(held)
+        let coordinator = fixture.coordinator()
+        coordinator.enqueue(Self.a.id)
+        coordinator.enqueue(Self.b.id)
+        try await fixture.source.waitUntilSuspended(held)
+        #expect(coordinator.readiness[Self.b.id] == .queued(position: 1))
+
+        // Queued: the press leaves it in place.
+        coordinator.requestDownload(Self.b.id)
+        #expect(coordinator.readiness[Self.b.id] == .queued(position: 1))
+        // Paused: the press un-pauses it behind the running download.
+        coordinator.pause(Self.b.id)
+        #expect(coordinator.readiness[Self.b.id] == .paused(completedBytes: 0, totalBytes: Self.b.totalBytes))
+        coordinator.requestDownload(Self.b.id)
+        #expect(coordinator.readiness[Self.b.id] == .queued(position: 1))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!fixture.source.requestedPaths.contains { $0.hasPrefix("b") })
+
+        // When the running download finishes, the queue starts the next one.
+        fixture.source.release(held)
+        #expect(try await eventually(coordinator, Self.b.id) { $0 == .ready(fixture.installDirectory(Self.b)) })
+        #expect(fixture.source.requestedPaths == Self.a.files.map(\.path) + Self.b.files.map(\.path))
+    }
+
+    /// A ready copy downloads again, and a model the queue does not hold installs at once (the Models pane's rows).
+    @Test func aDownloadRequestOutsideTheQueueInstallsOrRepairs() async throws {
+        let fixture = Fixture()
+        let coordinator = fixture.coordinator()
+        coordinator.requestDownload(Self.a.id)
+        #expect(try await eventually(coordinator, Self.a.id) { $0 == .ready(fixture.installDirectory(Self.a)) })
+        let before = fixture.source.requests.count
+        coordinator.requestDownload(Self.a.id)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while fixture.source.requests.count < before + Self.a.files.count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(Array(fixture.source.requestedPaths[before...]) == Self.a.files.map(\.path))
+        #expect(try await eventually(coordinator, Self.a.id) { $0 == .ready(fixture.installDirectory(Self.a)) })
+    }
+
     @Test func cancelLeavesTheQueueAndKeepsStagedBytes() async throws {
         let fixture = Fixture()
         let held = Self.a.files[1].path

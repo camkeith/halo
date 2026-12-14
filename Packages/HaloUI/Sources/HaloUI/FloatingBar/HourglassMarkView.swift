@@ -10,6 +10,21 @@ import QuartzCore
 /// `HourglassPalette.rehearsal`, never gold (add-onboarding-shortcuts D6).
 final class HourglassMarkView: NSView {
     var level: (@MainActor () -> Double)?
+    var meterActivity: NotchMeterActivity?
+    private var silence = SilencePause()
+    /// The undrawn ribbon's opacity while gold: the bar's token, or `island.ghostOpacity` on black
+    /// (improve-notch-island D11).
+    var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity {
+        didSet {
+            guard ghostOpacity != oldValue, ghost.animation(forKey: "opacity") == nil else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if ghost.opacity > 0 { ghost.opacity = Float(ghostOpacity) }
+            CATransaction.commit()
+        }
+    }
+    /// The ghost layer's current model opacity, for tests.
+    var ghostLayerOpacity: Float { ghost.opacity }
     var rehearsal = false {
         didSet {
             guard rehearsal != oldValue else { return }
@@ -36,6 +51,7 @@ final class HourglassMarkView: NSView {
     /// True while the display link samples the level (listening only).
     var isSampling: Bool { link != nil }
     private var kind: FloatingBarKind?
+    private var warmingSince: TimeInterval?
     private var reduced = false
     /// The fill the level mask shows, kept so a new ribbon height can redraw it.
     private var fillFraction: CGFloat = 0
@@ -63,6 +79,9 @@ final class HourglassMarkView: NSView {
     private let streakMask = CAShapeLayer()
     let streaks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
     nonisolated(unsafe) private var link: CADisplayLink?
+    #if DEBUG
+        var hasRunningDisplayLink: Bool { link?.isPaused == false }
+    #endif
     private var colorsAreGold = true
     /// Kept when the view leaves its window, so the streak can resume without another model update.
     private var streakWanted = false
@@ -82,7 +101,7 @@ final class HourglassMarkView: NSView {
         layoutLayers()
         if holdingFill {
             setFill(heldFill)
-        } else if case .listening = kind {
+        } else if case .listening = kind, warmingSince == nil {
             setFillFromLevel()
         }
     }
@@ -111,7 +130,7 @@ final class HourglassMarkView: NSView {
         applyColors(gold: colorsAreGold)
     }
 
-    func apply(_ model: FloatingBarModel) {
+    func apply(_ model: FloatingBarModel, warmingSince: TimeInterval? = nil) {
         if host.bounds.isEmpty { layoutLayers() }
         let previous = kind
         let wasHolding = holdingFill
@@ -125,7 +144,14 @@ final class HourglassMarkView: NSView {
         holdingFill = hold
         kind = model.kind
         reduced = model.reduceMotion
-        guard previous != model.kind || wasReduced != reduced else {
+        let warmingChanged = self.warmingSince != warmingSince
+        self.warmingSince = warmingSince
+        if warmingChanged, warmingSince == nil {
+            levelMask.removeAnimation(forKey: "drawOn")
+            // A pause or release during warmup must not freeze the expanded warmup mask.
+            setFill(model.fill)
+        }
+        guard previous != model.kind || wasReduced != reduced || warmingChanged else {
             if case .listening = model.kind, hold != wasHolding {
                 if hold {
                     stopLink()
@@ -142,7 +168,11 @@ final class HourglassMarkView: NSView {
         }
         switch model.kind {
         case .listening:
-            showListening()
+            if let warmingSince {
+                showWarming(since: warmingSince)
+            } else {
+                showListening()
+            }
         case .writing where reduced:
             showReducedWriting()
         case .writing where model.showStreak:
@@ -164,7 +194,7 @@ final class HourglassMarkView: NSView {
 
     // MARK: States
 
-    private func showListening() {
+    private func showGoldRibbon() {
         streakWanted = false
         stopStreak()
         resetTurn()
@@ -173,11 +203,33 @@ final class HourglassMarkView: NSView {
         applyColors(gold: true)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        ghost.opacity = Float(ghostOpacity)
         gold.opacity = 1
         ink.opacity = 0
         goldWindow.isHidden = false
         CATransaction.commit()
+    }
+
+    private func showWarming(since start: TimeInterval) {
+        stopLink()
+        sampledFill = nil
+        showGoldRibbon()
+        // Grow the gold mask symmetrically from a visible waist on the first frame, without a meter link.
+        let side = ribbonHeight
+        setFill(1)
+        let draw = CABasicAnimation(keyPath: "bounds")
+        draw.fromValue = CGRect(x: 0, y: 0, width: side, height: 3 * scaleFactor)
+        draw.toValue = levelMask.bounds
+        draw.beginTime = levelMask.convertTime(start, from: nil)
+        draw.duration = HaloTokens.Motion.drawOn
+        // Hold the final frame until Listening takes over; it removes this animation before metering.
+        draw.fillMode = .both
+        draw.isRemovedOnCompletion = false
+        levelMask.add(draw, forKey: "drawOn")
+    }
+
+    private func showListening() {
+        showGoldRibbon()
         if holdingFill {
             stopLink()
             setFill(heldFill)
@@ -232,7 +284,7 @@ final class HourglassMarkView: NSView {
         applyColors(gold: true)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        ghost.opacity = Float(ghostOpacity)
         gold.opacity = 1
         ink.opacity = 0
         goldWindow.isHidden = false
@@ -259,7 +311,7 @@ final class HourglassMarkView: NSView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             ghost.colors = [inkColor, inkColor]
-            ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+            ghost.opacity = Float(ghostOpacity)
             gold.colors = [inkColor, inkColor]
             gold.opacity = 1
             ink.opacity = 0
@@ -422,7 +474,7 @@ final class HourglassMarkView: NSView {
     private func fadeFillsToInk() {
         let inkColor = resolve(HaloTokens.Color.ink3)
         colorsAreGold = false
-        fade(ghost, color: inkColor, opacity: Float(FloatingBarMotion.ghostOpacity))
+        fade(ghost, color: inkColor, opacity: Float(ghostOpacity))
         fade(gold, color: inkColor, opacity: 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -547,17 +599,23 @@ final class HourglassMarkView: NSView {
         let link = displayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+        meterActivity?.onWake = { [weak self] in
+            guard let self, let link = self.link else { return }
+            self.silence = SilencePause()
+            link.isPaused = false
+        }
     }
 
     private func stopLink() {
         link?.invalidate()
         link = nil
+        silence = SilencePause()
     }
 
     /// The link keeps the view alive until `invalidate`. A link created before the view has a window
     /// is replaced once the view is on a display, so the callback follows that display.
     private func restoreMotion() {
-        if case .listening = kind, !holdingFill {
+        if case .listening = kind, warmingSince == nil, !holdingFill {
             stopLink()
             startLink()
         }
@@ -565,11 +623,21 @@ final class HourglassMarkView: NSView {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard case .listening = kind, !holdingFill else {
+        guard case .listening = kind, warmingSince == nil, !holdingFill else {
             stopLink()
             return
         }
+        sampleMeterFrame(at: link.timestamp)
+    }
+
+    func sampleMeterFrame(at time: TimeInterval) {
+        guard let link, !link.isPaused else { return }
         setFillFromLevel()
+        if let meterActivity {
+            // The capture gate's wake is independent of both display frames and the no-input cue.
+            silence.update(gateOpen: meterActivity.gateOpen(), gateOpened: false, now: time)
+            if silence.isPaused { link.isPaused = true }
+        }
     }
 
     private static func holdsListeningFill(_ model: FloatingBarModel) -> Bool {
