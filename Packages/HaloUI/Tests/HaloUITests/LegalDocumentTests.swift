@@ -146,7 +146,7 @@ import Testing
         #expect(privacy.contains("a Mac app for dictation, for recording meetings, for notes,"))
         #expect(privacy.contains("**Today's note.**"))
         #expect(privacy.contains("whatever Keep dictations says"))
-        #expect(privacy.contains("only when you click Load, or Load All"))
+        #expect(privacy.contains("Only when you click Load, or Load All"))
         #expect(privacy.contains("**Remove from history**, in a note's History"))
         #expect(privacy.contains("Allow Writing Tools, Look Up, Translate and Services in Halo's text"))
         #expect(!privacy.contains("Halo has no switch that sends its text to Apple"))
