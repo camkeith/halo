@@ -29,7 +29,8 @@ This change is the owner request of 2026-12-07, a follow-up to synthesis section
 ### New Capabilities
 
 - `library-timeline-rail`: the chronological rail in the library's Timeline mode: order, opening position and the now line, paging, pinned day header, gap markers, kind marks, motion, return to now, accessibility, performance and snapshots.
-- `library-calendar-header`: the Calendar header layout for Week and Month: leading navigation, the trailing period control, keyboard and palette paths.
+
+The Calendar header requirements (D12) moved to `add-calendar-views` (`calendar-section`, "Calendar header") when that change replaced Home's Calendar mode with its own section; its header keeps this order.
 
 ### Modified Capabilities
 

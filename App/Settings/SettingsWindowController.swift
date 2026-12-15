@@ -9,13 +9,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Dictionary, Snippets, Ask and Meetings with a library, Notes, Models, Privacy,
-/// Advanced, About), opening on Dictation. Titled with the selected pane's name, closable, not resizable, full-size
-/// content, at the token size (add-personalization D16, add-notes-editor D21). Each pane owns one scroll view (a
-/// grouped form, or the Dictionary and Snippets tables) and paints `ground` under the toolbar. Changes write settings
-/// at once; dictionary and snippet edits are journaled and undone through the window's undo manager. The Microphone
-/// meter runs its own capture only while the window is key and shows the Dictation pane (the only pane that draws
-/// it), Microphone is allowed and no dictation runs.
+/// data today (General, Dictation, Calendar, Dictionary, Snippets, Ask, Meetings with a library, Notes, Models,
+/// Privacy, Advanced, About), opening on Dictation. Titled with the selected pane's name, closable, not resizable,
+/// full-size content, at the token size (add-personalization D16, add-calendar-views, add-notes-editor D21). Each pane
+/// owns one scroll view (a grouped form, or the Dictionary and Snippets tables) and paints `ground` under the
+/// toolbar. Changes write settings at once; dictionary and snippet edits are journaled and undone through the
+/// window's undo manager. The Microphone meter runs its own capture only while the window is key and shows the
+/// Dictation pane (the only pane that draws it), Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
@@ -87,6 +87,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Finds the "Keep my wording in" apps.
         var apps: AppLookup
         var lowPower: LowPowerState
+        var calendar: CalendarSection? = nil
         /// Settings › Meetings and Privacy's meeting rows (add-meeting-capture D17); nil until the library opens
         /// meetings, and in tests that do not need them.
         var meetings: MeetingsSources? = nil
@@ -362,6 +363,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let ask = sources.ask {
             let host = AskSettingsHost(sources: ask, undoManager: undoManager)
             panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(host)), at: 4)
+        }
+        // Calendar after Dictation (add-calendar-views D21), inserted after Ask so Ask stays after Snippets.
+        if let calendar = sources.calendar {
+            panes.insert(
+                Tab(label: "Calendar", symbol: "calendar", view: AnyView(CalendarSettingsPane(section: calendar))),
+                at: 2)
         }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()

@@ -218,7 +218,19 @@ report meetingOffline "$(
         Packages/HaloML/Sources
 )"
 
-# 19. Notes confinement (add-notes-editor D2, D24; renumbered after the meeting guards at the merge): only HaloNotes'
+# 19. Only the calendar backend imports EventKit (add-calendar-views D9, lint guard eventKitConfinement): one
+#     CalendarStore owns the EKEventStore and every EventKit object, so no other file (HaloCore and HaloUI included)
+#     may import EventKit. App/Meetings/CalendarLink.swift is allowed while it exists, because add-meeting-capture's
+#     EventKitCalendar keeps its own store until add-calendar-links makes it a CalendarService client and removes
+#     this exception.
+report eventKitConfinement "$(
+    find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
+        -o -name '*.swift' -type f ! -path ./App/Calendar/EventKitBackend.swift ! -path ./App/Meetings/CalendarLink.swift -print0 \
+        | xargs -0 grep -HnE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?EventKit([.[:space:]]|$)' \
+        | sed 's|^\./||'
+)"
+
+# 20. Notes confinement (add-notes-editor D2, D24; renumbered after the EventKit guard): only HaloNotes'
 #     manifest names swift-markdown or swift-cmark, no Swift file outside Packages/HaloNotes imports Markdown (the import pattern
 #     of guards 1, 5 and 6), no service imports HaloNotes, and no HaloLog.notes call interpolates a name from the
 #     deny list (title, body, text, name, path, host, alias), so user text never reaches a log line.

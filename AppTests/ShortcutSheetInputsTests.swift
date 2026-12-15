@@ -56,7 +56,10 @@ import Testing
         #expect(sheet.menuSubtitle == "Hold Fn\ndouble-tap to lock")
 
         let bound = LibraryShortcuts.table(registry: .shipping).filter { $0.status == .bound && $0.scope == .menu }
-        #expect(sheet.window.map(\.label) == bound.map(\.meaning))
+        var meanings: [String] = []
+        for row in bound where !meanings.contains(row.meaning) { meanings.append(row.meaning) }
+        #expect(sheet.window.map(\.label) == meanings)
+        #expect(Set(sheet.window.map(\.id)).count == sheet.window.count)
         #expect(!sheet.window.isEmpty)
     }
 

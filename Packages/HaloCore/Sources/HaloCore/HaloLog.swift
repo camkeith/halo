@@ -12,6 +12,8 @@ public enum HaloLog {
     public static let llm = Logger(subsystem: subsystem, category: "llm")
     public static let models = Logger(subsystem: subsystem, category: "models")
     public static let store = Logger(subsystem: subsystem, category: "store")
+    /// The Calendar section (add-calendar-views D22); every line comes from `CalendarLogLine`.
+    public static let calendar = Logger(subsystem: subsystem, category: "calendar")
     /// Notes editor and index (add-notes-editor D24): codes, counts and durations only, never note text.
     public static let notes = Logger(subsystem: subsystem, category: "notes")
 

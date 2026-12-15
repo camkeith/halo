@@ -96,10 +96,17 @@ public struct ShortcutSheet: Sendable, Equatable {
             rows.append(Row(id: other.id, label: other.title, caps: caps(other.chord)))
         }
 
-        let window =
-            windowRows
-            .filter { $0.status == .bound && $0.scope == .menu }
-            .map { Row(id: "window.\($0.meaning)", label: $0.meaning, caps: caps($0.chord)) }
+        // One row per meaning, so row ids stay unique: a chord with an alternate (Zoom In on ⌘+ and ⌘=) shows both.
+        var window: [Row] = []
+        for entry in windowRows where entry.status == .bound && entry.scope == .menu {
+            let id = "window.\(entry.meaning)"
+            if let index = window.firstIndex(where: { $0.id == id }) {
+                let row = window[index]
+                window[index] = Row(id: id, label: row.label, caps: row.caps + caps(entry.chord))
+            } else {
+                window.append(Row(id: id, label: entry.meaning, caps: caps(entry.chord)))
+            }
+        }
 
         let subtitle =
             reservedByVoiceOver ? "VoiceOver uses\nControl and Option" : menuSubtitle(key: key, behavior: behavior)

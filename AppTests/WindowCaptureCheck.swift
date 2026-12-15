@@ -10,7 +10,7 @@ import Testing
 @MainActor func captureForCheck(
     _ window: NSWindow,
     onActiveSpace: @MainActor (NSWindow) -> Bool = { $0.isOnActiveSpace },
-    capture: @MainActor (NSWindow) async throws -> CGImage = WindowSnapshot.capture
+    capture: @MainActor (NSWindow) async throws -> CGImage = { try await WindowSnapshot.capture($0) }
 ) async throws -> CGImage? {
     let offSpace = "the window is not on the active Space"
     guard onActiveSpace(window) else {

@@ -90,14 +90,19 @@ import Testing
     @Test func windowRowsAreTheBoundMenuRows() {
         let window = sheet().window
         let bound = table.filter { $0.status == .bound && $0.scope == .menu }
-        #expect(window.count == bound.count)
-        #expect(window.map(\.label) == bound.map(\.meaning))
+        var meanings: [String] = []
+        for row in bound where !meanings.contains(row.meaning) { meanings.append(row.meaning) }
+        #expect(window.map(\.label) == meanings)
+        #expect(Set(window.map(\.id)).count == window.count, "a SwiftUI ForEach needs unique row ids")
+        let zoomIn = window.first { $0.label == "Zoom In" }
+        #expect(zoomIn?.caps.count == bound.filter { $0.meaning == "Zoom In" }.count)
         let search = window.first { $0.label == "Search Library" }
         #expect(labels(search) == [["shift", "command", "F"]])
         let excluded: Set = ["Paste Last Transcript", "Quit Halo"]
         #expect(!window.contains { excluded.contains($0.label) })
-        // Ask ships (add-ask), so its sidebar digit is a bound window row.
-        #expect(labels(window.first { $0.label == "Ask" }) == [["command", "2"]])
+        // Ask ships (add-ask) after Calendar (add-calendar-views D2), so its sidebar digit is a bound window row.
+        #expect(labels(window.first { $0.label == "Calendar" }) == [["command", "2"]])
+        #expect(labels(window.first { $0.label == "Ask" }) == [["command", "3"]])
     }
 
     @Test func menuSubtitles() {

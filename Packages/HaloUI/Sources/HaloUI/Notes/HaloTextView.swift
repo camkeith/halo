@@ -540,6 +540,23 @@ public final class HaloTextView: NSTextView {
             formatLink(nil)
             return true
         }
+        // Calendar owns ⌘I, ⌘+ and ⌘− in the menu while it ships. When those items are disabled (a note is
+        // focused, or Day and Week are not showing), the editor still answers them (add-notes-editor D5, D11).
+        if event.type == .keyDown, commandOnly, window?.firstResponder === self {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "+", "=" where readingStyle?.canGrow == true:
+                makeTextLarger(nil)
+                return true
+            case "-" where readingStyle?.canShrink == true:
+                makeTextSmaller(nil)
+                return true
+            case "i" where isEditable && readingRenderer == nil:
+                formatItalic(nil)
+                return true
+            default:
+                break
+            }
+        }
         return super.performKeyEquivalent(with: event)
     }
 

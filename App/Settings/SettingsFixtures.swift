@@ -30,7 +30,7 @@
             language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
             scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
             showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
-            acknowledgementsRequest: Int = 0,
+            acknowledgementsRequest: Int = 0, calendar: CalendarSection? = nil,
             notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true
         ) -> NSWindow {
             var dictationState = SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US"))
@@ -74,7 +74,7 @@
             if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
             let about = AboutSettingsView(
                 state: aboutState, actions: aboutActions, acknowledgementsRequest: acknowledgementsRequest)
-            var panes: [SettingsWindowController.Tab] = [
+            var tabs: [SettingsWindowController.Tab] = [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
                 .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
@@ -86,8 +86,16 @@
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
             ]
-            if let ask { panes.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 4) }
-            let window = SettingsWindowController.makeWindow(tabs: panes, selectedIndex: ask == nil ? 1 : 4)
+            if let ask { tabs.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 4) }
+            // The Calendar pane sits after Dictation, as the live window puts it (add-calendar-views D21).
+            if let calendar {
+                tabs.insert(
+                    .init(
+                        label: "Calendar", symbol: "calendar", view: AnyView(CalendarSettingsPane(section: calendar))),
+                    at: 2)
+            }
+            let selectedIndex = calendar != nil ? 2 : ask != nil ? 4 : 1
+            let window = SettingsWindowController.makeWindow(tabs: tabs, selectedIndex: selectedIndex)
             if startsAtBottom { scrollToEnd(window) }
             if let offset { scroll(window, to: offset) }
             return window
@@ -179,6 +187,11 @@
         }
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
         static func notesWindow() -> NSWindow { paneWindow(5) }
+
+        /// Every pane the live window shows when Calendar, Ask, Meetings and Notes all ship (twelve tabs), opened on Calendar.
+        static func calendarAndAskWindow(calendar: CalendarSection) -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none), calendar: calendar)
+        }
 
         /// Settings › Ask with no language model yet: Get Model…, defaults, web search None.
         static func askDefaultsWindow() -> NSWindow {

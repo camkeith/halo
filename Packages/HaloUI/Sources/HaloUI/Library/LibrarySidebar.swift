@@ -6,11 +6,25 @@ import SwiftUI
 struct LibrarySidebar: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
+    let accessory: AnyView?
+    let footerAccessory: AnyView?
 
     @State private var foldersExpanded = true
     @State private var tagsExpanded = true
 
     var body: some View {
+        // The footer sits below the list, not over it: a long list (Calendar's calendars) scrolled under an inset
+        // footer and showed through it.
+        VStack(spacing: 0) {
+            list
+            VStack(spacing: 0) {
+                if let footerAccessory { footerAccessory }
+                SidebarFooter(footer: state.footer, open: actions.openModelSettings)
+            }
+        }
+    }
+
+    private var list: some View {
         List(selection: selection) {
             ForEach(state.registry.visibleSections(in: .primary), id: \.self) { section in
                 SidebarRow(
@@ -36,6 +50,7 @@ struct LibrarySidebar: View {
                     }
                 }
             }
+            if let accessory { accessory }
         }
         .listStyle(.sidebar)
         // Command-F with the sidebar focused focuses the toolbar search, as it does in the section's list (K9).
@@ -43,9 +58,6 @@ struct LibrarySidebar: View {
             guard press.modifiers == .command, press.characters == "f" else { return .ignored }
             state.focusSearchRequest += 1
             return .handled
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            SidebarFooter(footer: state.footer, open: actions.openModelSettings)
         }
     }
 

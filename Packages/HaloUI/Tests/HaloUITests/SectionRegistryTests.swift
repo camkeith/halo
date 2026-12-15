@@ -6,13 +6,13 @@ import Testing
     /// The registry snapshot fixtures use: every section this change can show (D15).
     private let fixture = LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash])
     private let allPrimary = LibrarySectionRegistry(
-        shipped: [.home, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox])
+        shipped: [.home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox])
 
     @Test func fixedOrder() {
         #expect(
             LibrarySection.allCases == [
-                .home, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox, .folders, .tags,
-                .trash, .sources,
+                .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox,
+                .folders, .tags, .trash, .sources,
             ])
         #expect(!LibrarySection.allCases.map(\.title).contains("Timeline"))
     }
@@ -20,21 +20,29 @@ import Testing
     /// Notes ships with its library group (add-notes-editor D18).
     @Test func shippingOrderAndDigits() {
         let shipping = LibrarySectionRegistry.shipping
-        // Ask ships with add-ask, Meetings with add-meeting-capture, and Notes with its library group (add-notes-editor
-        // D18). Trash is in the library group, with no digit, and the live sidebar shows it only while it holds something.
-        #expect(shipping.visibleSections == [.home, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
+        // Calendar sits after Home. Ask, Notes, Meetings and Dictations follow. Trash is in the library group, with
+        // no digit, and the live sidebar shows it only while it holds something.
+        #expect(
+            shipping.visibleSections
+                == [.home, .calendar, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
-        #expect(shipping.primaryShortcutDigit(for: .ask) == 2)
-        #expect(shipping.primaryShortcutDigit(for: .notes) == 3)
-        #expect(shipping.primaryShortcutDigit(for: .meetings) == 4)
-        #expect(shipping.primaryShortcutDigit(for: .dictations) == 5)
+        #expect(shipping.primaryShortcutDigit(for: .calendar) == 2)
+        #expect(shipping.primaryShortcutDigit(for: .ask) == 3)
+        #expect(shipping.primaryShortcutDigit(for: .notes) == 4)
+        #expect(shipping.primaryShortcutDigit(for: .meetings) == 5)
+        #expect(shipping.primaryShortcutDigit(for: .dictations) == 6)
         #expect(shipping.primaryShortcutDigit(for: .trash) == nil)
         #expect(shipping.section(forDigit: 1) == .home)
-        #expect(shipping.section(forDigit: 2) == .ask)
-        #expect(shipping.section(forDigit: 3) == .notes)
-        #expect(shipping.section(forDigit: 4) == .meetings)
-        #expect(shipping.section(forDigit: 5) == .dictations)
-        for digit in 6...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(shipping.section(forDigit: 2) == .calendar)
+        #expect(shipping.section(forDigit: 3) == .ask)
+        #expect(shipping.section(forDigit: 4) == .notes)
+        #expect(shipping.section(forDigit: 5) == .meetings)
+        #expect(shipping.section(forDigit: 6) == .dictations)
+        for digit in 7...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(LibrarySection.calendar.title == "Calendar")
+        #expect(LibrarySection.calendar.systemImage == "calendar")
+        #expect(LibrarySection.calendar.group == .primary)
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .calendar).isEmpty)
     }
 
     @Test func dictationsOnlyOrderAndDigits() {
@@ -62,10 +70,11 @@ import Testing
         }
     }
 
-    @Test func allNineFollowSynthesis55() {
+    @Test func theFirstNineFollowSynthesis55() {
         let expected: [LibrarySection] = [
-            .home, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox,
+            .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems,
         ]
+        #expect(allPrimary.primaryShortcutDigit(for: .inbox) == nil)
         for (index, section) in expected.enumerated() {
             #expect(allPrimary.primaryShortcutDigit(for: section) == index + 1)
             #expect(allPrimary.section(forDigit: index + 1) == section)

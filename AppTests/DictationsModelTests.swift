@@ -52,11 +52,15 @@ import Testing
     }
 
     final class RefusingPasteboard: PasteboardStore {
+        private(set) var attemptedText: [String] = []
         var changeCount: Int { 1 }
         var accessBehavior: NSPasteboard.AccessBehavior { .default }
         func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int { changeCount }
         func clearContents() -> Int { changeCount }
-        func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool { false }
+        func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
+            attemptedText.append(contentsOf: objects.compactMap { ($0 as? NSPasteboardItem)?.string(forType: .string) })
+            return false
+        }
     }
 
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-dictations-tests-\(UUID().uuidString)"))

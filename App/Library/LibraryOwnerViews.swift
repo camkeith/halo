@@ -11,17 +11,24 @@ enum LibraryOwnerViews {
     nonisolated static let liveRegistry = LibrarySectionRegistry(
         shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
 
-    /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
-    static let sections: Set<LibrarySection> = [.dictations]
+    /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`: Dictations
+    /// (add-dictation-history) and Calendar (add-calendar-views D2).
+    static let sections: Set<LibrarySection> = [.dictations, .calendar]
 
-    /// Missing owners leave their references to the built-in view; a note opens once `notes` has a context (the
-    /// library opened, add-notes-editor D18).
+    /// The live owners. Missing owners (a test host, a snapshot run) leave their references to the built-in view.
+    /// A note opens once `notes` has a context (the library opened, add-notes-editor D18).
     static func make(
-        library: LibraryWindowModel, dictations: DictationsModel?, ask: AskSession? = nil,
+        library: LibraryWindowModel, dictations: DictationsModel?, calendar: CalendarSection? = nil,
+        ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil }
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
-        let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
+        let focusSearch: @MainActor () -> Void = { [weak library] in
+            guard let library, library.state.destination == .section(.dictations), library.state.path.isEmpty else {
+                return
+            }
+            library.perform(.search)
+        }
         return { [weak library] ref in
             switch ref {
             case .section(.ask):
@@ -33,6 +40,14 @@ enum LibraryOwnerViews {
             case .item(.dictation, let id):
                 guard let dictations, let actions else { return nil }
                 return AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+            case .section(.calendar):
+                // The section draws without the library; its search reads the Lens while the library lives.
+                guard let calendar else { return nil }
+                return AnyView(
+                    CalendarSectionView(
+                        section: calendar,
+                        query: Binding(
+                            get: { library?.state.lens.query ?? "" }, set: { library?.state.lens.query = $0 })))
             case .item(.meeting, let id):
                 // Read at each call: the context arrives when the library opens, after the window may exist.
                 guard let library, let context = library.meetingPages else { return nil }

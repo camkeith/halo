@@ -166,19 +166,29 @@ import Testing
 
 /// A key as the window receives it.
 enum Key {
-    case up, down, returnKey, commandReturn, escape, delete, deleteForward, commandDelete
+    case down, up, shiftDown, shiftUp, returnKey, commandReturn, escape, delete, deleteForward, commandDelete
+    case space, tab, commandZ, pageDown
+    /// A printable character as typed, with no modifier (add-date-picker's typed line).
+    case character(String)
 
     @MainActor func event(in window: NSWindow, adding extraModifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         let (characters, code, modifiers): (String, UInt16, NSEvent.ModifierFlags) =
             switch self {
-            case .up: ("\u{F700}", 126, [.numericPad, .function])
             case .down: ("\u{F701}", 125, [.numericPad, .function])
+            case .up: ("\u{F700}", 126, [.numericPad, .function])
+            case .shiftDown: ("\u{F701}", 125, [.numericPad, .function, .shift])
+            case .shiftUp: ("\u{F700}", 126, [.numericPad, .function, .shift])
             case .returnKey: ("\r", 36, [])
             case .commandReturn: ("\r", 36, .command)
             case .escape: ("\u{1B}", 53, [])
             case .delete: ("\u{7F}", 51, [])
             case .deleteForward: ("\u{F728}", 117, .function)
             case .commandDelete: ("\u{7F}", 51, .command)
+            case .space: (" ", 49, [])
+            case .tab: ("\t", 48, [])
+            case .commandZ: ("z", 6, .command)
+            case .pageDown: ("\u{F72D}", 121, .function)
+            case .character(let text): (text, 0, [])
             }
         return NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers.union(extraModifiers),
