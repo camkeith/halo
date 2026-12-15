@@ -194,3 +194,94 @@ private struct SeededRNG {
         return Double(state >> 11) / Double(1 << 53)
     }
 }
+
+/// add-notch-membrane M4, M7: seven axes on one spring, and one path family per transition.
+@Suite struct MembraneMovementTests {
+    private let metrics = NotchMetrics.thisMac
+    private var floor: CGFloat { metrics.n / 2 + HaloTokens.Island.overdraw }
+
+    private func swell(_ point: CGPoint) -> NotchShape { NotchMembrane.target(pointer: point, metrics: metrics) }
+
+    @Test func membraneSpringNeverOvershootsFromRest() {
+        let zero = NotchMembrane.zeroShape(metrics: metrics)
+        let full = swell(CGPoint(x: 20, y: metrics.h + 6))
+        var movement = NotchShapeMovement(at: zero)
+        movement.retarget(to: full, spring: .membrane, at: 0)
+        for frame in 0...120 {
+            let s = movement.shape(at: Double(frame) / 120)
+            #expect(s.swell <= full.swell + 1e-9 && s.swell >= -1e-9)
+            #expect(s.tilt <= full.tilt + 1e-9 && s.tilt >= -1e-9)
+            #expect(s.w <= full.w + 1e-9)
+        }
+        // 95 percent in 181 ms, 99.5 percent in 284 ms (M4).
+        let t95 = IslandMovement.settlingTime(spring: .membrane, remainingFraction: 0.05)
+        let t995 = IslandMovement.settlingTime(spring: .membrane, remainingFraction: 0.005)
+        #expect(abs(t95 - 0.181) < 0.002, "\(t95)")
+        #expect(abs(t995 - 0.284) < 0.002, "\(t995)")
+    }
+
+    @Test func retargetsKeepEveryAxisContinuous() {
+        let h = 1e-6
+        for retargetAt in [0.05, 0.12, 0.25] {
+            var approach = NotchShapeMovement(at: NotchMembrane.zeroShape(metrics: metrics))
+            approach.retarget(to: swell(CGPoint(x: 40, y: metrics.h + 10)), spring: .membrane, at: 0)
+            var turn = approach
+            turn.retarget(to: swell(CGPoint(x: -40, y: metrics.h + 30)), spring: .membrane, at: retargetAt)
+            let a = approach.shape(at: retargetAt)
+            let b = turn.shape(at: retargetAt)
+            for (x, y) in [(a.w, b.w), (a.tilt, b.tilt), (a.swell, b.swell), (a.swellX, b.swellX), (a.e, b.e)] {
+                #expect(abs(x - y) < 1e-9)
+            }
+            let before = (approach.shape(at: retargetAt).swellX - approach.shape(at: retargetAt - h).swellX) / h
+            let after = (turn.shape(at: retargetAt + h).swellX - turn.shape(at: retargetAt).swellX) / h
+            #expect(abs(after - before) <= 0.01 * max(abs(before), 1), "swellX at \(retargetAt)")
+        }
+    }
+
+    @Test func noMembraneFrameIsNarrowerThanTheHousingOnEitherSide() {
+        let aware = NotchLayout.target(.aware(notice: false), metrics: metrics)
+        let pairs: [(NotchShape, NotchShape, IslandSpring)] = [
+            (NotchMembrane.zeroShape(metrics: metrics), swell(CGPoint(x: 60, y: 40)), .membrane),
+            (swell(CGPoint(x: 60, y: 40)), swell(CGPoint(x: -60, y: 40)), .membrane),
+            (swell(CGPoint(x: -10, y: 20)), aware, .detent),
+            (aware, swell(CGPoint(x: 10, y: metrics.h + 20)), .detent),
+            (swell(CGPoint(x: 60, y: 40)), NotchMembrane.zeroShape(metrics: metrics), .membrane),
+        ]
+        for (from, to, spring) in pairs {
+            var movement = NotchShapeMovement(at: from)
+            movement.retarget(to: to, spring: spring, at: 0)
+            let frames = KeyframeSampler.sampleTransition(movement, metrics: metrics)
+            #expect(frames.membrane)
+            for shape in frames.shapes {
+                #expect(shape.w - shape.tilt >= floor - 1e-6, "left \(shape)")
+                #expect(shape.w + shape.tilt >= floor - 1e-6, "right \(shape)")
+            }
+        }
+    }
+
+    @Test func samplerChoosesOneFamilyPerTransition() {
+        let aware = NotchLayout.target(.aware(notice: false), metrics: metrics)
+        let dial = NotchLayout.target(.dial(withText: true), metrics: metrics)
+        var plain = NotchShapeMovement(at: aware)
+        plain.retarget(to: dial, spring: .unfold, at: 0)
+        let plainFrames = KeyframeSampler.sampleTransition(plain, metrics: metrics)
+        #expect(!plainFrames.membrane)
+        var into = NotchShapeMovement(at: swell(CGPoint(x: 0, y: metrics.h + 10)))
+        into.retarget(to: aware, spring: .detent, at: 0)
+        let intoFrames = KeyframeSampler.sampleTransition(into, metrics: metrics)
+        #expect(intoFrames.membrane, "the start has a swell")
+        func count(_ path: CGPath) -> Int {
+            var n = 0
+            path.applyWithBlock { _ in n += 1 }
+            return n
+        }
+        #expect(Set(intoFrames.paths.map(count)) == [48])
+        #expect(Set(plainFrames.paths.map(count)) == [9])
+        // The opacity track comes from the same samples as the path (M11).
+        #expect(intoFrames.edgeOpacities.count == intoFrames.paths.count)
+        for (shape, opacity) in zip(intoFrames.shapes, intoFrames.edgeOpacities) {
+            #expect(opacity == NotchMembrane.edgeOpacity(swell: shape.swell))
+            if shape.swell >= 1 { #expect(opacity == 1) }
+        }
+    }
+}

@@ -47,6 +47,26 @@ import Testing
         #expect(HaloTokens.Island.axMessagingTimeoutSeconds == 0.1)
     }
 
+    /// add-notch-membrane M17: the owner-approved mockup's numbers (2026-12-14).
+    @Test func membraneTokensMatchSpec() {
+        #expect(HaloTokens.Motion.membrane == 0.24)
+        #expect(IslandSpring.membrane == IslandSpring(duration: 0.24, bounce: 0))
+        #expect(IslandMovement.overshootFraction(spring: .membrane) == 0)
+        #expect(HaloTokens.Island.membraneBand == 72)
+        #expect(HaloTokens.Island.membraneSwell == 7)
+        #expect(HaloTokens.Island.membraneSigma == 26)
+        #expect(HaloTokens.Island.membraneLeanNear == 4)
+        #expect(HaloTokens.Island.membraneLeanFar == 1)
+        #expect(HaloTokens.Island.membraneCornerFrom == 8)
+        #expect(HaloTokens.Island.membraneSwellFloor == 0.35)
+        #expect(HaloTokens.Island.membraneRampStart == 0.4)
+        #expect(HaloTokens.Island.membraneRampSpan == 0.8)
+        #expect(HaloTokens.Island.membraneCentreInset == 10)
+        #expect(HaloTokens.Island.membraneCentreSigma == 0.6)
+        #expect(HaloTokens.Island.membraneTaper == 18)
+        #expect(HaloTokens.Island.membraneEdgeFull == 1)
+    }
+
     @Test func islandHullIsOpaqueBlack() {
         #expect(HaloTokens.Color.islandHull.light == 0x000000)
         #expect(HaloTokens.Color.islandHull.dark == 0x000000)

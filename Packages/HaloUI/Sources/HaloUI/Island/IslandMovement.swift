@@ -24,6 +24,8 @@ public struct IslandSpring: Sendable, Equatable {
     public static let morph = IslandSpring(duration: 0.28, bounce: 0)
     /// Compact or Aware to any expanded view, and dial to hub (improve-notch-island D9): 242 / 378 ms.
     public static let unfold = IslandSpring(duration: HaloTokens.Motion.unfold, bounce: 0)
+    /// The notch membrane (add-notch-membrane M4): 0.24 s, bounce 0, critically damped, so the swell never overshoots.
+    public static let membrane = IslandSpring(duration: HaloTokens.Motion.membrane, bounce: 0)
     /// Existing `settle` token: response 0.24, dampingFraction 0.9 → bounce 0.1.
     public static let settle = IslandSpring(duration: 0.24, bounce: 0.1)
 }
@@ -163,13 +165,17 @@ public struct IslandMovement: Sendable, Equatable {
     }
 }
 
-/// The silhouette's four scalars as one movement each, retargeted together on one spring
-/// (improve-notch-island D9). Times are seconds on the caller's clock.
+/// The silhouette's scalars as one movement each, retargeted together on one spring (improve-notch-island D9):
+/// w, d, e and r, plus the membrane's tilt, swell and swellX (add-notch-membrane M4), which stay 0 for every other
+/// state. Times are seconds on the caller's clock.
 public struct NotchShapeMovement: Sendable, Equatable {
     public private(set) var w: IslandMovement
     public private(set) var d: IslandMovement
     public private(set) var e: IslandMovement
     public private(set) var r: IslandMovement
+    public private(set) var tilt: IslandMovement
+    public private(set) var swell: IslandMovement
+    public private(set) var swellX: IslandMovement
 
     /// A movement at rest on `shape`.
     public init(at shape: NotchShape, time: Double = 0) {
@@ -180,11 +186,18 @@ public struct NotchShapeMovement: Sendable, Equatable {
         d = still(shape.d)
         e = still(shape.e)
         r = still(shape.r)
+        tilt = still(shape.tilt)
+        swell = still(shape.swell)
+        swellX = still(shape.swellX)
     }
+
+    private var axes: [IslandMovement] { [w, d, e, r, tilt, swell, swellX] }
 
     /// The shape the movement is heading to.
     public var target: NotchShape {
-        NotchShape(w: CGFloat(w.to), d: CGFloat(d.to), e: CGFloat(e.to), r: CGFloat(r.to))
+        NotchShape(
+            w: CGFloat(w.to), d: CGFloat(d.to), e: CGFloat(e.to), r: CGFloat(r.to), tilt: CGFloat(tilt.to),
+            swell: CGFloat(swell.to), swellX: CGFloat(swellX.to))
     }
 
     /// When the current transition started.
@@ -193,14 +206,20 @@ public struct NotchShapeMovement: Sendable, Equatable {
     /// The spring of the current transition.
     public var spring: IslandSpring { w.spring }
 
-    /// Retargets all four scalars to `shape` on `spring` from their position and velocity at `time`.
+    /// Retargets every scalar to `shape` on `spring` from its position and velocity at `time`.
     public mutating func retarget(to shape: NotchShape, spring: IslandSpring, at time: Double) {
-        let axes = [(w, shape.w), (d, shape.d), (e, shape.e), (r, shape.r)]
-        let bounded = Self.springWithoutCrossing(spring, axes: axes, at: time)
+        let pairs = [
+            (w, shape.w), (d, shape.d), (e, shape.e), (r, shape.r), (tilt, shape.tilt), (swell, shape.swell),
+            (swellX, shape.swellX),
+        ]
+        let bounded = Self.springWithoutCrossing(spring, axes: pairs, at: time)
         w.retarget(to: Double(shape.w), spring: bounded, at: time)
         d.retarget(to: Double(shape.d), spring: bounded, at: time)
         e.retarget(to: Double(shape.e), spring: bounded, at: time)
         r.retarget(to: Double(shape.r), spring: bounded, at: time)
+        tilt.retarget(to: Double(shape.tilt), spring: bounded, at: time)
+        swell.retarget(to: Double(shape.swell), spring: bounded, at: time)
+        swellX.retarget(to: Double(shape.swellX), spring: bounded, at: time)
     }
 
     private static func springWithoutCrossing(
@@ -223,18 +242,20 @@ public struct NotchShapeMovement: Sendable, Equatable {
     public func shape(at time: Double) -> NotchShape {
         NotchShape(
             w: CGFloat(w.value(at: time)), d: CGFloat(d.value(at: time)), e: CGFloat(e.value(at: time)),
-            r: CGFloat(r.value(at: time)))
+            r: CGFloat(r.value(at: time)), tilt: CGFloat(tilt.value(at: time)), swell: CGFloat(swell.value(at: time)),
+            swellX: CGFloat(swellX.value(at: time)))
     }
 
-    /// The four velocities at `time`, in points per second.
+    /// The velocities at `time`, in points per second.
     public func velocity(at time: Double) -> NotchShape {
         NotchShape(
             w: CGFloat(w.velocity(at: time)), d: CGFloat(d.velocity(at: time)),
-            e: CGFloat(e.velocity(at: time)), r: CGFloat(r.velocity(at: time)))
+            e: CGFloat(e.velocity(at: time)), r: CGFloat(r.velocity(at: time)), tilt: CGFloat(tilt.velocity(at: time)),
+            swell: CGFloat(swell.velocity(at: time)), swellX: CGFloat(swellX.velocity(at: time)))
     }
 
     /// True when every scalar is within `tolerance` points of its target at `time`.
     public func isSettled(at time: Double, tolerance: Double) -> Bool {
-        [w, d, e, r].allSatisfy { abs($0.value(at: time) - $0.to) <= tolerance }
+        axes.allSatisfy { abs($0.value(at: time) - $0.to) <= tolerance }
     }
 }

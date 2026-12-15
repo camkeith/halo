@@ -61,8 +61,16 @@ public enum KeyframeSampler {
             times.append(Double(frame) * dt)
             shapes.append(frame == count - 1 ? movement.target : movement.shape(at: start + Double(frame) * dt))
         }
-        let paths = shapes.map { SilhouettePath.make(w: $0.w, d: $0.d, e: $0.e, r: $0.r, metrics: metrics) }
-        return NotchKeyframes(times: times, shapes: shapes, paths: paths)
+        // One path family per transition (add-notch-membrane M7): Core Animation never interpolates between paths
+        // of different element counts.
+        let membrane = family(movement)
+        let paths = shapes.map { SilhouettePath.make($0, membrane: membrane, metrics: metrics) }
+        return NotchKeyframes(times: times, shapes: shapes, paths: paths, membrane: membrane)
+    }
+
+    /// The membrane form when the transition's start or its target has a swell or a tilt (M7).
+    public static func family(_ movement: NotchShapeMovement) -> Bool {
+        movement.shape(at: movement.startTime).usesMembraneForm || movement.target.usesMembraneForm
     }
 }
 
@@ -74,6 +82,18 @@ public struct NotchKeyframes {
     public var shapes: [NotchShape]
     /// The silhouette per time.
     public var paths: [CGPath]
+    /// True when every path is the membrane form (add-notch-membrane M7).
+    public var membrane: Bool = false
+
+    public init(times: [Double], shapes: [NotchShape], paths: [CGPath], membrane: Bool = false) {
+        self.times = times
+        self.shapes = shapes
+        self.paths = paths
+        self.membrane = membrane
+    }
+
+    /// Increase Contrast's lower edge opacity per time, from the same samples as the paths (M11).
+    public var edgeOpacities: [CGFloat] { shapes.map { NotchMembrane.edgeOpacity(swell: $0.swell) } }
 
     /// The transition's length in seconds.
     public var duration: Double { times.last ?? 0 }

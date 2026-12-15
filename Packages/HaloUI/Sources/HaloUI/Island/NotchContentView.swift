@@ -109,6 +109,9 @@ public struct NotchContentState: Sendable, Equatable {
     /// The hull's 1 pt lower edge: Aware on a black band or under Increase Contrast, and the compact hover
     /// acknowledgement under Reduce Motion (D10). `border`, or `border-hc` under Increase Contrast.
     public var lowerEdge: Bool
+    /// Only the notch membrane is drawn (add-notch-membrane M11, M13): under Increase Contrast the lower edge's opacity
+    /// follows the drawn swell, and the panel is no accessibility element and exposes no children or tooltips.
+    public var membraneOnly = false
     /// False while the body leaves (`contentOut`); true brings it in, in two groups.
     public var contentShown: Bool
     /// Live bodies mount transparent. Held fixtures show the settled body immediately.

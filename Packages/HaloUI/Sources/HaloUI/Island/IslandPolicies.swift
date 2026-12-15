@@ -130,6 +130,21 @@ public struct IslandPanelSpec: Sendable, Equatable {
 
     /// The sensor at rest: exactly the housing, N × H, in global coordinates.
     public static func sensorRect(metrics: NotchMetrics) -> CGRect { metrics.housing }
+
+    /// The approach window's fill alpha (add-notch-membrane M1). The spike measured that a `.clear` window loses
+    /// most tracking events and 0.01 tracks every move; the lowest alpha that still tracks is a window-server
+    /// threshold, not a design value, so it stays a code constant beside `sensorAlpha`.
+    public static let approachAlpha: CGFloat = 0.01
+
+    /// The approach window (add-notch-membrane M2): the band's bounding box, the housing grown by B on the left,
+    /// right and bottom, (cx − N/2 − B, top − H − B, N + 2B, H + B) in global coordinates, cut to the screen.
+    public static func approachRect(metrics: NotchMetrics) -> CGRect {
+        let band = HaloTokens.Island.membraneBand
+        let rect = CGRect(
+            x: metrics.cx - metrics.n / 2 - band, y: metrics.top - metrics.h - band, width: metrics.n + 2 * band,
+            height: metrics.h + band)
+        return rect.intersection(metrics.frame)
+    }
 }
 
 /// What the expanded body shows, for `BodyClickGate`: nothing, a notice or the dial.

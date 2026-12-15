@@ -124,6 +124,7 @@ public enum HaloTokens {
         public static let lead: Double = 0.06
         public static let liveAttack: Double = 0.015
         public static let liveRelease: Double = 0.12
+        public static let membrane: Double = 0.24
         public static let quick: Double = 0.14
         public static let reduceMotionFade: Double = 0.12
         public static let retract: Double = 0.22
@@ -175,6 +176,19 @@ public enum HaloTokens {
         public static let ghostOpacity: CGFloat = 0.45
         public static let hoverDeepenCapture: CGFloat = 6
         public static let hoverLeanNotice: CGFloat = 6
+        public static let membraneBand: CGFloat = 72
+        public static let membraneCentreInset: CGFloat = 10
+        public static let membraneCentreSigma: CGFloat = 0.6
+        public static let membraneCornerFrom: CGFloat = 8
+        public static let membraneEdgeFull: CGFloat = 1
+        public static let membraneLeanFar: CGFloat = 1
+        public static let membraneLeanNear: CGFloat = 4
+        public static let membraneRampSpan: CGFloat = 0.8
+        public static let membraneRampStart: CGFloat = 0.4
+        public static let membraneSigma: CGFloat = 26
+        public static let membraneSwell: CGFloat = 7
+        public static let membraneSwellFloor: CGFloat = 0.35
+        public static let membraneTaper: CGFloat = 18
         public static let noticeBody: CGFloat = 56
         public static let openExitGraceMs: CGFloat = 240
         public static let overdraw: CGFloat = 1
