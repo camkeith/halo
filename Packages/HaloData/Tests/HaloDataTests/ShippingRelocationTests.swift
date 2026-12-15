@@ -1786,11 +1786,10 @@ import Testing
             let source = try relocationSource(fixture)
             let snapshot = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
             for folder in ["Audio", "Staging"] {
-                let values = try stage.appending(path: folder).resourceValues(forKeys: [.isExcludedFromBackupKey])
-                #expect(values.isExcludedFromBackup == true)
+                try ShippingDatabaseSnapshot.verifyBackupExclusion(stage.appending(path: folder))
             }
             for included in [stage, snapshot, stage.appending(path: "recovery.bin")] {
-                #expect(try included.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true)
+                try ShippingDatabaseSnapshot.verifyBackupExclusion(included, expected: false)
             }
             try FileManager.default.removeItem(at: stage)
 
@@ -1801,8 +1800,7 @@ import Testing
                         var values = URLResourceValues()
                         values.isExcludedFromBackup = false
                         try directory.setResourceValues(values)
-                        // Reads of the flag lag a clear by a few milliseconds, so the fault is in place only once the
-                        // system reports it; otherwise the stage's check can still read the old value.
+                        // The stage's check reads the exclusion attribute, which changes with this write.
                         try awaitBackupExclusion(directory, excluded: false)
                     }
                 }

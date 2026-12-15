@@ -59,12 +59,13 @@ enum ShippingDatabaseSnapshot {
         return snapshot
     }
 
+    /// The exclusion attribute `isExcludedFromBackup` writes. A resource-value read of that flag can still
+    /// report the previous answer after the attribute has changed, so the check reads the attribute.
+    static let backupExclusionAttribute = "com.apple.metadata:com_apple_backup_excludeItem"
+
     static func verifyBackupExclusion(_ file: URL, expected: Bool = true) throws {
-        var url = file
-        url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
-        guard let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]),
-            (values.isExcludedFromBackup == true) == expected
-        else { throw StoreError.fileSystem }
+        let present = getxattr(file.path, backupExclusionAttribute, nil, 0, 0, XATTR_NOFOLLOW) >= 0
+        guard present == expected else { throw StoreError.fileSystem }
     }
 
     private static func copyFile(from input: FileHandle, to destination: URL) throws {
