@@ -645,6 +645,8 @@ import Testing
         field.insertText("Keep this draft", replacementRange: NSRange(location: 0, length: 0))
         await session.attachFiles(in: panel)
         session.updateScope("chats")
+        // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
+        session.updateScope("meetings")
         let card = try #require(session.draftFiles.first?.id)
 
         let outside = MouseDestination(

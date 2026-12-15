@@ -416,6 +416,8 @@ import Testing
 
         try #require(session.webEnabled)
         session.updateScope(AskScope.Kind.chats.rawValue)
+        // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
+        session.updateScope(AskScope.Kind.meetings.rawValue)
         let originalScope = session.scope
         #expect(originalScope.kinds == [.dictations])
         if !firstSend {
@@ -735,6 +737,8 @@ import Testing
         first.insertText("Keep this draft", replacementRange: NSRange(location: NSNotFound, length: 0))
         await session.attachFiles(in: panel)
         session.updateScope("chats")
+        // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
+        session.updateScope("meetings")
         let draftCard = try #require(session.draftFiles.first?.id)
         #expect(draftCard != firstCard)
         mainSession.draft = "Independent draft"
@@ -883,6 +887,8 @@ import Testing
         }
 
         session.updateScope("dictations")
+        // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
+        session.updateScope("meetings")
         controller.summon()
         let composer = try await field(in: panel)
         try await wait(in: panel) { composer.visiblePlaceholder == "Ask about your chats" }
