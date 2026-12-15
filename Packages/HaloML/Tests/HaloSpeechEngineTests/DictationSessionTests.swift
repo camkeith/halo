@@ -251,6 +251,58 @@ import Testing
         #expect(result.boost == .skipped(.late))
     }
 
+    // MARK: Speech time (add-speech-timing D2, D3)
+
+    /// Onsets 0.00, 0.40 and 2.00 s: one 480 ms run and one 80 ms run.
+    static let timedStarts = [0.0, 0.4, 2.0]
+
+    @Test func batchPassReportsItsSpeechTime() async throws {
+        let session = DictationSession(
+            runner: FakeRunner(timings: FakeRunner.onsets(Self.timedStarts)), scheduler: AneScheduler(), engine: .ultra,
+            language: .en, rewarm: {})
+        await session.append(ramp(0..<16_000))
+        let result = try await session.finish()
+        #expect(result.mode == .batch)
+        #expect(result.speechMilliseconds == 560)
+    }
+
+    @Test func rescoredBatchPassKeepsItsSpeechTime() async throws {
+        let boost = await readyBoost(FakeBoostSession(result: Self.rescored))
+        let session = boostedSession(boost, runner: FakeRunner(timings: FakeRunner.onsets(Self.timedStarts)))
+        await session.append(ramp(0..<16_000))
+        let result = try await session.finish()
+        #expect(result.text == "send it to siobhan")
+        #expect(result.speechMilliseconds == 560)
+    }
+
+    @Test func passWithoutTimingsHasNoSpeechTime() async throws {
+        let session = DictationSession(
+            runner: FakeRunner(timings: FakeRunner.onsets([])), scheduler: AneScheduler(), engine: .ultra,
+            language: .en, rewarm: {})
+        await session.append(ramp(0..<16_000))
+        let result = try await session.finish()
+        #expect(result.text == "fake text")
+        #expect(result.speechMilliseconds == nil)
+    }
+
+    @Test func noAudioHasNoSpeechTime() async throws {
+        let result = try await makeSession().finish()
+        #expect(result.speechMilliseconds == nil)
+    }
+
+    @Test func unboostedLongDictationReportsTheSlidingSpeechTime() async throws {
+        let runner = FakeRunner(slidingSpeechMilliseconds: 12_340)
+        let session = DictationSession(
+            runner: runner, scheduler: AneScheduler(), engine: .ultra, language: .en, rewarm: {})
+        await session.append(ramp(0..<200_000))
+        await session.append(ramp(200_000..<240_001))
+        #expect(runner.calls.withLock { $0.slidingSessions.first?.boost } == nil)
+        let result = try await session.finish()
+        #expect(result.mode == .slidingWindow)
+        #expect(result.speechMilliseconds == 12_340)
+        #expect(runner.calls.withLock { $0.batchInputs }.isEmpty)
+    }
+
     @Test func slidingUpdatesReportTheirAppliedReplacements() throws {
         let results = try CtcBoostBackendTests.rescoringResults([
             ("neve whether", "bellwether", true), ("sentry", "Sentry", false),

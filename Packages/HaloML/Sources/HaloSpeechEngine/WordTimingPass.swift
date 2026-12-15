@@ -77,9 +77,12 @@ actor TimedHistorySession: WordTimedSession {
         buffer.append(contentsOf: samples)
     }
 
-    func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?) {
+    /// No speech time: a timing pass reports words, not speech time (add-speech-timing applies to dictation passes).
+    func finish() async throws -> (
+        text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
+    ) {
         let (text, _) = try await finishWithWords(isCancelled: { false })
-        return (text, .batch, nil)
+        return (text, .batch, nil, nil)
     }
 
     func finishWithWords(isCancelled: @escaping @Sendable () -> Bool) async throws -> (

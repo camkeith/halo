@@ -19,6 +19,8 @@ import Testing
         let gate: Gate?
         let afterMarkUntranscribed: @Sendable (UUID) async throws -> Void
         let calls = Mutex<[String]>([])
+        let timeZones = Mutex<[TimeZone]>([])
+        let texts = Mutex<[DictationTextFields]>([])
 
         init(
             _ store: LocalStore, failAppend: Bool = false, failFinish: StoreError? = nil, gate: Gate? = nil,
@@ -38,12 +40,13 @@ import Testing
 
         func beginDictationJournal(
             id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
-            expiresAt: Date?, audioExpiresAt: Date?
+            expiresAt: Date?, audioExpiresAt: Date?, timeZone: TimeZone
         ) async throws {
             await enter("begin")
+            timeZones.withLock { $0.append(timeZone) }
             try await store.beginDictationJournal(
                 id: id, createdAt: createdAt, language: language, mode: mode, appName: appName, bundleID: bundleID,
-                expiresAt: expiresAt, audioExpiresAt: audioExpiresAt)
+                expiresAt: expiresAt, audioExpiresAt: audioExpiresAt, timeZone: timeZone)
         }
 
         func appendJournal(id: UUID, samples: [Float]) async throws {
@@ -54,6 +57,7 @@ import Testing
 
         func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
             await enter("finish")
+            texts.withLock { $0.append(text) }
             if let failFinish { throw failFinish }
             try await store.finishDictationJournal(id: id, text: text)
         }
@@ -188,6 +192,71 @@ import Testing
         #expect(record.replacements.map(\.replacement) == ["Siobhan", "pgvector"])
         #expect(record.replacements.map(\.kind) == [.fuzzy, .exact])
         #expect(record.replacements.allSatisfy { $0.source == .dictionary && !$0.undone && $0.occurrence == 0 })
+    }
+
+    /// Runs one kept session through a store double and returns the double with the fields the store was handed.
+    private static func timedSession(_ text: DictationHistoryText) async throws -> (
+        fixture: TemporaryStore, double: StoreDouble, id: UUID
+    ) {
+        let fixture = try await TemporaryStore()
+        let double = StoreDouble(fixture.store)
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
+        await history.attach(double)
+        let id = UUID()
+        let sink = history.sink
+        sink.began(Self.start(id))
+        sink.audio(id, historySamples(16_000))
+        sink.transcribed(id, text)
+        sink.settled(id, .inserted(.verified))
+        await history.flush()
+        return (fixture, double, id)
+    }
+
+    /// add-speech-timing D5, D7: the transcript's speech time and its spoken word count reach the store.
+    @Test func speechTimeAndWordCountReachTheStore() async throws {
+        var transcript = historyTranscript("Send the draft to Siobhan by Friday, okay?")
+        transcript.speechMilliseconds = 3_400
+        let (fixture, double, id) = try await Self.timedSession(DictationHistoryText(transcript: transcript))
+        defer { fixture.remove() }
+        let fields = try #require(double.texts.withLock { $0 }.first)
+        #expect(fields.wordCount == 8)
+        #expect(fields.speechMilliseconds == 3_400)
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        #expect(record.wordCount == 8)
+        #expect(record.speechMilliseconds == 3_400)
+    }
+
+    /// The Apple engine reports no speech time; the words are still counted.
+    @Test func anAppleTranscriptHasNoSpeechTimeButAWordCount() async throws {
+        let transcript = historyTranscript("send the report today", engine: .appleSpeech)
+        let (fixture, double, _) = try await Self.timedSession(DictationHistoryText(transcript: transcript))
+        defer { fixture.remove() }
+        let fields = try #require(double.texts.withLock { $0 }.first)
+        #expect(fields.speechMilliseconds == nil)
+        #expect(fields.wordCount == 4)
+    }
+
+    /// The count is of what Halo heard: a 2-word snippet trigger that expands to 20 words counts 2 (D5).
+    @Test func aSnippetExpansionCountsTheSpokenTrigger() async throws {
+        let expansion =
+            "Ship it to the north office, attention of the front desk, and ask them to sign for it on arrival"
+        let text = DictationHistoryText(transcript: historyTranscript("my address"), rawText: expansion)
+        let (fixture, double, _) = try await Self.timedSession(text)
+        defer { fixture.remove() }
+        let fields = try #require(double.texts.withLock { $0 }.first)
+        #expect(fields.rawText == expansion)
+        #expect(fields.wordCount == 2)
+    }
+
+    /// The journal begins in the Mac's current time zone (add-speech-timing D7).
+    @Test func theJournalBeginsInTheCurrentTimeZone() async throws {
+        let (fixture, double, id) = try await Self.timedSession(
+            DictationHistoryText(transcript: historyTranscript("words")))
+        defer { fixture.remove() }
+        #expect(double.timeZones.withLock { $0 } == [TimeZone.current])
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        let created = record.createdAt
+        #expect(record.timeZoneOffsetMinutes == TimeZone.current.secondsFromGMT(for: created) / 60)
     }
 
     @Test func everyOutcomeMapsToItsStoredCode() async throws {

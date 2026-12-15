@@ -147,21 +147,20 @@ final class FluidAudioRunner: ParakeetRunner {
         }
     }
 
-    /// With `boost`, the window is configured for boosting before it streams and its updates are collected for the
-    /// replacements (add-personalization D6). A boost configuration that fails leaves the window unboosted: boosting
-    /// never breaks transcription.
+    /// With `boost`, the window is configured for boosting before it streams (add-personalization D6). A boost
+    /// configuration that fails leaves the window unboosted: boosting never breaks transcription. Every window's
+    /// updates are collected, boosted or not, for the speech time and the replacements (add-speech-timing D3).
     func makeSlidingSession(language: DictationLanguage, boost: (any BoostSession)?) async throws
         -> any SlidingSession
     {
         let manager = SlidingWindowAsrManager(
             config: SlidingWindowAsrConfig.default.applying(language: SpeechRouting.languageHint(for: language)))
         try await manager.loadModels(models)
-        var updates: AsyncStream<SlidingWindowTranscriptionUpdate>?
-        if let boost, (try? await boost.configure(manager)) != nil {
-            updates = await manager.transcriptionUpdates
-        }
+        var boosted = false
+        if let boost { boosted = (try? await boost.configure(manager)) != nil }
+        let updates = await manager.transcriptionUpdates
         try await manager.startStreaming(source: .microphone)
-        return FluidAudioSlidingSession(manager: manager, updates: updates)
+        return FluidAudioSlidingSession(manager: manager, updates: updates, boosted: boosted)
     }
 
     /// Runs the encoder once on zero input (D6): every declared input is a zero array of its declared shape and
@@ -184,22 +183,54 @@ final class FluidAudioRunner: ParakeetRunner {
     }
 }
 
-/// FluidAudio's sliding window over 16 kHz mono buffers (D5). With boosting, a task collects the replacements of
-/// every window update: in FluidAudio 0.18.5 each update's text joins the final text, confirmed or not
-/// (`updateTranscriptionState`), so every update's replacements are in it.
+/// FluidAudio's sliding window over 16 kHz mono buffers (D5). A task collects every window update: in FluidAudio
+/// 0.18.5 each update's text joins the final text, confirmed or not (`updateTranscriptionState`), so every update's
+/// replacements and token onsets are in it (add-personalization D6, add-speech-timing D3).
 final class FluidAudioSlidingSession: SlidingSession {
-    private let manager: SlidingWindowAsrManager
-    private let collector: Task<[BoostReplacement], Never>?
+    /// The timing and replacement inputs of the updates so far. Each update also carries the confirmed transcript
+    /// so far, so the collector keeps only these instead of every update.
+    private struct WindowMetadata: Sendable {
+        var tokenStarts: [Double] = []
+        var replacements: [BoostReplacement]?
 
-    init(manager: SlidingWindowAsrManager, updates: AsyncStream<SlidingWindowTranscriptionUpdate>?) {
-        self.manager = manager
-        collector = updates.map { updates in
-            Task {
-                var replacements: [BoostReplacement] = []
-                for await update in updates { replacements += Self.replacements(in: update) }
-                return replacements
-            }
+        init(boosted: Bool) {
+            replacements = boosted ? [] : nil
         }
+
+        mutating func append(_ update: SlidingWindowTranscriptionUpdate) {
+            tokenStarts.append(contentsOf: update.tokenTimings.lazy.map(\.startTime))
+            replacements?.append(contentsOf: FluidAudioSlidingSession.replacements(in: update))
+        }
+
+        var result: (replacements: [BoostReplacement]?, speechMilliseconds: Int?) {
+            (replacements, SpeechTime.milliseconds(tokenStarts: tokenStarts))
+        }
+    }
+
+    private let manager: SlidingWindowAsrManager
+    private let collector: Task<WindowMetadata, Never>
+
+    init(
+        manager: SlidingWindowAsrManager, updates: AsyncStream<SlidingWindowTranscriptionUpdate>, boosted: Bool
+    ) {
+        self.manager = manager
+        collector = Task {
+            var metadata = WindowMetadata(boosted: boosted)
+            for await update in updates { metadata.append(update) }
+            return metadata
+        }
+    }
+
+    /// Folds the updates of one window session: the replacements only when it was boosted, and the speech time of
+    /// every update's token onsets, confirmed or not. Update times are absolute from the start of the stream, and a
+    /// word re-decoded in the next window lands within a few frames of its first onset, so it counts once
+    /// (add-speech-timing D3).
+    static func fold(_ updates: [SlidingWindowTranscriptionUpdate], boosted: Bool) -> (
+        replacements: [BoostReplacement]?, speechMilliseconds: Int?
+    ) {
+        var metadata = WindowMetadata(boosted: boosted)
+        for update in updates { metadata.append(update) }
+        return metadata.result
     }
 
     /// One update's applied replacements.
@@ -223,7 +254,9 @@ final class FluidAudioSlidingSession: SlidingSession {
 
     /// `finish()` waits for the last window but leaves the update stream open; `cancel()` after it ends the stream,
     /// so the collector drains every buffered update and returns.
-    func finish() async throws -> (text: String, boostReplacements: [BoostReplacement]?) {
+    func finish() async throws -> (
+        text: String, boostReplacements: [BoostReplacement]?, speechMilliseconds: Int?
+    ) {
         let text: String
         do {
             text = try await manager.finish()
@@ -231,9 +264,9 @@ final class FluidAudioSlidingSession: SlidingSession {
             await manager.cancel()
             throw error
         }
-        guard let collector else { return (text, nil) }
         await manager.cancel()
-        return (text, await collector.value)
+        let folded = await collector.value.result
+        return (text, folded.replacements, folded.speechMilliseconds)
     }
 
     func cancel() async {

@@ -73,7 +73,7 @@ struct RealModelTests {
 
     /// Appends in 100 ms chunks, as the app will.
     func transcribe(_ samples: [Float], on session: any TranscriptionSession) async throws -> (
-        text: String, mode: TranscriptionMode, boost: BoostOutcome?
+        text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
     ) {
         var start = 0
         while start < samples.count {
@@ -109,6 +109,39 @@ struct RealModelTests {
         let result = try await transcribe(once + once + once, on: parakeetSession(runner, .ultra))
         #expect(result.mode == .slidingWindow)
         #expect(result.text.lowercased().contains(Self.expected))
+        try expectUltraUnchanged()
+    }
+
+    /// About 65 words with two sentence breaks, about 25 s from `say` (add-speech-timing task 3.6).
+    static let longText =
+        "Good morning everyone, I wanted to share a short update on the project before our planning session "
+        + "later this afternoon. The new onboarding flow is finished and the first round of testing went well, "
+        + "although we still need to fix two small layout problems on the settings screen. Next week we will "
+        + "focus on performance, especially the time it takes to open large documents on older machines."
+
+    /// Batch and sliding window agree on speech time (spec "Sliding and batch agree", R2): one batch pass over all
+    /// samples (FluidAudio's chunked batch path) and one session fed in 1 s appends, within 3 percent.
+    @Test func ultraSpeechTimeAgreesAcrossPaths() async throws {
+        let runner = try Self.runner(await Self.ultra.value, .ultra)
+        let samples = try speech(Self.longText)
+        #expect(samples.count > DictationSession.batchLimitSamples)
+        let batch = try #require(try await runner.transcribe(samples, language: .en).speechMilliseconds)
+        let session = parakeetSession(runner, .ultra)
+        var start = 0
+        while start < samples.count {
+            let end = min(start + SpeechAudioFormat.sampleRate, samples.count)
+            await session.append(Array(samples[start..<end]))
+            start = end
+        }
+        let result = try await session.finish()
+        #expect(result.mode == .slidingWindow)
+        let sliding = try #require(result.speechMilliseconds)
+        let timingsAgree = Double(abs(batch - sliding)) <= 0.03 * Double(batch)
+        #expect(timingsAgree, "Batch and sliding-window speech times must agree within 3 percent.")
+        if await Self.appleEnglishInstalled() {
+            let apple = try await transcribe(samples, on: try await AppleSpeechBackend().makeSession(language: .en))
+            #expect(apple.speechMilliseconds == nil)
+        }
         try expectUltraUnchanged()
     }
 

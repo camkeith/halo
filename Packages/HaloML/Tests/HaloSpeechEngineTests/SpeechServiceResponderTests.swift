@@ -16,7 +16,10 @@ import Testing
     }
 
     let store: FakeStore
-    let runner = FakeRunner(text: SpeechServiceResponderTests.fakeText)
+    /// Batch passes have onsets 0.00, 0.40 and 2.00 s (560 ms of speech); sliding windows report 12,340 ms.
+    let runner = FakeRunner(
+        text: SpeechServiceResponderTests.fakeText, timings: FakeRunner.onsets([0, 0.4, 2.0]),
+        slidingSpeechMilliseconds: 12_340)
     let loader: FakeLoader
     let apple = FakeAppleBackend(languages: [.ja])
     /// The boosting model every session's vocabulary is built with; its session rescores to `rescored`.
@@ -266,6 +269,50 @@ import Testing
         let session = try #require(apple.sessions.withLock { $0.first })
         await eventually("apple session cancelled") { session.calls.withLock { $0.cancelled } }
         #expect(session.calls.withLock { $0.finished } == false)
+    }
+
+    // MARK: Speech time (add-speech-timing, spec "Transcript carries speech time")
+
+    @Test func batchTranscriptCarriesItsSpeechTime() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let (id, _) = try await begin(.en)
+        await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 16_000))
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.mode == .batch)
+        #expect(transcript.speechMilliseconds == 560)
+    }
+
+    @Test func unboostedSlidingTranscriptCarriesItsSpeechTime() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let (id, _) = try await begin(.en)
+        for _ in 0..<16 {
+            await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 16_000))
+        }
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.mode == .slidingWindow)
+        #expect(transcript.speechMilliseconds == 12_340)
+        #expect(transcript.boostReplacements == nil)
+    }
+
+    @Test func appleTranscriptHasNoSpeechTime() async throws {
+        defer { tearDown() }
+        let (id, engine) = try await begin(.ja)
+        #expect(engine == .appleSpeech)
+        await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 16_000))
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.text == "apple text")
+        #expect(transcript.speechMilliseconds == nil)
+    }
+
+    @Test func emptySessionHasNoSpeechTime() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let (id, _) = try await begin(.en)
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.text.isEmpty)
+        #expect(transcript.speechMilliseconds == nil)
     }
 
     // MARK: Meeting sessions (add-meeting-capture D7)

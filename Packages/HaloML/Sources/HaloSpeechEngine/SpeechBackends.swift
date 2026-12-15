@@ -14,10 +14,13 @@ public enum BoostOutcome: Sendable, Equatable {
 }
 
 /// One open dictation session, on any engine. `boost` is nil when no vocabulary was applied or skipped, and always
-/// for Apple.
+/// for Apple. `speechMilliseconds` is the speech time of the audio (add-speech-timing D1); nil without token
+/// timings, and always for Apple (D4).
 public protocol TranscriptionSession: Sendable {
     func append(_ samples: [Float]) async
-    func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?)
+    func finish() async throws -> (
+        text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
+    )
     func cancel() async
 }
 
@@ -29,6 +32,11 @@ public struct ParakeetPass: Sendable {
     public init(text: String, tokenTimings: [TokenTiming] = []) {
         self.text = text
         self.tokenTimings = tokenTimings
+    }
+
+    /// The pass's speech time from its token onsets (add-speech-timing D1, D2); nil without timings.
+    public var speechMilliseconds: Int? {
+        SpeechTime.milliseconds(tokenStarts: tokenTimings.map(\.startTime))
     }
 }
 
@@ -75,8 +83,11 @@ public struct TimedWord: Sendable, Equatable {
 public protocol SlidingSession: Sendable {
     func append(_ samples: [Float]) async throws
     /// The final text and the boosting replacements of its windows; nil replacements when the session was opened
-    /// without a boost session (add-personalization D6).
-    func finish() async throws -> (text: String, boostReplacements: [BoostReplacement]?)
+    /// without a boost session (add-personalization D6). `speechMilliseconds` folds every window's token onsets
+    /// (add-speech-timing D3); nil when no window had a token.
+    func finish() async throws -> (
+        text: String, boostReplacements: [BoostReplacement]?, speechMilliseconds: Int?
+    )
     func cancel() async
 }
 

@@ -290,6 +290,9 @@ public struct Transcript: Codable, Sendable, Equatable {
     /// What word boosting changed; nil when the session had no boost vocabulary or an older service replied (the
     /// synthesized decoder reads an optional with `decodeIfPresent`).
     public var boostReplacements: [BoostReplacement]?
+    /// Speech time in milliseconds (`SpeechTime`, add-speech-timing D1); nil when the engine has no token times
+    /// (Apple `SpeechTranscriber`), the pass had no tokens, or an older service replied.
+    public var speechMilliseconds: Int?
     /// The timed words of a `history` session that asked for `wordTimes` (add-transcript-player D4); nil otherwise,
     /// and nil from an older service.
     public var words: [TranscriptWord]?
@@ -297,7 +300,7 @@ public struct Transcript: Codable, Sendable, Equatable {
     public init(
         text: String, engine: SpeechEngineID, language: DictationLanguage, mode: TranscriptionMode,
         audioMilliseconds: Int, decodeMilliseconds: Int, boostReplacements: [BoostReplacement]? = nil,
-        words: [TranscriptWord]? = nil
+        speechMilliseconds: Int? = nil, words: [TranscriptWord]? = nil
     ) {
         self.text = text
         self.engine = engine
@@ -306,6 +309,7 @@ public struct Transcript: Codable, Sendable, Equatable {
         self.audioMilliseconds = audioMilliseconds
         self.decodeMilliseconds = decodeMilliseconds
         self.boostReplacements = boostReplacements
+        self.speechMilliseconds = speechMilliseconds
         self.words = words
     }
 }

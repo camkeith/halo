@@ -74,6 +74,22 @@ import Testing
         #expect(record.replacements.map(\.original) == ["Shivon"])
     }
 
+    /// A recovered dictation stores its transcript's speech time and spoken word count (add-speech-timing D7).
+    @Test func aRecoveredDictationStoresItsSpeechTimeAndWordCount() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let speech = ScriptedSpeech([.success("book the room for Friday")], speechMilliseconds: 1_320)
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
+        let recovery = makeRecovery(store, speech: speech, history: history)
+        readiness.ready.withLock { $0 = true }
+        await recovery.run()
+        let record = try #require(try await store.dictation(id: ids[0]))
+        #expect(record.rawText == "book the room for Friday")
+        #expect(record.wordCount == 5)
+        #expect(record.speechMilliseconds == 1_320)
+    }
+
     /// The changes posted so far, read up to a sentinel posted now.
     func drained(_ changes: AsyncStream<DictationHistoryChange>, _ history: DictationHistory) async
         -> [DictationHistoryChange]

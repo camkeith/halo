@@ -86,12 +86,14 @@ final class ScriptedSpeech: Sendable {
         var begins = 0
         var engine = SpeechEngineID.ultra
         var samples: [[Float]] = []
+        /// The speech time every reply reports (add-speech-timing).
+        var speechMilliseconds: Int?
     }
 
     let state: Mutex<State>
 
-    init(_ replies: [Result<String, SpeechServiceError>]) {
-        state = Mutex(State(replies: replies))
+    init(_ replies: [Result<String, SpeechServiceError>], speechMilliseconds: Int? = nil) {
+        state = Mutex(State(replies: replies, speechMilliseconds: speechMilliseconds))
     }
 
     var begins: Int { state.withLock { $0.begins } }
@@ -114,7 +116,10 @@ final class ScriptedSpeech: Sendable {
                     $0.replies.isEmpty ? .failure(.invalidAudio) : $0.replies.removeFirst()
                 }
                 switch reply {
-                case .success(let text): return historyTranscript(text, engine: self.state.withLock { $0.engine })
+                case .success(let text):
+                    var transcript = historyTranscript(text, engine: self.state.withLock { $0.engine })
+                    transcript.speechMilliseconds = self.state.withLock { $0.speechMilliseconds }
+                    return transcript
                 case .failure(let error): throw error
                 }
             },

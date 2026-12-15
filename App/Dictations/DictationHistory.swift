@@ -9,7 +9,7 @@ import Synchronization
 protocol DictationHistoryStore: Sendable {
     func beginDictationJournal(
         id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
-        expiresAt: Date?, audioExpiresAt: Date?) async throws
+        expiresAt: Date?, audioExpiresAt: Date?, timeZone: TimeZone) async throws
     func appendJournal(id: UUID, samples: [Float]) async throws
     func finishDictationJournal(id: UUID, text: DictationTextFields) async throws
     func markUntranscribed(id: UUID) async throws
@@ -228,7 +228,7 @@ actor DictationHistory {
             try await store.beginDictationJournal(
                 id: start.id, createdAt: start.startedAt, language: start.language.rawValue,
                 mode: start.mode.rawValue, appName: start.appName, bundleID: start.bundleID,
-                expiresAt: windows.expiresAt, audioExpiresAt: windows.audioExpiresAt)
+                expiresAt: windows.expiresAt, audioExpiresAt: windows.audioExpiresAt, timeZone: TimeZone.current)
             sessions[start.id] = Session(windows: windows)
         } catch {
             HaloLog.app.notice("history unavailable reason=\(Self.reason(error), privacy: .public)")
@@ -253,13 +253,15 @@ actor DictationHistory {
         guard let session = sessions[id], session.windows.keep, let store else { return }
         let transcript = text.transcript
         // The raw text is the snapped text with its snippets expanded; the log says what personalization changed
-        // (add-personalization D10, D23).
+        // (add-personalization D10, D23). The word count is of the service's words, what Halo heard, counted here on
+        // the history actor after insertion (add-speech-timing D5).
         let fields = DictationTextFields(
             rawText: text.rawText ?? transcript.text, cleanedText: text.cleanedText ?? transcript.text,
             cleanupModel: text.cleanupModel, cleanupMilliseconds: text.cleanupMilliseconds,
             engine: transcript.engine.rawValue, language: transcript.language.rawValue,
             audioMilliseconds: transcript.audioMilliseconds, decodeMilliseconds: transcript.decodeMilliseconds,
-            replacements: Self.stored(text.replacements))
+            replacements: Self.stored(text.replacements), speechMilliseconds: transcript.speechMilliseconds,
+            wordCount: SpeakingWords.count(transcript.text, language: transcript.language))
         do {
             try await store.finishDictationJournal(id: id, text: fields)
         } catch {

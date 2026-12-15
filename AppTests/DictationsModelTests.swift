@@ -593,6 +593,21 @@ import Testing
         #expect(model.state.detail?.shownText == raw)
     }
 
+    /// A retry stores the retry transcript's speech time and spoken word count, replacing the old ones
+    /// (add-speech-timing D7). The scripted service reports a speech time for any engine; only the hand-off is tested.
+    @Test func aRetryStoresItsSpeechTimeAndWordCount() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        let speech = ScriptedSpeech([.success("send the report to the team today")], speechMilliseconds: 2_480)
+        let model = await makeModel(fixture.store, speech: speech.transcriber)
+        await model.retry(id: id, engine: "appleSpeech")
+        let stored = try #require(try await fixture.store.dictation(id: id))
+        #expect(stored.rawText == "send the report to the team today")
+        #expect(stored.wordCount == 7)
+        #expect(stored.speechMilliseconds == 2_480)
+    }
+
     /// A retry that hears only fillers cleans to nothing; history keeps the raw words as the text, with no Undo AI
     /// Edit (add-dictation-cleanup D11; develop integration review findings 1 and 2).
     @Test func aFillerOnlyRetryKeepsTheRawWords() async throws {

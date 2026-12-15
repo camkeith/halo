@@ -17,7 +17,7 @@ This build of Halo is a Mac app for dictation, for notes, for recording meetings
 
 ## What Halo stores on your Mac
 
-This build keeps your dictation history and your notes in an encrypted library on your Mac: the words of each dictation, its audio, and the details shown with it (when you dictated, the app you dictated into, the language, and the speech model and how long it took); and each note with its versions and attachments, described below. It also keeps the meetings you record there, as described below, stores dictation, meeting and notes settings in UserDefaults and keeps the last transcript in memory. A later release is designed to keep more in that library:
+This build keeps your dictation history and your notes in an encrypted library on your Mac: the words of each dictation, its audio, and the details shown with it (when you dictated, the app you dictated into, the language, and the speech model and how long it took). With each dictation it also keeps how long you spoke, how many words you said and your time zone at the time; this build does not show them yet. It also keeps each note with its versions and attachments, described below, and the meetings you record there, as described below, stores dictation, meeting and notes settings in UserDefaults and keeps the last transcript in memory. A later release is designed to keep more in that library:
 
 - audio while Halo is recording in the background;
 - meeting notes, summaries, decisions and next steps;
