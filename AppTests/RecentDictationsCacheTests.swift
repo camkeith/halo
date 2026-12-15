@@ -337,13 +337,16 @@ import Testing
         defer { board.releaseGlobally() }
         let writer = ShelfCopyWriter(board, rejectsWrites: reject)
         var announcements: [String] = []
+        var shelfHost: IslandHost?
         let model = DictationsModel(
             retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
             player: TranscriptPlayer(
                 output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
             history: nil,
             pasteboard: writer, settings: temporaryHistorySettings(),
-            environment: .init(announce: { announcements.append($0) }))
+            environment: .init(
+                announce: { announcements.append($0) },
+                onCopiedIDs: { shelfHost?.setShelfCopied($0) }))
         await model.attach(fixture.store)
         var copies: [Task<Void, Never>] = []
         let rig = NotchRig(
@@ -351,6 +354,7 @@ import Testing
                 copies.append(Task { await model.copyFromShelf(id: id, isEligible: isEligible) })
             })
         let tools = NotchToolsRig(rig: rig)
+        shelfHost = rig.host
         let cache = RecentDictationsCache(lastSession: { nil })
         cache.onRows = { rig.host.setShelf($0) }
         await cache.attach(fixture.store)
@@ -367,6 +371,10 @@ import Testing
         #expect(board.string(forType: .string) == (reject ? nil : words))
         #expect(model.copiedID == (reject ? nil : id))
         #expect(announcements == (reject ? [] : ["Copied"]))
+        let row = try #require(tools.dial?.shelf.first { $0.id == id })
+        #expect(row.copyConfirmed == !reject)
+        #expect(row.showsCopy == !reject)
+        #expect(row.accessibilityActions == ["Copy"])
     }
 
     private final class ShelfCopyWriter: PasteboardWriting {

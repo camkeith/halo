@@ -42,8 +42,10 @@ public enum NotchShelf {
         public var time: String
         public var text: String
         public var style: Style
-        /// The one 24 pt Copy button, shown while the row is hovered or has keyboard focus.
+        /// The one 24 pt Copy button, shown while the row is hovered, has keyboard focus, or is confirming a copy.
         public var showsCopy: Bool
+        /// The button reads "Copied" and draws a checkmark until this row's confirmation ends.
+        public var copyConfirmed: Bool
         public var accessibilityLabel: String
         /// Custom accessibility actions ("Copy" on a row whose words may be copied).
         public var accessibilityActions: [String]
@@ -67,30 +69,33 @@ public enum NotchShelf {
     /// Up to `limit` rows before the last dictation, newest first as given.
     public static func items(
         rows: [NotchShelfRow], lastDictationID: String?, limit: Int, showWords: Bool, hovered: String?,
-        focused: String?, measure: (String) -> CGFloat = Self.measure
+        focused: String?, copied: Set<String> = [], measure: (String) -> CGFloat = Self.measure
     ) -> [Item] {
         rows.filter { $0.id != lastDictationID }.prefix(max(0, limit)).map { row in
             let place = row.app.map { " in \($0)" } ?? ""
             guard showsPreview(row.outcome) else {
                 return Item(
                     id: row.id, time: "", text: "Not inserted \u{00B7} \(row.time)", style: .meta, showsCopy: false,
-                    accessibilityLabel: "Dictation from \(row.time)\(place), not inserted", accessibilityActions: [])
+                    copyConfirmed: false, accessibilityLabel: "Dictation from \(row.time)\(place), not inserted",
+                    accessibilityActions: [])
             }
             let length = TimerFormat.dictation(Int(row.duration.rounded())).trimmingLeadingZero
             let label = "Dictation from \(row.time)\(place)"
-            let showsCopy = row.hasCopyText && (row.id == hovered || row.id == focused)
+            let copyConfirmed = row.hasCopyText && copied.contains(row.id)
+            let showsCopy = copyConfirmed || (row.hasCopyText && (row.id == hovered || row.id == focused))
             let accessibilityActions = row.hasCopyText ? ["Copy"] : []
             if showWords {
                 return Item(
                     id: row.id, time: row.time,
                     text: WordCut.cut(row.preview, lines: 1, width: previewWidth, measure: measure), style: .words,
-                    showsCopy: showsCopy, accessibilityLabel: "\(label): \(row.preview)",
-                    accessibilityActions: accessibilityActions)
+                    showsCopy: showsCopy, copyConfirmed: copyConfirmed,
+                    accessibilityLabel: "\(label): \(row.preview)", accessibilityActions: accessibilityActions)
             }
             return Item(
                 id: row.id, time: row.time,
                 text: [row.app, length].compactMap { $0 }.joined(separator: " \u{00B7} "), style: .meta,
-                showsCopy: showsCopy, accessibilityLabel: label, accessibilityActions: accessibilityActions)
+                showsCopy: showsCopy, copyConfirmed: copyConfirmed, accessibilityLabel: label,
+                accessibilityActions: accessibilityActions)
         }
     }
 

@@ -898,6 +898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 },
                 postLibraryOutcome: { [weak self] in self?.postLibraryOutcome($0) },
+                onCopiedIDs: { [weak self] ids in self?.island?.host.setShelfCopied(ids) },
                 glossary: { wiring.vocabulary.glossary },
                 snippets: { wiring.vocabulary.snippets },
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
@@ -1646,9 +1647,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let actions = StatusItemController.Actions(
             start: { controller.startFromMenu() }, stop: { controller.stop() },
             togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
-            copyLast: { controller.copyLast() },
+            copyLast: { [weak self] in
+                let accepted = controller.copyLast()
+                if accepted, let session = controller.lastTranscript?.sessionID {
+                    self?.island?.host.noteAcceptedCopy(session: session)
+                }
+                return accepted
+            },
             pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
-            copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
+            copyLastAsSpoken: { [weak self] in
+                let accepted = controller.copyLast(asSpoken: true)
+                if accepted, let session = controller.lastTranscript?.sessionID {
+                    self?.island?.host.noteAcceptedCopy(session: session)
+                }
+                return accepted
+            },
             insertNow: { controller.stop() },
             cancelDictation: { controller.cancelFromMenu() },
             teachHalo: { Self.teach(teach, unless: controller) },
