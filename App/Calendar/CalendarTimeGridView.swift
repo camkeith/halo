@@ -312,29 +312,29 @@ struct CalendarDayColumnView: View {
         return blockFace(
             event, size: frame.size, calendar: calendar, hovered: !stripMoving && hoveredKey == event.key
         )
-            .contentShape(Rectangle())
-            .modifier(
-                CalendarTimedEventInteraction(
-                    model: context.model, event: event, calendar: calendar, select: context.select,
-                    popovers: context.popovers, beforeOpen: context.beforeOpenEvent, stripMoving: stripMoving,
-                    hover: { inside in setHover(event.key, inside: inside) })
-            )
-            .offset(x: frame.minX, y: frame.minY)
-            .modifier(
-                CalendarTimedPresenceFade(
-                    arriving: true, animation: arrives ? motion?.animation : nil,
-                    observe: { observeBlockTransaction?(event.key, $0, true) })
-            )
-            .modifier(
-                CalendarTimedMoveFade(
-                    generation: context.motionGeneration, animation: fade,
-                    observe: { observeBlockTransaction?(event.key, $0, true) })
-            )
-            .transaction(value: context.motionGeneration) { transaction in
-                if let slide { transaction.animation = slide }
-                observeBlockTransaction?(event.key, transaction, false)
-            }
-            .onChange(of: frame, initial: true) { observeBlockLayout?(event.key, frame) }
+        .contentShape(Rectangle())
+        .modifier(
+            CalendarTimedEventInteraction(
+                model: context.model, event: event, calendar: calendar, select: context.select,
+                popovers: context.popovers, beforeOpen: context.beforeOpenEvent, stripMoving: stripMoving,
+                hover: { inside in setHover(event.key, inside: inside) })
+        )
+        .offset(x: frame.minX, y: frame.minY)
+        .modifier(
+            CalendarTimedPresenceFade(
+                arriving: true, animation: arrives ? motion?.animation : nil,
+                observe: { observeBlockTransaction?(event.key, $0, true) })
+        )
+        .modifier(
+            CalendarTimedMoveFade(
+                generation: context.motionGeneration, animation: fade,
+                observe: { observeBlockTransaction?(event.key, $0, true) })
+        )
+        .transaction(value: context.motionGeneration) { transaction in
+            if let slide { transaction.animation = slide }
+            observeBlockTransaction?(event.key, transaction, false)
+        }
+        .onChange(of: frame, initial: true) { observeBlockLayout?(event.key, frame) }
     }
 
     private func blockFace(_ event: CalendarOccurrence, size: CGSize, calendar: Calendar, hovered: Bool = false)
