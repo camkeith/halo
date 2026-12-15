@@ -97,8 +97,9 @@ public final class TextInserter {
     public let ownWindow: OwnWindowText
 
     /// Halo's own focused text view, when there is one (add-notes-editor D8). Consulted first,
-    /// before the control-scope check, the planner, any AX call and any pasteboard write; the
-    /// App sets it. Returns nil by default.
+    /// before the control-scope check, the planner, any AX call and any pasteboard write, and by
+    /// `insert(_:into:)` only for a target in Halo's own window (M27); the App sets it. Returns nil
+    /// by default.
     public var ownTarget: @MainActor () -> (any OwnTextTarget)? = { nil }
 
     public init(
@@ -161,7 +162,9 @@ public final class TextInserter {
         onLanded: (DictationOutcome) -> Void = { _ in },
         proceed: @escaping @Sendable () -> Bool = { true }
     ) async -> InsertionResult {
-        if let own = ownTarget() {
+        // Only a target in Halo's own window may become the note editor: words captured for another app never land
+        // in a note that took the focus while they were cleaned (add-notes-editor M27).
+        if target.app.pid == ownWindow.pid, let own = ownTarget() {
             snapshot?.cancel()
             guard proceed() else { return InsertionResult(route: .inProcess, appClass: .native, outcome: .cancelled) }
             let result = insertInProcess(text, into: own)

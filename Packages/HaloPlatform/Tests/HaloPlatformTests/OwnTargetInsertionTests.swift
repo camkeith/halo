@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HaloPlatform
 import Testing
@@ -15,6 +16,8 @@ final class FakeOwnTarget: OwnTextTarget {
 @MainActor
 struct OwnTargetInsertionTests {
     private let world = World()
+    /// Halo's process in these tests; a target with this pid is in Halo's own window.
+    private static let haloPID: pid_t = 900
 
     private func inserter(own: FakeOwnTarget?, scopeReads: @escaping @MainActor () -> Void = {}) -> TextInserter {
         let inserter = TextInserter(
@@ -25,7 +28,8 @@ struct OwnTargetInsertionTests {
                 return .chosenAppsOnly
             },
             trusted: { _ in false }, pasteKey: { 9 }, inputMode: { false },
-            osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+            osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0),
+            ownWindow: OwnWindowText(pid: Self.haloPID) { nil })
         if let own { inserter.ownTarget = { own } }
         return inserter
     }
@@ -35,7 +39,7 @@ struct OwnTargetInsertionTests {
         var reads = 0
         var landed: [DictationOutcome] = []
         let result = await inserter(own: own) { reads += 1 }
-            .insert("hello there", into: fakeTarget(.native), onLanded: { landed.append($0) })
+            .insert("hello there", into: fakeTarget(.native, pid: Self.haloPID), onLanded: { landed.append($0) })
         #expect(own.inserted == ["hello there"])
         #expect(result.route == .inProcess)
         #expect(result.route.code == "inProcess")
@@ -51,9 +55,21 @@ struct OwnTargetInsertionTests {
 
     @Test func aCancelledSessionNeverReachesTheOwnTarget() async {
         let own = FakeOwnTarget()
-        let result = await inserter(own: own).insert("hello", into: fakeTarget(.native), proceed: { false })
+        let result = await inserter(own: own).insert(
+            "hello", into: fakeTarget(.native, pid: Self.haloPID), proceed: { false })
         #expect(own.inserted.isEmpty)
         #expect(result.outcome == .cancelled)
+    }
+
+    /// Words captured for another app's field keep that target when a note took the focus meanwhile (M27).
+    @Test func anotherAppsTargetNeverGoesToAFocusedNote() async {
+        let own = FakeOwnTarget()
+        var reads = 0
+        let result = await inserter(own: own) { reads += 1 }.insert("hello", into: fakeTarget(.native))
+        #expect(own.inserted.isEmpty)
+        #expect(reads == 1)
+        #expect(result.route == .clipboardOnly(.appNotAllowed))
+        #expect(world.snapshot.clip == .plain("hello"))
     }
 
     @Test func withNoOwnTargetTheExistingPathRuns() async {
@@ -109,5 +125,61 @@ struct OwnTargetInsertionTests {
         #expect(rig.ax.targetReads == targetReads)
         #expect(rig.scopeReads == scopeReads)
         #expect(rig.world.snapshot.changeCount == changeCount)
+    }
+
+    /// A hands-free session started in another app's text field never lands in a note that has the focus at the end
+    /// (D7's focus-change rule, M27): the words are kept for Paste Last, as `develop` does for any other target.
+    @Test func aHandsFreeSessionFromAnotherAppIsNotInsertedIntoANote() async {
+        let rig = DictationRig()
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.controller.target?.app == DictationRig.notes })
+        let own = FakeOwnTarget()
+        rig.frontmost = DictationRig.halo
+        rig.inserter.ownTarget = { own }
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.focusChanged, appName: "Notes")) })
+        #expect(own.inserted.isEmpty)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.controller.lastTranscript?.text == "hello there")
+    }
+
+    /// The note's Dictate item starts a locked session in the note itself (D18): its words go there.
+    @Test func aHandsFreeSessionStartedInTheNoteGoesThere() async {
+        let rig = DictationRig()
+        let own = FakeOwnTarget()
+        rig.frontmost = DictationRig.halo
+        rig.ownTextView = NSTextView()
+        rig.inserter.ownTarget = { own }
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.controller.target?.app == DictationRig.halo })
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
+        #expect(own.inserted == ["hello there"])
+    }
+
+    /// A push-to-talk session released in another app keeps that app as its target when a note takes the focus
+    /// while cleanup runs and the app stays frontmost (M27).
+    @Test func focusMovingIntoANoteDuringCleanupKeepsTheReleasedTarget() async throws {
+        let rig = DictationRig()
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        defer { rig.cleanup.releaseHung() }
+        rig.controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        try #require(await eventually { rig.cleanup.hungCount == 1 })
+        let own = FakeOwnTarget()
+        rig.inserter.ownTarget = { own }
+        rig.cleanup.releaseHung()
+        #expect(await eventually { rig.controller.lastOutcome != nil })
+        #expect(own.inserted.isEmpty)
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
     }
 }

@@ -1289,8 +1289,9 @@ public struct InputEnvironment: Sendable, Equatable {
                 // to another app, so only the password field check sees that app's target.
                 var composer = inserting ? inProcessTarget?() : nil
                 // A note editor of Halo's own takes the words in process (add-notes-editor D8): no insertion target,
-                // no caret context, no focus-change rule and no planner. The release read still runs, for the
-                // password field check.
+                // no caret context and no planner. `releaseTarget` reads nothing while the note has the focus (M22);
+                // the password field check for this route is `ownWindow.focus()` below. A hands-free session that
+                // started in another app's text field is refused, as for the Ask composer (M27).
                 let inProcess = inserting && composer == nil && session.composer == nil && inserter.ownTarget() != nil
                 let released = await releaseTarget(start: start)
                 var now = inserting && !inProcess && composer == nil && session.composer == nil ? released : nil
@@ -1381,6 +1382,12 @@ public struct InputEnvironment: Sendable, Equatable {
                             keep(personalized, language: transcript.language, session: session, cancelled: false)
                             if let holding {
                                 outcome = .failed(.notInserted(holding, appName: startApp?.name))
+                            } else if inProcess, session.mode != .pushToTalk, start?.hasTextField == true,
+                                start?.app.pid != inserter.ownWindow.pid
+                            {
+                                // The words were meant for the field the hands-free session started in, not the
+                                // note that has the focus now (D7's focus-change rule, M27).
+                                outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
                             } else if inProcess, let inserted = inserter.insertInProcess(text) {
                                 session.snapshot?.cancel()
                                 session.appName = frontmost()?.name
