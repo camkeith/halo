@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import HaloUI
+import QuartzCore
 import Testing
 
 /// add-notch-membrane M3, M5, M6, M8, M10, M11: the membrane's pure math, gate and band rule.
@@ -304,5 +305,53 @@ import Testing
         var filter = SweepFilter()
         for i in 0..<40 { filter.record(CGPoint(x: Double(i), y: 0), at: Double(i) * 0.001) }
         #expect(filter.moves.count == SweepFilter.capacity)
+    }
+}
+
+/// add-notch-membrane M11, review 2 F12: under Increase Contrast the lower edge's opacity follows the drawn swell,
+/// sampled from the same spring samples as the path, including during a sweep's relax.
+@MainActor @Suite struct MembraneEdgeOpacityTests {
+    private let metrics = NotchMetrics.thisMac
+
+    private func track(_ layer: NotchHullLayer) throws -> (opacities: [Double], paths: CAKeyframeAnimation) {
+        let edge = try #require(
+            layer.lowerEdge.animation(forKey: NotchHullLayer.edgeOpacityKey) as? CAKeyframeAnimation)
+        let path = try #require(layer.hull.animation(forKey: "path") as? CAKeyframeAnimation)
+        #expect(edge.keyTimes == path.keyTimes)
+        #expect(edge.duration == path.duration)
+        return (try #require(edge.values as? [Double]), path)
+    }
+
+    @Test func opacityKeyframesAreTheDrawnSwellOverEdgeFull() throws {
+        let layer = NotchHullLayer(metrics: metrics, at: 0)
+        layer.apply(NotchMembrane.zeroShape(metrics: metrics), spring: nil, at: 0)
+        let swell = NotchMembrane.target(pointer: CGPoint(x: 0, y: metrics.h + 6), metrics: metrics)
+        let keyframes = try #require(layer.apply(swell, spring: .membrane, edgeFollowsSwell: true, at: 0))
+        let grow = try track(layer)
+        #expect(grow.opacities.count == keyframes.shapes.count)
+        for (shape, opacity) in zip(keyframes.shapes, grow.opacities) {
+            #expect(abs(opacity - Double(min(1, max(0, shape.swell)))) < 1e-9)
+            if shape.swell >= 1 { #expect(opacity == 1, "full whenever the bulge is 1 pt or deeper") }
+        }
+        #expect(layer.lowerEdge.opacity == 1)
+
+        // A sweep forces c to 0 in one sample; the edge fades with the relaxing bulge, not at once.
+        let relax = try #require(
+            layer.apply(NotchMembrane.zeroShape(metrics: metrics), spring: .membrane, edgeFollowsSwell: true, at: 0.05))
+        let fade = try track(layer)
+        #expect(fade.opacities.first == 1, "the edge is still full as the relax starts")
+        for (shape, opacity) in zip(relax.shapes, fade.opacities) where shape.swell >= 1 {
+            #expect(opacity == 1)
+        }
+        #expect(layer.lowerEdge.opacity == 0)
+    }
+
+    @Test func otherShapesKeepAnOpaqueEdge() {
+        let layer = NotchHullLayer(metrics: metrics, at: 0)
+        layer.apply(
+            NotchLayout.target(.aware(notice: false), metrics: metrics), spring: .detent, edgeFollowsSwell: false,
+            at: 0)
+        #expect(layer.lowerEdge.animation(forKey: NotchHullLayer.edgeOpacityKey) == nil)
+        #expect(layer.lowerEdge.opacity == 1)
     }
 }
