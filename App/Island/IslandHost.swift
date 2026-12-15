@@ -1055,7 +1055,7 @@ private final class MenuTrackingReceiver: NSObject {
         membraneArmed = true
         membranePoint = point
         membraneSweep.record(point, at: now)
-        switch membraneBand.sample(distance: NotchMembrane.distance(point, metrics: metrics)) {
+        switch membraneBand.sample(distance: NotchMembrane.distance(point, metrics: metrics), at: now) {
         case .entry?:
             membraneMenu = .unread
             addMenuTrackingObserver()
@@ -1069,7 +1069,9 @@ private final class MenuTrackingReceiver: NSObject {
         // A held button blocks the swell until a fresh band entry (M9).
         if pointer.buttons != 0, membraneBand.inBand { membraneMenu = .blocked }
         let sweeping = membraneSweep.isSweep
-        let reaching = membraneBand.inBand && !sweeping && NotchMembrane.closeness(point, metrics: metrics) > 0
+        // The read waits until the entry can be judged a sweep or not (M9, review round 5 F2).
+        let reaching =
+            membraneBand.judgeable(at: now) && !sweeping && NotchMembrane.closeness(point, metrics: metrics) > 0
         if reaching, membraneMenu == .unread { readMembraneMenu() }
         let target =
             membraneMenu == .allowed && membraneBand.inBand

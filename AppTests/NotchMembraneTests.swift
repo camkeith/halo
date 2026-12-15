@@ -157,11 +157,59 @@ import Testing
     @Test func aSweepShowsNothing() async throws {
         let r = Rig()
         r.approach(-150, 15)
+        #expect(r.host.membraneCost.inBand, "the pass enters the band at its side edge")
         for x in stride(from: -130.0, through: 130.0, by: 20) {
             r.approach(x, 15, advance: 0.01)
         }
         try await r.settleRead()
         #expect(r.canvas.commits.allSatisfy { $0.target.swell == 0 }, "a pass along the menu bar draws no swell")
+        // Review round 5 F2: the entry's first sample has no move of its own, so it never starts the read.
+        #expect(r.readCount == 0, "a pass along the menu bar makes no pop-up read")
+    }
+
+    /// Review round 5 F2: an entry's first sample alone starts no pop-up read; the second, a few ms later and not a
+    /// sweep, does.
+    @Test func theEntrysFirstSampleAloneStartsNoRead() async throws {
+        let r = Rig()
+        r.approach(0, r.metrics.h + 40)
+        #expect(r.host.membraneCost.inBand)
+        #expect(!r.host.membraneCost.readInFlight)
+        try await r.settleRead()
+        #expect(r.readCount == 0)
+        r.approach(0, r.metrics.h + 38, advance: 0.002)
+        #expect(!r.host.membraneCost.readInFlight, "two samples closer than the judge span")
+        r.approach(0, r.metrics.h + 36, advance: 0.008)
+        #expect(r.host.membraneCost.readInFlight)
+        try await r.settleRead()
+        #expect(r.readCount == 1)
+        #expect(r.host.membraneDrawn)
+    }
+
+    /// Review round 5 F1: with a display arranged above the Mac, a sample above the built-in screen's top edge is a
+    /// band exit with closeness 0, so the swell relaxes, the panel orders out and nothing stays installed.
+    @Test func aSampleAboveTheScreenTopIsABandExit() async throws {
+        let r = Rig()
+        try await r.drawSwell()
+        #expect(r.rig.pointer.installed == 1)
+        #expect(r.host.membraneCost.observer)
+        r.approach(0, -10, advance: 0.1)
+        #expect(!r.host.membraneCost.inBand, "above the screen is outside the band")
+        let relax = try #require(r.lastTarget)
+        #expect(relax.swell == 0 && relax.tilt == 0 && relax.e == 0)
+        r.canvas.hullSettled = true
+        r.canvas.onHullFrame?()
+        #expect(!r.host.membraneDrawn)
+        #expect(r.canvas.orderOuts == 1, "the hull panel orders out")
+        #expect(r.rig.pointer.installed == 0, "no monitors")
+        #expect(!r.host.membraneCost.observer, "no menu-tracking observer")
+        // Moves across the column above the notch commit nothing and read nothing.
+        let commits = r.canvas.commits.count
+        for x in stride(from: -150.0, through: 150.0, by: 25) {
+            r.approach(x, -40, advance: 0.1)
+        }
+        #expect(r.canvas.commits.count == commits)
+        #expect(!r.host.membraneCost.observer)
+        #expect(r.readCount == 1)
     }
 
     @Test func retargetsWithinOneFrameWaitForTheNextHullFrame() async throws {
@@ -206,6 +254,7 @@ import Testing
         #expect(!r.host.membraneCost.armed)
         #expect(r.canvas.commits.suffix(from: count).allSatisfy { !$0.content.membraneOnly })
         r.approach(0, r.metrics.h + 30)
+        r.approach(0, r.metrics.h + 29, advance: 0.01)
         try await r.settleRead()
         #expect(r.host.membraneDrawn, "the first move draws it again")
     }
@@ -333,6 +382,7 @@ import Testing
         #expect(!r.host.membraneDrawn, "a key close does not hand back")
         #expect(!r.canvas.sensorActive, "the retract the pointer did not cause leaves the sensor out")
         r.approach(0, r.metrics.h + 25)
+        r.approach(0, r.metrics.h + 24, advance: 0.01)
         try await r.settleRead()
         #expect(r.host.membraneDrawn)
         #expect(r.canvas.sensorActive, "the housing is the sensor's under the swell (review 3 F1)")
@@ -356,6 +406,7 @@ import Testing
         try #require(dialBody != .none)
         r.host.dialKey(.close)
         r.approach(0, r.metrics.h + 25)
+        r.approach(0, r.metrics.h + 24, advance: 0.01)
         try await r.settleRead()
         let swell = try #require(r.canvas.commits.last)
         #expect(swell.content.membraneOnly)
@@ -475,6 +526,7 @@ import Testing
         r.approach(0, r.metrics.h + 40, advance: 0.1)
         #expect(r.rig.menuTracking.installed)
         #expect(r.rig.menuTracking.behaviors == [.deliverImmediately])
+        r.approach(0, r.metrics.h + 39, advance: 0.01)
         try await r.settleRead()
         r.rig.menuTracking.began()
         #expect(r.lastTarget?.swell == 0, "menu tracking relaxes the swell at once")
@@ -489,6 +541,7 @@ import Testing
     @Test func thePopUpReadRunsOncePerEntryOffTheMainThread() async throws {
         let r = Rig()
         r.approach(0, r.metrics.h + 71.9)
+        r.approach(0, r.metrics.h + 71.8, advance: 0.1)
         try await r.settleRead()
         // Brushing the band's outer edge with c > 0 reads; crossing onto the swell, into the housing and back does not.
         let afterFirst = r.readCount
@@ -502,6 +555,7 @@ import Testing
         // A fresh entry reads again.
         r.approach(0, r.metrics.h + 300, advance: 0.1)
         r.approach(0, r.metrics.h + 20, advance: 0.1)
+        r.approach(0, r.metrics.h + 18, advance: 0.1)
         try await r.settleRead()
         #expect(r.readCount == 2)
     }
@@ -510,7 +564,9 @@ import Testing
         let open = Rig()
         open.reads.open.store(true, ordering: .sequentiallyConsistent)
         open.approach(0, open.metrics.h + 30)
+        open.approach(0, open.metrics.h + 25, advance: 0.1)
         try await open.settleRead()
+        #expect(open.readCount == 1)
         open.approach(0, open.metrics.h + 20, advance: 0.1)
         #expect(!open.host.membraneDrawn)
 

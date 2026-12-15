@@ -85,7 +85,7 @@ A sample that the sweep filter classes as a pass (within the last 50 ms, horizon
 
 #### Scenario: Sweep along the menu bar
 - **WHEN** the pointer crosses the band horizontally at 400 pt/s
-- **THEN** nothing swells
+- **THEN** nothing swells and Halo makes no pop-up check
 
 #### Scenario: Parked through a dictation
 - **WHEN** the pointer rests in the band without moving while a dictation runs and the island returns to rest
@@ -147,14 +147,23 @@ While the swell is drawn, the hull panel SHALL accept a click only inside the dr
 - **THEN** the status item's menu opens and the dial does not
 
 ### Requirement: Band entry is decided by distance
-Halo SHALL decide that the pointer has entered or left the approach band from its distance to the housing, never from window entry or exit events. Crossing onto the swell or into the housing and back, a window ordered in under the pointer, and a return from Aware or the dial caused by the pointer SHALL NOT count as a new entry.
+Halo SHALL decide that the pointer has entered or left the approach band from its distance to the housing, never from window entry or exit events. Crossing onto the swell or into the housing and back, a window ordered in under the pointer, and a return from Aware or the dial caused by the pointer SHALL NOT count as a new entry. A point off the built-in display, including one above its top edge on a display arranged above it, SHALL be outside the band with closeness 0.
 
 #### Scenario: Crossing onto the swell and back
 - **WHEN** the pointer rises onto the drawn swell and drops back below it without leaving the band
 - **THEN** Halo makes no second pop-up check and the swell does not retract
 
+#### Scenario: Pointer moves onto a display above the Mac
+- **GIVEN** an external display arranged above the built-in display and a swell drawn
+- **WHEN** the pointer moves up past the screen's top edge beside the notch onto that display
+- **THEN** the pointer has left the band: the swell relaxes, the hull panel orders out once it settles, no monitor or menu-tracking observer stays installed, and further moves there draw and read nothing
+
 ### Requirement: The membrane respects open menus and held buttons
-On entering the band, Halo SHALL check once, off the main thread, whether a pop-up menu is on screen, at the first sample that would draw a swell and is not a pass, and SHALL draw no swell until that answer arrives. A pop-up menu on screen, a mouse button held, or another app beginning menu tracking SHALL relax the swell and keep it flat until the pointer leaves the band and enters it again with no menu open. Halo SHALL NOT read the window list on every pointer sample.
+On entering the band, Halo SHALL check once, off the main thread, whether a pop-up menu is on screen, at the first sample that would draw a swell and is judged not a pass, and SHALL draw no swell until that answer arrives. A pop-up menu on screen, a mouse button held, or another app beginning menu tracking SHALL relax the swell and keep it flat until the pointer leaves the band and enters it again with no menu open. Halo SHALL NOT read the window list on every pointer sample.
+
+#### Scenario: The entry's first sample alone
+- **WHEN** the pointer's first sample in the band arrives, with no earlier sample of that entry
+- **THEN** Halo makes no pop-up check until a later sample of the same entry, at least 5 ms after the first, is judged not a pass
 
 #### Scenario: Menu open while approaching
 - **WHEN** a menu bar menu is open and the pointer moves into the band

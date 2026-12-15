@@ -27,6 +27,27 @@ import Testing
         #expect(NotchMembrane.inBand(CGPoint(x: 0, y: h + 71.9), metrics: mac))
     }
 
+    /// Review round 5 F1: a display arranged above the Mac gives points with y < 0; they are off the built-in
+    /// screen, so they are outside the band with closeness 0, never level with the housing.
+    @Test func pointsOffTheBuiltInScreenAreOutsideTheBand() {
+        for point in [CGPoint(x: 0, y: -1), CGPoint(x: 0, y: -0.5), CGPoint(x: -120, y: -40), CGPoint(x: 90, y: -300)] {
+            #expect(NotchMembrane.distance(point, metrics: mac) == .infinity, "\(point)")
+            #expect(NotchMembrane.closeness(point, metrics: mac) == 0, "\(point)")
+            #expect(!NotchMembrane.inBand(point, metrics: mac), "\(point)")
+            #expect(NotchMembrane.target(pointer: point, metrics: mac).swell == 0, "\(point)")
+        }
+        #expect(NotchMembrane.closeness(CGPoint(x: 0, y: 0), metrics: mac) == 1, "the top edge is on the screen")
+        #expect(NotchMembrane.onScreen(CGPoint(x: 0, y: 0), metrics: mac))
+        let left = CGPoint(x: mac.frame.minX - mac.cx, y: 10)
+        #expect(NotchMembrane.onScreen(left, metrics: mac))
+        #expect(!NotchMembrane.onScreen(CGPoint(x: left.x - 1, y: 10), metrics: mac))
+        #expect(!NotchMembrane.onScreen(CGPoint(x: mac.frame.maxX - mac.cx, y: 10), metrics: mac))
+        #expect(!NotchMembrane.onScreen(CGPoint(x: 0, y: mac.frame.height), metrics: mac))
+        var band = NotchMembrane.Band()
+        #expect(band.sample(distance: NotchMembrane.distance(CGPoint(x: 0, y: 40), metrics: mac), at: 0) == .entry)
+        #expect(band.sample(distance: NotchMembrane.distance(CGPoint(x: 0, y: -5), metrics: mac), at: 0) == .exit)
+    }
+
     @Test func closenessFallsMonotonicallyWithDistance() {
         var last: CGFloat = 2
         for step in 0...80 {
@@ -179,20 +200,42 @@ import Testing
 
     @Test func bandEntryAndExitAreComputedFromDistance() {
         var band = NotchMembrane.Band()
-        #expect(band.sample(distance: 100) == nil)
-        #expect(band.sample(distance: 50) == .entry)
-        #expect(band.sample(distance: 0) == nil, "crossing into the housing is not a new entry")
-        #expect(band.sample(distance: 20) == nil)
-        #expect(band.sample(distance: 72) == .exit)
-        #expect(band.sample(distance: 80) == nil)
-        #expect(band.sample(distance: 10) == .entry)
+        #expect(band.sample(distance: 100, at: 0) == nil)
+        #expect(band.sample(distance: 50, at: 0) == .entry)
+        #expect(band.sample(distance: 0, at: 0) == nil, "crossing into the housing is not a new entry")
+        #expect(band.sample(distance: 20, at: 0) == nil)
+        #expect(band.sample(distance: 72, at: 0) == .exit)
+        #expect(band.sample(distance: 80, at: 0) == nil)
+        #expect(band.sample(distance: 10, at: 0) == .entry)
         band.reset()
         #expect(!band.inBand)
-        #expect(band.sample(distance: 10) == .entry)
+        #expect(band.sample(distance: 10, at: 0) == .entry)
         band.reset()
         band.resume(distance: 10)
         #expect(band.inBand)
-        #expect(band.sample(distance: 12) == nil, "a pointer-caused return continues the entry")
+        #expect(band.sample(distance: 12, at: 0) == nil, "a pointer-caused return continues the entry")
+    }
+
+    /// Review round 5 F2: an entry is judged only after two samples spanning `judgeSpan`, so its first sample alone
+    /// never starts the pop-up read.
+    @Test func anEntryIsJudgeableOnlyWithTwoSamplesSpanningTheJudgeSpan() {
+        var band = NotchMembrane.Band()
+        #expect(!band.judgeable(at: 0))
+        #expect(band.sample(distance: 70, at: 1) == .entry)
+        #expect(!band.judgeable(at: 1), "the entry's first sample alone")
+        #expect(!band.judgeable(at: 2), "time alone, with no second sample")
+        #expect(band.sample(distance: 69, at: 1.002) == nil)
+        #expect(!band.judgeable(at: 1.002), "two samples closer than the span")
+        #expect(band.sample(distance: 68, at: 1.008) == nil)
+        #expect(band.judgeable(at: 1.008))
+        #expect(band.sample(distance: 80, at: 1.016) == .exit)
+        #expect(!band.judgeable(at: 1.016))
+        #expect(band.sample(distance: 60, at: 2) == .entry)
+        #expect(!band.judgeable(at: 2), "a fresh entry starts again")
+        #expect(band.sample(distance: 50, at: 2.1) == nil)
+        #expect(band.judgeable(at: 2.1), "a slow second sample")
+        band.reset()
+        #expect(!band.judgeable(at: 3))
     }
 
     // MARK: Gate (M10)

@@ -20,9 +20,21 @@ public enum NotchMembrane {
         return e * e * (3 - 2 * e)
     }
 
-    /// The distance from a shape-local point to the housing rectangle (0 inside it).
+    /// The distance from a shape-local point to the housing rectangle (0 inside it). A point off the built-in
+    /// screen is infinitely far, so it has closeness 0 and is outside the band: a display arranged above the Mac
+    /// gives negative y, which must never read as level with the housing (M2, review round 5 F1).
     public static func distance(_ point: CGPoint, metrics: NotchMetrics) -> CGFloat {
-        hypot(max(abs(point.x) - metrics.n / 2, 0), max(point.y - metrics.h, 0))
+        guard onScreen(point, metrics: metrics) else { return .infinity }
+        return hypot(max(abs(point.x) - metrics.n / 2, 0), max(point.y - metrics.h, 0))
+    }
+
+    /// True when a shape-local point lies on the built-in screen, as `NSMouseInRect` counts an unflipped rect: the
+    /// top edge (y = 0, where the pointer rests against the housing) counts, the bottom and right edges do not.
+    public static func onScreen(_ point: CGPoint, metrics: NotchMetrics) -> Bool {
+        let x = metrics.cx + point.x
+        let y = metrics.top - point.y
+        let frame = metrics.frame
+        return point.y >= 0 && y > frame.minY && x >= frame.minX && x < frame.maxX
     }
 
     /// True when a shape-local point is inside the approach band (closer than B to the housing).
@@ -117,23 +129,47 @@ public enum NotchMembrane {
     public struct Band: Sendable, Equatable {
         public enum Edge: Sendable, Equatable { case entry, exit }
 
+        /// The shortest span of an entry's samples that the sweep filter may judge (M9, review round 5 F2).
+        public static let judgeSpan: TimeInterval = 0.005
+
         public private(set) var inBand = false
+        /// The accepted samples since the latest entry, and the entry's time.
+        public private(set) var entrySamples = 0
+        public private(set) var enteredAt: TimeInterval = 0
 
         public init() {}
 
-        /// One accepted sample at `distance` from the housing; returns the edge it crosses, if any.
-        public mutating func sample(distance: CGFloat) -> Edge? {
+        /// One accepted sample at `distance` from the housing at `time`; returns the edge it crosses, if any.
+        public mutating func sample(distance: CGFloat, at time: TimeInterval) -> Edge? {
             let inside = distance < Island.membraneBand
             defer { inBand = inside }
-            if inside && !inBand { return .entry }
-            if !inside && inBand { return .exit }
+            if inside && !inBand {
+                entrySamples = 1
+                enteredAt = time
+                return .entry
+            }
+            if inside { entrySamples += 1 }
+            if !inside && inBand {
+                entrySamples = 0
+                return .exit
+            }
             return nil
+        }
+
+        /// True once the entry has the history a sweep needs to be judged: at least two samples spanning
+        /// `judgeSpan`. The entry's first sample, often on the window's side edge, has no move of its own in the
+        /// filter, so a pass along the menu bar would otherwise start a pop-up read on every crossing (M9).
+        public func judgeable(at time: TimeInterval) -> Bool {
+            inBand && entrySamples >= 2 && time - enteredAt >= Self.judgeSpan
         }
 
         /// A pointer-caused return from Aware or the dial continues the earlier entry (M6, R5).
         public mutating func resume(distance: CGFloat) { inBand = distance < Island.membraneBand }
 
-        public mutating func reset() { inBand = false }
+        public mutating func reset() {
+            inBand = false
+            entrySamples = 0
+        }
     }
 
     // MARK: - Gate (M10)
