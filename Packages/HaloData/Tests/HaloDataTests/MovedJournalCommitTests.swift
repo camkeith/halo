@@ -115,6 +115,35 @@ extension LocalStore {
         #expect(regularFiles(under: fixture.root.appending(path: "Staging")).isEmpty)
     }
 
+    /// The meeting stopped and its final pass ran without the track the failed finish left behind. Until
+    /// transcribed never sweeps that track's audio, and the next open keeps it and queues the final pass again.
+    @Test func aDoneMeetingKeepsAMovedTrackAndWritesItsFinalPassAgain() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let (id, input) = try await journaledTrack(store, seconds: 3)
+        let failures = CommitFailures()
+        try await store.failFrameCountCommits(failures)
+        failures.set(2)
+        await #expect(throws: (any Error).self) { try await store.finishMeetingJournal(id: id, track: .me) }
+        let recordingID = try #require(try await store.meeting(id: id)?.recordings.first?.id)
+        try await store.setMeetingState(id: id, .processing, endedAt: Date(), durationMs: 3_000)
+        try await store.markFinalDone(id: id)
+        try await store.applyMeetingRetention(audioSeconds: nil, untilTranscribed: true, at: Date())
+        let audio = fixture.root.appending(path: "Audio/\(recordingID).haloaudio")
+        #expect(FileManager.default.fileExists(atPath: audio.path))
+        #expect(try await store.meeting(id: id)?.recordings.map(\.frameCount) == [0])
+        await store.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        let record = try #require(try await reopened.meeting(id: id))
+        #expect(record.state == .processing)
+        #expect(record.recordings.map(\.frameCount) == [3])
+        #expect(try await reopened.readSamples(recordingID: recordingID) == pcm16(input))
+    }
+
     /// A dictation whose finish moved the file but did not commit is recovered from `Audio/`.
     @Test func dictationRecoveryKeepsAMovedJournal() async throws {
         let fixture = StoreFixture()

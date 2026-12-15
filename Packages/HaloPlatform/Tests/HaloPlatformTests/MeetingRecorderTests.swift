@@ -33,9 +33,14 @@ final class CollectingSink: MeetingTrackSink {
 
 /// A journal that opens but never takes a second, as a full or failing store would.
 final class FailingSink: MeetingTrackSink {
+    private let state = Mutex<[MeetingTrack]>([])
+
     func begin(_ track: MeetingTrack, at index: Int) async throws {}
     func append(_ samples: [Float], to track: MeetingTrack) async throws { throw CocoaError(.fileWriteOutOfSpace) }
-    func finish(_ track: MeetingTrack) async throws {}
+    func finish(_ track: MeetingTrack) async throws { state.withLock { $0.append(track) } }
+
+    /// The tracks finished, in order.
+    var finished: [MeetingTrack] { state.withLock { $0 } }
 }
 
 /// Answers every Me second with one speech flag; counts the updates per track.
@@ -588,9 +593,10 @@ final class FixtureMic: MeetingMicSource {
         let mic = FixtureMic()
         let clock = Locked(base)
         let events = Locked<[MeetingRecorderEvent]>([])
+        let sink = FailingSink()
         let recorder = MeetingRecorder(
             MeetingRecorder.Dependencies(
-                mic: mic, sink: FailingSink(), captioner: FlagCaptioner(), probe: FakeProbe(samples: [0, 0]),
+                mic: mic, sink: sink, captioner: FlagCaptioner(), probe: FakeProbe(samples: [0, 0]),
                 timebase: Self.appleSilicon, now: { clock.value }, candidateRunsOutput: { false }),
             system: nil)
         recorder.onEvent = { events.append($0) }
@@ -604,6 +610,8 @@ final class FixtureMic: MeetingMicSource {
         #expect(await eventually { events.value.contains(.journalFailed(.me)) })
         await recorder.stop()
         #expect(events.value.filter { $0 == .journalFailed(.me) }.count == 1)
+        // The failed journal is still finished once, so the store keeps its complete frames at once (D6).
+        #expect(sink.finished == [.me])
     }
 
     /// D6: the journal never waits for live captions. With a captioner that never answers, every second still

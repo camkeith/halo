@@ -603,10 +603,10 @@ import Testing
         for (notice, text, actions) in cases {
             #expect(notice.message == text)
             #expect(notice.actions == actions)
-            let model = FloatingBarModel(kind: .notice(.meeting(notice)))
+            let model = FloatingBarModel(kind: .meetingNotice(notice))
             #expect(model.size == FloatingBarFrame.meetingNoticeSize)
-            #expect(FloatingBarNotice.meeting(notice).message == text)
-            #expect(FloatingBarNotice.meeting(notice).actionTitle == nil)
+            #expect(model.accessibilityLabel == notice.accessibilityLabel)
+            #expect(model.notice == nil)
             #expect(!text.contains("\u{2014}"))
             #expect(notice.showsRecordingDot == (notice == .consentReminder))
         }

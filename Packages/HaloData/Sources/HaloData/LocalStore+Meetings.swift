@@ -612,25 +612,39 @@ extension LocalStore {
                 HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
             }
         }
-        // A stopped meeting whose failed track could not be salvaged at its finish (a file step failed too) keeps
-        // that recording with no frame count; nothing journals at open, so salvage it now. Its state stays.
+        // A stopped meeting whose track could not be salvaged at its finish (a file step or the commit failed too)
+        // keeps that recording with no frame count; nothing journals at open, so salvage it now. A `done` meeting
+        // whose track came back is `processing` again, so its final pass runs with that track before the audio
+        // window can take it; any other state stays.
         let leftover = try await read { db in
             try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT r.id, r.relative_path, r.wrapped_file_key FROM recording r
+                    SELECT r.id, r.subject_id, r.relative_path, r.wrapped_file_key FROM recording r
                     JOIN meeting m ON r.subject_kind = 'meeting' AND m.id = r.subject_id
                     WHERE r.frame_count = 0 AND m.state NOT IN ('recording', 'paused')
                     """
-            ).map { row in
-                InterruptedTrack(
-                    recordingID: row["id"], relativePath: row["relative_path"], wrappedKey: row["wrapped_file_key"])
+            ).map { row -> (meetingID: String, track: InterruptedTrack) in
+                (
+                    row["subject_id"],
+                    InterruptedTrack(
+                        recordingID: row["id"], relativePath: row["relative_path"],
+                        wrappedKey: row["wrapped_file_key"])
+                )
             }
         }
         if let audioKey {
-            for track in leftover {
+            for (meetingID, track) in leftover {
                 do {
                     try await recoverTrack(track, audioKey: audioKey)
+                    try await durableWrite { db in
+                        try db.execute(
+                            sql: """
+                                UPDATE meeting SET state = 'processing' WHERE id = ? AND state = 'done'
+                                  AND EXISTS (SELECT 1 FROM recording WHERE id = ? AND frame_count > 0)
+                                """,
+                            arguments: [meetingID, track.recordingID])
+                    }
                 } catch {
                     let reason = (error as? StoreError)?.reason ?? "other"
                     HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
@@ -718,7 +732,7 @@ extension LocalStore {
         }
         let frames: (samples: Int, validLength: Int, tornTail: Bool, corrupt: Bool)?
         do {
-            var fileKey = try unwrap(track.wrappedKey, audioKey: audioKey)
+            var fileKey = try Self.unwrap(track.wrappedKey, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
             frames = try AudioFile.countCompleteFrames(
                 from: url, fileKey: SymmetricKey(data: fileKey), context: .meeting)

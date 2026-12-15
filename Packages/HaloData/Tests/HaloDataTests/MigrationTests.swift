@@ -14,7 +14,8 @@ import Testing
     private let v6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private let identifiers = [
-        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-meeting-capture",
+        // `migrationIdentifiers()` reads them sorted by name, not in registration order.
+        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-meeting-capture", "v6-retry-previous",
     ]
     private let personalizationTables = [
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
@@ -72,11 +73,12 @@ import Testing
             try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
                 .map { row in row.databaseValues.map(\.description) }
         }
-        // v5-personalization appends `dictation.corrected_text` (NULL for an old row); every v3 column is unchanged.
+        // v5-personalization appends `dictation.corrected_text` and v6-retry-previous the five `previous_*` columns
+        // (NULL, and 0 for `previous_ai_edit_undone`, on an old row); every v3 column is unchanged.
         let v3Row = try #require(before)
         let v6Row = try #require(after)
         #expect(Array(v6Row.prefix(v3Row.count)) == v3Row)
-        #expect(Array(v6Row.dropFirst(v3Row.count)) == ["NULL"])
+        #expect(Array(v6Row.dropFirst(v3Row.count)) == ["NULL", "NULL", "NULL", "NULL", "0", "NULL"])
         let record = try #require(try await store.meeting(id: meeting))
         #expect(record.state == .done)
         #expect(record.title == "Before meetings")

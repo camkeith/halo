@@ -485,8 +485,9 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         let sink = dependencies.sink
         let captioner = dependencies.captioner
         let journalTask = Task { [weak self] in
-            var journaling = (try? await sink.begin(track, at: index)) != nil
-            if !journaling { self?.onEvent?(.journalFailed(track)) }
+            let began = (try? await sink.begin(track, at: index)) != nil
+            var journaling = began
+            if !began { self?.onEvent?(.journalFailed(track)) }
             for await (samples, _) in journalStream where journaling {
                 do {
                     try await sink.append(samples, to: track)
@@ -495,7 +496,10 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
                     self?.onEvent?(.journalFailed(track))
                 }
             }
-            if journaling { try? await sink.finish(track) }
+            // A journal that opened is always finished, after a failed write too: the store keeps the complete
+            // frames written before the failure (add-meeting-capture D6) and wipes the journal's key now, instead of
+            // leaving the track for the next open to salvage after the final pass already ran without it.
+            if began { try? await sink.finish(track) }
         }
         let captionTask = Task { [weak self] in
             for await (samples, start) in captionStream {

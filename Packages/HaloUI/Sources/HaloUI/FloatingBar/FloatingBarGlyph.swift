@@ -9,7 +9,7 @@ public enum FloatingBarGlyph {
         case .listening: base = "halo-listening"
         case .writing, .ready: base = "halo-processing"
         case .paused: base = "halo-paused"
-        case .notice, .hidden, .meeting: base = nil
+        case .notice, .hidden, .meeting, .meetingNotice: base = nil
         }
         guard let base else { return nil }
         return dark ? base : base + "-on-light"

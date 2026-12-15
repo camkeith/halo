@@ -201,6 +201,12 @@ private final class LoadingSpeechResponder: NSObject, HaloSpeechServiceXPC, Send
     func setVocabulary(_ request: Data) {}
     func prepareBoosting(enabled: Bool) {}
     func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
+    func appendAudioForUpdate(sessionID: String, samples: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        reply(Data())
+    }
+    func appendMeetingReference(sessionID: String, samples: Data) {}
+    func setMeetingGate(sessionID: String, on: Bool) {}
+    func finishMeetingSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
 }
 
 extension SpeechServiceClient {

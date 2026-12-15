@@ -76,7 +76,7 @@ struct DictationShortcutsTests {
         #expect(
             calls == [
                 "dictation toggleDictation", "dictation pauseDictation", "dictation pasteLastTranscript",
-                "dictation copyLastTranscript", "dictation teachHalo", "showHaloControls",
+                "dictation copyLastTranscript", "dictation recordMeeting", "dictation teachHalo", "showHaloControls",
                 "hideWhilePresenting", "undoAIEdit", "openDictations",
             ])
     }

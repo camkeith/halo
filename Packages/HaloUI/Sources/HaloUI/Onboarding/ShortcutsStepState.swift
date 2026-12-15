@@ -264,7 +264,7 @@ public struct ShortcutsStepState: Sendable, Equatable {
             case .listening(let labeled), .writing(let labeled), .ready(let labeled), .paused(let labeled):
                 emphasis = labeled ? .lock : .hold
             // The rehearsal bar never shows a meeting (add-meeting-capture D15).
-            case .hidden, .notice, .meeting:
+            case .hidden, .notice, .meeting, .meetingNotice:
                 emphasis = nil
             }
         }

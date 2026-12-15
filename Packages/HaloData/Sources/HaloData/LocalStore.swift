@@ -698,7 +698,7 @@ public actor LocalStore {
                 )
             }
             guard let row, row.frames > 0 else { throw StoreError.invalidAudio }
-            var fileKey = try self.unwrap(row.wrapped, audioKey: audioKey)
+            var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
             return try AudioFile.readFrames(
                 from: try self.fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
@@ -1358,10 +1358,12 @@ public actor LocalStore {
                 arguments: [stamp]
             )
             paths += dictationAudio
+            // A track with no frame count is a journal not yet finished or salvaged (a finish whose commit failed);
+            // the next open salvages it and queues the final pass again, so its audio waits until then.
             let meetingAudio = """
                 FROM recording
                 WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                  AND subject_id IN (SELECT id FROM meeting WHERE state = 'done')
+                  AND frame_count > 0 AND subject_id IN (SELECT id FROM meeting WHERE state = 'done')
                 """
             paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp])
             try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp])

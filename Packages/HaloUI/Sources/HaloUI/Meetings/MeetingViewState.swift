@@ -515,3 +515,4 @@ public struct MeetingViewState: Equatable, Sendable {
         // ICU puts a narrow no-break space before the day period; Martian Mono reads a plain space.
         return date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
     }
+}

@@ -36,7 +36,7 @@ import Testing
         let buttons = notice.actions.reduce(CGFloat(0)) { total, action in
             total + width(Button(action.rawValue) {}.buttonStyle(HaloButtonStyle(.secondary, size: .small)))
         }
-        let bar = FloatingBarFrame.size(for: .notice(.meeting(notice))).width
+        let bar = FloatingBarFrame.size(for: .meetingNotice(notice)).width
         return bar - 2 * HaloTokens.Spacing.xs - 2 * HaloTokens.Spacing.md - leading - buttons
             - CGFloat(2 + notice.actions.count) * spacing
     }
@@ -56,6 +56,6 @@ import Testing
     }
 
     @Test(arguments: notices) func noticeFitsTheBarHeight(_ notice: MeetingNotice) {
-        #expect(FloatingBarFrame.size(for: .notice(.meeting(notice))).height >= 56)
+        #expect(FloatingBarFrame.size(for: .meetingNotice(notice)).height >= 56)
     }
 }
