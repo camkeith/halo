@@ -95,6 +95,8 @@ import Testing
         rig.model.moveToTrash([first])
         try await waitUntil { try await rig.store.trashRows().map(\.id) == [first] }
         _ = try await rig.store.createNote(title: "Ideas", body: "new", at: rig.notes.instant)
+        // Restore puts back the rows the window lists, so it waits for the window's Trash.
+        try await waitUntil { rig.model.state.trash.map(\.id) == [first] }
 
         rig.model.makeActions().restore([LibraryWindowState.rowID(.note, first)])
 
