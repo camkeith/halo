@@ -268,13 +268,17 @@ public actor LocalStore {
         for key in Array(openJournals.keys) {
             closeJournal(key)
         }
-        if relocationWriterLease != nil {
-            // A pool alias can outlive this actor. Close its connections before unlocking.
-            do {
-                try pool?.close()
-            } catch {
-                HaloLog.store.notice("store close deferred reason=fileSystem")
+        // A pool alias can outlive this actor: a value observation releases its pool later, on the writer queue.
+        // Close the connections now, before unlocking, so the last close (a WAL checkpoint under an exclusive lock)
+        // never runs during the next open, which fails at once on a busy lock (issue #214).
+        do {
+            if relocationWriterLease == nil {
+                // Readers first, as the pool's own teardown does, so the writer closes last and folds the WAL back.
+                pool?.releaseMemory()
             }
+            try pool?.close()
+        } catch {
+            HaloLog.store.notice("store close deferred reason=fileSystem")
         }
         pool = nil
         databaseKey = nil
