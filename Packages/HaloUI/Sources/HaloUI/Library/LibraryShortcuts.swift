@@ -167,6 +167,32 @@ public enum LibraryShortcuts {
         add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, .reserved)
         add(KeyChord(KeyChord.downArrow, .command), "Jump to Latest", askOwner, ask, .view)
 
+        // The note editor's menu items (add-notes-editor D11, D14, D16, D18). Edit › Find's items send the text
+        // view's find bar actions: a list's ⌘F, with no text view to answer, still focuses the toolbar search (D14).
+        let editor = "add-notes-editor"
+        add(NoteShortcuts.newNote, "New Note", editor, notes)
+        add(NoteShortcuts.today, "Today", editor, notes)
+        add(NoteShortcuts.saveVersion, "Save Version", editor, notes)
+        add(NoteShortcuts.matchStyle, "Paste and Match Style", editor, notes)
+        add(NoteShortcuts.find, "Find", editor, notes)
+        add(NoteShortcuts.findAndReplace, "Find and Replace", editor, notes)
+        add(NoteShortcuts.findNext, "Find Next", editor, notes)
+        add(NoteShortcuts.findPrevious, "Find Previous", editor, notes)
+        add(NoteShortcuts.bold, "Bold", editor, notes)
+        add(NoteShortcuts.italic, "Italic", editor, notes)
+        add(NoteShortcuts.strikethrough, "Strikethrough", editor, notes)
+        add(NoteShortcuts.highlight, "Highlight", editor, notes)
+        add(NoteShortcuts.readingView, "Reading View", editor, notes)
+        add(NoteShortcuts.inspector, "Show Inspector", editor, notes)
+        // A note's text view answers the size actions; add-time-views' views answer the same keys as Zoom In and
+        // Zoom Out through the responder chain (D5), so one menu item serves both.
+        add(NoteShortcuts.bigger, "Bigger, or Zoom In in time views", editor, notes)
+        add(NoteShortcuts.smaller, "Smaller, or Zoom Out in time views", editor, notes)
+        add(NoteShortcuts.actualSize, "Actual Size", editor, notes)
+        for digit in 1...4 {
+            add(KeyChord(String(digit), [.control, .option]), "Inspector tab \(digit)", editor, notes, .view)
+        }
+
         // The standard items the main menu already has.
         add(KeyChord("s", [.control, .command]), "Show Sidebar", "macOS", .system)
         add(KeyChord("f", [.control, .command]), "Enter Full Screen", "macOS", .system)
@@ -196,16 +222,7 @@ public enum LibraryShortcuts {
         add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)
         add(KeyChord(KeyChord.leftArrow, .command), "Previous Period", "add-time-views", .reserved)
         add(KeyChord(KeyChord.rightArrow, .command), "Next Period", "add-time-views", .reserved)
-        add(KeyChord("+", .command), "Zoom In", "add-time-views", .reserved)
-        add(KeyChord("-", .command), "Zoom Out", "add-time-views", .reserved)
         add(KeyChord("t", [.control, .command]), "Show Timeline Strip", "add-time-views", .reserved)
-        add(KeyChord("i", [.option, .command]), "Show Inspector", "add-notes-editor", .reserved)
-        add(KeyChord("n", .command), "New Note", "add-notes-editor", .reserved)
-        add(KeyChord("t", .command), "Today Note", "add-notes-editor", .reserved)
-        // The menu item is add-notes-editor's. Until then a list handles ⌘F itself and focuses the toolbar search
-        // (D14); an item view never does, so Find in Note can take the chord there.
-        add(KeyChord("f", .command), "Find in Note", "add-notes-editor", .reserved)
-        add(KeyChord("s", [.option, .command]), "Save Version", "add-notes-editor", .reserved)
         add(KeyChord("n", [.shift, .command]), "New Meeting Note", "add-meeting-capture", .reserved)
         add(KeyChord("p", [.option, .command]), "Pause or Resume Recording", "add-meeting-capture", .reserved)
         add(KeyChord("b", [.option, .command]), "Bookmark Moment", "add-meeting-capture", .reserved)
@@ -234,4 +251,25 @@ public enum LibraryShortcuts {
         }
         return chords
     }
+}
+
+/// The note editor's chords (add-notes-editor D11, D14, D16, D18), for the menu and the shortcut table.
+public enum NoteShortcuts {
+    public static let newNote = KeyChord("n", .command)
+    public static let today = KeyChord("t", .command)
+    public static let saveVersion = KeyChord("s", [.option, .command])
+    public static let matchStyle = KeyChord("v", [.option, .shift, .command])
+    public static let find = KeyChord("f", .command)
+    public static let findAndReplace = KeyChord("f", [.option, .command])
+    public static let findNext = KeyChord("g", .command)
+    public static let findPrevious = KeyChord("g", [.shift, .command])
+    public static let bold = KeyChord("b", .command)
+    public static let italic = KeyChord("i", .command)
+    public static let strikethrough = KeyChord("x", [.shift, .command])
+    public static let highlight = KeyChord("h", [.shift, .command])
+    public static let readingView = KeyChord("e", [.shift, .command])
+    public static let bigger = KeyChord("+", .command)
+    public static let smaller = KeyChord("-", .command)
+    public static let actualSize = KeyChord("0", .command)
+    public static let inspector = KeyChord("i", [.option, .command])
 }

@@ -55,8 +55,9 @@ public protocol PasteboardWriting: AnyObject {
     /// Writes one marked, current-host-only item whose string is provided lazily.
     func writePromise(_ text: String) -> PasteboardWriteResult
     /// Writes the text as a plain string; with `markers`, current host only and marked like
-    /// the promise (clipboard-only), without them as a normal copy.
-    func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult
+    /// the promise (clipboard-only), without them as a normal copy. With `dictated`, the item
+    /// also carries this launch's `DictationPasteMarker` proof for `text`.
+    func writePlain(_ text: String, markers: Bool, dictated: Bool) -> PasteboardWriteResult
     /// Puts a snapshot's items back and reports whether the pasteboard accepted them.
     func restore(_ snapshot: ClipboardSnapshot) -> Bool
 }
@@ -64,7 +65,7 @@ public protocol PasteboardWriting: AnyObject {
 extension PasteboardWriting {
     /// Writes an explicit normal copy and reports whether the pasteboard accepted it.
     public func copyPlain(_ text: String) -> Bool {
-        if case .written = writePlain(text, markers: false) { return true }
+        if case .written = writePlain(text, markers: false, dictated: false) { return true }
         return false
     }
 }
@@ -81,12 +82,17 @@ public final class PasteboardWriter: PasteboardWriting {
 
     private let pasteboard: any PasteboardStore
     private let sourceBundleID: String
+    private let marker: DictationPasteMarker
     /// The current promise's provider. Kept here because the item does not own it.
     private var provider: PromiseProvider?
 
-    public init(pasteboard: any PasteboardStore = NSPasteboard.general, sourceBundleID: String) {
+    public init(
+        pasteboard: any PasteboardStore = NSPasteboard.general, sourceBundleID: String,
+        marker: DictationPasteMarker = .current
+    ) {
         self.pasteboard = pasteboard
         self.sourceBundleID = sourceBundleID
+        self.marker = marker
     }
 
     public var changeCount: Int { pasteboard.changeCount }
@@ -105,12 +111,13 @@ public final class PasteboardWriter: PasteboardWriting {
         return result
     }
 
-    public func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
+    public func writePlain(_ text: String, markers: Bool, dictated: Bool) -> PasteboardWriteResult {
         provider = nil
         let item = markers ? markedItem() : NSPasteboardItem()
         guard item.setString(text, forType: .string) else {
             return .rejected(previous: pasteboard.changeCount, prepared: nil)
         }
+        if dictated { item.setString(marker.token(for: text), forType: DictationPasteMarker.type) }
         return write(item, currentHostOnly: markers)
     }
 

@@ -5,6 +5,8 @@
   --bar-tint: #e2e7e4;
   --border: #777d7a;
   --control-pressed: #d6dbd8;
+  --diffAdded: #e3e8e5;
+  --diffRemoved: #d2d7d4;
   --error: #b02448;
   --gold-ink: #815923;
   --gold-wash: #efe6ce;
@@ -12,6 +14,7 @@
   --graphite-hover: #2c322f;
   --graphite-pressed: #1d2321;
   --ground: #e9edeb;
+  --highlight: #cdd3d0;
   --info: #2a669f;
   --ink: #141816;
   --ink-2: #474d4a;
@@ -36,6 +39,8 @@
     --bar-tint: #202522;
     --border: #6d7370;
     --control-pressed: #262b28;
+    --diffAdded: #232825;
+    --diffRemoved: #2f3431;
     --error: #ee7181;
     --gold-ink: #cfb077;
     --gold-wash: #3c392c;
@@ -43,6 +48,7 @@
     --graphite-hover: #6e7471;
     --graphite-pressed: #646a67;
     --ground: #101412;
+    --highlight: #353b38;
     --info: #7cb0e5;
     --ink: #e6ebe8;
     --ink-2: #acb3af;
@@ -68,6 +74,8 @@
   --bar-tint: #202522;
   --border: #6d7370;
   --control-pressed: #262b28;
+  --diffAdded: #232825;
+  --diffRemoved: #2f3431;
   --error: #ee7181;
   --gold-ink: #cfb077;
   --gold-wash: #3c392c;
@@ -75,6 +83,7 @@
   --graphite-hover: #6e7471;
   --graphite-pressed: #646a67;
   --ground: #101412;
+  --highlight: #353b38;
   --info: #7cb0e5;
   --ink: #e6ebe8;
   --ink-2: #acb3af;
@@ -97,7 +106,10 @@
 @media (prefers-contrast: more) {
   :root {
     --border: #5b625f;
+    --diffAdded: #d8dddb;
+    --diffRemoved: #c3c8c5;
     --gold-ink: #5f390d;
+    --highlight: #bfc5c2;
     --mark-light: #815923;
     --mark-shadow: #5f390d;
   }
@@ -106,7 +118,10 @@
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root {
     --border: #8c928f;
+    --diffAdded: #2b302d;
+    --diffRemoved: #3c413e;
     --gold-ink: #e4c98c;
+    --highlight: #3f4542;
     --mark-light: #e4c98c;
     --mark-shadow: #cfb077;
   }
@@ -115,7 +130,10 @@
 @media (prefers-contrast: more) {
   .lydite {
     --border: #8c928f;
+    --diffAdded: #2b302d;
+    --diffRemoved: #3c413e;
     --gold-ink: #e4c98c;
+    --highlight: #3f4542;
     --mark-light: #e4c98c;
     --mark-shadow: #cfb077;
   }

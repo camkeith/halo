@@ -30,10 +30,13 @@
             language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
             scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
             showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
-            acknowledgementsRequest: Int = 0
+            acknowledgementsRequest: Int = 0,
+            notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true
         ) -> NSWindow {
+            var dictationState = SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US"))
+            dictationState.alsoAddToToday = alsoAddToToday
             let dictation = DictationSettingsView(
-                state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
+                state: dictationState,
                 actions: DictationSettingsActions(),
                 recorder: { shortcut in
                     let action = ShortcutAction(rawValue: shortcut.rawValue) ?? .toggleDictation
@@ -52,6 +55,8 @@
                     AnyView(FixtureRecorder(text: SettingsInputs.shortcutText(.recordMeeting, lookup: shortcuts)))
                 })
             // A check's track is drawn frozen at its first frame (add-model-self-test D15).
+            let notesPane = NotesSettingsView(
+                state: notes, actions: NotesSettingsActions(), recorder: { AnyView(FixtureRecorder(text: nil)) })
             let models = ModelsSettingsView(
                 state: models
                     ?? modelsState(
@@ -75,6 +80,7 @@
                 .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
                 .init(label: "Snippets", symbol: "text.badge.plus", view: AnyView(snippetsView)),
                 .init(label: "Meetings", symbol: "video", view: AnyView(meetingsPane)),
+                .init(label: "Notes", symbol: "note.text", view: AnyView(notesPane)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
@@ -172,6 +178,7 @@
                 scrollsTo: DictationSettingsViewState.Shortcut.showHaloControls.id)
         }
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
+        static func notesWindow() -> NSWindow { paneWindow(5) }
 
         /// Settings › Ask with no language model yet: Get Model…, defaults, web search None.
         static func askDefaultsWindow() -> NSWindow {
@@ -251,7 +258,7 @@
                 deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll)
         }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
-            paneWindow(5, language: language, scrollTo: offset)
+            paneWindow(6, language: language, scrollTo: offset)
         }
 
         /// Settings › Meetings on a fresh defaults suite: the three switches on, Meeting audio and Calendar not set
@@ -277,22 +284,28 @@
 
         /// Models in a check state (add-model-self-test D8), scrolled `down` points when the row is below the fold.
         static func modelsWindow(_ state: ModelsSettingsViewState, down: CGFloat? = nil) -> NSWindow {
-            paneWindow(5, models: state, down: down)
+            paneWindow(6, models: state, down: down)
         }
-        static func privacyWindow() -> NSWindow { paneWindow(6) }
-        static func advancedWindow() -> NSWindow { paneWindow(7) }
-        static func aboutWindow() -> NSWindow { paneWindow(8) }
-        /// About scrolled to its end, so the acknowledgements are in frame (add-license D8).
-        static func aboutCreditsWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+        static func privacyWindow() -> NSWindow { paneWindow(7) }
+        static func advancedWindow() -> NSWindow { paneWindow(8) }
+        static func aboutWindow() -> NSWindow { paneWindow(9) }
+        /// About scrolled to its end, so the acknowledgements (swift-markdown and cmark-gfm among them, with their
+        /// License buttons, add-notes-editor D21) are in frame (add-license D8).
+        static func aboutCreditsWindow() -> NSWindow { paneWindow(9, startsAtBottom: true) }
         /// About scrolled so the License section and both of its buttons are in frame (add-license D8).
-        static func aboutLicenseWindow() -> NSWindow { paneWindow(8, down: 300) }
+        static func aboutLicenseWindow() -> NSWindow { paneWindow(9, down: 300) }
         /// About as Help › Acknowledgements opens it: scrolled to the Acknowledgements section by the pane itself.
-        static func aboutAcknowledgementsWindow() -> NSWindow { paneWindow(8, acknowledgementsRequest: 1) }
+        static func aboutAcknowledgementsWindow() -> NSWindow { paneWindow(9, acknowledgementsRequest: 1) }
 
         static func aboutSparkleNoticeWindow() -> NSWindow {
             let window = SettingsFixtures.window(dictation, startsAtBottom: true, showsSparkleNotice: true)
-            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 8
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 9
             return window
+        }
+
+        /// Dictation scrolled to No text field and its "Also add to Today" row (add-notes-editor D17).
+        static func dictationTodayWindow() -> NSWindow {
+            window(dictation, scrollsTo: DictationSettingsViewState.noFieldSectionID)
         }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
@@ -301,7 +314,7 @@
             state.history = PrivacySettingsViewState.History(
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
-            return paneWindow(6, privacy: state)
+            return paneWindow(7, privacy: state)
         }
 
         /// Privacy's Meetings rows at their default retention windows, or the separate Shorten confirmation.
@@ -316,18 +329,18 @@
                 state.meetings = .defaults
             }
             let window = SettingsFixtures.window(dictation, privacy: state, scrollPrivacyToMeetings: !shortening)
-            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 6
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 7
             return window
         }
 
         /// Advanced just after Copy Report: the button reads "Copied" (issue #181).
         static func advancedCopiedWindow() -> NSWindow {
-            paneWindow(7, advanced: AdvancedSettingsViewState(reportCopied: true))
+            paneWindow(8, advanced: AdvancedSettingsViewState(reportCopied: true))
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
-            paneWindow(7, advanced: AdvancedSettingsViewState(showFineness: false))
+            paneWindow(8, advanced: AdvancedSettingsViewState(showFineness: false))
         }
 
         private static func paneWindow(
@@ -376,20 +389,20 @@
         static func modelsBoostingWindow(installed: Bool) -> NSWindow {
             let state = ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
-            return paneWindow(5, models: state, down: installed ? 380 : 300)
+            return paneWindow(6, models: state, down: installed ? 380 : 300)
         }
 
         /// Remove on the installed word-boosting model, the pane's confirmation for a speech or cleanup model.
         static func modelsRemoveSpeechWindow() -> NSWindow {
             let state = ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .ready)))
-            return paneWindow(5, models: state, modelsOpening: .remove(ModelRegistry.parakeetCtc110m.id))
+            return paneWindow(6, models: state, modelsOpening: .remove(ModelRegistry.parakeetCtc110m.id))
         }
 
         /// Remove… or Discard on a language model.
         static func modelsWindow(
             language: LanguageModelFacts, opening: ModelsSettingsView.Opening
         ) -> NSWindow {
-            paneWindow(5, language: language, modelsOpening: opening)
+            paneWindow(6, language: language, modelsOpening: opening)
         }
 
         /// Models with Parakeet Ultra failing its check and the English fallback paused on a nearly full disk, each
@@ -400,11 +413,13 @@
             input.models[0].phase = .failed(ModelStoreFailure.integrity(.checksumMismatch(path: "model")).sentence)
             input.models[1].phase = .partial(stagedBytes: 300_000_000)
             input.models[1].checked = true
-            return paneWindow(5, models: ModelsSettingsViewState.make(input), down: 120)
+            return paneWindow(6, models: ModelsSettingsViewState.make(input), down: 120)
         }
 
-        static func privacyBottomWindow() -> NSWindow { paneWindow(6, startsAtBottom: true) }
-        static func aboutBottomWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+        /// Privacy at its end: the personalization line and the text services row under What leaves this Mac
+        /// (add-notes-editor D19).
+        static func privacyBottomWindow() -> NSWindow { paneWindow(7, startsAtBottom: true) }
+        static func aboutBottomWindow() -> NSWindow { paneWindow(9, startsAtBottom: true) }
 
         static var modelsState: ModelsSettingsViewState {
             ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .missing)))
@@ -692,6 +707,14 @@
                     "Thanks for your time today. I'll send the notes and the action items we agreed on by the end "
                         + "of the week.", uses: 1),
             ])
+        }
+
+        /// Notes with the default title format on 7 December 2026 and a daily template chosen (add-notes-editor D21).
+        static var notesState: NotesSettingsViewState {
+            NotesSettingsViewState(
+                dailyTitleFormat: "YYYY-MM-DD", dailyTitlePreview: "2026-12-07", dailyTemplateID: "daily",
+                templates: [.init(id: "daily", title: "Daily"), .init(id: "meeting", title: "Meeting")],
+                keepsFormatting: true)
         }
 
         static var privacyState: PrivacySettingsViewState {

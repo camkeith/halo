@@ -51,6 +51,10 @@ final class LibraryWindowModel {
         var dictationsShown: @MainActor () -> Void = {}
         /// Try Again opened the store that failed at launch, so the App can hand it to dictation history.
         var storeReopened: @MainActor () -> Void = {}
+        /// New Note in a folder, or in no folder (add-notes-editor D18).
+        var newNote: @MainActor (_ folderID: String?) -> Void = { _ in }
+        /// The switcher's "Create note": the note with this title, created when missing, opened (D18).
+        var createNote: @MainActor (_ title: String) -> Void = { _ in }
         /// The Meetings empty state's Record Now (add-meeting-capture D16).
         var recordMeeting: @MainActor () -> Void = {}
     }
@@ -78,6 +82,9 @@ final class LibraryWindowModel {
     }
     /// Change sets of meetings a toast moved to Trash before the window had an undo manager.
     @ObservationIgnored private var pendingMeetingUndo: [String] = []
+    /// The notes coordinator once the library opened: the tag actions are its journaled body edits
+    /// (add-notes-editor D13, D15).
+    @ObservationIgnored private(set) var notes: NotesCoordinator?
     /// A VoiceOver announcement; tests record it.
     @ObservationIgnored var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
 
@@ -746,6 +753,7 @@ final class LibraryWindowModel {
                 case .openSettings: host.openSettings(nil)
                 case .diagnostics: host.showDiagnostics()
                 case .copyLastTranscript: host.copyLastTranscript()
+                case .createNote(let title): host.createNote(title)
                 case .toggleMeeting: host.recordMeeting()
                 case .newChat: host.newAskChat()
                 case .quickAsk: host.quickAsk()
@@ -753,6 +761,7 @@ final class LibraryWindowModel {
                 case .ask(let text): host.askHalo(text)
                 }
             },
+            newNote: { [weak self] folderID in self?.host.newNote(folderID) },
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },
             fileNotes: { [weak self] ids, folderID in
                 self?.write("Move to Folder") { store, now in
@@ -760,14 +769,11 @@ final class LibraryWindowModel {
                 }
             },
             tagNotes: { [weak self] ids, path in
-                self?.write("Tag") { store, now in
-                    [try await store.tagNotes(ids: ids, path: path, at: now)].compactMap { $0 }
-                }
+                self?.tagWrite { try await $0.tag(noteIDs: ids, path: OrganizationRules.normalizedTag(path)) }
             },
             untagNotes: { [weak self] ids, tagID in
-                self?.write("Remove Tag") { store, now in
-                    [try await store.untagNotes(ids: ids, tagID: tagID, at: now)].compactMap { $0 }
-                }
+                guard let self, let path = tagPath(tagID) else { return }
+                tagWrite { try await $0.untag(noteIDs: ids, path: path) }
             },
             createFolder: { [weak self] name, parentID in
                 self?.write("New Folder") { store, now in
@@ -782,10 +788,12 @@ final class LibraryWindowModel {
                 self?.write("Delete Folder") { store, now in [try await store.deleteFolder(id: id, at: now)] }
             },
             renameTag: { [weak self] id, path in
-                self?.write("Rename Tag") { store, now in [try await store.renameTag(id: id, path: path, at: now)] }
+                guard let self, let old = tagPath(id) else { return }
+                tagWrite { try await $0.renameTag(from: old, to: OrganizationRules.normalizedTag(path)) }
             },
             deleteTag: { [weak self] id in
-                self?.write("Delete Tag") { store, now in [try await store.deleteTag(id: id, at: now)] }
+                guard let self, let path = tagPath(id) else { return }
+                tagWrite { try await $0.deleteTag(path: path) }
             },
             restore: { [weak self] ids in self?.restoreTrashRows(ids) },
             deleteNow: { [weak self] id in self?.deleteTrashRow(id) },
@@ -864,6 +872,47 @@ final class LibraryWindowModel {
                 let sets = try await operation(store, Date())
                 if let name, !sets.isEmpty { registerUndo(name: name) { sets } }
                 onSuccess()
+            } catch {
+                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
+            }
+            await reload()
+        }
+    }
+
+    /// The library opened and the notes exist (add-notes-editor D13, D18): New Note and the switcher's Create note
+    /// open notes in `context`, the tag actions run through its coordinator, and that coordinator's Undo notices
+    /// show in this window.
+    func attachNotes(_ context: NoteViewContext) {
+        let coordinator = context.coordinator
+        notes = coordinator
+        coordinator.undoNotice = { [weak self] notice in self?.host.postOutcome(notice) }
+        host.newNote = { [weak context] folderID in
+            guard let context else { return }
+            Task { await context.newNote(folderID: folderID) }
+        }
+        host.createNote = { [weak context] title in
+            guard let context else { return }
+            Task { await context.follow(target: title, anchor: nil) }
+        }
+    }
+
+    /// File › New Note (⌘N): "Untitled" in the folder the window shows, if any, opened with its title selected (D7).
+    func newNote() {
+        if case .folder(let id) = state.destination { host.newNote(id) } else { host.newNote(nil) }
+    }
+
+    private func tagPath(_ id: String) -> String? {
+        state.snapshot.tags.first { $0.id == id }?.path
+    }
+
+    /// A tag action through the coordinator, which saves and holds open notes and registers the Undo (D13, D15). A
+    /// refusal is shown as `write` shows one.
+    private func tagWrite(_ operation: @escaping @MainActor (NotesCoordinator) async throws -> Void) {
+        guard let notes else { return }
+        Task {
+            do {
+                try await operation(notes)
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 host.postOutcome(.changeNotMade(Self.refusal(error)))

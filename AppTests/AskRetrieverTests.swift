@@ -143,7 +143,7 @@ import Testing
     /// add-ask D26: Look in offers Meetings once the Meetings section ships, and a meeting found only by its
     /// transcript is grounded in that transcript, not dropped for a title that does not match.
     @Test func lookInOffersMeetingsOnceTheSectionShips() {
-        #expect(AskSession.shippedKinds(.shipping) == [.meetings, .dictations, .chats])
+        #expect(AskSession.shippedKinds(.shipping) == [.meetings, .notes, .dictations, .chats])
         let withoutMeetings = LibrarySectionRegistry(shipped: [.home, .dictations])
         #expect(AskSession.shippedKinds(withoutMeetings) == [.dictations, .chats])
     }

@@ -13,6 +13,9 @@ public indirect enum Route: Sendable, Equatable {
     case paste(keyCode: CGKeyCode)
     /// Post the text as Unicode key events.
     case typing
+    /// Halo's own focused text view took the words in process (`TextInserter.ownTarget`,
+    /// add-notes-editor D8). The planner never returns it.
+    case inProcess
     /// Halo's own window: the text view's own insertion on the main actor, never AX or keys (`OwnWindowText`).
     case ownWindow
 
@@ -23,6 +26,7 @@ public indirect enum Route: Sendable, Equatable {
         case .axWrite: "axWrite"
         case .paste: "paste"
         case .typing: "typing"
+        case .inProcess: "inProcess"
         case .ownWindow: "ownWindow"
         }
     }

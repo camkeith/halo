@@ -18,6 +18,8 @@ enum NoticeMapping {
     struct Context: Equatable {
         /// The settled session has a committed transcript in Dictations.
         var saved = false
+        /// A dictation with no text field also went into today's note (add-notes-editor D17).
+        var savedToToday = false
         /// Microphone access is granted; without it a lost microphone is B1, not B2.
         var microphoneAllowed = true
         /// The input's name for B2.
@@ -27,10 +29,11 @@ enum NoticeMapping {
         var audioKept = false
 
         init(
-            saved: Bool = false, microphoneAllowed: Bool = true, device: String = "The microphone",
-            speech: Speech = .serviceFailed, audioKept: Bool = false
+            saved: Bool = false, savedToToday: Bool = false, microphoneAllowed: Bool = true,
+            device: String = "The microphone", speech: Speech = .serviceFailed, audioKept: Bool = false
         ) {
             self.saved = saved
+            self.savedToToday = savedToToday
             self.microphoneAllowed = microphoneAllowed
             self.device = device
             self.speech = speech
@@ -50,7 +53,10 @@ enum NoticeMapping {
     static func notice(for failure: DictationFailure, context: Context = Context()) -> HaloNotice {
         switch failure {
         case .copiedInstead(.couldNotType, let app): NoticeCatalog.d1(app: app ?? Self.unknownApp)
-        case .copiedInstead(.noTextField, _): context.saved ? NoticeCatalog.d2() : NoticeCatalog.d3()
+        case .copiedInstead(.noTextField, _):
+            NoticeCatalog.noField(
+                savedTo: NoFieldDestinations(rawValue: 0).union(context.saved ? .dictations : [])
+                    .union(context.savedToToday ? .today : []))
         case .copiedInstead(.typingOff, _): NoticeCatalog.d4()
         case .copiedInstead(.appNotAllowed, let app): NoticeCatalog.d5(app: app ?? Self.unknownApp)
         case .notInserted(.focusChanged, _): NoticeCatalog.d6()

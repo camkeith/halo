@@ -174,6 +174,19 @@ enum ModelsPaneBuilder {
     }
 }
 
+/// The Notes pane from the notes preferences (add-notes-editor D21): today's title under the format as it is typed.
+enum NotesPaneBuilder {
+    @MainActor static func state(
+        _ settings: NotesSettings, templates: [NotesSettingsViewState.Template],
+        calendar: DailyNoteCalendar = .current, now: Date = .now
+    ) -> NotesSettingsViewState {
+        NotesSettingsViewState(
+            dailyTitleFormat: settings.dailyTitleFormat,
+            dailyTitlePreview: calendar.title(now, format: settings.effectiveDailyTitleFormat),
+            dailyTemplateID: settings.dailyTemplateID, templates: templates, keepsFormatting: settings.keepsFormatting)
+    }
+}
+
 enum PrivacyPaneBuilder {
     /// With no library (`meetings` nil) the meeting section shows the default window and no Delete All.
     static func state(

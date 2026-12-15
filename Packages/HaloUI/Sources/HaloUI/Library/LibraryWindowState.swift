@@ -136,6 +136,8 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    /// The switcher's create row: the note with this title, created when missing, opened (add-notes-editor D18).
+    case createNote(title: String)
     /// Record Meeting or Stop Recording Meeting, as Option-Cmd-R does (add-meeting-capture D18).
     case toggleMeeting
     case newChat
@@ -772,6 +774,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         case .search(let text):
             path = []
             lens.query = text
+        case .createNote(let title):
+            return .createNote(title: title)
         case .ask(let text):
             return .ask(text)
         }

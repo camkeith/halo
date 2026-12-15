@@ -192,6 +192,31 @@ enum TaintRuns {
         if previous.isEmpty {
             return Array(repeating: nil, count: next.count)
         }
+        // Units both texts share at the start and the end match in place; only the middle is diffed, so a small
+        // edit to a long note does not diff the whole note (add-notes-editor task 13.4).
+        let shorter = min(previous.count, next.count)
+        var prefix = 0
+        while prefix < shorter, previous[prefix] == next[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < shorter - prefix, previous[previous.count - 1 - suffix] == next[next.count - 1 - suffix] {
+            suffix += 1
+        }
+        guard prefix > 0 || suffix > 0 else { return try middleMatch(previous: previous, next: next) }
+        var result = [Int?](repeating: nil, count: next.count)
+        for index in 0..<prefix { result[index] = index }
+        for offset in 0..<suffix { result[next.count - 1 - offset] = previous.count - 1 - offset }
+        let oldMiddle = Array(previous[prefix..<(previous.count - suffix)])
+        let newMiddle = Array(next[prefix..<(next.count - suffix)])
+        if !oldMiddle.isEmpty, !newMiddle.isEmpty {
+            for (index, old) in try middleMatch(previous: oldMiddle, next: newMiddle).enumerated() {
+                result[prefix + index] = old.map { $0 + prefix }
+            }
+        }
+        return result
+    }
+
+    /// The units of `next` that `previous` already held, by Swift's collection difference.
+    private static func middleMatch(previous: [UInt16], next: [UInt16]) throws -> [Int?] {
         let difference = next.difference(from: previous)
         var removed = Set<Int>()
         var inserted = Set<Int>()

@@ -1,0 +1,1 @@
+One line with a [[Link]] and a #tag, no line ending.

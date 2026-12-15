@@ -64,7 +64,7 @@ struct PasteboardClientTests {
         let store = RecordingPasteboard()
         defer { store.release() }
         let writer = PasteboardWriter(pasteboard: store, sourceBundleID: "io.github.camkeith.halo.dev")
-        _ = writer.writePlain("words", markers: true)
+        _ = writer.writePlain("words", markers: true, dictated: false)
         #expect(store.options == [.currentHostOnly])
         let item = try #require(store.pasteboard.pasteboardItems?.first)
         for type in Self.markers + [.string] { #expect(item.types.contains(type)) }

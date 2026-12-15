@@ -124,7 +124,7 @@ import Testing
         let text = try await store.insertDictation(
             rawText: "the tag work list", cleanedText: nil, bundleID: nil, createdAt: december(1))
         let tagged = try await store.insertNote(title: "Tagged", body: "nothing here", createdAt: december(1))
-        try await store.tagNotes(ids: [tagged], path: "work", at: december(1))
+        try await indexTag(store, noteID: tagged, path: "work")
         let results = try await search(store, "(tag:work OR budget)")
         #expect(ids(results) == [budget, text])
         #expect(results.problems == ["Filters work outside parentheses and OR."])
@@ -217,8 +217,8 @@ import Testing
         defer { fixture.remove() }
         let underscore = try await store.insertNote(title: "One", body: "x", createdAt: december(1))
         let other = try await store.insertNote(title: "Two", body: "x", createdAt: december(1))
-        try await store.tagNotes(ids: [underscore], path: "a_b/x", at: december(1))
-        try await store.tagNotes(ids: [other], path: "axb/x", at: december(1))
+        try await indexTag(store, noteID: underscore, path: "a_b/x")
+        try await indexTag(store, noteID: other, path: "axb/x")
         #expect(ids(try await search(store, "tag:a_b")) == [underscore])
     }
 
@@ -226,7 +226,7 @@ import Testing
         let (fixture, store) = try await seededStore()
         defer { fixture.remove() }
         let note = try await store.insertNote(title: "Halo", body: "x", createdAt: december(1))
-        try await store.tagNotes(ids: [note], path: "project/halo", at: december(1))
+        try await indexTag(store, noteID: note, path: "project/halo")
         #expect(ids(try await search(store, "tag:Project")) == [note])
         #expect(ids(try await search(store, "tag:project/HALO")) == [note])
         #expect(ids(try await search(store, "tag:proj")).isEmpty)

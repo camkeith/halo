@@ -55,6 +55,8 @@ public struct HaloNotice: Sendable, Equatable {
             case openLastDictation
             /// The Dictations section.
             case openDictations
+            /// Today's note in the main window (add-notes-editor D17).
+            case openToday
             /// The recovered dictations in Dictations.
             case openRecovered
             /// The history retry pass, in place, without activating Halo.

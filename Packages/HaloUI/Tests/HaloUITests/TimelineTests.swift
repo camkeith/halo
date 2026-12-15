@@ -208,8 +208,9 @@ import protocol SwiftUI.View
         #expect(selection.kinds(in: .notes, registry: registry) == [.note])
         #expect(selection.kinds(in: .home, registry: registry) == [.dictation])
         #expect(selection.option(in: .home, registry: registry) == .kind(.dictation))
-        #expect(KindSelection.options(registry: .shipping) == [.all, .kind(.meeting), .kind(.dictation)])
-        #expect(KindSelection.options(registry: LibrarySectionRegistry(shipped: [.home, .dictations])).isEmpty)
+        #expect(
+            KindSelection.options(registry: .shipping) == [.all, .kind(.note), .kind(.meeting), .kind(.dictation)])
+        #expect(KindSelection.options(registry: LibraryTestSupport.dictationsOnly).isEmpty)
     }
 
     @Test func filteredEmptyNamesTheRange() {
@@ -320,8 +321,8 @@ import protocol SwiftUI.View
         let snapshot = LibrarySnapshot(
             notes: [note("n", "Hidden note", local(2026, 12, 4, 6))],
             dictations: [dictation("d", local(2026, 12, 4, 5), "Shown")])
-        let rail = state(.home, snapshot).rail(
-            lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
+        let hidden = LibraryViewState(section: .home, snapshot: snapshot, registry: LibraryTestSupport.dictationsOnly)
+        let rail = hidden.rail(lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
         #expect(rail.rows.map(\.title) == ["Shown"])
     }
 

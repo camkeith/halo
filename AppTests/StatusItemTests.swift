@@ -387,6 +387,18 @@ import Testing
         #expect(FloatingBarStateMap.inputKind(state) == .idle)
     }
 
+    /// A no-field dictation that also went into today's note says so, with Open Today (add-notes-editor D17).
+    @Test func noTextFieldNamesTodayWhenTheWordsWentThere() throws {
+        let outcome = DictationOutcome.failed(.copiedInstead(.noTextField, appName: nil))
+        for keep in [true, false] {
+            let notice = try #require(
+                NoticeMapping.notice(for: outcome, context: .init(saved: keep, savedToToday: true)))
+            #expect(notice.detail == (keep ? "Saved to Dictations and Today." : "Saved to Today."))
+            #expect(notice.action?.effect == .openToday)
+            #expect(notice.action?.verb == "Open Today")
+        }
+    }
+
     // MARK: Recovered dictations (add-dictation-history D4, task 9.2)
 
     /// A recovery store that recovered one dictation and cannot transcribe it, so the flag stays set.
@@ -398,6 +410,24 @@ import Testing
         func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
             false
         }
+    }
+
+    /// Open Today shows once Notes ship and the library is open, and opens today's note (add-notes-editor D16).
+    @Test func openTodayFollowsItsAction() {
+        let menu = StatusItemController.Menu()
+        #expect(menu.todayItem.isHidden)
+        #expect(!menu.validateMenuItem(menu.todayItem))
+        #expect(menu.menu.items.contains(menu.todayItem))
+
+        let count = CallCount()
+        menu.openToday = { count.value += 1 }
+        #expect(!menu.todayItem.isHidden)
+        #expect(menu.validateMenuItem(menu.todayItem))
+        #expect(menu.todayItem.title == "Open Today")
+        if let action = menu.todayItem.action { _ = menu.perform(action) }
+        #expect(count.value == 1)
+        let open = menu.menu.index(of: menu.openItem)
+        #expect(menu.menu.index(of: menu.todayItem) == open + 1)
     }
 
     @Test func recoveredDictationsIsHiddenByDefault() {

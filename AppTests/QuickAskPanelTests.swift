@@ -109,7 +109,8 @@ import Testing
         let (app, store) = try await launch()
         #expect(namespaces == [identifier])
         #expect(app.libraryModel.state.registry.shipped.contains(.ask))
-        #expect(try await store.migrationIdentifiers().suffix(2) == ["v6-ask", "v6-meeting-capture"])
+        #expect(
+            try await store.migrationIdentifiers().suffix(3) == ["v6-ask", "v6-meeting-capture", "v7-notes-editor"])
         #expect(try await store.dictationRawText(id: sourceID) == quote)
         let window = app.makeMainWindowController().window
         window.setFrameAutosaveName("")
@@ -419,7 +420,7 @@ import Testing
         // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
         session.updateScope(AskScope.Kind.meetings.rawValue)
         let originalScope = session.scope
-        #expect(originalScope.kinds == [.dictations])
+        #expect(originalScope.kinds == [.notes, .dictations])
         if !firstSend {
             let composer = try await field(in: window)
             composer.insertText("Private local draft", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -753,7 +754,7 @@ import Testing
         #expect(!controller.isPresented)
         #expect(mainSession.draft == "Keep this draft")
         #expect(mainSession.draftFiles.map(\.id) == [draftCard])
-        #expect(mainSession.scope.kinds == [.dictations])
+        #expect(mainSession.scope.kinds == [.notes, .dictations])
         controller.summon()
         try await wait(in: panel) { first.string.isEmpty && session.transcript == nil }
         #expect(session.draftFiles.isEmpty)
@@ -887,8 +888,10 @@ import Testing
         }
 
         session.updateScope("dictations")
-        // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
+        // Meetings and Notes ship too (add-ask D26, add-notes-editor): leave them out so the scope is the two-kind one
+        // this test reads.
         session.updateScope("meetings")
+        session.updateScope("notes")
         controller.summon()
         let composer = try await field(in: panel)
         try await wait(in: panel) { composer.visiblePlaceholder == "Ask about your chats" }

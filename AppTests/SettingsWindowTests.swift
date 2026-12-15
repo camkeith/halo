@@ -48,7 +48,8 @@ import Testing
         try #require(labels[selected] == "Ask")
         #expect(
             labels == [
-                "General", "Dictation", "Dictionary", "Snippets", "Ask", "Models", "Privacy", "Advanced", "About",
+                "General", "Dictation", "Dictionary", "Snippets", "Ask", "Notes", "Models", "Privacy", "Advanced",
+                "About",
             ])
         // What VoiceOver reads: on macOS 27 the pickers' values reach an accessibility client but not an in-process
         // walk of the pane's views (issue #209).
@@ -157,6 +158,11 @@ import Testing
             personalStore: { nil },
             commonWords: rareWords(),
             history: HistorySettingsModel(settings: temporaryHistorySettings()),
+            notes: NotesSettings(
+                defaults: UserDefaults(suiteName: "halo.settings.notes.\(UUID().uuidString)")!,
+                history: temporaryHistorySettings(), policy: TextServicesPolicy()),
+            templates: { [] },
+            openTodayRecorder: { AnyView(Text("Record Shortcut")) },
             report: { world.report },
             refreshHealth: { world.healthRefreshes += 1 },
             listener: { .listening },
@@ -383,7 +389,7 @@ import Testing
             content.bounds.size
                 == NSSize(
                     width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight))
-        #expect(content.bounds.size == NSSize(width: 800, height: 620))
+        #expect(content.bounds.size == NSSize(width: 880, height: 620))
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.styleMask.contains(.titled))
@@ -393,8 +399,8 @@ import Testing
         #expect(
             tabs.tabViewItems.map(\.label)
                 == [
-                    "General", "Dictation", "Dictionary", "Snippets", "Meetings", "Models", "Privacy", "Advanced",
-                    "About",
+                    "General", "Dictation", "Dictionary", "Snippets", "Meetings", "Notes", "Models", "Privacy",
+                    "Advanced", "About",
                 ])
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
@@ -405,7 +411,7 @@ import Testing
         defer { window.close() }
         let tabs = try #require(window.contentViewController as? NSTabViewController)
         #expect(window.title == "Dictation")
-        tabs.selectedTabViewItemIndex = 6
+        tabs.selectedTabViewItemIndex = 7
         #expect(window.title == "Privacy")
     }
 
@@ -417,7 +423,7 @@ import Testing
     }
 
     /// Every tab fits the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16),
-    /// Meetings included when the library is open (add-meeting-capture).
+    /// Meetings included when the library is open (add-meeting-capture), and Notes (add-notes-editor D21).
     @Test func everyTabIsVisibleInTheToolbar() async throws {
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
         defer { window.close() }
@@ -430,7 +436,7 @@ import Testing
         // `visibleItems` lists an item even when it sits under the window buttons, so the drawn items are measured
         // too: all of them, inside the window, clear of the zoom button. AppKit centers them; nine labels with
         // Meetings span 632 pt (measured 2026-12-07: at 720 pt the leftmost started 44 pt in, under the zoom button),
-        // so at 800 pt the leftmost starts 84 pt in.
+        // and Notes' label adds a tenth (Ask an eleventh with a library), so the window is 880 pt.
         let frame = try #require(window.contentView?.superview)
         let zoom = try #require(window.standardWindowButton(.zoomButton))
         let zoomEdge = zoom.convert(zoom.bounds, to: nil).maxX
@@ -445,9 +451,9 @@ import Testing
         }
     }
 
-    /// The live window lists the same eight tabs in the same order as the fixtures. Always-on has no pane until its
+    /// The live window lists the same nine tabs in the same order as the fixtures. Always-on has no pane until its
     /// feature ships.
-    @Test func theLiveWindowHasTheEightTabs() throws {
+    @Test func theLiveWindowHasTheNineTabs() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
         controller.show()
         let window = try #require(controller.window)
@@ -455,7 +461,8 @@ import Testing
         let tabs = try #require(window.contentViewController as? NSTabViewController)
         #expect(
             tabs.tabViewItems.map(\.label) == [
-                "General", "Dictation", "Dictionary", "Snippets", "Models", "Privacy", "Advanced", "About",
+                "General", "Dictation", "Dictionary", "Snippets", "Notes", "Models", "Privacy", "Advanced",
+                "About",
             ])
         #expect(window.undoManager === controller.undoManager)
         #expect(window.title == "Dictation")
@@ -473,11 +480,11 @@ import Testing
         let tabs = try #require(window.contentViewController as? SettingsTabViewController)
         let toolbar = try #require(window.toolbar)
         #expect(toolbar.displayMode == .iconOnly)
-        #expect(toolbar.items.count == 9)
+        #expect(toolbar.items.count == 10)
         #expect(toolbar.items.allSatisfy { $0.view is NSHostingView<SettingsTab> })
         #expect(tabs.selection.label == "Dictation")
 
-        tabs.selectedTabViewItemIndex = 6
+        tabs.selectedTabViewItemIndex = 7
         #expect(tabs.selection.label == "Privacy")
         #expect(toolbar.selectedItemIdentifier?.rawValue == "Privacy")
 
@@ -500,7 +507,7 @@ import Testing
                     pressure: type == .leftMouseDown ? 1 : 0))
             window.sendEvent(event)
         }
-        try await waitUntil { tabs.selectedTabViewItemIndex == 5 }
+        try await waitUntil { tabs.selectedTabViewItemIndex == 6 }
         #expect(tabs.selection.label == "Models")
     }
 

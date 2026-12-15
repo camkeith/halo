@@ -22,7 +22,7 @@ import Testing
 
     @Test func hiddenKindsDoNotFillHome() {
         let hidden = LibrarySnapshot(meetings: [item("m", "Standup", older)], notes: [item("n", "Shopping", older)])
-        let home = state(.home, hidden, LibrarySectionRegistry(shipped: [.home, .dictations]))
+        let home = state(.home, hidden, LibraryTestSupport.dictationsOnly)
         #expect(isEmpty(home))
         #expect(rows(home).isEmpty)
     }
@@ -71,16 +71,18 @@ import Testing
         #expect(item.kind == .note && item.folderID == nil && item.tagIDs.isEmpty && item.preview == nil)
     }
 
-    @Test func shippingSidebarIsHomeAskMeetingsAndDictations() {
+    @Test func shippingSidebarAndEmptyCopy() {
         #expect(
-            LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Ask", "Meetings", "Dictations"])
+            LibrarySectionRegistry.shipping.visibleSections.map(\.title) == [
+                "Home", "Ask", "Notes", "Meetings", "Dictations", "Folders", "Tags", "Trash",
+            ])
         let copies: [(LibrarySection, String, String)] = [
-            (.home, "Nothing here yet", "Meetings and dictations you make or record on this Mac appear here."),
+            (.home, "Nothing here yet", "Notes, meetings and dictations you make or record on this Mac appear here."),
             (
                 .meetings, "Your next call lands here",
                 "Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records."
             ),
-            (.notes, "No notes yet", "Notes you keep on this Mac appear here."),
+            (.notes, "No notes yet", "Notes you write stay on this Mac, encrypted, with their history."),
             (.dictations, "No dictations yet", "Hold Fn in any app and speak."),
         ]
         for (section, title, sentence) in copies {
@@ -90,6 +92,10 @@ import Testing
             #expect(copy.sentence == sentence)
             #expect(rows(state(section, .empty, registry)).isEmpty)
         }
+        // The Notes empty state has one action, New Note (add-notes-editor D18).
+        let notes = EmptyStateCopy.section(.notes, registry: .shipping, keyName: "Fn")
+        #expect(notes.action == .newNote)
+        #expect(notes.action?.title == "New Note")
     }
 
     // MARK: Display values (task 8.6)
@@ -119,11 +125,11 @@ import Testing
     }
 
     @Test func copyNamesNoHiddenKind() {
-        let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
-        var copies = dictationsOnly.visibleSections.map {
-            EmptyStateCopy.section($0, registry: dictationsOnly, keyName: "Fn")
+        let registry = LibraryTestSupport.dictationsOnly
+        var copies = registry.visibleSections.map {
+            EmptyStateCopy.section($0, registry: registry, keyName: "Fn")
         }
-        copies.append(.unavailable(registry: dictationsOnly))
+        copies.append(.unavailable(registry: registry))
         for copy in copies {
             let text = (copy.title + " " + copy.sentence).lowercased()
             #expect(!text.contains("meeting") && !text.contains("note"), "\(copy)")
@@ -133,9 +139,12 @@ import Testing
         #expect(copies[0].sentence == "Hold Fn in any app and speak.")
         #expect(copies[0].action == .dictationSettings)
         #expect(copies[1].action?.title == "Dictation Settings…")
+        #expect(copies[2].title == "Couldn't open your library")
+        #expect(copies[2].sentence == "Your dictations are still on this Mac.")
+        #expect(copies[2].action?.title == "Try Again")
         let unavailable = EmptyStateCopy.unavailable(registry: .shipping)
         #expect(unavailable.title == "Couldn't open your library")
-        #expect(unavailable.sentence == "Your chats, meetings and dictations are still on this Mac.")
+        #expect(unavailable.sentence == "Your chats, notes, meetings and dictations are still on this Mac.")
         #expect(unavailable.action?.title == "Try Again")
         let fixture = EmptyStateCopy.section(.home, registry: LibraryTestSupport.fixtureRegistry, keyName: "Fn")
         #expect(fixture.sentence == "Notes and dictations you make on this Mac appear here.")
@@ -147,7 +156,8 @@ import Testing
         #expect(full.title == "Your Mac is out of space")
         #expect(
             full.sentence
-                == "Your chats, meetings and dictations are still on this Mac. Free up some space, then try again.")
+                == "Your chats, notes, meetings and dictations are still on this Mac. Free up some space, then try again."
+        )
         #expect(full.action == .tryAgain)
     }
 
@@ -163,9 +173,9 @@ import Testing
         #expect(copy.title == "No dictations yet")
         #expect(copy.sentence == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
         #expect(copy.action == .dictationSettings)
-        // With meetings shipped, Home names both kinds and advertises no key (add-meeting-capture).
+        // With notes and meetings shipped, Home names the kinds and advertises no key (add-meeting-capture).
         let shipping = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
-        #expect(shipping.sentence == "Meetings and dictations you make or record on this Mac appear here.")
+        #expect(shipping.sentence == "Notes, meetings and dictations you make or record on this Mac appear here.")
         #expect(!shipping.sentence.contains("Control"))
         #expect(shipping.action == .dictationSettings)
     }
@@ -206,16 +216,18 @@ import Testing
 
     @Test func noResultActionsFollowTheScope() {
         let now = LibraryTestSupport.now
+        let dictationsOnly = SearchResultsState(
+            query: "x", groups: [SearchGroupValue(kind: .dictation, hits: [], total: 0)], problems: [],
+            section: .dictations, registry: LibraryTestSupport.dictationsOnly, kinds: [.dictation], range: nil,
+            calendar: enUS, now: now)
+        #expect(
+            dictationsOnly.noResult == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: nil))
         let shipping = SearchResultsState(
             query: "x", groups: [SearchGroupValue(kind: .dictation, hits: [], total: 0)], problems: [],
             section: .dictations, registry: .shipping, kinds: [.dictation], range: nil, calendar: enUS, now: now)
         #expect(
             shipping.noResult
                 == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: .searchEverything))
-        let dictationsOnly = SearchResultsState(
-            query: "x", groups: [], problems: [], section: .dictations, registry: .init(shipped: [.home, .dictations]),
-            kinds: [.dictation], range: nil, calendar: enUS, now: now)
-        #expect(dictationsOnly.noResult?.action == nil)
         let fixture = SearchResultsState(
             query: "x", groups: [], problems: [], section: .dictations, registry: LibraryTestSupport.fixtureRegistry,
             kinds: [.dictation], range: nil, calendar: enUS, now: now)

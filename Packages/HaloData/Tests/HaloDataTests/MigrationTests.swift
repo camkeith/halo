@@ -12,13 +12,14 @@ import Testing
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
+    private let notesDigest = "b4c0aed18b3d2c305fd4743319fc2917944304618a84e72c32024ff49bfe5557"
     private let v6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private let v6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     /// `migrationIdentifiers()` reads them in the order they were applied: the v1 train's registration order.
     private let identifiers = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
-        "v6-meeting-capture",
+        "v6-meeting-capture", "v7-notes-editor",
     ]
     private let askTables = [
         "ask_conversation", "ask_turn", "ask_version", "ask_reply", "ask_source", "ask_blob",
@@ -295,6 +296,132 @@ import Testing
         #expect(hash == v5Digest)
     }
 
+    @Test func notesTextMatchesThePin() throws {
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v7-notes-editor.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == notesDigest)
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(
+            text.hasPrefix(
+                "-- add-notes-editor: graph core, attachments, aliases, properties, daily notes, templates\n"))
+    }
+
+    /// notes-links "Migration": the new tables exist and are empty, and existing bodies are unchanged.
+    @Test func notesAtTheLastVersionMigrateUnchanged() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let bodies = ["# Plan\n\nSee [[Ideas]] and #work.\n", "Café ✓ second\n"]
+        try await old.withWrite { db in
+            for (index, body) in bodies.enumerated() {
+                try db.execute(
+                    sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
+                    arguments: ["note-\(index)", "2026-11-0\(index + 1)T00:00:00Z", "Note \(index)", body])
+            }
+        }
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        #expect(try await store.noteBody(id: "note-0") == bodies[0])
+        #expect(try await store.noteBody(id: "note-1") == bodies[1])
+        let counts = try await store.withDatabase { db -> [Int] in
+            try [
+                "note_alias", "note_property", "property_type", "graph_node", "edge", "edge_evidence", "attachment",
+            ].map { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? -1 }
+        }
+        #expect(counts == [0, 0, 0, 0, 0, 0, 0])
+        let columns = try await store.withDatabase { db -> [String?] in
+            let row = try Row.fetchOne(
+                db, sql: "SELECT daily_date, is_template, indexed_at FROM note WHERE id = 'note-1'")
+            let template: Int? = row?["is_template"]
+            return [row?["daily_date"], template.map(String.init), row?["indexed_at"]]
+        }
+        #expect(columns == [nil, "0", nil])
+    }
+
+    /// A library written by the editor branch before the renumbering applied the same SQL as `v5-notes-editor`, on
+    /// top of library views and without personalization. Its receipt is honored only when the schema it left matches.
+    @Test(arguments: [false, true])
+    func formerNotesReceiptRequiresTheOriginalSchemaAndKeepsItsRows(damaged: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
+        try await old.open()
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v7-notes-editor.sql")
+        let bytes = try Data(contentsOf: url)
+        try await old.withWrite { db in
+            try db.execute(sql: String(decoding: bytes, as: UTF8.self))
+            try db.execute(
+                sql: """
+                    INSERT INTO grdb_migrations VALUES ('v5-notes-editor');
+                    INSERT INTO note (id, created_at, title, body) VALUES ('n', '2026', 'Editor', 'peregrine');
+                    INSERT INTO graph_node (key, kind, note_id, created_at) VALUES ('note:n', 'note', 'n', '2026');
+                    INSERT INTO attachment VALUES ('a','n','Clip','clip','image/png',3,'sha',X'0102','a','first-party','2026');
+                    INSERT INTO graph_node (key, kind, created_at) VALUES ('attachment:a', 'attachment', '2026');
+                    INSERT INTO edge (id, src_key, dst_key, type, layer, recorded_at, status, author)
+                    VALUES ('e', 'note:n', 'attachment:a', 'EMBEDS', 'A', '2026', 'accepted', 'owner');
+                    """)
+            if damaged {
+                // Same index name and columns, different constraint: a receipt and a column check would both pass.
+                try db.execute(
+                    sql: """
+                        DROP INDEX note_daily_date;
+                        CREATE INDEX note_daily_date ON note (daily_date) WHERE daily_date IS NOT NULL;
+                        """)
+            }
+        }
+        await old.close()
+
+        for _ in 0..<2 {
+            let store = fixture.store()
+            if damaged {
+                await #expect(throws: StoreError.cipherMismatch) { try await store.open() }
+            } else {
+                try await store.open()
+                #expect(try await store.migrationIdentifiers() == identifiers)
+                #expect(try await store.search(.note, query: "peregrine") == ["n"])
+                let (node, key) = try await store.withDatabase { db in
+                    try (
+                        String.fetchOne(db, sql: "SELECT key FROM graph_node WHERE note_id = 'n'"),
+                        Data.fetchOne(db, sql: "SELECT file_key FROM attachment WHERE note_id = 'n'")
+                    )
+                }
+                #expect(node == "note:n")
+                #expect(key == Data([1, 2]))
+                #expect(try await store.withDatabase { db in try db.tableExists("dictionary_entry") })
+            }
+            await store.close()
+        }
+    }
+
+    /// notes-links "A later node kind": `graph_node.kind` is open text checked in Swift.
+    @Test func graphNodeKindsAreOpen() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let note = try await store.createNote(title: "Ideas", at: Date())
+        try await store.withWrite { db in
+            let rows: [(String, String, String?)] = [
+                ("note:\(note)", "note", note), ("ghost:ideas 2", "ghost", nil),
+                ("attachment:a.png", "attachment", nil), ("entity:person:1", "entity", nil),
+            ]
+            for (key, kind, noteID) in rows {
+                try db.execute(
+                    sql: "INSERT INTO graph_node (key, kind, note_id, label, created_at) VALUES (?, ?, ?, NULL, ?)",
+                    arguments: [key, kind, noteID, "2026-12-06T00:00:00Z"])
+            }
+        }
+        let kinds = try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT kind FROM graph_node ORDER BY kind")
+        }
+        #expect(kinds == ["attachment", "entity", "ghost", "note"])
+    }
+
     @Test func v6TextMatchesThePin() throws {
         let url = repoRoot().appending(
             path: "Packages/HaloData/Sources/HaloData/Migrations/v6-retry-previous.sql")
@@ -356,8 +483,14 @@ import Testing
         let now = Date()
         let dictation = try await old.insertDictation(
             rawText: "owner library marker", cleanedText: nil, bundleID: nil, createdAt: now)
-        let note = try await old.insertNote(title: "Trashed", body: "Synthetic note", createdAt: now)
-        try await old.trashNote(id: note, at: now)
+        // The store's note API writes the v7-notes-editor columns, so a library before them gets its row in SQL.
+        let note = "note-trashed"
+        let stamp = StoreTime.string(from: now)
+        try await old.withWrite { db in
+            try db.execute(
+                sql: "INSERT INTO note (id, created_at, title, body, trashed_at) VALUES (?, ?, ?, ?, ?)",
+                arguments: [note, stamp, "Trashed", "Synthetic note", stamp])
+        }
         await old.close()
 
         let store = LocalStore(root: fixture.root, keys: fixture.keys)
@@ -389,7 +522,12 @@ import Testing
         #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
         let dictation = try await old.insertDictation(
             rawText: "before ask", cleanedText: "Before ask.", bundleID: nil, createdAt: Date())
-        let note = try await old.insertNote(title: "Kept", body: "note before ask", createdAt: Date())
+        let note = "note-kept"
+        try await old.withWrite { db in
+            try db.execute(
+                sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
+                arguments: [note, StoreTime.string(from: Date()), "Kept", "note before ask"])
+        }
         await old.close()
         let store = fixture.store()
         try await store.open()

@@ -227,6 +227,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let hideItem = NSMenuItem(title: "Hide Halo", action: nil, keyEquivalent: "")
         let engineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let openItem = NSMenuItem(title: "Open Halo", action: #selector(openMain), keyEquivalent: "")
+        /// Today's note (add-notes-editor D16); shown once Notes ship.
+        let todayItem = NSMenuItem(title: "Open Today", action: #selector(openTodayNote), keyEquivalent: "")
         /// Nil-targeted, like Halo › Settings…, so the app delegate opens the Settings window.
         let settingsItem = NSMenuItem(
             title: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: "")
@@ -348,6 +350,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openShortcuts: () -> Void = {}
         /// Opens the main window on Dictations with the given dictation selected.
         var openRecovered: (String) -> Void = { _ in }
+        /// Opens today's note; nil hides Open Today (Notes do not ship, or the library is not open yet).
+        var openToday: (() -> Void)? {
+            didSet { todayItem.isHidden = openToday == nil }
+        }
         private weak var noticeCenter: NoticeCenter?
         private var menuNotice: HaloNotice?
         private var noticeFallback: StatusItemPlacement.Fallback?
@@ -386,6 +392,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             cancelItem.keyEquivalentModifierMask = []
             pasteItem.setAccessibilityLabel("Paste last dictation again")
             copyItem.setAccessibilityLabel("Copy last dictation")
+            todayItem.isHidden = true
             hideMenu.autoenablesItems = false
             for (title, state) in [
                 ("For 1 Hour", CaptureHideState.hiddenForOneHour), ("Until Halo Relaunches", .hiddenUntilNextLaunch),
@@ -396,14 +403,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 hideMenu.addItem(item)
             }
             let targeted =
-                [leadItem, recoveredItem] + dictationItems + toolItems + [openItem, shortcutsItem, diagnosticsItem]
+                [leadItem, recoveredItem] + dictationItems + toolItems
+                + [openItem, todayItem, shortcutsItem, diagnosticsItem]
             for item in targeted
             where item.action != nil {
                 item.target = self
             }
             for item in [meetingHeaderItem, leadItem, recoveredItem] + dictationItems + toolItems { menu.addItem(item) }
             menu.addItem(.separator())
-            for item in [openItem, settingsItem, shortcutsItem, diagnosticsItem] { menu.addItem(item) }
+            for item in [openItem, todayItem, settingsItem, shortcutsItem, diagnosticsItem] { menu.addItem(item) }
             menu.addItem(.separator())
             menu.addItem(
                 NSMenuItem(title: "Quit Halo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -440,6 +448,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
             DictationShortcuts.apply(shortcuts.menuKey(.teachHalo), to: teachItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.openToday), to: todayItem)
             DictationShortcuts.apply(shortcuts.menuKey(.undoAIEdit), to: aiEditItem)
             DictationShortcuts.apply(shortcuts.menuKey(.openDictations), to: dictationsItem)
             DictationShortcuts.apply(shortcuts.menuKey(.showHaloControls), to: controlsItem)
@@ -572,6 +581,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             switch menuItem {
             case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil
             case dictationItem, pauseItem, cancelItem: actions != nil
+            case todayItem: openToday != nil
             case teachItem: actions?.canTeach() ?? false
             case meetingHeaderItem: false
             default: true
@@ -629,6 +639,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         @objc private func showHalo() { tools?.setHideState(.shown) }
         @objc private func openMain() { openWindow() }
+        @objc private func openTodayNote() { openToday?() }
         @objc private func openRecoveredDictations() {
             if let id = content.recoveredID { openRecovered(id) }
         }

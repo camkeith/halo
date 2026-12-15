@@ -531,6 +531,9 @@ final class DictationRig {
     private(set) var handledEvents = 0
     var inputs = InputEnvironment(defaultInput: DictationRig.builtIn, devices: [builtIn, usb], lidClosed: false)
     private var tick: UInt64 = 1_000_000
+    /// Reads of the control scope by the controller and the inserter.
+    private(set) var scopeReads = 0
+    private(set) var inserter: TextInserter!
     private(set) var controller: DictationController!
 
     init(
@@ -546,9 +549,9 @@ final class DictationRig {
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
         // Weak captures: a controller task can run after its test returned and freed the rig.
-        let inserter = TextInserter(
+        inserter = TextInserter(
             accessibility: ax, pasteboard: pasteboard, snapshotter: snapshotter,
-            poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
+            poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.readScope() ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
             ownWindow: OwnWindowText(pid: Self.halo.pid) { [weak self] in self?.readOwnTextView() })
@@ -572,7 +575,7 @@ final class DictationRig {
                 lowPower: { [weak self] in self?.lowPower ?? false },
                 inserter: inserter,
                 accessibility: ax,
-                scope: { [weak self] in self?.scope ?? .notGranted },
+                scope: { [weak self] in self?.readScope() ?? .notGranted },
                 trusted: { [weak self] _ in self?.trusted ?? false },
                 // Weak: a session's tasks can outlive a test that already has its answer.
                 frontmost: { [weak self] in self?.frontmost },
@@ -614,6 +617,11 @@ final class DictationRig {
     }
 
     var state: DictationState { controller.state }
+
+    private func readScope() -> ControlScope {
+        scopeReads += 1
+        return scope
+    }
 
     private func readOwnTextView() -> NSTextView? {
         if let next = nextOwnTextView {

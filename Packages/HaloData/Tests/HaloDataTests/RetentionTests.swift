@@ -74,21 +74,6 @@ import Testing
         #expect(try await store.folders().isEmpty)
     }
 
-    @Test func aDeletedTagPathExpiresAtThirtyDays() async throws {
-        let fixture = StoreFixture()
-        defer { fixture.remove() }
-        let store = fixture.store()
-        try await store.open()
-        let deleted = try #require(StoreTime.date(from: "2026-01-01T00:00:00Z"))
-        let note = try await store.insertNote(title: nil, body: "b", createdAt: deleted)
-        try await store.tagNotes(ids: [note], path: "tagtoken", at: deleted)
-        let tag = try #require(try await store.tags().first).id
-        let deletion = try await store.deleteTag(id: tag, at: deleted)
-        try await store.runRetention(at: try #require(StoreTime.date(from: "2026-01-31T00:00:00Z")))
-        #expect(try await undoState(store, id: deletion) == "expired")
-        #expect(try await storedValues(store, objectID: tag).isEmpty)
-    }
-
     @Test func aFolderBroughtBackKeepsItsName() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

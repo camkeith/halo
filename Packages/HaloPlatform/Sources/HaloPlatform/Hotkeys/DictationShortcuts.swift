@@ -3,13 +3,16 @@ import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
 
-/// A Halo action the user can record a shortcut for (add-dictation D4; the last four improve-notch-island D20).
+/// A Halo action the user can record a shortcut for (add-dictation D4; the last four improve-notch-island D20). Open
+/// Today opens today's note from any app (add-notes-editor D16); the App handles it, not the dictation controller.
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
     /// Starts or stops a meeting from anywhere (add-meeting-capture D18).
     case recordMeeting
     /// Adds the selected word to the dictionary (add-personalization D13).
     case teachHalo
+    /// Opens today's note from any app (add-notes-editor D16).
+    case openToday
     /// Shows Quick Ask from any app (add-ask D12). Registered by `QuickAskShortcut`, never by `install`.
     case quickAsk
 
@@ -24,6 +27,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .copyLastTranscript: "Copy last transcript"
         case .recordMeeting: "Record meeting"
         case .teachHalo: "Teach Halo the selected word"
+        case .openToday: "Open Today"
         case .quickAsk: "Quick Ask"
         case .showHaloControls: "Show Halo Controls"
         case .hideWhilePresenting: "Hide While Presenting"
@@ -47,6 +51,8 @@ public struct ShortcutHandlers {
     public var undoAIEdit: @MainActor () -> Void = {}
     /// Opens Dictations, as the status menu's Open Dictations.
     public var openDictations: @MainActor () -> Void = {}
+    /// Opens today's note from any app (add-notes-editor D16).
+    public var openToday: @MainActor () -> Void = {}
 
     public init() {}
 
@@ -61,6 +67,7 @@ public struct ShortcutHandlers {
         case .hideWhilePresenting: hideWhilePresenting()
         case .undoAIEdit: undoAIEdit()
         case .openDictations: openDictations()
+        case .openToday: openToday()
         }
     }
 }
@@ -315,6 +322,7 @@ extension ShortcutAction {
         case .copyLastTranscript: .copyLastTranscript
         case .recordMeeting: .recordMeeting
         case .teachHalo: .teachHalo
+        case .openToday: .openToday
         case .quickAsk: .quickAsk
         case .showHaloControls: .showHaloControls
         case .hideWhilePresenting: .hideWhilePresenting
@@ -328,7 +336,8 @@ extension ShortcutAction {
     /// The one source of the default chords: the names' initials and `defaultChords`.
     fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
         switch self {
-        case .toggleDictation, .teachHalo: nil
+        // Unset, so they cannot take a chord another app uses (add-notes-editor D16).
+        case .toggleDictation, .teachHalo, .openToday: nil
         // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
@@ -350,6 +359,7 @@ extension ShortcutAction {
 
 extension KeyboardShortcuts.Name {
     fileprivate static let toggleDictation = Self("toggleDictation")
+    fileprivate static let openToday = Self("openToday")
     fileprivate static let pauseDictation = Self(
         "pauseDictation", initial: ShortcutAction.pauseDictation.defaultShortcut)
     fileprivate static let pasteLastTranscript = Self(

@@ -176,6 +176,7 @@ def swift_source(tokens):
                     island_entries.append((camel(key) + sub[:1].upper() + sub[1:], subvalue))
     out += numeric_enum("Island", island_entries)
     validate_island_contrast(tokens)
+    validate_note_fills(tokens)
 
     out.append("    public enum Typography {")
     styles = tokens["typography"]["styles"]
@@ -209,6 +210,59 @@ def validate_island_contrast(tokens):
     step = tests.get("dial_hover_step_sidebar_vs_sunken") or {}
     if set(step.get("pair") or []) != {"sidebar-selection", "sunken"}:
         fail("contrastTests.dial_hover_step_sidebar_vs_sunken must pair sidebar-selection and sunken")
+
+
+def linear_rgb(value):
+    def channel(c):
+        c /= 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return [channel(int(value[i:i + 2], 16)) for i in (1, 3, 5)]
+
+
+def contrast(a, b):
+    """WCAG 2 contrast ratio of two #rrggbb colors."""
+    la, lb = (sum(w * c for w, c in zip((0.2126, 0.7152, 0.0722), linear_rgb(v))) for v in (a, b))
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def oklch_chroma(value):
+    r, g, b = linear_rgb(value)
+    lms = [
+        0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+        0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+        0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
+    ]
+    l_, m_, s_ = (x ** (1 / 3) for x in lms)
+    a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
+    b = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+    return (a * a + b * b) ** 0.5
+
+
+def validate_note_fills(tokens):
+    """Notes fills (add-notes-editor D20): neutral in every appearance, ink at 7:1 and ink-2 at 4.5:1 on each."""
+    colors, tests = tokens["color"], tokens.get("contrastTests") or {}
+    fills = {"highlight", "diffAdded", "diffRemoved"}
+    limit = tests.get("neutralChromaMax")
+    if not is_number(limit):
+        fail("contrastTests.neutralChromaMax must be a number")
+    for test_name, fg_name, floor in (("text_on_note_fills_7", "ink", 7), ("text_on_note_fills_4.5", "ink-2", 4.5)):
+        test = tests.get(test_name) or {}
+        if fg_name not in (test.get("fg") or []) or not fills <= set(test.get("bg") or []):
+            fail("contrastTests.%s must pair %s with highlight, diffAdded and diffRemoved" % (test_name, fg_name))
+        fg = colors[fg_name]
+        for name in sorted(fills):
+            token = colors.get(name) or {}
+            for slot in ("light", "dark", "lightHC", "darkHC"):
+                value = token.get(slot)
+                if value is None:
+                    fail("color %s: missing %s" % (name, slot))
+                hex_literal(name, value)
+                if oklch_chroma(value) > limit:
+                    fail("color %s %s: OKLCH chroma %.4f over %s" % (name, slot, oklch_chroma(value), limit))
+                text = fg.get(slot) or fg[slot.replace("HC", "")]
+                ratio = contrast(text, value)
+                if ratio < floor:
+                    fail("color %s %s: %s contrast %.2f under %s" % (name, slot, fg_name, ratio, floor))
 
 
 def accent_source(tokens):

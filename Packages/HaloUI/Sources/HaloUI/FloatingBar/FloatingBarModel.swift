@@ -513,3 +513,15 @@ public enum FloatingBarReducer {
         }
     }
 }
+
+/// Where a dictation with no text field was kept besides the clipboard (add-notes-editor D17): Dictations when
+/// history is on and the library is open, Today when "Also add to Today" is on and the library is writable. The
+/// no-field toast names them (`NoticeCatalog.noField(savedTo:)`).
+public struct NoFieldDestinations: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let dictations = NoFieldDestinations(rawValue: 1 << 0)
+    public static let today = NoFieldDestinations(rawValue: 1 << 1)
+}

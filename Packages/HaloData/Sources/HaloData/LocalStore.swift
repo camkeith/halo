@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import GRDB
 import HaloCore
+import os
 
 private enum ClassAProbe {
     static let file: Bool = {
@@ -126,6 +127,15 @@ public actor LocalStore {
     private static let migrationV3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private static let migrationV4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private static let migrationV5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
+    /// `v7-notes-editor.sql` (add-notes-editor D23): the editor schema, byte-identical to the branch's former
+    /// `v5-notes-editor.sql`, so its pin is unchanged.
+    private static let migrationNotesDigest = "b4c0aed18b3d2c305fd4743319fc2917944304618a84e72c32024ff49bfe5557"
+    static let notesMigration = "v7-notes-editor"
+    /// The name the editor's migration had before it was renumbered after personalization and meeting capture.
+    static let notesMigrationFormerNames: Set<String> = ["v5-notes-editor"]
+    /// SHA-256 of the editor tables', indexes' and triggers' DDL as `v5-notes-editor` left them, joined by NUL in
+    /// name order. A former receipt counts as applied only when the schema it left matches this.
+    private static let notesFormerSchemaDigest = "366b8fdeec7842c29ef3c0e3ed0c85224f96154a3a085747c001e92c1d6a9fea"
     /// `v6-meeting-capture.sql` (add-meeting-capture D6). This change's migration was `v4-meeting-capture` before
     /// the merge with add-library-views and `v5-meeting-capture` before the merge with add-personalization; a Debug
     /// library that applied it under either name counts it as applied.
@@ -176,6 +186,9 @@ public actor LocalStore {
     public var lastMeetingRecoveryCount: Int { lastMeetingRecoveryBatch?.count ?? 0 }
     var derivedHandlers: [any DerivedDataHandler] = []
     private var journalHandlerReady = false
+    /// Parses bodies for the index (add-notes-editor D6). Nil in store unit tests: body writes leave `indexed_at` NULL.
+    var noteIndexer: (any NoteIndexing)?
+    private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationInFlight = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
@@ -339,7 +352,8 @@ public actor LocalStore {
 
     @discardableResult
     public func insertNote(title: String?, body: String, createdAt: Date) async throws -> String {
-        try await exclusive {
+        let body = body.nativeUTF8
+        return try await exclusive {
             try await self.insertNoteNow(title: title, body: body, createdAt: createdAt)
         }
     }
@@ -351,7 +365,8 @@ public actor LocalStore {
         id: String, title: String?, body: String, author: ChangeAuthor, turnID: String? = nil,
         runs: [TaintRun]? = nil, at time: Date
     ) async throws -> String {
-        try await exclusive {
+        let body = body.nativeUTF8
+        return try await exclusive {
             try await self.commitNoteNow(
                 id: id, title: title, body: body, author: author, turnID: turnID, runs: runs, at: time)
         }
@@ -405,6 +420,37 @@ public actor LocalStore {
         try await exclusive {
             try await self.purgeNoteNow(id: id)
             try await self.requireFullTruncate()
+            try await self.sweepAttachmentFiles()
+        }
+    }
+
+    /// Purges a note that is still untouched: not in Trash, an empty body, no version but its creation, and a title
+    /// `keep` accepts (`keep` also answers false when the caller no longer wants the purge). The check and the purge
+    /// are one transaction, so a write that commits first keeps the note (add-notes-editor D7). Returns whether it
+    /// purged.
+    @discardableResult
+    public func discardUntouchedNote(id: String, if keep: @escaping @Sendable (_ title: String?) -> Bool)
+        async throws -> Bool
+    {
+        let handlers = derivedHandlers
+        return try await exclusive {
+            let purged = try await self.write { db -> Bool in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT title, body, trashed_at FROM note WHERE id = ?", arguments: [id])
+                else { return false }
+                let title: String? = row["title"]
+                let body: String = row["body"]
+                let trashed: String? = row["trashed_at"]
+                guard trashed == nil, body.isEmpty, try NoteHistory.versions(db, noteID: id).count <= 1, keep(title)
+                else { return false }
+                try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+                return true
+            }
+            guard purged else { return false }
+            try await self.requireFullTruncate()
+            try await self.sweepAttachmentFiles()
+            return true
         }
     }
 
@@ -436,6 +482,8 @@ public actor LocalStore {
             guard let paths else { return false }
             try await self.requireFullTruncate()
             for path in paths { try self.removeRelative(path) }
+            // A purged note's attachment files go at once (add-notes-editor D12); Ask's files are never candidates.
+            if kind == .note { try await self.sweepAttachmentFiles() }
             return true
         }
     }
@@ -537,22 +585,27 @@ public actor LocalStore {
             for path in meetingPaths {
                 try self.removeRelative(path)
             }
+            // The purged notes' attachment files (add-notes-editor D12). The sweep never touches Ask's files.
+            try await self.sweepAttachmentFiles()
             return chats
         }
     }
 
     /// Drops every non-current version. The current body stays. A change set that pointed at a removed version
-    /// becomes a tombstone, so Undo skips it.
+    /// becomes a tombstone, so Undo skips it. Attachments that only the removed versions embedded are deleted.
     public func removeNoteHistory(id: String) async throws {
         try await exclusive {
             try await self.removeNoteHistoryNow(id: id)
         }
     }
 
-    /// Appends a handler. Open registers the journal handler. Later calls run after that handler.
+    /// Appends a handler. Open registers the journal and graph handlers. Later calls run after those.
     public func registerDerivedData(_ handler: any DerivedDataHandler) {
         derivedHandlers.append(handler)
     }
+
+    /// Tests only: the registered handlers' kinds, in call order.
+    var derivedHandlerKinds: [String] { derivedHandlers.map(\.kind) }
 
     /// The change set's sentence, from its template key and the live note title, folder name or tag path.
     public func changeMessage(id: String) async throws -> String {
@@ -680,50 +733,12 @@ public actor LocalStore {
         }
     }
 
-    /// Every tag, ordered by case-folded path. Counts exclude trashed notes. Parent tags are implied by paths.
+    /// Every tag, ordered by case-folded path. Counts exclude trashed notes. Parent tags are implied by paths. The
+    /// rows come from note text through the indexer (add-notes-editor D13); the App's `NotesCoordinator` makes the
+    /// tag actions as journaled body edits with `commitNotes`.
     public func tags() async throws -> [TagRow] {
         try await exclusive {
             try await self.read { db in try Tags.all(db) }
-        }
-    }
-
-    /// Tags the notes with `path` in one change, creating the tag when needed. A leading `#` is stripped and the
-    /// case of an existing tag wins. Throws `invalidTag` for a path that breaks the tag rules. Nil when every note
-    /// already has the tag, so nothing is recorded.
-    /// Provisional (add-library-views D11): the notes editor will store tags in note text and own this API.
-    @discardableResult
-    public func tagNotes(ids: [String], path: String, at time: Date) async throws -> String? {
-        let stamp = StoreTime.string(from: time)
-        return try await exclusive {
-            try await self.write { db in try Tags.tag(db, noteIDs: ids, path: path, createdAt: stamp) }
-        }
-    }
-
-    /// Removes the tag from the notes in one change; nil when no note has it. Provisional (add-library-views D11).
-    @discardableResult
-    public func untagNotes(ids: [String], tagID: String, at time: Date) async throws -> String? {
-        let stamp = StoreTime.string(from: time)
-        return try await exclusive {
-            try await self.write { db in try Tags.untag(db, noteIDs: ids, tagID: tagID, createdAt: stamp) }
-        }
-    }
-
-    /// Renames the tag and its descendants. Throws `tagExists` when a new path is taken by another tag.
-    /// Provisional (add-library-views D11).
-    @discardableResult
-    public func renameTag(id: String, path: String, at time: Date) async throws -> String {
-        let stamp = StoreTime.string(from: time)
-        return try await exclusive {
-            try await self.write { db in try Tags.rename(db, id: id, path: path, createdAt: stamp) }
-        }
-    }
-
-    /// Deletes the tag and every membership it has. Provisional (add-library-views D11).
-    @discardableResult
-    public func deleteTag(id: String, at time: Date) async throws -> String {
-        let stamp = StoreTime.string(from: time)
-        return try await exclusive {
-            try await self.write { db in try Tags.delete(db, id: id, createdAt: stamp) }
         }
     }
 
@@ -789,11 +804,14 @@ public actor LocalStore {
         }
     }
 
-    /// Applies the history horizon, then the storage cap. A nil cap is 2147483648 bytes.
+    /// Applies the history horizon, then the storage cap. A nil cap is 2147483648 bytes. Attachments that only the
+    /// thinned versions embedded are deleted.
     @discardableResult
     public func thinHistory(at instant: Date, capBytes: Int? = nil) async throws -> StorageReport {
         try await exclusive {
-            try await self.thinNow(at: instant, capBytes: capBytes)
+            let report = try await self.thinNow(at: instant, capBytes: capBytes)
+            try await self.sweepAttachmentFiles()
+            return report
         }
     }
 
@@ -981,20 +999,28 @@ public actor LocalStore {
 
     private func insertNoteNow(title: String?, body: String, createdAt: Date) async throws -> String {
         let stamp = StoreTime.string(from: createdAt)
+        let input = noteIndexer?.index(title: title ?? "", body: body)
         return try await write { db in
-            try ChangeJournal.createNote(db, title: title, body: body, createdAt: stamp)
+            let id = try ChangeJournal.createNote(
+                db, title: title, body: body, createdAt: stamp, indexedAt: input == nil ? nil : stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
+            return id
         }
     }
 
+    /// The body is parsed before the write transaction (D6), so the parse never holds the SQLite writer.
     private func commitNoteNow(
         id: String, title: String?, body: String, author: ChangeAuthor, turnID: String?, runs: [TaintRun]?,
         at time: Date
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
+        let input = noteIndexer?.index(title: title ?? "", body: body)
         return try await write { db in
-            try ChangeJournal.commit(
+            let set = try ChangeJournal.commit(
                 db, noteID: id, title: title, body: body, author: author, turnID: turnID, runs: runs,
-                createdAt: stamp)
+                createdAt: stamp, indexedAt: input == nil ? nil : stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
+            return set
         }
     }
 
@@ -1002,24 +1028,73 @@ public actor LocalStore {
         -> String
     {
         let stamp = StoreTime.string(from: time)
+        let input = try await currentIndexInput(noteID: id)
         return try await write { db in
-            try ChangeJournal.markOwn(db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
+            let set = try ChangeJournal.markOwn(
+                db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
+            return set
         }
     }
 
+    /// Undo's body is a three-way merge known only inside the transaction, so it is parsed there (D6).
     private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
         let stamp = StoreTime.string(from: time)
+        let indexer = noteIndexer
         let includesAsk = includesAsk
         return try await write { db in
-            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp, includesAsk: includesAsk)
+            let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: [id])
+            let result = try ChangeJournal.undo(
+                db, changeSetID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
+                includesAsk: includesAsk)
+            if let indexer, result.state == .undone {
+                try Self.reindexInside(db, noteIDs: noteIDs, indexer: indexer)
+            }
+            return result
         }
     }
 
     private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
         let stamp = StoreTime.string(from: time)
+        let indexer = noteIndexer
         let includesAsk = includesAsk
         return try await write { db in
-            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp, includesAsk: includesAsk)
+            let setIDs = try String.fetchAll(
+                db, sql: "SELECT id FROM change_set WHERE turn_id = ? AND undo_state = 'available'", arguments: [id])
+            let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: setIDs)
+            let results = try ChangeJournal.undoTurn(
+                db, turnID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
+                includesAsk: includesAsk)
+            if let indexer { try Self.reindexInside(db, noteIDs: noteIDs, indexer: indexer) }
+            return results
+        }
+    }
+
+    /// Parses the stored title and body before a write that keeps the body (restore, Mark as Mine, reindex).
+    /// Nil when no indexer is registered or the note is gone.
+    func currentIndexInput(noteID: String) async throws -> NoteIndexInput? {
+        guard let indexer = noteIndexer else { return nil }
+        let row = try await read { db -> (title: String?, body: String)? in
+            guard
+                let row = try Row.fetchOne(db, sql: "SELECT title, body FROM note WHERE id = ?", arguments: [noteID])
+            else { return nil }
+            let title: String? = row["title"]
+            let body: String = row["body"]
+            return (title, body)
+        }
+        guard let row else { return nil }
+        return indexer.index(title: row.title ?? "", body: row.body)
+    }
+
+    private static func reindexInside(_ db: Database, noteIDs: [String], indexer: any NoteIndexing) throws {
+        for noteID in noteIDs {
+            guard
+                let row = try Row.fetchOne(db, sql: "SELECT title, body FROM note WHERE id = ?", arguments: [noteID])
+            else { continue }
+            let title: String? = row["title"]
+            let body: String = row["body"]
+            let input = indexer.index(title: title ?? "", body: body)
+            try NoteGraph.write(db, noteID: noteID, input: input, author: ChangeAuthor.owner.rawValue)
         }
     }
 
@@ -1032,8 +1107,11 @@ public actor LocalStore {
 
     private func restoreNoteNow(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
+        let input = try await currentIndexInput(noteID: id)
         return try await write { db in
-            try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
+            let set = try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
+            return set
         }
     }
 
@@ -1051,6 +1129,7 @@ public actor LocalStore {
             try ChangeJournal.removeHistory(db, noteID: id, handlers: handlers)
         }
         try await requireFullTruncate()
+        try await sweepAttachmentFiles()
     }
 
     func deleteDictationNow(
@@ -1121,7 +1200,7 @@ public actor LocalStore {
             sql = """
                 SELECT note.id FROM note
                 JOIN note_fts ON note.rowid = note_fts.rowid
-                WHERE note_fts MATCH ? AND note.trashed_at IS NULL
+                WHERE note_fts MATCH ? AND note.trashed_at IS NULL AND note.is_template = 0
                 """
         case .chat:
             sql = """
@@ -1232,7 +1311,7 @@ public actor LocalStore {
                     SELECT tag_id FROM note_tag WHERE note_tag.note_id = note.id ORDER BY tag_id
                   )) AS tag_ids
                 FROM note
-                WHERE trashed_at IS NULL
+                WHERE trashed_at IS NULL AND is_template = 0
                 ORDER BY created_at DESC, id DESC
                 """
         case .chat:
@@ -1396,7 +1475,9 @@ public actor LocalStore {
     private func thinNow(at instant: Date, capBytes: Int?) async throws -> StorageReport {
         let cap = capBytes ?? HistoryThinning.defaultCap
         let outcome = try await write { db in
-            try HistoryThinning.apply(db, at: StoreTime.string(from: instant), capBytes: cap)
+            let outcome = try HistoryThinning.apply(db, at: StoreTime.string(from: instant), capBytes: cap)
+            try NoteGraph.dropStaleEvidence(db, noteID: nil)
+            return outcome
         }
         let overCap = outcome.report.overCap ? "1" : "0"
         let line = "thin dropped=\(outcome.dropped) pinned=\(outcome.pinnedVersions) overCap=\(overCap)"
@@ -1500,6 +1581,7 @@ public actor LocalStore {
         for path in paths {
             try removeRelative(path)
         }
+        try await sweepAttachmentFiles()
         try removePurgedAskAttachments(askPaths)
         if askDeleteCleanupPending {
             try await sweepAttachments()
@@ -1550,6 +1632,9 @@ public actor LocalStore {
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
+        try await write { db in
+            try NoteTitles.fillMissingKeys(db)
+        }
         try applyDirectoryFlags()
         try setMode(0o700, at: root)
         try setMode(0o600, at: databaseURL)
@@ -1575,6 +1660,7 @@ public actor LocalStore {
         // can still hold a wrapped file key in a freed page or the WAL.
         try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
         try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
+        try await sweepAttachmentFiles()
         if includesAsk { try await sweepAttachments() }
         let version = try await read { db in
             try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
@@ -1678,6 +1764,7 @@ public actor LocalStore {
         let v3 = try migrationSQL(name: "v3")
         let v4 = try migrationSQL(name: "v4-library-views")
         let v5 = try migrationSQL(name: "v5-personalization")
+        let notes = try migrationSQL(name: Self.notesMigration)
         let v6 = try migrationSQL(name: "v6-retry-previous")
         let meetings = try migrationSQL(name: Self.meetingMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1685,13 +1772,14 @@ public actor LocalStore {
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
         let v4Digest = SHA256.hash(data: Data(v4.utf8)).map { String(format: "%02x", $0) }.joined()
         let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
+        let notesDigest = SHA256.hash(data: Data(notes.utf8)).map { String(format: "%02x", $0) }.joined()
         let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
             v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest,
-            meetingDigest == Self.migrationMeetingDigest
+            meetingDigest == Self.migrationMeetingDigest, notesDigest == Self.migrationNotesDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1733,6 +1821,26 @@ public actor LocalStore {
             guard applied.isDisjoint(with: Self.meetingMigrationFormerNames) else { return }
             try db.execute(sql: meetings)
         }
+        migrator.registerMigration(Self.notesMigration, merging: Self.notesMigrationFormerNames) { db, applied in
+            guard !applied.isDisjoint(with: Self.notesMigrationFormerNames) else {
+                try db.execute(sql: notes)
+                return
+            }
+            // A former receipt skips the SQL only when the editor schema it left is exactly the pinned one, constraints,
+            // indexes and FTS triggers included; anything else must not authorize skipping the migration.
+            let definitions = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT sql FROM sqlite_schema
+                    WHERE tbl_name IN ('note', 'note_alias', 'note_property', 'property_type',
+                                       'graph_node', 'edge', 'edge_evidence', 'attachment')
+                      AND sql IS NOT NULL
+                    ORDER BY name
+                    """)
+            let digest = SHA256.hash(data: Data(definitions.joined(separator: "\0").utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            guard digest == Self.notesFormerSchemaDigest else { throw StoreError.cipherMismatch }
+        }
         return migrator
     }
 
@@ -1762,10 +1870,12 @@ public actor LocalStore {
         return result
     }
 
-    /// The journal handler has to be registered before retention, so a due trash purge drops versions.
+    /// The journal and graph handlers have to be registered before retention, so a due trash purge drops versions,
+    /// edges, aliases and properties.
     private func registerJournalHandler() {
         if journalHandlerReady { return }
         derivedHandlers.append(JournalDerivedData())
+        derivedHandlers.append(GraphDerivedData())
         derivedHandlers.append(MeetingDerivedData())
         if includesAsk { derivedHandlers.append(AskExcerptHandler()) }
         journalHandlerReady = true
@@ -1798,7 +1908,17 @@ public actor LocalStore {
 
     func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
         guard let pool else { throw StoreError.notOpen }
-        return try await pool.write(updates)
+        let flag = writeFlag
+        return try await pool.write { db in
+            flag.withLock { $0 = true }
+            defer { flag.withLock { $0 = false } }
+            return try updates(db)
+        }
+    }
+
+    /// Tests only: true while a write transaction of this store is open.
+    nonisolated var isInWriteTransaction: Bool {
+        writeFlag.withLock { $0 }
     }
 
     func read<T: Sendable>(_ value: @Sendable (Database) throws -> T) async throws -> T {
@@ -1894,6 +2014,11 @@ public actor LocalStore {
         try protect(audioURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
         try protect(stagingURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
         try protect(exportsURL, complete: false, excludeBackup: true)
+        // Attachments are backed up (add-notes-editor D12): Class A only, never excluded. The folder exists only once a
+        // note or a chat has an attachment (`ensureAttachmentsDirectory()`, add-ask's lazy creation).
+        if attachmentsDirectoryExists() {
+            try protect(attachmentsURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: false)
+        }
     }
 
     /// True when this process can set `NSURLFileProtectionComplete` on a file and read it back.
@@ -1976,7 +2101,7 @@ public actor LocalStore {
         return url
     }
 
-    private func writePrivate(_ data: Data, to url: URL) throws {
+    func writePrivate(_ data: Data, to url: URL) throws {
         let previous = umask(0o077)
         defer { _ = umask(previous) }
         do {
@@ -2056,5 +2181,16 @@ public actor LocalStore {
         } catch {
             return "unknown"
         }
+    }
+}
+
+extension String {
+    /// The text in native contiguous UTF-8. A body bridged from an `NSString` (an editor's text, an `NSString` edit)
+    /// reads every character through Objective-C; the parse, the section split, the taint diff and the binds each
+    /// walk it, so a long note's write converts it once at the store's door (add-notes-editor task 13.4).
+    var nativeUTF8: String {
+        var copy = self
+        copy.makeContiguousUTF8()
+        return copy
     }
 }

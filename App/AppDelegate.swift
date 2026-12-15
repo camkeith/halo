@@ -108,6 +108,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    /// The notes preferences (add-notes-editor D16, D17, D19).
+    private lazy var notesSettings = NotesSettings(defaults: .standard, history: historySettings)
+    /// Holds background notes work while a dictation runs (D22).
+    private let notesGate = NotesWorkGate()
+    /// Every note write the App makes (D15); created when the library opens, never for a test host.
+    private(set) var notesCoordinator: NotesCoordinator?
+    private var noteTermination: NoteTermination?
+    /// No-field dictation into today's note (D17); created with dictation.
+    private var today: TodayDictation?
+    /// What the main window's note views share (D18); created with the coordinator.
+    private var noteViews: NoteViewContext?
     /// Meetings (add-meeting-capture D19): created once the library opens, so a test host and a snapshot run have
     /// none, and nothing records before the store can journal it.
     private var meetings: MeetingCoordinator?
@@ -436,6 +447,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
     func openStore() async {
         guard let store = localStore else { return }
+        // HaloNotes indexes every body write from the first one after open (add-notes-editor D6).
+        await store.setNoteIndexer(NoteIndexAdapter())
         do {
             try await store.open()
         } catch {
@@ -467,7 +480,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         historySettingsModel.store = store
         startMeetings(store, root: StoreLocation.defaultRoot())
         await dictations?.attach(store)
+        startNotes(store)
         await startAsk(store)
+    }
+
+    /// The notes coordinator over the open library, and the launch backfill of notes never indexed (D6, D15). Runs
+    /// once: a second open report starts nothing again.
+    private func startNotes(_ store: LocalStore) {
+        guard notesCoordinator == nil else { return }
+        let coordinator = NotesCoordinator(store: store, settings: notesSettings, gate: notesGate)
+        coordinator.undoManager = { [weak self] in self?.mainWindowController?.window.undoManager }
+        coordinator.notesChanged = { [weak self] in
+            guard let self else { return }
+            Task { await self.libraryModel.reload() }
+        }
+        notesCoordinator = coordinator
+        noteTermination = NoteTermination(coordinator: coordinator)
+        let noteViews = makeNoteViews(coordinator)
+        self.noteViews = noteViews
+        libraryModel.attachNotes(noteViews)
+        if LibrarySectionRegistry.shipping.showsNoteActions {
+            statusItemController?.menu.openToday = { [weak self] in self?.openToday() }
+        }
+        NotesBackfill(store: store, gate: notesGate).start()
+    }
+
+    /// The note views' context: the window's stack, the library's notes and tags for completion, and the Dictate
+    /// item over the live controller (D11, D18).
+    private func makeNoteViews(_ coordinator: NotesCoordinator) -> NoteViewContext {
+        let context = NoteViewContext.live(coordinator: coordinator, settings: notesSettings) { [weak self] in
+            self?.modelEgressSettings.isOffline ?? false
+        }
+        context.openNote = { [weak self] id in self?.libraryModel.state.open(.item(.note, id)) }
+        context.isOpenInWindow = { [weak self] id in
+            self?.libraryModel.state.path.contains(.item(.note, id)) ?? false
+        }
+        context.notes = { [weak self] in
+            guard let self else { return [] }
+            let folders = Dictionary(
+                libraryModel.state.snapshot.folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            return libraryModel.state.snapshot.notes.map {
+                NoteCandidate(title: $0.title, folderPath: $0.folderID.flatMap { folders[$0] })
+            }
+        }
+        context.tags = { [weak self] in self?.libraryModel.state.snapshot.tags.map(\.path) ?? [] }
+        context.dictation = NoteDictation(
+            isReady: { [weak self] in
+                guard let report = self?.healthMonitor?.report, self?.dictation != nil else { return false }
+                return report.hotkeyReady && report.microphone == .granted
+            },
+            isListening: { [weak self] in
+                switch self?.dictation?.controller.state {
+                case .listening?, .paused?: true
+                default: false
+                }
+            },
+            level: { [weak self] in self?.dictation?.controller.level ?? -160 },
+            toggle: { [weak self] in
+                guard let controller = self?.dictation?.controller else { return }
+                switch controller.state {
+                case .listening, .paused: controller.stop()
+                default: controller.startFromMenu()
+                }
+            })
+        return context
+    }
+
+    /// A no-field notice's Open Today: the daily note that got the words, even after midnight, else today's (D17).
+    func openDictatedToday() {
+        guard let today else { return openToday() }
+        showMainWindow()
+        Task {
+            do {
+                guard let id = try await today.noteToOpen() else { return }
+                libraryModel.state.open(.item(.note, id))
+            } catch {
+                HaloLog.notes.notice("notes today failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
+    }
+
+    /// File › Today and the status item's Open Today: today's note in the main window, created when missing (D16).
+    func openToday() {
+        guard let coordinator = notesCoordinator else { return }
+        showMainWindow()
+        Task {
+            do {
+                let id = try await coordinator.openToday()
+                libraryModel.state.open(.item(.note, id))
+            } catch {
+                HaloLog.notes.notice("notes today failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
     }
 
     func installAskWebProviderSettings(
@@ -1129,9 +1233,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     #endif
 
+    /// Waits for Ask's replies (add-ask D57), then for note writes (add-notes-editor D7), before Halo quits. Ask goes
+    /// first, so it still sees the quit's Apple event and never stalls a logout on its alert.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if let askQuit { return askQuit.request(reply: sender.reply(toApplicationShouldTerminate:)) }
-        return .terminateNow
+        let notes = noteTermination
+        if let askQuit {
+            let reply = askQuit.request { quit in
+                guard quit, let notes else { return sender.reply(toApplicationShouldTerminate: quit) }
+                _ = notes.request { sender.reply(toApplicationShouldTerminate: $0) }
+            }
+            if reply != .terminateNow { return reply }
+        }
+        guard let notes else { return .terminateNow }
+        return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -1267,6 +1381,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 postPaneOutcome: { [weak self] in self?.notices?.post($0.notice) },
                 commonWords: dictation.commonWords,
                 history: historySettingsModel,
+                notes: notesSettings,
+                templates: { [weak self] in
+                    guard let store = self?.notesCoordinator?.store, let rows = try? await store.templates() else {
+                        return []
+                    }
+                    return rows.map { NotesSettingsViewState.Template(id: $0.id, title: $0.title) }
+                },
+                openTodayRecorder: { AnyView(InAppShortcuts.recorder(.openToday)) },
                 network: modelEgressSettings,
                 updates: updates,
                 report: { monitor.report },
@@ -1331,13 +1453,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 selfTests: selfTests,
                 languageModels: languageModels,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
-                resetSettings: { [weak self] in
+                resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
-                            player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() })
+                            player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
+                            notes: notes)
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -1404,15 +1527,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if history.state.confirmation != nil || history.state.needsLibrary { showSettings(tab: "Privacy") }
     }
 
-    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on and
-    /// dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
+    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on,
+    /// notes (add-notes-editor D21) and dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
     /// D2).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
         alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, player: TranscriptPlayer?,
-        shortcuts: @MainActor () -> Void
+        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil
     ) async {
         player?.resetSpeeds()
         dictation.resetDictation()
@@ -1420,6 +1543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cleanup.resetCleanup()
         personalization.reset()
         alwaysOn.reset()
+        notes?.reset()
         await history.reset()
     }
 
@@ -1516,6 +1640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// D11).
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
+        wiring.openToday = { [weak self] in self?.openToday() }
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)
         let actions = StatusItemController.Actions(
@@ -1541,6 +1666,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bar = FloatingBarController(
             dictation: controller, notices: notices,
             pauseShortcut: { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.pauseDictation)) })
+        let today = TodayDictation(
+            settings: notesSettings, coordinator: { [weak self] in self?.notesCoordinator }, keepsDictations: keeps)
+        self.today = today
         floatingBar = bar
         notices.bar = bar
         notices.toast = notificationToasts
@@ -1567,10 +1695,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     await self?.history?.hasCommittedTranscript(session: session) ?? false
                 },
                 quickAsk: { [weak self] in self?.dialQuickAsk },
-                gettingReady: gettingReady
+                gettingReady: gettingReady,
+                savesToToday: { today.destinations().contains(.today) }
             ))
         controller.onRecordMeeting = { [weak self] in self?.toggleMeeting() }
         self.island = island
+        today.destinationsChanged = { [weak island] in island?.noFieldDestinationsChanged() }
         tools.host = island.host
         // Quick Ask in the dial (add-ask D22): the slot shows only while Ask runs and Quick Ask exists.
         tools.openQuickAsk = { [weak self] in self?.quickAsk?.summon() }
@@ -1584,6 +1714,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         askRing.attach(island.host)
         bar.start()
         island.start()
+        // Notes work waits while a dictation runs (D22); a no-field dictation goes into Today after its outcome (D17).
+        let gate = notesGate
+        Task { await gate.follow(controller.signals()) }
+        Task {
+            await today.follow(controller.signals()) { id in
+                controller.lastTranscript?.sessionID == id ? controller.lastTranscript?.text : nil
+            }
+        }
         observeDictation()
         observeNoticeHealth()
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -1671,6 +1809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         effects.openPane = { $0.open() }
         effects.openModels = { [weak self] in self?.showSettings(tab: "Models") }
         effects.openDictations = { [weak self] id in self?.openDictations(selecting: id) }
+        effects.openToday = { [weak self] in self?.openDictatedToday() }
         effects.openMainWindow = { [weak self] in self?.showMainWindow() }
         effects.restartSpeech = { [weak self] in self?.restartSpeech() }
         effects.downloadModel = { [weak self] id in self?.resourceCoordinator?.install(id) }
@@ -1883,7 +2022,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func makeMainWindowController() -> MainWindowController {
-        MainWindowController(model: libraryModel, dictations: dictations, ask: askSession)
+        MainWindowController(
+            model: libraryModel, dictations: dictations, ask: askSession, notes: { [weak self] in self?.noteViews })
     }
 
     /// Every new status, whoever read it, reaches the notch here; the status menu follows through `observeDictation`.
@@ -2004,6 +2144,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         performLibrary(.moveToTrash)
     }
 
+    // MARK: Note commands (add-notes-editor D7, D16)
+
+    /// File › New Note (⌘N): "Untitled" in the folder the window shows, if any, opened with its title selected.
+    @objc func newNote(_ sender: Any?) {
+        guard noteViews != nil else { return }
+        showMainWindow()
+        libraryModel.newNote()
+    }
+
+    /// File › Today (⌘T).
+    @objc func openTodayNote(_ sender: Any?) {
+        openToday()
+    }
+
+    /// File › New Note from Template…: a new note in the window's folder, started from the chosen template.
+    @objc func newNoteFromTemplate(_ sender: Any?) {
+        guard let context = noteViews else { return }
+        showMainWindow()
+        let folderID: String? =
+            if case .folder(let id) = libraryModel.state.destination { id } else { nil }
+        mainWindowController?.presentTemplates(.newNote) { templateID in
+            Task {
+                do {
+                    let id = try await context.coordinator.newNote(folderID: folderID)
+                    try await context.coordinator.insertTemplate(templateID, into: id, at: 0)
+                    context.openNote(id)
+                } catch {
+                    HaloLog.notes.notice(
+                        "notes template failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                }
+            }
+        }
+    }
+
+    /// File › Templates…
+    @objc func showNoteTemplates(_ sender: Any?) {
+        guard noteViews != nil else { return }
+        showMainWindow()
+        mainWindowController?.presentTemplates(.manage)
+    }
+
     /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18).
     @objc func toggleMeetingRecording(_ sender: Any?) {
         toggleMeeting()
@@ -2027,12 +2208,16 @@ extension AppDelegate: NSMenuItemValidation {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
         if menuItem.action == #selector(stopAllAskReplies(_:)) { return canStopAllAskReplies }
-        if menuItem.action == #selector(correctDictation(_:)) {
+        switch menuItem.action {
+        case #selector(newNote(_:)), #selector(openTodayNote(_:)), #selector(newNoteFromTemplate(_:)),
+            #selector(showNoteTemplates(_:)):
+            return noteViews != nil
+        case #selector(correctDictation(_:)):
             return mainWindowController?.correctableDictation != nil
-        }
-        if menuItem.action == #selector(checkForUpdates(_:)) {
+        case #selector(checkForUpdates(_:)):
             return updates.policy.canCheckNow
+        default:
+            return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
         }
-        return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }
 }

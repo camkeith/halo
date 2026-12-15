@@ -14,10 +14,12 @@ enum LibraryOwnerViews {
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
     static let sections: Set<LibrarySection> = [.dictations]
 
-    /// Missing owners leave their references to the built-in view.
-    static func make(library: LibraryWindowModel, dictations: DictationsModel?, ask: AskSession? = nil)
-        -> @MainActor (LibraryItemRef) -> AnyView?
-    {
+    /// Missing owners leave their references to the built-in view; a note opens once `notes` has a context (the
+    /// library opened, add-notes-editor D18).
+    static func make(
+        library: LibraryWindowModel, dictations: DictationsModel?, ask: AskSession? = nil,
+        notes: @escaping @MainActor () -> NoteViewContext? = { nil }
+    ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
         return { [weak library] ref in
@@ -35,6 +37,9 @@ enum LibraryOwnerViews {
                 // Read at each call: the context arrives when the library opens, after the window may exist.
                 guard let library, let context = library.meetingPages else { return nil }
                 return AnyView(MeetingItemRoot(id: id, context: context, library: library))
+            case .item(.note, let id):
+                guard let context = notes() else { return nil }
+                return AnyView(NoteItemView(host: context.makeHost(noteID: id)).id(id))
             default:
                 return nil
             }

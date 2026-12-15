@@ -683,13 +683,15 @@ public struct InputEnvironment: Sendable, Equatable {
         // The App's own actions (improve-notch-island D20), dispatched by `ShortcutHandlers`.
         case .showHaloControls, .hideWhilePresenting, .undoAIEdit, .openDictations: break
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
+        case .openToday: break  // the App opens today's note (add-notes-editor D16)
         case .quickAsk: break  // registered and handled by `QuickAskShortcut` (add-ask D12)
         }
     }
 
     /// Inserts the last transcript into the current field through the insertion engine, with no focus-change rule
-    /// (D9). Does nothing when none is stored. `asSpoken` inserts the raw words instead of the cleaned text (the
-    /// status menu's Option alternate, add-dictation-cleanup D9).
+    /// (D9), or into Halo's own focused text view in process (add-notes-editor D8). Does nothing when none is stored.
+    /// `asSpoken` inserts the raw words instead of the cleaned text (the status menu's Option alternate,
+    /// add-dictation-cleanup D9).
     public func pasteLast(asSpoken: Bool = false) {
         guard let last = lastTranscript else { return }
         let text = asSpoken ? last.rawText : last.text
@@ -715,6 +717,7 @@ public struct InputEnvironment: Sendable, Equatable {
             guard let self else { return }
             defer { pendingPastes[id] = nil }
             guard permit.open.withLock({ $0 }) else { return }
+            if inserter.insertInProcess(text) != nil { return }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility,
                 ownWindow: inserter.ownWindow)
@@ -1285,8 +1288,13 @@ public struct InputEnvironment: Sendable, Equatable {
                 // Halo's own field is asked first (add-ask D13). A session started in the composer must never retarget
                 // to another app, so only the password field check sees that app's target.
                 var composer = inserting ? inProcessTarget?() : nil
+                // A note editor of Halo's own takes the words in process (add-notes-editor D8): no insertion target,
+                // no caret context and no planner. `releaseTarget` reads nothing while the note has the focus (M22);
+                // the password field check for this route is `ownWindow.focus()` below. A hands-free session that
+                // started in another app's text field is refused, as for the Ask composer (M27).
+                let inProcess = inserting && composer == nil && session.composer == nil && inserter.ownTarget() != nil
                 let released = await releaseTarget(start: start)
-                var now = inserting && composer == nil && session.composer == nil ? released : nil
+                var now = inserting && !inProcess && composer == nil && session.composer == nil ? released : nil
                 // A password field at key release, at this read or at key-down refuses the words before anything
                 // sees them, and wins over the hands-free focus rule and a late Esc. The key-down read counts too: it
                 // can return after release, when the machine no longer cancels for it (fix-secure-field-history D1,
@@ -1351,7 +1359,7 @@ public struct InputEnvironment: Sendable, Equatable {
                     // In Halo's own window the words go where the focus is when they are written, not to the target
                     // read above, so its focus is checked once more. Nothing suspends between this and that write
                     // (D14). Words for the Ask composer get the same check: its focus can move to the Exa key field.
-                    if refusal == nil, composer != nil || now?.app.pid == inserter.ownWindow.pid,
+                    if refusal == nil, composer != nil || inProcess || now?.app.pid == inserter.ownWindow.pid,
                         case .focused(let element) = inserter.ownWindow.focus(), element.isSecure
                     {
                         refusal = refuseSecure(session, now)
@@ -1374,6 +1382,20 @@ public struct InputEnvironment: Sendable, Equatable {
                             keep(personalized, language: transcript.language, session: session, cancelled: false)
                             if let holding {
                                 outcome = .failed(.notInserted(holding, appName: startApp?.name))
+                            } else if inProcess, session.mode != .pushToTalk, start?.hasTextField == true,
+                                start?.app.pid != inserter.ownWindow.pid
+                            {
+                                // The words were meant for the field the hands-free session started in, not the
+                                // note that has the focus now (D7's focus-change rule, M27).
+                                outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
+                            } else if inProcess, let inserted = inserter.insertInProcess(text) {
+                                session.snapshot?.cancel()
+                                session.appName = frontmost()?.name
+                                insertionTiming.pasteDispatchHostTime = mach_absolute_time()
+                                insertionTiming.insertedText = text
+                                landed(session, outcome: inserted.outcome)
+                                insertion = inserted
+                                outcome = inserted.outcome
                             } else if let composer {
                                 let lockedInOtherApp =
                                     session.mode != .pushToTalk && session.composer == nil
@@ -1457,7 +1479,10 @@ public struct InputEnvironment: Sendable, Equatable {
     /// check (fix-secure-field-history D1). Nil while Halo's own field has the focus: the words go there and it is never
     /// a password field, so the app under Quick Ask is not read (add-ask D44).
     private func releaseTarget(start: InsertionTarget?) async -> InsertionTarget? {
-        guard inProcessTarget?() == nil, let app = frontmost() ?? start?.app else { return nil }
+        // A focused note editor of Halo's own is never a password field and takes no target read (add-notes-editor D8).
+        guard inProcessTarget?() == nil, inserter.ownTarget() == nil, let app = frontmost() ?? start?.app else {
+            return nil
+        }
         return await InsertionTarget.capture(
             app: app, readFocus: typingAllowed(app), accessibility: accessibility, ownWindow: inserter.ownWindow)
     }
@@ -1544,7 +1569,8 @@ public struct InputEnvironment: Sendable, Equatable {
             session.glossaryComplete = true
             sendVocabulary(session)
         }
-        guard let target, let element = target.element else { return nil }
+        // Halo's own text view takes the words in process with no context read (add-notes-editor D8).
+        guard let target, let element = target.element, inserter.ownTarget() == nil else { return nil }
         let record = learningRecord(for: target)
         var options = contextOptions(for: target)
         guard !options.isEmpty else { return nil }

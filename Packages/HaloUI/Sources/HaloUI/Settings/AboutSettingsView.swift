@@ -8,11 +8,14 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         public var id: String
         public var name: String
         public var detail: String
+        /// The bundled license text Halo shows for this credit, by document id; nil when none is bundled.
+        public var license: String?
 
-        public init(id: String, name: String, detail: String) {
+        public init(id: String, name: String, detail: String, license: String? = nil) {
             self.id = id
             self.name = name
             self.detail = detail
+            self.license = license
         }
     }
 
@@ -41,6 +44,10 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "crypto", name: "swift-crypto", detail: "Apache License 2.0."),
         Credit(id: "eventsource", name: "EventSource", detail: "MIT license."),
         Credit(id: "numerics", name: "Swift Numerics", detail: "Apache License 2.0."),
+        Credit(
+            id: "swift-markdown", name: "swift-markdown", detail: "Apache License 2.0.",
+            license: "swift-markdown-license"),
+        Credit(id: "cmark-gfm", name: "cmark-gfm", detail: "BSD 2-Clause License.", license: "cmark-gfm-license"),
     ]
 
     /// Only a Distribution build links Sparkle, so About lists it only beside the bundled notice.
@@ -62,6 +69,8 @@ public struct AboutSettingsActions: Sendable {
     public var openIssues: @MainActor @Sendable () -> Void
     public var openLicense: @MainActor @Sendable () -> Void
     public var openLicensing: @MainActor @Sendable () -> Void
+    /// Shows a bundled third-party license text inside Halo, by document id (add-notes-editor D21).
+    public var openCreditLicense: @MainActor @Sendable (String) -> Void
     /// Opens the full license texts of everything Halo ships with. Nil only in a build that lacks the file.
     public var openThirdPartyNotices: (@MainActor @Sendable () -> Void)?
     public var openSparkleNotice: (@MainActor @Sendable () -> Void)?
@@ -73,6 +82,7 @@ public struct AboutSettingsActions: Sendable {
         openIssues: @escaping @MainActor @Sendable () -> Void = {},
         openLicense: @escaping @MainActor @Sendable () -> Void = {},
         openLicensing: @escaping @MainActor @Sendable () -> Void = {},
+        openCreditLicense: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         openThirdPartyNotices: (@MainActor @Sendable () -> Void)? = nil,
         openSparkleNotice: (@MainActor @Sendable () -> Void)? = nil
     ) {
@@ -82,6 +92,7 @@ public struct AboutSettingsActions: Sendable {
         self.openIssues = openIssues
         self.openLicense = openLicense
         self.openLicensing = openLicensing
+        self.openCreditLicense = openCreditLicense
         self.openThirdPartyNotices = openThirdPartyNotices
         self.openSparkleNotice = openSparkleNotice
     }
@@ -112,6 +123,8 @@ public struct AboutSettingsView: View {
         + "Organizations at or over either limit need a commercial license."
     public static let licenseTitle = "License text on GitHub"
     public static let licensingTitle = "Free use and commercial licenses on GitHub"
+    /// A credit's bundled license, shown inside Halo.
+    public static let creditLicenseTitle = "License"
 
     /// Each increase of `acknowledgementsRequest` (Help › Acknowledgements) scrolls the pane to its Acknowledgements
     /// section once its rows are measured.
@@ -171,11 +184,19 @@ public struct AboutSettingsView: View {
             }
             Section {
                 ForEach(credits) { credit in
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                        Text(credit.name)
-                            .haloTextStyle(HaloTokens.Typography.body)
-                            .foregroundStyle(HaloTokens.Color.ink.color)
-                        SettingsLine(text: credit.detail)
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
+                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                            Text(credit.name)
+                                .haloTextStyle(HaloTokens.Typography.body)
+                                .foregroundStyle(HaloTokens.Color.ink.color)
+                            SettingsLine(text: credit.detail)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if let license = credit.license {
+                            // Opens the license text in a Halo window, never the browser.
+                            Button(Self.creditLicenseTitle) { actions.openCreditLicense(license) }
+                                .accessibilityLabel("\(credit.name) \(Self.creditLicenseTitle)")
+                        }
                     }
                 }
                 if let openNotices = actions.openThirdPartyNotices {

@@ -7,9 +7,14 @@ let package = Package(
     products: [
         .library(name: "HaloUI", targets: ["HaloUI"])
     ],
+    dependencies: [
+        .package(path: "../HaloCore"),
+        .package(path: "../HaloNotes"),
+    ],
     targets: [
         .target(
             name: "HaloUI",
+            dependencies: ["HaloCore", "HaloNotes"],
             resources: [.copy("Resources/Fonts"), .copy("Resources/Brand"), .copy("Resources/Glyphs")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),

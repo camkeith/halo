@@ -303,4 +303,25 @@ p=""
 grep -qF 'com.apple.security.personal-information.calendars' <<< "$ents" || p+="entitlement com.apple.security.personal-information.calendars missing; "
 report 18 meeting "$p"
 
+# 19. Notes confinement (add-notes-editor D2): neither service carries swift-markdown
+#     or HaloNotes symbols, and no image carries SymbolKit (a defensive clause: SwiftPM prunes swift-markdown's
+#     plugin-only SymbolKit today). Symbols are captured before grep, so a closed pipe cannot hide a hit.
+p=""
+for b in "$(executable "$SPEECH")" "$(executable "$LLM")"; do
+    if [ ! -f "$b" ]; then
+        p+="missing $(basename "$b"); "
+        continue
+    fi
+    syms=$(nm -j "$b" 2>/dev/null)
+    grep -qE '8Markdown|9HaloNotes|SymbolKit' <<< "$syms" && p+="Markdown, HaloNotes or SymbolKit symbols in $(basename "$b"); "
+done
+app_images=("$(executable "$APP")")
+[ -f "$APP/Contents/MacOS/Halo.debug.dylib" ] && app_images+=("$APP/Contents/MacOS/Halo.debug.dylib")
+for b in "${app_images[@]}"; do
+    [ -f "$b" ] || { p+="missing $(basename "$b"); "; continue; }
+    syms=$(nm -j "$b" 2>/dev/null)
+    grep -qF 'SymbolKit' <<< "$syms" && p+="SymbolKit symbols in $(basename "$b"); "
+done
+report 19 notesConfinement "$p"
+
 exit "$failed"

@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// What the palette needs from the window to decide which commands can act now (design.md D10).
 public struct PaletteContext: Equatable, Sendable {
@@ -139,6 +140,8 @@ public struct OverlayRow: Equatable, Sendable, Identifiable {
         case tag(String)
         /// Runs the full search with this text (the toolbar field gets it).
         case search(String)
+        /// Creates a note with this title and opens it (add-notes-editor D18).
+        case createNote(String)
         /// Opens Ask with this text in the composer (add-ask D16), the palette's last row.
         case ask(String)
     }
@@ -202,6 +205,10 @@ public struct CommandOverlayState: Sendable {
     private let commandMatcher: TitleMatcher
     private let titleMatcher: TitleMatcher
     private let targets: [String: (target: OverlayRow.Target, secondary: String?)]
+    /// The switcher offers "Create note" only with Notes shipped, and only when no listed note has the typed title
+    /// (`TitleKey`, the store's title rule).
+    private let createsNotes: Bool
+    private let noteTitleKeys: Set<String>
 
     public init(mode: Mode, context: PaletteContext, catalog: OverlayCatalog) {
         self.mode = mode
@@ -234,6 +241,8 @@ public struct CommandOverlayState: Sendable {
         }
         titleMatcher = TitleMatcher(candidates)
         self.targets = targets
+        createsNotes = mode == .switcher && context.registry.visibleKinds.contains(.note)
+        noteTitleKeys = Set(catalog.items.filter { $0.kind == .note }.map { TitleKey.make($0.title) })
         rebuild()
     }
 
@@ -295,6 +304,10 @@ public struct CommandOverlayState: Sendable {
                         target: .ask(query), title: "Ask Halo \u{201C}\(query)\u{201D}", secondary: nil,
                         hint: nil))
             }
+        }
+        if createsNotes && !query.isEmpty && !noteTitleKeys.contains(TitleKey.make(query)) {
+            rows.append(
+                OverlayRow(target: .createNote(query), title: "Create note '\(query)'", secondary: nil, hint: nil))
         }
         self.rows = rows
     }

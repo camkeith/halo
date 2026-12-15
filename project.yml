@@ -49,6 +49,8 @@ packages:
     path: Packages/HaloPlatform
   HaloData:
     path: Packages/HaloData
+  HaloNotes:
+    path: Packages/HaloNotes
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
@@ -77,6 +79,7 @@ targetTemplates:
       - package: HaloModels
       - package: HaloPlatform
       - package: HaloData
+      - package: HaloNotes
       - target: HaloSpeech
       - target: HaloLLM
     settings:
@@ -189,6 +192,8 @@ targets:
         link: false
       - package: HaloData
         link: false
+      - package: HaloNotes
+        link: false
     settings:
       base:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo
@@ -216,6 +221,7 @@ schemes:
         - package: HaloModels/HaloModelsTests
         - package: HaloPlatform/HaloPlatformTests
         - package: HaloData/HaloDataTests
+        - package: HaloNotes/HaloNotesTests
         - package: HaloML/HaloSpeechEngineTests
         - package: HaloML/HaloLLMEngineTests
       # HubResumeTests checks that HubModelFileSource ignores both; nothing reads them otherwise.

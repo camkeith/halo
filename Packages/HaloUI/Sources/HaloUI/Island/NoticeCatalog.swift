@@ -19,6 +19,8 @@ public enum NoticeCatalog {
         symbol: "mic.and.signal.meter", verb: "Choose a microphone", effect: .chooseMicrophone, activates: .none)
     private static let openInDictations = Action(
         symbol: "tray.full", verb: "Open in Dictations", effect: .openLastDictation, activates: .halo)
+    private static let openTodayNote = Action(
+        symbol: "note.text", verb: "Open Today", effect: .openToday, activates: .halo)
     private static let pasteIntoCurrentApp = Action(
         symbol: "text.insert", verb: "Paste into the current app", effect: .pasteLast, activates: .none)
 
@@ -48,6 +50,8 @@ public enum NoticeCatalog {
             case invalidFolder = "Another folder in the same place already has that name, or the folder is gone."
             case invalidTag = "Tags use letters, digits, _ and -, with / between levels."
             case failed = "Halo couldn't save the change to your library."
+            /// A note's edits could not be saved (add-notes-editor D7).
+            case notesNotSaved = "Halo couldn't save your edits. Reopen the note to retry."
         }
 
         public enum UndoFailure: Sendable { case erased, expired, failed }
@@ -186,6 +190,20 @@ public enum NoticeCatalog {
         make(
             .d3, key: "outcome", .p1, .info, .symbol("doc.on.clipboard"), "No text field.",
             "Copied. Press \u{2318}V to paste.", nil, home: .menuLine)
+    }
+
+    /// D2 or D3 by where a dictation with no text field was kept (add-notes-editor D17). Today's note, alone or with
+    /// Dictations, says so, and Open shows today's note.
+    public static func noField(savedTo: NoFieldDestinations) -> HaloNotice {
+        switch (savedTo.contains(.dictations), savedTo.contains(.today)) {
+        case (true, false): d2()
+        case (false, false): d3()
+        case (let dictations, true):
+            make(
+                .d2, key: "outcome", .p1, .info, .symbol("tray.and.arrow.down"), "No text field.",
+                dictations ? "Saved to Dictations and Today." : "Saved to Today.", openTodayNote,
+                home: dictations ? .dictations : .menuLine)
+        }
     }
 
     /// The pasteboard rejected the payload before Halo could send the paste shortcut.

@@ -36,6 +36,8 @@ final class DictationWiring {
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
+    /// The recorded Open Today chord fired (add-notes-editor D16); the App opens today's note with Halo activated.
+    var openToday: @MainActor () -> Void = {}
     private let tap: KeyEventTap
     private let monitor: HealthMonitor
     private let chromium: ChromiumAccessibility
@@ -86,6 +88,8 @@ final class DictationWiring {
         self.accessibility = accessibility
         let inserter = TextInserter.live(
             sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility)
+        // A focused note editor takes the words in process, first-party, before any other route (add-notes-editor D8).
+        inserter.ownTarget = { OwnTextTargetProvider.current() }
         self.inserter = inserter
         let shortcuts = DictationShortcuts.live
         // The output route is read off the hotkey path and cached for the announcer (improve-notch-island D18).
@@ -127,6 +131,8 @@ final class DictationWiring {
         shortcuts.handlers.dictation = { [weak self] action in
             if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
         }
+        // Open Today goes to the App, not the dictation controller (add-notes-editor D16).
+        shortcuts.handlers.openToday = { [weak self] in self?.openToday() }
         shortcuts.install()
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()

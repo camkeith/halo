@@ -315,9 +315,10 @@ import struct SwiftUI.Binding
     }
 
     @Test func subtitleCountsShownItems() {
-        var state = state(.shipping)
-        // Home shows meetings and dictations, so it counts items.
-        #expect(state.subtitle == "2 items")
+        // Home shows notes, meetings and dictations, so it counts items; with dictations alone it names them.
+        #expect(self.state(.shipping).subtitle == "4 items")
+        var state = state(LibraryTestSupport.dictationsOnly)
+        #expect(state.subtitle == "2 dictations")
         state.select(.section(.dictations))
         #expect(state.subtitle == "2 dictations")
         #expect(self.state().subtitle == "4 items")
@@ -420,10 +421,10 @@ import struct SwiftUI.Binding
     /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root
     /// being its Timeline, and its count is the rows the owner reports inside the Lens range (D3, D18).
     @Test func anOwnedSectionRootHasItsModesAndTheLens() {
-        var state = state(.shipping)
+        var state = state(LibraryTestSupport.dictationsOnly)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
-        #expect(state.subtitle == "1 item")
+        #expect(state.subtitle == "1 dictation")
         state.select(.section(.dictations))
         #expect(state.availableModes == [.timeline, .list])
         #expect(
@@ -501,7 +502,7 @@ import struct SwiftUI.Binding
     }
 
     @Test func visibleRowsAreChronologicalOnlyInTheTimeline() {
-        var state = state(.shipping)
+        var state = state(LibraryTestSupport.dictationsOnly)
         #expect(state.visibleRowIDs == ["dictation:d2", "dictation:d1"])
         state.setMode(.list)
         #expect(state.visibleRowIDs == ["dictation:d1", "dictation:d2"])

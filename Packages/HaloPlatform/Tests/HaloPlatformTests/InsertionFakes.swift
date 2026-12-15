@@ -230,7 +230,7 @@ final class FakePasteboard: PasteboardWriting {
 
     func writePromise(_ text: String) -> PasteboardWriteResult { .written(changeCount: write(.promise(text))) }
 
-    func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
+    func writePlain(_ text: String, markers: Bool, dictated: Bool) -> PasteboardWriteResult {
         if rejectsPlainWrites { return .rejected(previous: changeCount, prepared: nil) }
         return .written(changeCount: write(.plain(text)))
     }

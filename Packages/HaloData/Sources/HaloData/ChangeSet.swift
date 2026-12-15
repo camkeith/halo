@@ -15,7 +15,7 @@ public enum UndoState: String, Sendable, Equatable {
     case undone
 }
 
-/// What one undo did. `keptFields` names `title` or `body` when that field was left as it is.
+/// What one undo did. `keptFields` names each field that was left as it is (`title`, `body`, `trashed_at`, ...).
 /// A kept title is not copied into the recorded change set.
 public struct UndoResult: Sendable, Equatable {
     public var changeSetID: String
@@ -31,11 +31,44 @@ enum ChangeJournal {
     private static let pinMonths = 12
 
     /// Inserts the note, an empty undo base, the body version, and one `created-note` change set.
-    static func createNote(_ db: Database, title: String?, body: String, createdAt: String) throws -> String {
+    /// Throws `titleTaken` when a note not in Trash holds the title. `runs` nil labels the body first-party. A
+    /// `folderID` that names no folder throws `invalidFolder`. A `dailyDate` (`YYYY-MM-DD`) held by a note not in
+    /// Trash throws `dailyNoteExists`; one held by a trashed note is released from it, so the trashed note becomes an
+    /// ordinary note (add-notes-editor D16).
+    static func createNote(
+        _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
+        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
+    ) throws -> String {
+        try NoteTitles.requireFree(db, title: title, excluding: nil)
+        try Folders.requireFolder(db, id: folderID)
+        if let dailyDate {
+            guard dailyDate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
+            else { throw StoreError.invalidJournal }
+            let holder = try Row.fetchOne(
+                db, sql: "SELECT trashed_at FROM note WHERE daily_date = ?", arguments: [dailyDate])
+            if let holder {
+                let trashedAt: String? = holder["trashed_at"]
+                guard trashedAt != nil else { throw StoreError.dailyNoteExists }
+                try db.execute(sql: "UPDATE note SET daily_date = NULL WHERE daily_date = ?", arguments: [dailyDate])
+            }
+        }
+        let taint =
+            try runs.map {
+                TaintRuns.encode(
+                    try TaintRuns.stored(
+                        previousBody: "", previousRuns: [], nextBody: body, claimed: $0, author: .owner))
+            } ?? "[]"
         let noteID = UUID().uuidString.lowercased()
         try db.execute(
-            sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
-            arguments: [noteID, createdAt, title, body]
+            sql: """
+                INSERT INTO note (
+                  id, created_at, title, body, title_key, folder_id, daily_date, is_template, indexed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                noteID, createdAt, title, body, NoteTitles.key(title), folderID, dailyDate, isTemplate ? 1 : 0,
+                indexedAt,
+            ]
         )
         let beforeID: String
         let afterID: String
@@ -52,7 +85,7 @@ enum ChangeJournal {
             _ = try SectionManifest.insertVersion(
                 db, noteID: noteID, body: "", createdAt: createdAt, versionID: beforeID)
             _ = try SectionManifest.insertVersion(
-                db, noteID: noteID, body: body, createdAt: createdAt, versionID: afterID)
+                db, noteID: noteID, body: body, createdAt: createdAt, versionID: afterID, taintRuns: taint)
         }
         var fields = [Field(objectID: noteID, name: "body", beforeVersionID: beforeID, afterVersionID: afterID)]
         if title != nil {
@@ -72,7 +105,8 @@ enum ChangeJournal {
 
     /// One change set. The same body and the same taint do not insert a version. A failed commit writes nothing.
     /// `runs == nil` keeps unchanged labels and uses the author default for new units. An empty list claims
-    /// every unit is first-party.
+    /// every unit is first-party. `indexedAt` is stored with the row update (nil when no indexer runs), so the
+    /// index does not cost a second full-text update of the body.
     static func commit(
         _ db: Database,
         noteID: String,
@@ -81,30 +115,110 @@ enum ChangeJournal {
         author: ChangeAuthor,
         turnID: String?,
         runs: [TaintRun]?,
-        createdAt: String
+        createdAt: String,
+        indexedAt: String? = nil
     ) throws -> String {
+        let fields = try applyEdit(
+            db, noteID: noteID, title: title, body: body, author: author, runs: runs, createdAt: createdAt,
+            indexedAt: indexedAt)
+        guard !fields.isEmpty else { throw StoreError.invalidJournal }
+        return try insertSet(
+            db,
+            refs: noteRefs(noteID),
+            author: author,
+            turnID: turnID,
+            messageKey: "edited-note",
+            createdAt: createdAt,
+            fields: fields
+        )
+    }
+
+    /// Several notes' titles and bodies as one change set and one Undo (add-notes-editor D15). Every note must
+    /// still be at its expected version, or `StoreError.conflict` is thrown before anything is written. Returns the
+    /// fields to record; the caller indexes the bodies and records the set with `record`.
+    /// `exactRuns` stores each edit's runs as given (a restored version's own runs, D14) instead of merging them
+    /// with the current labels, so a restore can bring back first-party text.
+    static func applyEdits(
+        _ db: Database, _ edits: [NoteEdit], author: ChangeAuthor, createdAt: String, indexedAt: String?,
+        exactRuns: Bool = false
+    ) throws -> [Field] {
+        guard !edits.isEmpty, Set(edits.map(\.id)).count == edits.count else { throw StoreError.invalidJournal }
+        for edit in edits {
+            guard
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [edit.id])
+            else { throw StoreError.invalidJournal }
+            let current: String? = row["current_version_id"]
+            guard current == edit.expectedVersionID else { throw StoreError.conflict }
+        }
+        var fields: [Field] = []
+        for edit in edits {
+            fields += try applyEdit(
+                db, noteID: edit.id, title: edit.title, body: edit.body, author: author, runs: edit.runs,
+                createdAt: createdAt, indexedAt: indexedAt, exactRuns: exactRuns)
+        }
+        guard !fields.isEmpty else { throw StoreError.invalidJournal }
+        return fields
+    }
+
+    /// Records one change set over `fields` with the message `subject` names.
+    static func record(
+        _ db: Database, subject: ChangeSubject, author: ChangeAuthor, turnID: String?, messageKey: String,
+        createdAt: String, fields: [Field]
+    ) throws -> String {
+        let refs: String
+        switch subject {
+        case .note(let id):
+            refs = noteRefs(id)
+        case .tag(let path, let count):
+            let id = try String.fetchOne(db, sql: "SELECT id FROM tag WHERE path_key = ?", arguments: [Tags.key(path)])
+            refs = try objectRefs(id.map { [ObjectRef(kind: "tag", id: $0)] } ?? [], count: count)
+        }
+        return try insertSet(
+            db, refs: refs, author: author, turnID: turnID, messageKey: messageKey, createdAt: createdAt,
+            fields: fields)
+    }
+
+    /// Writes one note's title and body, with a new version when the body or its taint changed, and returns the
+    /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
+    private static func applyEdit(
+        _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
+        createdAt: String, indexedAt: String?, exactRuns: Bool = false
+    ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
                 db,
-                sql: "SELECT title, body, current_version_id FROM note WHERE id = ?",
+                sql: "SELECT title, body, current_version_id, trashed_at FROM note WHERE id = ?",
                 arguments: [noteID]
             )
         else { throw StoreError.invalidJournal }
         let currentTitle: String? = row["title"]
         let currentBody: String = row["body"]
         let currentVersion: String? = row["current_version_id"]
+        let trashedAt: String? = row["trashed_at"]
         let titleChanged = currentTitle != title
-        let bodyChanged = currentBody != body
+        if titleChanged, trashedAt == nil {
+            try NoteTitles.requireFree(db, title: title, excluding: noteID)
+        }
+        // Swift String equality treats different Unicode normalizations as equal; note bodies keep their bytes.
+        let bodyChanged = !currentBody.utf8.elementsEqual(body.utf8)
         let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
-        let nextRuns = try TaintRuns.stored(
-            previousBody: currentBody,
-            previousRuns: previousRuns,
-            nextBody: body,
-            claimed: runs,
-            author: author
-        )
+        let nextRuns: [TaintRun]
+        if exactRuns {
+            // A restored version's own stored runs (D14), checked against its text, not merged with the current ones.
+            _ = try TaintRuns.labels(for: body, runs: runs ?? [])
+            nextRuns = runs ?? []
+        } else {
+            nextRuns = try TaintRuns.stored(
+                previousBody: currentBody,
+                previousRuns: previousRuns,
+                nextBody: body,
+                claimed: runs,
+                author: author
+            )
+        }
         let taintChanged = nextRuns != previousRuns
-        guard titleChanged || bodyChanged || taintChanged else { throw StoreError.invalidJournal }
+        guard titleChanged || bodyChanged || taintChanged else { return [] }
 
         var fields: [Field] = []
         if bodyChanged || taintChanged {
@@ -136,19 +250,11 @@ enum ChangeJournal {
         }
         if titleChanged || bodyChanged {
             try db.execute(
-                sql: "UPDATE note SET title = ?, body = ? WHERE id = ?",
-                arguments: [title, body, noteID]
+                sql: "UPDATE note SET title = ?, title_key = ?, body = ?, indexed_at = ? WHERE id = ?",
+                arguments: [title, NoteTitles.key(title), body, indexedAt, noteID]
             )
         }
-        return try insertSet(
-            db,
-            refs: noteRefs(noteID),
-            author: author,
-            turnID: turnID,
-            messageKey: "edited-note",
-            createdAt: createdAt,
-            fields: fields
-        )
+        return fields
     }
 
     /// Owner clear of one span, including characters the text diff did not change. An agent writes nothing.
@@ -208,15 +314,24 @@ enum ChangeJournal {
     }
 
     /// Clears `trashed_at` and writes an owner `restored-note` set. A missing note is not inserted.
+    /// When a note not in Trash now holds the title, " 2" (then " 3") is appended in the same set.
     @discardableResult
     static func restore(_ db: Database, noteID: String, createdAt: String) throws -> String {
         guard
             let row = try Row.fetchOne(
-                db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
+                db, sql: "SELECT title, trashed_at FROM note WHERE id = ?", arguments: [noteID])
         else { throw StoreError.invalidJournal }
+        let title: String? = row["title"]
         let existing: String? = row["trashed_at"]
         guard let existing else { throw StoreError.invalidJournal }
-        try db.execute(sql: "UPDATE note SET trashed_at = NULL WHERE id = ?", arguments: [noteID])
+        let restoredTitle = try NoteTitles.available(db, title: title, excluding: noteID)
+        try db.execute(
+            sql: "UPDATE note SET trashed_at = NULL, title = ?, title_key = ? WHERE id = ?",
+            arguments: [restoredTitle, NoteTitles.key(restoredTitle), noteID])
+        var fields = [Field(objectID: noteID, name: "trashed_at", beforeValue: existing, afterValue: nil)]
+        if restoredTitle != title {
+            fields.append(Field(objectID: noteID, name: "title", beforeValue: title, afterValue: restoredTitle))
+        }
         return try insertSet(
             db,
             refs: noteRefs(noteID),
@@ -224,7 +339,7 @@ enum ChangeJournal {
             turnID: nil,
             messageKey: "restored-note",
             createdAt: createdAt,
-            fields: [Field(objectID: noteID, name: "trashed_at", beforeValue: existing, afterValue: nil)]
+            fields: fields
         )
     }
 
@@ -266,7 +381,7 @@ enum ChangeJournal {
         }
     }
 
-    /// Undo of a tombstoned set skips. Version ids are not the body text.
+    /// Undo of a tombstoned set skips. Version ids are not the body text. Names of removed versions are cleared.
     private static func tombstoneRemovedVersions(_ db: Database, versionIDs: [String]) throws {
         guard !versionIDs.isEmpty else { return }
         let marks = Array(repeating: "?", count: versionIDs.count).joined(separator: ", ")
@@ -276,7 +391,7 @@ enum ChangeJournal {
                 SET undo_state = 'tombstone'
                 WHERE id IN (
                   SELECT change_set_id FROM change_field
-                  WHERE field_name = 'body'
+                  WHERE field_name IN ('body', 'version_name')
                     AND (
                       before_version_id IN (\(marks))
                       OR after_version_id IN (\(marks))
@@ -285,13 +400,23 @@ enum ChangeJournal {
                 """,
             arguments: StatementArguments(versionIDs + versionIDs)
         )
+        // A removed version's name goes with it (add-notes-editor D14).
+        try db.execute(
+            sql: """
+                UPDATE change_field SET before_value = NULL, after_value = NULL
+                WHERE field_name = 'version_name' AND after_version_id IN (\(marks))
+                """,
+            arguments: StatementArguments(versionIDs))
     }
 
     /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state.
     /// Fields are grouped by object. `title` and `body` merge against the note's versions. Every other field is
     /// reverted only while its current value is the value the change wrote; otherwise it is kept and reported.
-    /// The recorded `undone` set covers the same objects, so undoing it is Redo.
-    static func undo(_ db: Database, changeSetID: String, createdAt: String, includesAsk: Bool = false) throws
+    /// The recorded `undone` set covers the same objects, so undoing it is Redo. A note that ends outside Trash keeps
+    /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update.
+    static func undo(
+        _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
+    ) throws
         -> UndoResult
     {
         guard
@@ -323,6 +448,9 @@ enum ChangeJournal {
         }
         let fields = try storedFields(db, changeSetID: changeSetID)
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
+        if fields.allSatisfy({ $0.kind == "property" }) {
+            return try undoProperty(db, changeSetID: changeSetID, fields: fields, createdAt: createdAt)
+        }
         var groups: [(kind: String, id: String, fields: [Field])] = []
         for field in fields {
             if let index = groups.firstIndex(where: { $0.kind == field.kind && $0.id == field.objectID }) {
@@ -331,7 +459,7 @@ enum ChangeJournal {
                 groups.append((field.kind, field.objectID, [field]))
             }
         }
-        var reversal = Reversal(db: db, createdAt: createdAt)
+        var reversal = Reversal(db: db, createdAt: createdAt, indexedAt: indexedAt)
         // Folders and tags that come back exist before notes return to them. Deletions wait until notes have left.
         var recreated: Set<String> = []
         for group in groups where group.kind == "folder" {
@@ -352,7 +480,7 @@ enum ChangeJournal {
             try reversal.deleteFolder(id: group.id, fields: group.fields)
         }
         for group in groups where group.kind == "tag" {
-            try reversal.deleteTag(id: group.id, fields: group.fields)
+            try reversal.undoTagCreation(id: group.id, fields: group.fields)
         }
         if reversal.inverse.isEmpty {
             reversal.inverse.append(try placeholder(db, fields: fields))
@@ -370,12 +498,15 @@ enum ChangeJournal {
             sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?",
             arguments: [changeSetID]
         )
+        try NoteHistory.repin(db, changeSetID: recorded)
         return UndoResult(
             changeSetID: changeSetID, state: .undone, keptFields: reversal.kept, recordedChangeSetID: recorded)
     }
 
     /// Available sets with this exact turn id, newest first. An unknown turn returns an empty list.
-    static func undoTurn(_ db: Database, turnID: String, createdAt: String, includesAsk: Bool = false) throws
+    static func undoTurn(
+        _ db: Database, turnID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
+    ) throws
         -> [UndoResult]
     {
         let ids = try String.fetchAll(
@@ -390,7 +521,8 @@ enum ChangeJournal {
         var results: [UndoResult] = []
         results.reserveCapacity(ids.count)
         for id in ids {
-            results.append(try undo(db, changeSetID: id, createdAt: createdAt, includesAsk: includesAsk))
+            results.append(
+                try undo(db, changeSetID: id, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk))
         }
         return results
     }
@@ -525,6 +657,62 @@ enum ChangeJournal {
         return try ChangeMessage.text(key: key, count: decoded.count, name: name)
     }
 
+    /// Sets one property name's type as an owner `changed-property-type` set (object kind `property`, field `type`).
+    /// The set's refs are empty, so the name lives only in `property_type` and the field row, and both go when no
+    /// note uses the name any more (`NoteGraph.pruneProperties`). Nil when the type is already set.
+    static func setPropertyType(
+        _ db: Database, name: String, nameKey: String, type: StoredPropertyType, createdAt: String
+    ) throws -> String? {
+        guard !nameKey.isEmpty else { throw StoreError.invalidJournal }
+        let current = try String.fetchOne(
+            db, sql: "SELECT type FROM property_type WHERE name_key = ?", arguments: [nameKey])
+        guard current != type.rawValue else { return nil }
+        try db.execute(
+            sql: """
+                INSERT INTO property_type (name_key, name, type) VALUES (?, ?, ?)
+                ON CONFLICT (name_key) DO UPDATE SET type = excluded.type
+                """,
+            arguments: [nameKey, name, type.rawValue])
+        return try insertSet(
+            db, refs: "[]", author: .owner, turnID: nil, messageKey: "changed-property-type", createdAt: createdAt,
+            fields: [
+                Field(
+                    kind: "property", objectID: nameKey, name: "type", beforeValue: current,
+                    afterValue: type.rawValue)
+            ])
+    }
+
+    /// Reverts a property type when the row still holds the set's after value; otherwise keeps it.
+    private static func undoProperty(
+        _ db: Database, changeSetID: String, fields: [Field], createdAt: String
+    ) throws -> UndoResult {
+        var kept: [String] = []
+        var recorded: [Field] = []
+        for field in fields {
+            let current = try String.fetchOne(
+                db, sql: "SELECT type FROM property_type WHERE name_key = ?", arguments: [field.objectID])
+            guard let current, current == field.afterValue else {
+                kept.append("type")
+                continue
+            }
+            if let before = field.beforeValue {
+                try db.execute(
+                    sql: "UPDATE property_type SET type = ? WHERE name_key = ?", arguments: [before, field.objectID])
+            } else {
+                try db.execute(sql: "DELETE FROM property_type WHERE name_key = ?", arguments: [field.objectID])
+            }
+            recorded.append(
+                Field(
+                    kind: "property", objectID: field.objectID, name: "type", beforeValue: current,
+                    afterValue: field.beforeValue))
+        }
+        let recordedID = try insertSet(
+            db, refs: "[]", author: .owner, turnID: nil, messageKey: "undid-property-type", createdAt: createdAt,
+            fields: recorded.isEmpty ? [Field(kind: "property", objectID: fields[0].objectID, name: "type")] : recorded)
+        try db.execute(sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
+        return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: recordedID)
+    }
+
     /// One `change_field` row. Note fields: `title`, `body` (version ids), `folder` (a folder id or null), `tags` (a
     /// sorted JSON array of tag ids) and `trashed_at`. Folder fields: `name` and `parent`. Tag field: `path`. A null
     /// `name` or `path` means the folder or tag does not exist on that side of the change.
@@ -577,9 +765,10 @@ enum ChangeJournal {
     }
 
     private static let fieldNames: [String: Set<String>] = [
-        "note": ["title", "body", "folder", "tags", "trashed_at"],
+        "note": ["title", "body", "folder", "tags", "trashed_at", "version_name"],
         "folder": ["name", "parent"],
         "tag": ["path"],
+        "property": ["type"],
         AskJournal.objectKind: ["title", "trashed_at"],
     ]
 
@@ -741,6 +930,7 @@ extension ChangeJournal {
     private struct Reversal {
         let db: Database
         let createdAt: String
+        let indexedAt: String?
         var inverse: [Field] = []
         var kept: [String] = []
 
@@ -860,7 +1050,7 @@ extension ChangeJournal {
                     keep("path")
                     continue
                 }
-                // A creation: `deleteTag` removes the tag once no note has it.
+                // A creation: `undoTagCreation` removes the tag once no note has it.
                 guard let target = field.beforeValue else { continue }
                 if let current {
                     if current != target { renames.append((id, current, target)) }
@@ -888,7 +1078,7 @@ extension ChangeJournal {
                 }
                 renames = applied
             }
-            // Two passes, as in `Tags.rename`, so a key that moves within the set never trips the unique index.
+            // Two passes, so a key that moves within the set never trips the unique index.
             for rename in renames {
                 try db.execute(sql: "UPDATE tag SET path_key = '#' || id WHERE id = ?", arguments: [rename.id])
             }
@@ -904,7 +1094,7 @@ extension ChangeJournal {
         }
 
         /// Undoes a tag creation once no note has the tag.
-        mutating func deleteTag(id: String, fields: [Field]) throws {
+        mutating func undoTagCreation(id: String, fields: [Field]) throws {
             guard let field = fields.first(where: { $0.name == "path" }), field.beforeValue == nil,
                 let current = try String.fetchOne(db, sql: "SELECT path FROM tag WHERE id = ?", arguments: [id]),
                 current == field.afterValue
@@ -929,12 +1119,18 @@ extension ChangeJournal {
                     sql: "SELECT title, body, current_version_id, folder_id, trashed_at FROM note WHERE id = ?",
                     arguments: [id])
             else { throw StoreError.invalidJournal }
-            let text = fields.filter { $0.name == "title" || $0.name == "body" }
-            if !text.isEmpty {
-                try revertText(noteID: id, fields: text, note: note)
-            }
             let folderID: String? = note["folder_id"]
             let trashedAt: String? = note["trashed_at"]
+            // Where the note ends: a `trashed_at` field reverts only while the column holds its after value.
+            var endsTrashedAt = trashedAt
+            for field in fields where field.name == "trashed_at" && field.afterValue == endsTrashedAt {
+                endsTrashedAt = field.beforeValue
+            }
+            let text = fields.filter { $0.name == "title" || $0.name == "body" }
+            // A note leaving Trash gets the title check even when the set changed no text.
+            if !text.isEmpty || (trashedAt != nil && endsTrashedAt == nil) {
+                try revertText(noteID: id, fields: text, note: note, endsInTrash: endsTrashedAt != nil)
+            }
             for field in fields {
                 switch field.name {
                 case "folder":
@@ -982,6 +1178,17 @@ extension ChangeJournal {
                         Field(
                             objectID: id, name: "tags", beforeValue: try ChangeJournal.encodeTags(current),
                             afterValue: try ChangeJournal.encodeTags(target)))
+                case "version_name":
+                    guard let version = field.afterVersionID else { throw StoreError.invalidJournal }
+                    let current = try NoteHistory.name(db, versionID: version)
+                    guard current == field.afterValue else {
+                        keep("version_name")
+                        continue
+                    }
+                    inverse.append(
+                        Field(
+                            objectID: id, name: "version_name", afterVersionID: version, beforeValue: current,
+                            afterValue: field.beforeValue))
                 case "trashed_at":
                     guard field.afterValue == trashedAt else {
                         keep("trashed_at")
@@ -997,15 +1204,19 @@ extension ChangeJournal {
             }
         }
 
-        /// The three-way merge against the versions. A kept title is not copied into the recorded set.
-        private mutating func revertText(noteID: String, fields: [Field], note: Row) throws {
+        /// The three-way merge against the versions. A kept title is not copied into the recorded set. A note that
+        /// ends outside Trash gets " 2" (then " 3") when a note not in Trash holds the title (add-notes-editor D7).
+        private mutating func revertText(noteID: String, fields: [Field], note: Row, endsInTrash: Bool) throws {
             let title: String? = note["title"]
             let body: String = note["body"]
             let version: String? = note["current_version_id"]
-            let merged = try ChangeJournal.mergedNote(
+            var merged = try ChangeJournal.mergedNote(
                 db, noteID: noteID, fields: fields, title: title, body: body, versionID: version)
+            if !endsInTrash {
+                merged.title = try NoteTitles.available(db, title: merged.title, excluding: noteID)
+            }
             for name in merged.keptFields { keep(name) }
-            let bodyChanged = merged.body != body || merged.runs != merged.previousRuns
+            let bodyChanged = !merged.body.utf8.elementsEqual(body.utf8) || merged.runs != merged.previousRuns
             if bodyChanged {
                 guard let version else { throw StoreError.invalidJournal }
                 let afterID = try SectionManifest.insertVersion(
@@ -1020,8 +1231,8 @@ extension ChangeJournal {
             }
             if bodyChanged || titleChanged {
                 try db.execute(
-                    sql: "UPDATE note SET title = ?, body = ? WHERE id = ?",
-                    arguments: [merged.title, merged.body, noteID])
+                    sql: "UPDATE note SET title = ?, title_key = ?, body = ?, indexed_at = ? WHERE id = ?",
+                    arguments: [merged.title, NoteTitles.key(merged.title), merged.body, indexedAt, noteID])
             }
         }
 
@@ -1126,12 +1337,32 @@ public enum ChangeMessage {
     }
 
     static func text(key: String, noteExists: Bool, title: String?) throws -> String {
-        let fallback = try fallback(key)
-        if noteExists, let title, !title.isEmpty {
-            return "\(fallback) \"\(title)\""
+        let live = noteExists ? title.flatMap { $0.isEmpty ? nil : $0 } : nil
+        if key == "renamed-note" {
+            return live.map { "Renamed a note to \($0)" } ?? "Renamed a note"
         }
-        return fallback
+        if let sentence = titled[key] {
+            return live.map { "\(sentence.prefix) \"\($0)\"" } ?? sentence.alone
+        }
+        let fallback = try fallback(key)
+        return live.map { "\(fallback) \"\($0)\"" } ?? fallback
     }
+
+    /// The notes editor's keys (add-notes-editor D7, D14, D16, D17): the words before the live title, and the
+    /// sentence once the note is gone.
+    private static let titled: [String: (prefix: String, alone: String)] = [
+        "inserted-template": ("Inserted a template into", "Inserted a template"),
+        "added-block-id": ("Added a block link to", "Added a block link"),
+        "linked-mention": ("Linked a mention in", "Linked a mention"),
+        "dictated-to-today": ("Dictated into", "Dictated into a note"),
+        "restored-version": ("Restored an earlier version of", "Restored an earlier version"),
+        "named-version": ("Named a version of", "Named a version"),
+        "moved-tags-to-text": ("Moved tags into the text of", "Moved tags into a note's text"),
+    ]
+
+    /// Keys `commitNotes` accepts with a note subject, and with a tag subject (library-views' tag sentences).
+    static let noteSubjectKeys: Set<String> = Set(titled.keys).union(["renamed-note"])
+    static let tagSubjectKeys: Set<String> = ["tagged-notes", "untagged-notes", "renamed-tag", "deleted-tag"]
 
     /// Organization sentences. `name` is the live folder name or tag path, and nil once that object is gone.
     static func text(key: String, count: Int, name: String?) throws -> String {
@@ -1180,6 +1411,8 @@ public enum ChangeMessage {
         case "edited-snippet": "Edited a snippet"
         case "removed-snippet": "Removed a snippet"
         case "imported-snippets": "Imported snippets"
+        case "changed-property-type": "Changed a property type"
+        case "undid-property-type": "Undid a property type change"
         case "trashed-chat": "Moved a chat to Trash"
         case "restored-chat": "Put back a chat"
         case "renamed-chat": "Renamed a chat"

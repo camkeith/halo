@@ -23,6 +23,8 @@ public enum HaloTokens {
         public static let barTint = ColorToken(light: 0xe2e7e4, dark: 0x202522, lightHC: nil, darkHC: nil)
         public static let border = ColorToken(light: 0x777d7a, dark: 0x6d7370, lightHC: 0x5b625f, darkHC: 0x8c928f)
         public static let controlPressed = ColorToken(light: 0xd6dbd8, dark: 0x262b28, lightHC: nil, darkHC: nil)
+        public static let diffAdded = ColorToken(light: 0xe3e8e5, dark: 0x232825, lightHC: 0xd8dddb, darkHC: 0x2b302d)
+        public static let diffRemoved = ColorToken(light: 0xd2d7d4, dark: 0x2f3431, lightHC: 0xc3c8c5, darkHC: 0x3c413e)
         public static let error = ColorToken(light: 0xb02448, dark: 0xee7181, lightHC: nil, darkHC: nil)
         public static let goldInk = ColorToken(light: 0x815923, dark: 0xcfb077, lightHC: 0x5f390d, darkHC: 0xe4c98c)
         public static let goldWash = ColorToken(light: 0xefe6ce, dark: 0x3c392c, lightHC: nil, darkHC: nil)
@@ -30,6 +32,7 @@ public enum HaloTokens {
         public static let graphiteHover = ColorToken(light: 0x2c322f, dark: 0x6e7471, lightHC: nil, darkHC: nil)
         public static let graphitePressed = ColorToken(light: 0x1d2321, dark: 0x646a67, lightHC: nil, darkHC: nil)
         public static let ground = ColorToken(light: 0xe9edeb, dark: 0x101412, lightHC: nil, darkHC: nil)
+        public static let highlight = ColorToken(light: 0xcdd3d0, dark: 0x353b38, lightHC: 0xbfc5c2, darkHC: 0x3f4542)
         public static let info = ColorToken(light: 0x2a669f, dark: 0x7cb0e5, lightHC: nil, darkHC: nil)
         public static let ink = ColorToken(light: 0x141816, dark: 0xe6ebe8, lightHC: nil, darkHC: nil)
         public static let ink2 = ColorToken(light: 0x474d4a, dark: 0xacb3af, lightHC: nil, darkHC: nil)
@@ -97,7 +100,7 @@ public enum HaloTokens {
         public static let sectionGap: CGFloat = 32
         public static let settingsGuideWidth: CGFloat = 320
         public static let settingsWindowHeight: CGFloat = 620
-        public static let settingsWindowWidth: CGFloat = 800
+        public static let settingsWindowWidth: CGFloat = 880
         public static let sidebarIdeal: CGFloat = 220
         public static let sidebarMax: CGFloat = 280
         public static let sidebarMin: CGFloat = 200

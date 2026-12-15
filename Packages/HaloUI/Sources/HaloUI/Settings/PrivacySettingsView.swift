@@ -98,6 +98,12 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public var permissions: [Permission]
     public var hotkeyLine: String?
     public var history: History
+    /// Writing Tools, Look Up, Translate and Services in Halo's own text (add-notes-editor D19); off by default.
+    public var textServicesAllowed = false
+
+    public static let textServicesTitle = "Allow Writing Tools, Look Up, Translate and Services in Halo's text"
+    public static let textServicesLine =
+        "Apple's text services can send text to Apple. Halo turns them off in its own text unless you allow them."
     public var meetings: Meetings
 
     public static let statement = "Everything stays on this Mac."
@@ -107,7 +113,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let leavesTitle = "Leaves this Mac"
     public static let offlineTitle = "Offline"
     public static let offlineDetail =
-        "Stops model downloads and keeps what was already saved. Downloads paused by Offline resume only when you ask."
+        "Stops model downloads and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
         "Model downloads. Halo downloads speech, cleanup, word boosting and meeting models from huggingface.co when "
         + "you choose Download or Re-download."
@@ -295,6 +301,7 @@ public struct PrivacySettingsActions: Sendable {
     public var confirmHistoryChange: @MainActor @Sendable () -> Void
     public var cancelHistoryChange: @MainActor @Sendable () -> Void
     public var deleteAllDictations: @MainActor @Sendable () -> Void
+    public var setTextServices: @MainActor @Sendable (Bool) -> Void
     /// Asks for a Keep my meeting audio window by id; the App applies it, or asks first when it would erase audio.
     public var setMeetingAudio: @MainActor @Sendable (String) -> Void
     /// The same for Keep call audio.
@@ -314,6 +321,7 @@ public struct PrivacySettingsActions: Sendable {
         confirmHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
         cancelHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
         deleteAllDictations: @escaping @MainActor @Sendable () -> Void = {},
+        setTextServices: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setOthersMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         confirmMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
@@ -330,6 +338,7 @@ public struct PrivacySettingsActions: Sendable {
         self.confirmHistoryChange = confirmHistoryChange
         self.cancelHistoryChange = cancelHistoryChange
         self.deleteAllDictations = deleteAllDictations
+        self.setTextServices = setTextServices
         self.setMeetingAudio = setMeetingAudio
         self.setOthersMeetingAudio = setOthersMeetingAudio
         self.confirmMeetingChange = confirmMeetingChange
@@ -422,6 +431,10 @@ public struct PrivacySettingsView: View {
                     SettingsLine(text: offlineDetail)
                 }
                 SettingsLine(text: S.leavesDetail)
+                Toggle(isOn: binding(state.textServicesAllowed, actions.setTextServices)) {
+                    Text(S.textServicesTitle)
+                    Text(S.textServicesLine)
+                }
                 if askWebAvailable {
                     SettingsLine(text: "Ask web search sends the public query you approve to your chosen provider.")
                 }

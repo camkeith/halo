@@ -218,4 +218,26 @@ report meetingOffline "$(
         Packages/HaloML/Sources
 )"
 
+# 19. Notes confinement (add-notes-editor D2, D24; renumbered after the meeting guards at the merge): only HaloNotes'
+#     manifest names swift-markdown or swift-cmark, no Swift file outside Packages/HaloNotes imports Markdown (the import pattern
+#     of guards 1, 5 and 6), no service imports HaloNotes, and no HaloLog.notes call interpolates a name from the
+#     deny list (title, body, text, name, path, host, alias), so user text never reaches a log line.
+MARKDOWN_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?Markdown([.[:space:]]|$)'
+NOTES_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloNotes([.[:space:]]|$)'
+report notesConfinement "$(
+    find Packages -name .build -prune -o -name Package.swift -type f ! -path Packages/HaloNotes/Package.swift -print0 \
+        | xargs -0 grep -HniE 'swift-markdown|swift-cmark'
+    grep -rnE --include='*.swift' --exclude-dir=.build "$MARKDOWN_IMPORTS" App Services AppTests Packages \
+        | grep -v '^Packages/HaloNotes/'
+    grep -rnE --include='*.swift' --exclude-dir=.build "$NOTES_IMPORTS" Services
+    find App Services AppTests Packages -name .build -prune -o -name '*.swift' -type f -print0 \
+        | xargs -0 perl -0777 -ne '
+            while (/HaloLog\.notes\.\w+\s*(\((?:[^()]++|(?1))*\))/g) {
+                my ($call, $at) = ($1, $-[0]);
+                if ($call =~ /\\\(\s*(?:\w+\??\.)*(?:title|body|text|name|path|host|alias)(?![A-Za-z0-9_])/) {
+                    print "$ARGV:", 1 + (substr($_, 0, $at) =~ tr/\n//), ":\n";
+                }
+            }'
+)"
+
 exit $failed

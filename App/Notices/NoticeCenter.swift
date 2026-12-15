@@ -49,6 +49,8 @@ import QuartzCore
         var openModels: @MainActor () -> Void = {}
         /// Dictations, on that dictation when given; activates Halo.
         var openDictations: @MainActor (String?) -> Void = { _ in }
+        /// Today's note (add-notes-editor D17); activates Halo.
+        var openToday: @MainActor () -> Void = {}
         var openMainWindow: @MainActor () -> Void = {}
         var restartSpeech: @MainActor () -> Void = {}
         var downloadModel: @MainActor (ModelSpec.ID) -> Void = { _ in }
@@ -466,6 +468,7 @@ import QuartzCore
             guard let session = notice.sourceSessionID, session == latestSession else { return }
             deps.effects.openDictations(DictationHistory.key(session))
         case .openDictations: deps.effects.openDictations(nil)
+        case .openToday: deps.effects.openToday()
         case .openRecovered:
             if let recoveredID { deps.effects.openDictations(recoveredID) }
         case .retryTranscription:

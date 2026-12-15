@@ -482,6 +482,55 @@
                 "notification-toast-model-check-failed",
                 { featureToastWindow(FailedChecks.toast(for: [ModelRegistry.parakeetUltra.id])) }
             ),
+            // add-notes-editor D25: the live note view over a temporary library per window (`NoteFixtures`).
+            ("notes-list", { L.window(L.shipped(.section(.notes), mode: .list)) }),
+            ("notes-source", { N.window(.source) }),
+            ("notes-reading", { N.window(.reading) }),
+            ("notes-inspector-properties", { N.window(.properties) }),
+            ("notes-inspector-links", { N.window(.links) }),
+            ("notes-inspector-outline", { N.window(.outline) }),
+            ("notes-history-diff", { N.window(.historyDiff) }),
+            ("notes-as-of", { N.window(.asOf) }),
+            ("notes-as-of-before", { N.window(.asOfBefore) }),
+            ("notes-save-version", { N.window(.saveVersion) }),
+            ("notes-link-popover", { N.window(.linkPopover) }),
+            ("notes-mention-popover", { N.window(.mentionPopover) }),
+            ("notes-tag-popover", { N.window(.tagPopover) }),
+            ("notes-heading-popover", { N.window(.headingPopover) }),
+            ("notes-block-popover", { N.window(.blockPopover) }),
+            ("notes-slash-menu", { N.window(.slashMenu) }),
+            ("notes-format-menu", { N.window(.formatMenu) }),
+            ("notes-templates", { N.window(.templates) }),
+            ("notes-template-chooser", { N.window(.templateChooser) }),
+            ("notes-insert-template", { N.window(.insertTemplate) }),
+            ("notes-today", { N.window(.today) }),
+            ("notes-dictate-rest", { N.window(.dictateRest) }),
+            ("notes-dictate-listening", { N.window(.dictateListening) }),
+            ("notes-empty", { L.window(L.emptyLibrary(.notes)) }),
+            ("notes-title-taken", { N.window(.titleTaken) }),
+            ("notes-property-type-menu", { N.window(.propertyTypeMenu) }),
+            ("notes-attachment-refused-type", { N.window(.refusedType) }),
+            ("notes-attachment-refused-size", { N.window(.refusedSize) }),
+            ("notes-embed-self", { N.window(.embedSelf) }),
+            ("notes-pdf-sheet", { N.window(.pdfSheet) }),
+            ("notes-remote-confirm", { N.window(.remoteConfirm) }),
+            ("notes-remote-load-all-confirm", { N.window(.remoteLoadAllConfirm) }),
+            ("notes-remote-offline", { N.window(.remoteOffline) }),
+            ("notes-scheme-confirm", { N.window(.schemeConfirm) }),
+            ("notes-remove-history-confirm", { N.window(.removeHistoryConfirm) }),
+            ("notes-quit-saving", { NoteTermination.progressPanel() }),
+            (
+                "notes-quit-save-failed",
+                {
+                    let alert = NoteTermination.failureAlert()
+                    alert.layout()
+                    return alert.window
+                }
+            ),
+            ("settings-notes", { S.notesWindow() }),
+            ("settings-dictation-today", { S.dictationTodayWindow() }),
+            ("notification-toast-no-field-both", { noFieldToastWindow([.dictations, .today]) }),
+            ("notification-toast-no-field-today", { noFieldToastWindow(.today) }),
         ]
 
         private static func notice(_ notice: MeetingNotice) -> NSWindow {
@@ -499,6 +548,18 @@
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
             precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
+            return window
+        }
+
+        /// The no-field toast that names today's note (add-notes-editor D17), with its Open Today.
+        private static func noFieldToastWindow(_ savedTo: NoFieldDestinations) -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.noField(savedTo: savedTo)
+            let toast = NotificationToast(
+                message: notice.accessibilityTitle, detail: notice.accessibilityDetail,
+                actionTitle: notice.action?.verb, onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
             return window
         }
 
@@ -716,6 +777,7 @@
         private typealias D = DictationsFixtures
         private typealias M = MeetingFixtures
         private typealias LM = LanguageModelFixtures
+        private typealias N = NoteFixtures
 
         enum SnapshotError: String, Error {
             case relativeFolder
@@ -809,17 +871,22 @@
                     fail(describe(error))
                 }
             }
-            // A stuck capture never hangs the caller. Each window takes about 1.6 s per appearance, so the limit
-            // grows with the registry.
+            // A stuck capture never hangs the caller: the run fails when no PNG is written for 90 s. A window takes
+            // from about 2 s to 6 s on a busy Mac, and at most about 25 s while it waits to become key.
             Task {
-                try? await Task.sleep(for: .seconds(60 + entries.count * 2 * 4))
+                while ContinuousClock.now - lastProgress < .seconds(90) {
+                    try? await Task.sleep(for: .seconds(5))
+                }
                 fail("timeout")
             }
             return true
         }
 
+        /// When the run started or last wrote a PNG.
+        private static var lastProgress = ContinuousClock.now
+
         /// The window as composited on screen, at backing scale, in sRGB, without its shadow, with its attached sheet
-        /// and child windows (a popover) where they lie over it (add-personalization D19).
+        /// and child windows (a popover) where they lie over it (add-personalization D19, add-notes-editor D25).
         static func capture(_ window: NSWindow) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
@@ -833,13 +900,22 @@
                 width: frame.width,
                 height: frame.height
             )
-            let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
             return try await grab(
-                windowIDs: ([window] + attached).map { CGWindowID($0.windowNumber) },
+                windowIDs: related(window).map { CGWindowID($0.windowNumber) },
                 displayID: displayID,
                 sourceRect: sourceRect,
                 scale: window.backingScaleFactor
             )
+        }
+
+        /// The window with what draws over it as a person sees it: its sheet and its child windows (a completion
+        /// popover), each with theirs (add-notes-editor D25).
+        private static func related(_ window: NSWindow) -> [NSWindow] {
+            var windows = [window]
+            for child in (window.childWindows ?? []) + [window.attachedSheet].compactMap({ $0 }) {
+                windows += related(child)
+            }
+            return windows
         }
 
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
@@ -850,18 +926,28 @@
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
-            let scWindows = content.windows.filter { windowIDs.contains($0.windowID) }
-            guard scWindows.contains(where: { $0.windowID == windowIDs.first }) else {
+            guard content.windows.contains(where: { $0.windowID == windowIDs.first }) else {
                 throw SnapshotError.missingWindow
+            }
+            // A menu the window opened is the process's own pop-up menu window (add-notes-editor D25).
+            let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+            let windows = content.windows.filter {
+                windowIDs.contains($0.windowID) || ($0.isOnScreen && $0.windowLayer == menuLevel)
             }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw SnapshotError.missingDisplay
             }
-            let filter = SCContentFilter(display: display, including: scWindows)
+            let filter = SCContentFilter(display: display, including: windows)
+            // A menu can reach past the window's edge (a pop-up button at the trailing edge); the image grows to
+            // hold it, transparent around the window.
+            var rect = sourceRect
+            for menu in windows where menu.windowLayer == menuLevel {
+                rect = rect.union(menu.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY))
+            }
             let configuration = SCStreamConfiguration()
-            configuration.sourceRect = sourceRect
-            configuration.width = Int(sourceRect.width * scale)
-            configuration.height = Int(sourceRect.height * scale)
+            configuration.sourceRect = rect
+            configuration.width = Int(rect.width * scale)
+            configuration.height = Int(rect.height * scale)
             configuration.showsCursor = false
             configuration.backgroundColor = .clear
             // A display filter draws the window shadow inside sourceRect unless told not to (R15).
@@ -884,8 +970,10 @@
                     // ended the snapshot run on Privacy Policy and skipped Terms.
                     window.animationBehavior = .none
                     window.isReleasedWhenClosed = false
-                    // The window's own appearance; the system appearance is never touched.
+                    // The window's own appearance, and the app's for its sheets, menus and popovers; the system
+                    // appearance is never touched.
                     window.appearance = NSAppearance(named: appearance)
+                    NSApp.appearance = NSAppearance(named: appearance)
                     // A child panel (the production bar host) follows the app, not its parent, so it is set too.
                     for child in window.childWindows ?? [] { child.appearance = window.appearance }
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
@@ -897,23 +985,47 @@
                     window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
                     window.center()
                     window.makeKeyAndOrderFront(nil)
-                    NSApp.activate()
+                    takeActivation()
                     window.contentView?.layoutSubtreeIfNeeded()
                     window.displayIfNeeded()
+                    // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
+                    try await NoteFixtures.prepare(window)
                     // Lets the glass and the toolbar settle (D6, K2).
                     try await Task.sleep(for: .seconds(1.5))
+                    // The Settings guide never becomes key by design (D15).
+                    if !isGuide(window) {
+                        // With a sheet or a popover open, that window is key in place of its parent.
+                        var isKey = related(window).contains(where: \.isKeyWindow)
+                        // Another app can take activation mid-run; ask again for up to 15 s, and let the glass settle
+                        // once the window is key again. While a person works in another app it stays theirs, so
+                        // after one window stays inactive the later ones ask once: the run ends and fails on
+                        // key=false.
+                        if !isKey {
+                            for _ in 0..<(keyRefused ? 1 : 30) where !isKey {
+                                window.makeKeyAndOrderFront(nil)
+                                takeActivation()
+                                try await Task.sleep(for: .milliseconds(500))
+                                isKey = related(window).contains(where: \.isKeyWindow)
+                            }
+                            keyRefused = !isKey
+                            if isKey { try await Task.sleep(for: .seconds(1)) }
+                        }
+                    }
                     let file = "\(entry.name)-\(label).png"
                     let (key, image) = try await captureAppearance(window, file: file)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
                     try png.write(to: directory.appending(path: file))
+                    lastProgress = .now
                     // The file name only, never the folder.
                     let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
+                    try await NoteFixtures.finish(window)
                     dismiss(window)
                 }
             }
+            NoteFixtures.removeStores()
         }
 
         /// Captures one appearance, retrying a failed capture after `captureRetryDelays`. The sheet, popover and
@@ -967,8 +1079,9 @@
             (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
         }
 
+        /// Its sheet and child windows, each with theirs (`related` without the window itself).
         private static func attachedWindows(_ window: NSWindow) -> [NSWindow] {
-            [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
+            Array(related(window).dropFirst())
         }
 
         /// Before a retry: brings Halo and the window back to the front, re-keying the window only when neither it
@@ -983,7 +1096,9 @@
         }
 
         /// Hides a snapshot window and keeps it until this process exits. Releasing it here, or closing
-        /// it while a transform animation still exists, crashes in `objc_release`.
+        /// it while a transform animation still exists, crashes in `objc_release`. Its content goes: a kept window's
+        /// SwiftUI views went on updating with every key change, until the main thread spent more than 90 s
+        /// between PNGs late in a run.
         static func dismiss(_ window: NSWindow) {
             if let sheet = window.attachedSheet {
                 window.endSheet(sheet)
@@ -994,10 +1109,31 @@
             window.isReleasedWhenClosed = false
             window.orderOut(nil)
             window.close()
+            window.contentViewController = nil
+            window.contentView = nil
             retainedWindows.append(window)
         }
 
         private static var retainedWindows: [NSWindow] = []
+
+        /// Makes the run's app active. Since macOS 14 `activate()` is a request that macOS refuses once another
+        /// app took activation (a launch, another worktree's snapshot run), so the rest of a run drew the inactive
+        /// look. The older `activateIgnoringOtherApps:` still takes it; the run uses it only when no one has touched
+        /// the keyboard or mouse for 10 s, so a person who sits down keeps their app and their keystrokes.
+        private static func takeActivation() {
+            let anyInput = CGEventType(rawValue: ~0)!
+            guard CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput) >= 10 else {
+                NSApp.activate()
+                return
+            }
+            // Called through its implementation: the method is deprecated, and warnings fail the build.
+            let selector = NSSelectorFromString("activateIgnoringOtherApps:")
+            typealias Activate = @convention(c) (NSApplication, Selector, Bool) -> Void
+            unsafeBitCast(NSApp.method(for: selector), to: Activate.self)(NSApp, selector, true)
+        }
+
+        /// The last window stayed inactive after 15 s of asking.
+        private static var keyRefused = false
 
         private static func fail(_ reason: String) -> Never {
             HaloLog.ui.error("snapshot failed: \(reason, privacy: .public)")

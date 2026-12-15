@@ -254,6 +254,8 @@ public struct EmptyStateCopy: Equatable, Sendable {
         case dictationSettings
         /// Opens the store again and reloads.
         case tryAgain
+        /// Creates "Untitled" and opens it with its title selected (add-notes-editor D18).
+        case newNote
         /// Starts a meeting, as Option-Cmd-R does (add-meeting-capture D16).
         case recordMeeting
 
@@ -261,6 +263,7 @@ public struct EmptyStateCopy: Equatable, Sendable {
             switch self {
             case .dictationSettings: "Dictation Settings…"
             case .tryAgain: "Try Again"
+            case .newNote: "New Note"
             case .recordMeeting: "Record Now"
             }
         }
@@ -288,7 +291,8 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 action: .recordMeeting)
         case .notes:
             return EmptyStateCopy(
-                title: "No notes yet", sentence: "Notes you keep on this Mac appear here.", action: nil)
+                title: "No notes yet", sentence: "Notes you write stay on this Mac, encrypted, with their history.",
+                action: .newNote)
         case .trash:
             let kinds = [ItemKind.note, .meeting].filter(registry.visibleKinds.contains)
             let names = kinds.isEmpty ? "Notes" : list(kinds.map(\.plural))

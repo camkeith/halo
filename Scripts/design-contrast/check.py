@@ -36,6 +36,7 @@ RIBBON = "island_ghost"
 ORDINARY_TEXT = {
     "text", "text_on_gold_wash", "text_on_sidebar_selection",
     "text_on_control_pressed", "text_on_strata_band_b", "text_on_graphite", "text_on_bar_tint",
+    "text_on_note_fills",
 }
 ORDINARY_NONTEXT = {
     "nontext", "strata_nontext", "error_badge_glyph", "graphite_pressed",
@@ -725,7 +726,10 @@ def required_coverage():
 # have other classified uses (for example, graphite is both an outline and a fill).
 COLOR_CLASSIFICATIONS = {
     **dict.fromkeys((*GENERAL_TEXT, "on-graphite"), "text"),
-    **dict.fromkeys((*GENERAL_FILLS, *RESTRICTED_TEXT, *GRAPHITE_FILLS, "strata-band-a"), "text-fill"),
+    **dict.fromkeys(
+        (*GENERAL_FILLS, *RESTRICTED_TEXT, *GRAPHITE_FILLS, "strata-band-a", "highlight", "diffAdded", "diffRemoved"),
+        "text-fill",
+    ),
     **dict.fromkeys(("border", "mark-light", "mark-shadow", "on-error", "island-hull"), "nontext"),
     "rule": "decorative",
     **dict.fromkeys(MAPPED_FRONT_MATTER_NAMES - {"strata-band-a", "strata-band-a-dark"}, "illustration"),

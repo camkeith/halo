@@ -132,6 +132,8 @@ struct IslandFullScreenState {
         var quickAsk: @MainActor () -> DialInputs.QuickAsk? = { nil }
         /// The speech model is being prepared again after a macOS update (add-model-self-test D16).
         var gettingReady: @MainActor () -> Bool = { false }
+        /// A dictation with no text field also goes into today's note now (add-notes-editor D17).
+        var savesToToday: @MainActor () -> Bool = { false }
         var silenceClock: any InsertionClock = SystemInsertionClock()
         var microphoneAllowed: @MainActor () -> Bool = {
             AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -168,6 +170,8 @@ struct IslandFullScreenState {
     private var signalsTask: Task<Void, Never>?
     private var failureNoticeTask: Task<Void, Never>?
     private var savedDictationSession: UUID?
+    /// The last no-field outcome's notice facts, so a failed Today append can post it again without Today.
+    private var noField: (session: UUID, outcome: DictationOutcome, context: NoticeMapping.Context)?
     private var seenPasteboardRejection: UUID?
     private var silenceTask: Task<Void, Never>?
     private var silenceSession: UUID?
@@ -329,10 +333,23 @@ struct IslandFullScreenState {
             var context = context
             context.saved = await read(session)
             guard let self, !Task.isCancelled, sources.controller.lastOutcomeSessionID == session else { return }
+            context.savedToToday = sources.savesToToday()
             savedDictationSession = context.saved ? session : nil
+            noField = (session, outcome, context)
             push()
             sources.notices.dictationEnded(outcome, sessionID: session, context: context)
         }
+    }
+
+    /// Today's append failed after the no-field notice named Today (add-notes-editor D17): the notice for that
+    /// dictation, while it is still the last outcome, is posted again without Today.
+    func noFieldDestinationsChanged() {
+        guard var last = noField, sources.controller.lastOutcomeSessionID == last.session,
+            last.context.savedToToday, !sources.savesToToday()
+        else { return }
+        last.context.savedToToday = false
+        noField = last
+        sources.notices.dictationEnded(last.outcome, sessionID: last.session, context: last.context)
     }
 
     /// A dictation's own rejected write arrives with its settled signal. A rejected Paste Last write has no session

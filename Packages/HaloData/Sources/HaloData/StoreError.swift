@@ -20,6 +20,16 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case duplicate(existingTerm: String)
     /// A term, alias or trigger with no letter or digit, or over its length limit.
     case invalidText
+    /// A note not in Trash already has this title under `TitleKey`.
+    case titleTaken
+    /// A note moved past the version a multi-note write expected; nothing was written.
+    case conflict
+    /// A note not in Trash is already the daily note for that date.
+    case dailyNoteExists
+    /// Notes keep images (PNG, JPEG, HEIC, GIF, WebP, TIFF) and PDFs only.
+    case attachmentType
+    /// An attachment is over the 100 MB limit.
+    case attachmentTooLarge
     /// An Ask attachment file that is missing, cut short or fails its tag, or a version that names content with no
     /// stored row and no draft.
     case invalidAttachment
@@ -47,6 +57,11 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
         case .tagExists: "tagExists"
         case .duplicate: "duplicate"
         case .invalidText: "invalidText"
+        case .titleTaken: "titleTaken"
+        case .conflict: "conflict"
+        case .dailyNoteExists: "dailyNoteExists"
+        case .attachmentType: "attachmentType"
+        case .attachmentTooLarge: "attachmentTooLarge"
         case .invalidAttachment: "invalidAttachment"
         case .invalidChat: "invalidChat"
         case .diskFull: "diskFull"

@@ -83,12 +83,13 @@ smoke:
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
 # ONLY=<prefix>[,<prefix>...] renders only the entries whose name starts with one of the prefixes (issue #170).
 # Launched through LaunchServices so the app is activated and its windows are key; `open` hides the exit status,
-# so the recipe checks the app's own output instead.
+# so the recipe checks the app's own output instead. One run at a time on this Mac: a run in another worktree waits
+# for the lock rather than taking activation from this one (add-notes-editor D25).
 snapshots:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: snapshots are Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@$(MAKE) --no-print-directory build
 	rm -rf build/snapshots build/snapshots.log
-	open -W -n $(APP) --stdout "$(CURDIR)/build/snapshots.log" --args -HaloSnapshotWindows "$(CURDIR)/build/snapshots" \
+	/usr/bin/lockf -k /tmp/halo-snapshots.lock open -W -n $(APP) --stdout "$(CURDIR)/build/snapshots.log" --args -HaloSnapshotWindows "$(CURDIR)/build/snapshots" \
 		$(if $(ONLY),-HaloSnapshotOnly '$(ONLY)')
 	@cat build/snapshots.log
 	@grep -qx 'snapshot done' build/snapshots.log || { echo "error: the snapshot run failed" >&2; exit 1; }

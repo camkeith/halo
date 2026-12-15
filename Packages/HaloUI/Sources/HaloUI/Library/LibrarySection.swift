@@ -125,9 +125,10 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home, Ask, Meetings and Dictations. Trash shows while it holds a deleted meeting or chat, for 30
-    /// days (add-meeting-capture D6). `add-notes-editor` adds Notes, Folders and Tags.
-    public static let shipping = LibrarySectionRegistry(shipped: [.home, .ask, .meetings, .dictations])
+    /// This build: Home, Ask, Notes, Meetings, Dictations, Folders, Tags and Trash (add-notes-editor D18). The live
+    /// sidebar shows Trash while it holds a deleted note, meeting or chat, for 30 days (add-meeting-capture D6).
+    public static let shipping = LibrarySectionRegistry(
+        shipped: [.home, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
 
     /// Item kinds whose section is shipped.
     public var visibleKinds: Set<ItemKind> {

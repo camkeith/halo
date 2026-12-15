@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -52,7 +53,7 @@ import Testing
 
     /// The prompt promises titles only when a titled kind is visible.
     @Test func promptNamesTitlesOnlyWhenTitledKindsShip() {
-        #expect(palette(LibrarySectionRegistry(shipped: [.home, .dictations])).prompt == "Type a command or search")
+        #expect(palette(LibraryTestSupport.dictationsOnly).prompt == "Type a command or search")
         #expect(palette(.shipping).prompt == "Type a command or a title")
         #expect(palette(LibraryTestSupport.fixtureRegistry).prompt == "Type a command or a title")
     }
@@ -61,7 +62,7 @@ import Testing
         var state = palette(.shipping)
         state.setText("dict")
         #expect(state.rows.first?.target == .command(.goTo(.dictations)))
-        #expect(state.rows.first?.hint == "⌘4")
+        #expect(state.rows.first?.hint == "⌘5")
         #expect(state.handle(.returnKey) == .run(.command(.goTo(.dictations))))
         #expect(!state.isOpen)
     }
@@ -71,20 +72,22 @@ import Testing
         let titles = state.rows.map(\.title)
         #expect(
             titles == [
-                "Go to Home", "Go to Ask", "Go to Meetings", "Go to Dictations", "View as Timeline", "View as List",
-                "View as Calendar", "Search Library", "Record Meeting", "Open Settings", "Halo Diagnostics", "New Chat",
-                "Quick Ask",
+                "Go to Home", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations", "View as Timeline",
+                "View as List", "View as Calendar", "Search Library", "Record Meeting", "Show Trash", "New Folder…",
+                "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
             ])
         for forbidden in [
-            "Go to Notes", "View as Board", "View as Graph", "Show Trash", "New Folder…", "Paste Last Transcript",
-            "Copy Last Transcript", "Stop All",
+            "View as Board", "View as Graph", "Paste Last Transcript", "Copy Last Transcript", "Stop All",
         ] {
             #expect(!titles.contains(forbidden))
         }
         #expect(
             state.rows.map(\.hint) == [
-                "⌘1", "⌘2", "⌘3", "⌘4", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", nil, "⌘,", nil, "⌥⌘N", nil,
+                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", nil, nil, nil, "⌘,", nil, "⌥⌘N", nil,
             ])
+        // A build without Notes offers no note command.
+        let dictationsOnly = palette(LibraryTestSupport.dictationsOnly).rows.map(\.title)
+        for forbidden in ["Go to Notes", "Show Trash", "New Folder…"] { #expect(!dictationsOnly.contains(forbidden)) }
     }
 
     /// Record Meeting shows the recorded chord, and turns into Stop Recording Meeting while one records (D18).
@@ -233,7 +236,7 @@ import Testing
         let snapshot = LibrarySnapshot(
             notes: [LibraryItem(id: "n", title: "Pricing plan", createdAt: base)],
             dictations: [LibraryItem(id: "d", title: "Dictation", createdAt: base, preview: "Pricing call")])
-        var state = palette(.shipping, snapshot: snapshot)
+        var state = palette(LibrarySectionRegistry(shipped: [.home, .ask, .dictations]), snapshot: snapshot)
         state.setText("pricing")
         #expect(state.rows.map(\.target) == [.search("pricing"), .ask("pricing")])
     }
@@ -248,9 +251,84 @@ import Testing
             context: PaletteContext(registry: LibraryTestSupport.fixtureRegistry, section: .home, mode: .timeline),
             catalog: OverlayCatalog(snapshot: snapshot, registry: LibraryTestSupport.fixtureRegistry))
         state.setText("work")
-        #expect(state.rows.map(\.target) == [.folder("f"), .item(.note, "n"), .tag("work/review")])
+        // No note is titled "work" (a folder's name does not count), so the last row creates one.
+        #expect(
+            state.rows.map(\.target) == [.folder("f"), .item(.note, "n"), .tag("work/review"), .createNote("work")])
         #expect(!state.rows.contains { if case .command = $0.target { true } else { false } })
         #expect(!state.rows.contains { if case .search = $0.target { true } else { false } })
+    }
+
+    // MARK: Create note and the ⌘K hand-off (add-notes-editor D18)
+
+    private func switcher(_ registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot)
+        -> CommandOverlayState
+    {
+        CommandOverlayState(
+            mode: .switcher, context: PaletteContext(registry: registry, section: .home, mode: .timeline),
+            catalog: OverlayCatalog(snapshot: snapshot, registry: registry))
+    }
+
+    @Test func createRowOnlyWhenNoTitleMatchesExactly() {
+        let snapshot = LibrarySnapshot(
+            notes: [LibraryItem(id: "n", title: "Q1  Plan", createdAt: base)],
+            dictations: [LibraryItem(id: "d", title: "Dictation", createdAt: base, preview: "Hiring loop")])
+        var state = switcher(snapshot: snapshot)
+        #expect(!state.rows.contains { if case .createNote = $0.target { true } else { false } })
+        // The store's title rule: case and runs of spaces do not make a new title.
+        state.setText(" q1 plan ")
+        #expect(state.rows.map(\.target) == [.item(.note, "n")])
+        state.setText("Q1")
+        #expect(state.rows.last?.target == .createNote("Q1"))
+        #expect(state.rows.last?.title == "Create note 'Q1'")
+        #expect(state.rows.first?.target == .item(.note, "n"))
+        // A dictation's words are not a title.
+        state.setText("Hiring loop")
+        #expect(state.rows.map(\.target) == [.createNote("Hiring loop")])
+        // Not in the palette, and not in a build without Notes.
+        var palette = palette(.shipping, snapshot: snapshot)
+        palette.setText("Hiring loop")
+        #expect(!palette.rows.contains { $0.target == .createNote("Hiring loop") })
+        var hidden = switcher(LibraryTestSupport.dictationsOnly, snapshot: snapshot)
+        hidden.setText("Hiring loop")
+        #expect(hidden.rows.isEmpty)
+    }
+
+    @Test func choosingCreateNoteCreatesAndOpensTheNote() {
+        var state = switcher(snapshot: LibrarySnapshot(notes: [LibraryItem(id: "n", title: "Plan", createdAt: base)]))
+        state.setText("Hiring loop")
+        #expect(state.rows.count == 1)
+        let effect = state.handle(.returnKey)
+        #expect(effect == .run(.createNote("Hiring loop")))
+        #expect(!state.isOpen)
+        // The window closes the switcher and hands the title to the App, which opens the note (creating it when
+        // missing, as a followed link does).
+        var window = LibraryWindowState(registry: .shipping, snapshot: .empty)
+        window.overlay = .switcher
+        #expect(window.run(.createNote("Hiring loop")) == .createNote(title: "Hiring loop"))
+        #expect(window.overlay == nil)
+    }
+
+    /// ⌘K with a selection in a note opens the link popover over the selection; with none, the text view lets ⌘K
+    /// reach the menu's Command Palette.
+    @MainActor @Test func commandKWithASelectionHandsOffToTheLinkPopover() throws {
+        let harness = EditorHarness(text: "See the plan")
+        let view = harness.textView
+        view.completionSource = CompletionTests.source()
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: harness.window.windowNumber, context: nil, characters: "k",
+                charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+        view.setSelectedRange(NSRange(location: 12, length: 0))
+        #expect(!view.performKeyEquivalent(with: event))
+        #expect(view.string == "See the plan")
+        view.setSelectedRange(NSRange(location: 8, length: 4))
+        #expect(view.performKeyEquivalent(with: event))
+        #expect(view.string == "See the [[|plan]]")
+        #expect(view.selectedRange() == NSRange(location: 10, length: 0))
+        #expect(view.completion?.isActive == true)
+        view.completion?.close()
+        harness.window.close()
     }
 
     private func palette(_ registry: LibrarySectionRegistry, snapshot: LibrarySnapshot = .empty)

@@ -9,13 +9,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Dictionary, Snippets, Meetings with a library, Models, Privacy, Advanced, About),
-/// opening on Dictation. Titled with the selected pane's name, closable, not resizable, full-size content, at the token
-/// size (add-personalization D16). Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets
-/// tables) and paints `ground` under the toolbar. Changes write settings at once; dictionary and snippet edits are
-/// journaled and undone through the window's undo manager. The Microphone meter runs its own capture only while the
-/// window is key and shows the Dictation pane (the only pane that draws it), Microphone is allowed and no dictation
-/// runs.
+/// data today (General, Dictation, Dictionary, Snippets, Ask and Meetings with a library, Notes, Models, Privacy,
+/// Advanced, About), opening on Dictation. Titled with the selected pane's name, closable, not resizable, full-size
+/// content, at the token size (add-personalization D16, add-notes-editor D21). Each pane owns one scroll view (a
+/// grouped form, or the Dictionary and Snippets tables) and paints `ground` under the toolbar. Changes write settings
+/// at once; dictionary and snippet edits are journaled and undone through the window's undo manager. The Microphone
+/// meter runs its own capture only while the window is key and shows the Dictation pane (the only pane that draws
+/// it), Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
@@ -30,6 +30,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var commonWords: SpellCheckerCommonWords
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
+        /// The notes preferences: Settings › Notes, Dictation's "Also add to Today" and Privacy's text services
+        /// switch (add-notes-editor D21).
+        var notes: NotesSettings
+        /// The library's templates for "Daily note template"; empty while the library is not open.
+        var templates: @MainActor () async -> [NotesSettingsViewState.Template]
+        /// The Open Today shortcut's recorder.
+        var openTodayRecorder: @MainActor () -> AnyView
         var network: ModelEgressSettings? = nil
         /// Update checks; nil, or a controller without feed settings, hides the Updates rows.
         var updates: UpdateController? = nil
@@ -332,6 +339,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     view: AnyView(MeetingsHost(live: live, sources: meetings, openPane: sources.openPane))))
         }
         panes += [
+            Tab(label: "Notes", symbol: "note.text", view: AnyView(NotesHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
             Tab(
@@ -433,6 +441,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) },
             setLearn: { [weak self] in self?.sources.personalization.learn = $0 },
             setScreenNames: { [weak self] in self?.sources.personalization.screenNames = $0 },
+            setAlsoAddToToday: { [notes = sources.notes] in notes.dictationToToday = $0 },
             showAllShortcuts: { [weak self] in self?.sources.showKeyboardShortcuts() })
     }
 
@@ -737,9 +746,28 @@ private struct DictationHost: View {
                 shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
         }
         let _ = live.shortcutsRevision
-        DictationSettingsView(
-            state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,
-            appIcon: SettingsInputs.appIcon)
+        var state = SettingsInputs.makeState(inputs)
+        state.alsoAddToToday = sources.notes.dictationToToday
+        return DictationSettingsView(
+            state: state, actions: actions, recorder: sources.recorder, appIcon: SettingsInputs.appIcon)
+    }
+}
+
+private struct NotesHost: View {
+    let sources: SettingsWindowController.Sources
+    @State private var templates: [NotesSettingsViewState.Template] = []
+
+    var body: some View {
+        let notes = sources.notes
+        NotesSettingsView(
+            state: NotesPaneBuilder.state(notes, templates: templates),
+            actions: NotesSettingsActions(
+                setDailyTitleFormat: { notes.dailyTitleFormat = $0 },
+                setDailyTemplate: { notes.dailyTemplateID = $0 },
+                setKeepsFormatting: { notes.keepsFormatting = $0 }),
+            recorder: sources.openTodayRecorder
+        )
+        .task { templates = await sources.templates() }
     }
 }
 
@@ -959,10 +987,12 @@ struct PrivacyHost: View {
 
     var body: some View {
         let history = sources.history
+        let notes = sources.notes
         let meetings = sources.meetings?.retention
-        PrivacySettingsView(
-            state: PrivacyPaneBuilder.state(
-                sources.report(), history: history.state, meetings: meetings?.state),
+        var state = PrivacyPaneBuilder.state(sources.report(), history: history.state, meetings: meetings?.state)
+        state.textServicesAllowed = notes.textServicesAllowed
+        return PrivacySettingsView(
+            state: state,
             actions: PrivacySettingsActions(
                 openPermission: { id in
                     switch id {
@@ -998,6 +1028,7 @@ struct PrivacyHost: View {
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
                 deleteAllDictations: { Task { await history.deleteAll() } },
+                setTextServices: { notes.textServicesAllowed = $0 },
                 setMeetingAudio: { id in
                     guard let choice = MeetingAudioRetention(rawValue: id) else { return }
                     Task { await meetings?.set(choice, track: .me) }
@@ -1051,6 +1082,7 @@ struct AboutHost: View {
             openIssues: { sources.openBrowser(Self.issues) },
             openLicense: { sources.openBrowser(Self.license) },
             openLicensing: { sources.openBrowser(Self.licensing) },
+            openCreditLicense: { sources.openLegal($0) },
             openThirdPartyNotices: AboutPaneBuilder.noticeAction("ThirdPartyNotices") { notices in
                 LegalWindowController.shared.showThirdPartyNotices(notices)
             },

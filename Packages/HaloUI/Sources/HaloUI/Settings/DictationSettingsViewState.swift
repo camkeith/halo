@@ -245,6 +245,15 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var learn: Bool
     /// Use names on screen (add-personalization D16).
     public var screenNames: Bool
+    /// "Also add to Today" (add-notes-editor D17); the App sets it from the notes settings.
+    public var alsoAddToToday = true
+
+    public static let noFieldTitle = "No text field"
+    /// The No text field section's id, a `DictationSettingsView` scroll target.
+    public static let noFieldSectionID = "noField"
+    public static let alsoAddToTodayTitle = "Also add to Today"
+    public static let alsoAddToTodayLine =
+        "Words also go into today's note, which keeps them until you delete them, whatever Keep dictations says."
 
     public init(
         hotkeyReady: Bool = true,
@@ -793,6 +802,7 @@ public struct DictationSettingsActions: Sendable {
     public var showAllShortcuts: @MainActor @Sendable () -> Void
     public var setLearn: @MainActor @Sendable (Bool) -> Void
     public var setScreenNames: @MainActor @Sendable (Bool) -> Void
+    public var setAlsoAddToToday: @MainActor @Sendable (Bool) -> Void
 
     public init(
         setKey: @escaping @MainActor @Sendable (DictationSettingsViewState.Key) -> Void = { _ in },
@@ -820,6 +830,7 @@ public struct DictationSettingsActions: Sendable {
         downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {},
         setLearn: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setScreenNames: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setAlsoAddToToday: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         showAllShortcuts: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setKey = setKey
@@ -848,5 +859,6 @@ public struct DictationSettingsActions: Sendable {
         self.showAllShortcuts = showAllShortcuts
         self.setLearn = setLearn
         self.setScreenNames = setScreenNames
+        self.setAlsoAddToToday = setAlsoAddToToday
     }
 }
