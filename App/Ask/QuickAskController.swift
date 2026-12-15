@@ -409,18 +409,22 @@ private struct QuickAskContent: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                AskObservationScope {
-                    AskSessionComposer(
-                        session: session, field: controller.field, chatID: id, appearance: appearance,
-                        dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
-                        canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
-                        webSurfaceVisible: controller.isPresented, placeholder: controller.onboardingPlaceholder,
-                        escape: { [weak controller] in controller?.hide() },
-                        openInHalo: { [weak controller] in controller?.openInHalo() },
-                        undoQueuedRemoval: undoAction(in: id),
-                        sendNow: { [weak controller] in controller?.sendQueuedMessageNow(in: id) },
-                        send: { [weak controller] in controller?.send($0) }
-                    )
+                // The scope keeps this closure while the panel shows it, and the controller owns the panel.
+                AskObservationScope { [weak controller] in
+                    if let controller {
+                        AskSessionComposer(
+                            session: session, field: controller.field, chatID: id, appearance: appearance,
+                            dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
+                            canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
+                            webSurfaceVisible: controller.isPresented,
+                            placeholder: controller.onboardingPlaceholder,
+                            escape: { [weak controller] in controller?.hide() },
+                            openInHalo: { [weak controller] in controller?.openInHalo() },
+                            undoQueuedRemoval: undoAction(in: id),
+                            sendNow: { [weak controller] in controller?.sendQueuedMessageNow(in: id) },
+                            send: { [weak controller] in controller?.send($0) }
+                        )
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(HaloTokens.Spacing.lg)
@@ -435,8 +439,10 @@ private struct QuickAskContent: View {
             .transaction { $0.animation = nil }
             .task { await session.watchActivity() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) {
-                event in
-                if event.object as? NSWindow === controller.panel { session.notices?.refreshVisibility() }
+                [weak controller] event in
+                if let controller, event.object as? NSWindow === controller.panel {
+                    session.notices?.refreshVisibility()
+                }
             }
             .task(id: id) {
                 if let id { await session.watchChat(id) }
