@@ -564,7 +564,8 @@ private struct ScrollViewLocator: NSViewRepresentable {
             var views = content.subviews
             while let view = views.popLast() {
                 if let scrollView = view as? NSScrollView, scrollView.documentView is NSTableView,
-                    scrollView.convert(scrollView.bounds, to: nil).intersection(frame).height >= frame.height - 1
+                    // Both sides: the sidebar's list is as tall and touches this frame's leading edge.
+                    scrollView.convert(scrollView.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(frame)
                 {
                     found(scrollView)
                     return

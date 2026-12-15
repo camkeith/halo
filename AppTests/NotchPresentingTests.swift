@@ -950,7 +950,7 @@ import Testing
         }
     }
 
-    private final class FullScreenReads {
+    @MainActor private final class FullScreenReads {
         private(set) var pending: [CheckedContinuation<IslandFullScreenFact, Never>] = []
         private var finished = false
 

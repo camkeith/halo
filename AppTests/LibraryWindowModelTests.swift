@@ -150,7 +150,6 @@ import Testing
         let window = controller.window
         window.setFrameAutosaveName("")
         defer { window.close() }
-        NSApp.activate()
         controller.show()
 
         // The rail (improve-timeline) draws Today's header, the row, then the now line and the runway; Home's header
