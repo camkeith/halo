@@ -43,7 +43,7 @@ If you have a separate commercial license agreement with us, that agreement cont
 
 ## Your Mac and your data
 
-Halo runs on your Mac, and you control what it keeps there. What you record, dictate and write in Halo stays yours. We claim no rights in it, and we do not receive it. You can delete your dictations, meetings, notes and chats at any time; a deleted item waits in Trash for up to 30 days, or less when you erase it sooner or its keep setting ends first, as described in [Keeping and deleting data](privacy.md#keeping-and-deleting-data) in the Privacy Policy.
+Halo runs on your Mac, and you control what it keeps there. What you record, dictate and write in Halo stays yours. We claim no rights in it, and we do not receive it. You can delete your dictations, meetings, notes and chats at any time. Deleting a dictation removes it at once. A deleted meeting, note or chat waits in Trash for up to 30 days, or less when you erase it sooner or its keep setting ends first, as described in [Keeping and deleting data](privacy.md#keeping-and-deleting-data) in the Privacy Policy.
 
 Because your data stays on your Mac, we cannot see it, recover it or delete it for you. You are responsible for your Mac, its login password and the backups you keep. In this build the library's key works only on the Mac that created it, and there is no recovery-key screen, so if you lose your Mac or its login keychain, or move to another Mac, you can lose your library.
 
