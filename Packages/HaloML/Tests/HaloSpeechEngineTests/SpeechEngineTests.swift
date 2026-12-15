@@ -308,13 +308,9 @@ import Testing
         await eventually("re-warm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
         #expect(ultra.calls.withLock { $0.prewarmPriorities.last } == .utility)
 
-        // Detached low, like historySessionFinalRunsAsAHistoryPass: awaiting from the suite would escalate it.
-        let done = Mutex(false)
-        Task.detached(priority: .low) {
+        try await atLowPriority {
             _ = try await session.finish()
-            done.withLock { $0 = true }
         }
-        await eventually("selfTest final ran") { done.withLock { $0 } }
         #expect(ultra.calls.withLock { $0.transcribePriorities.last } == .utility)
     }
 

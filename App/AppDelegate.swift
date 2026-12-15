@@ -712,8 +712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opens the main window on Dictations, selecting `id` when given.
     private func openDictations(selecting id: String?) {
-        showMainWindow()
-        libraryModel.showDictations(selecting: id)
+        showMainWindow { $0.showDictations(selecting: id) }
     }
 
     /// Hands the open library to dictation history, then starts the retention sweeps and launch recovery
@@ -1699,10 +1698,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
-    private func showMainWindow() {
+    /// `show` orders the window front; Open Dictations navigates first (`MainWindowController.showDictations`).
+    private func showMainWindow(_ show: @MainActor (MainWindowController) -> Void = { $0.show() }) {
         let controller = mainWindowController ?? makeMainWindowController()
         mainWindowController = controller
-        controller.show()
+        show(controller)
         NSApp.activate()
         Task { await libraryModel.reload() }
     }

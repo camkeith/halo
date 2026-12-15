@@ -70,6 +70,14 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         present(window)
     }
 
+    /// Shows Dictations, with `id`'s detail pushed when given (the status item, the bar, the island and toasts). The
+    /// path changes before the window is ordered front: on macOS 27 a section change and push made after that, before
+    /// the window's first frame, are lost, as the navigation stack writes an empty path back.
+    func showDictations(selecting id: String?) {
+        model.showDictations(selecting: id)
+        show()
+    }
+
     /// A menu command for this window (D14); the caller has shown it.
     func perform(_ command: LibraryMenuCommand) {
         model.perform(command)
