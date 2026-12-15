@@ -409,17 +409,19 @@ private struct QuickAskContent: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                AskSessionComposer(
-                    session: session, field: controller.field, chatID: id, appearance: appearance,
-                    dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
-                    canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
-                    webSurfaceVisible: controller.isPresented, placeholder: controller.onboardingPlaceholder,
-                    escape: { [weak controller] in controller?.hide() },
-                    openInHalo: { [weak controller] in controller?.openInHalo() },
-                    undoQueuedRemoval: undoAction(in: id),
-                    sendNow: { [weak controller] in controller?.sendQueuedMessageNow(in: id) },
-                    send: { [weak controller] in controller?.send($0) }
-                )
+                AskObservationScope {
+                    AskSessionComposer(
+                        session: session, field: controller.field, chatID: id, appearance: appearance,
+                        dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
+                        canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
+                        webSurfaceVisible: controller.isPresented, placeholder: controller.onboardingPlaceholder,
+                        escape: { [weak controller] in controller?.hide() },
+                        openInHalo: { [weak controller] in controller?.openInHalo() },
+                        undoQueuedRemoval: undoAction(in: id),
+                        sendNow: { [weak controller] in controller?.sendQueuedMessageNow(in: id) },
+                        send: { [weak controller] in controller?.send($0) }
+                    )
+                }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(HaloTokens.Spacing.lg)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak controller] height in

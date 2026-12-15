@@ -6,7 +6,7 @@ import Testing
 
 @testable import Halo
 
-@MainActor @Suite struct ReadAloudTests {
+@MainActor @Suite(.serialized) struct ReadAloudTests {
     @Test func staleCallbacksCannotEndAnotherReadingOfTheSameReply() throws {
         var completions: [ReadAloud.Completion] = []
         var stops = 0
@@ -115,6 +115,113 @@ import Testing
         #expect(!window.isVisible)
         for watcher in watchers { watcher.cancel() }
         for watcher in watchers { await watcher.value }
+    }
+
+    /// Rows are rebuilt on every stream event, so the text and its language are computed once per version's blocks.
+    @Test func readableTextAndLanguageAreComputedOncePerVersion() throws {
+        var detections = 0
+        var lookups = 0
+        let reader = ReadAloud(
+            voiceForLanguage: { _ in
+                lookups += 1
+                return "fixture.en"
+            },
+            dominantLanguage: { _ in
+                detections += 1
+                return "en"
+            },
+            start: { _, _, _ in nil })
+        let blocks: [AskBlockInput] = [.paragraph([.text("A **clear** English sentence.")])]
+        for _ in 0..<40 {
+            let reply = try #require(reader.reply(versionID: "first", blocks: blocks))
+            #expect(reply.text == "A clear English sentence.")
+        }
+        #expect(detections == 1)
+        #expect(lookups == 40)
+        let changed: [AskBlockInput] = blocks + [.bullet([.text("One more line.")])]
+        #expect(reader.reply(versionID: "first", blocks: changed)?.text == "A clear English sentence.\nOne more line.")
+        #expect(reader.reply(versionID: "second", blocks: blocks) != nil)
+        #expect(detections == 3)
+        #expect(reader.reply(versionID: "empty", blocks: [.paragraph([.anchor(1)])]) == nil)
+        #expect(detections == 3)
+    }
+
+    /// The first voice inventory read takes about 0.1 s, so it runs off the main thread and is read once.
+    @Test func voiceInventoryLoadsOffTheMainThreadOnce() async throws {
+        final class Loads: @unchecked Sendable {
+            let lock = NSLock()
+            var count = 0
+            var onMain: [Bool] = []
+            var english = "first.en"
+        }
+        let loads = Loads()
+        let inventory = VoiceInventory(load: {
+            loads.lock.withLock {
+                loads.count += 1
+                loads.onMain.append(Thread.isMainThread)
+                return ["en": loads.english]
+            }
+        })
+        #expect(inventory.voice(for: "en") == nil)
+        #expect(inventory.voice(for: "en") == nil)
+        try #require(await eventually { inventory.voices != nil })
+        #expect(inventory.voice(for: "en-GB") == "first.en")
+        #expect(inventory.voice(for: "fr") == nil)
+        loads.lock.withLock { loads.english = "second.en" }
+        inventory.voicesChanged()
+        #expect(inventory.voice(for: "en") == "first.en")
+        try #require(await eventually { inventory.voice(for: "en") == "second.en" })
+        loads.lock.withLock {
+            #expect(loads.count == 2)
+            #expect(loads.onMain == [false, false])
+        }
+    }
+
+    /// Typing in the composer must not rebuild the thread's rows: each rebuild looks up every finished reply's voice.
+    @Test func typingInTheComposerDoesNotRebuildTheThread() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let now = Date()
+        let chat = AskThread.start(text: "How many trees?", lookIn: AskScope(shipped: [.dictations]), at: now)
+        let version = try #require(chat.selectedPath().first)
+        let store = fixture.store
+        try await store.createConversation(id: chat.id, firstVersion: version, attachments: [], at: now)
+        let id = try await store.beginReply(versionID: version.id, at: now)
+        try await store.finishReply(
+            id: id, state: .done, text: "There are 24 trees.", modelID: HardwareModelTiers.qwen4B, durationMs: 1,
+            sources: [], at: now)
+        var lookups = 0
+        let reader = ReadAloud(
+            voiceForLanguage: { _ in
+                lookups += 1
+                return "fixture.en"
+            }, start: { _, _, _ in nil })
+        let session = AskSession(
+            store: store, runner: AskRunner(store: store, service: NoGeneration(), tier: .essentials),
+            readAloud: reader)
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let main = MainWindowController(model: library, ask: session)
+        main.window.setFrameAutosaveName("")
+        main.window.orderFrontRegardless()
+        defer { main.window.close() }
+        library.state.open(.item(.chat, chat.id))
+        let root = try #require(main.window.contentView)
+        try #require(
+            await eventually {
+                lookups > 0 && allViews(in: root).contains { $0 is AskComposerTextView }
+                    && session.transcript(in: chat.id) != nil
+            })
+        let field = try #require(allViews(in: root).compactMap { $0 as? AskComposerTextView }.first)
+        try await Task.sleep(for: .milliseconds(200))
+        let settled = lookups
+        for letter in ["S", "o", " ", "m", "a", "n", "y"] {
+            field.insertText(letter, replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(session.draft == "So many")
+        #expect(lookups == settled)
     }
 
     private actor NoGeneration: AskStreamingService {

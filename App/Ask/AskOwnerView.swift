@@ -131,7 +131,7 @@ struct AskOwnerView: View {
                         .position(x: column.size.width / 2, y: column.size.height - band / 2)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
-                composer(appearance)
+                AskObservationScope { composer(appearance) }
                     .frame(width: width)
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { composerHeight = $0 }
                     .position(
@@ -332,6 +332,14 @@ struct AskOwnerView: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) { library.state.open(.item(.chat, id)) }
     }
+}
+
+/// Evaluates its content in its own body, so what the content reads (the composer's draft, which every keystroke
+/// changes) invalidates only this view and not the thread rows built beside it.
+struct AskObservationScope<Content: View>: View {
+    let content: () -> Content
+
+    var body: some View { content() }
 }
 
 private struct AskAllChatsView: View {
