@@ -316,7 +316,7 @@ import struct SwiftUI.Binding
 
     @Test func subtitleCountsShownItems() {
         // Home shows notes, meetings and dictations, so it counts items; with dictations alone it names them.
-        #expect(self.state(.shipping).subtitle == "2 items")
+        #expect(self.state(.shipping).subtitle == "4 items")
         var state = state(LibraryTestSupport.dictationsOnly)
         #expect(state.subtitle == "2 dictations")
         state.select(.section(.dictations))
@@ -424,7 +424,7 @@ import struct SwiftUI.Binding
         var state = state(LibraryTestSupport.dictationsOnly)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
-        #expect(state.subtitle == "1 item")
+        #expect(state.subtitle == "1 dictation")
         state.select(.section(.dictations))
         #expect(state.availableModes == [.timeline, .list])
         #expect(
@@ -502,7 +502,7 @@ import struct SwiftUI.Binding
     }
 
     @Test func visibleRowsAreChronologicalOnlyInTheTimeline() {
-        var state = state(.shipping)
+        var state = state(LibraryTestSupport.dictationsOnly)
         #expect(state.visibleRowIDs == ["dictation:d2", "dictation:d1"])
         state.setMode(.list)
         #expect(state.visibleRowIDs == ["dictation:d1", "dictation:d2"])

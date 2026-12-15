@@ -1951,7 +1951,7 @@ public actor LocalStore {
     private func createDirectories() throws {
         let previous = umask(0o077)
         defer { _ = umask(previous) }
-        for url in [root, audioURL, stagingURL, exportsURL, attachmentsURL] {
+        for url in [root, audioURL, stagingURL, exportsURL] {
             var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
             if url != root, url != exportsURL, Self.canApplyClassAOnDirectory {
                 attributes[.protectionKey] = FileProtectionType.complete
@@ -1966,8 +1966,11 @@ public actor LocalStore {
         try protect(audioURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
         try protect(stagingURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
         try protect(exportsURL, complete: false, excludeBackup: true)
-        // Attachments are backed up (add-notes-editor D12): Class A only, never excluded.
-        try protect(attachmentsURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: false)
+        // Attachments are backed up (add-notes-editor D12): Class A only, never excluded. The folder exists only once a
+        // note or a chat has an attachment (`ensureAttachmentsDirectory()`, add-ask's lazy creation).
+        if attachmentsDirectoryExists() {
+            try protect(attachmentsURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: false)
+        }
     }
 
     /// True when this process can set `NSURLFileProtectionComplete` on a file and read it back.

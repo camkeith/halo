@@ -24,7 +24,7 @@ struct DictationPasteMarkerTests {
     @Test func copyLastCarriesTheToken() throws {
         let store = RecordingPasteboard()
         defer { store.release() }
-        inserter(writer(store)).copy("call the bank")
+        _ = inserter(writer(store)).copy("call the bank")
         let item = try #require(store.pasteboard.pasteboardItems?.first)
         #expect(item.string(forType: .string) == "call the bank")
         #expect(item.string(forType: DictationPasteMarker.type) == marker.token)

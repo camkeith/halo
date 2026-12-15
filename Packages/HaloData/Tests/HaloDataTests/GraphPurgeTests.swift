@@ -87,7 +87,8 @@ import Testing
     @Test func graphHandlerIsRegisteredAfterTheJournalHandler() async throws {
         try await withIndexedStore { store, _ in
             let kinds = await store.derivedHandlerKinds
-            #expect(kinds == ["journal", "graph"])
+            // Meeting capture and Ask register theirs after these two.
+            #expect(Array(kinds.prefix(2)) == ["journal", "graph"])
         }
     }
 }

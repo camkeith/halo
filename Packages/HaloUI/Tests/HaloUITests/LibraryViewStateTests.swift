@@ -156,7 +156,8 @@ import Testing
         #expect(full.title == "Your Mac is out of space")
         #expect(
             full.sentence
-                == "Your chats, meetings and dictations are still on this Mac. Free up some space, then try again.")
+                == "Your chats, notes, meetings and dictations are still on this Mac. Free up some space, then try again."
+        )
         #expect(full.action == .tryAgain)
     }
 
@@ -172,9 +173,9 @@ import Testing
         #expect(copy.title == "No dictations yet")
         #expect(copy.sentence == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
         #expect(copy.action == .dictationSettings)
-        // With meetings shipped, Home names both kinds and advertises no key (add-meeting-capture).
+        // With notes and meetings shipped, Home names the kinds and advertises no key (add-meeting-capture).
         let shipping = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
-        #expect(shipping.sentence == "Meetings and dictations you make or record on this Mac appear here.")
+        #expect(shipping.sentence == "Notes, meetings and dictations you make or record on this Mac appear here.")
         #expect(!shipping.sentence.contains("Control"))
         #expect(shipping.action == .dictationSettings)
     }

@@ -79,7 +79,7 @@ Not in this build.
 - **Sharing with other assistants.** Not in this build.
 - **Links and remote images.** Halo does not load a web page or a remote image by itself. A remote image in a note shows Load image and "Leaves this Mac" with the site's name. Only when you click Load, or Load All, and Offline is off, does Halo fetch it, once, over https, with no cookies, no cache and no referrer; that request tells the site your IP address and that the note was opened. Halo asks before loading an image that sits in text from outside Halo. An image at an http address is never loaded; it is only offered as a link. If you click a web link in Halo, including a link in a PDF in a note, your Mac opens that page in your browser, and the control says so; an email link opens Mail, and any other kind of link asks first.
 
-Offline in Settings › Privacy prevents managed model downloads from starting, pauses active downloads, cancels outstanding Ask web searches and stops remote images in notes from loading, even when you click Load. Halo keeps the downloaded files. After you turn Offline off, choose Resume or Download to continue a download, or review a new public query in Ask to search.
+Offline in Settings › Privacy prevents managed model downloads from starting, pauses active downloads, cancels outstanding Ask web searches and stops remote images in notes from loading, even when you click Load. Halo keeps the downloaded files. After you turn Offline off, choose Resume or Download to continue a download, or review a new public query in Ask to search. A remote image in a note loads only when you click Load or Load All and Offline is off.
 
 ### Files you write out
 

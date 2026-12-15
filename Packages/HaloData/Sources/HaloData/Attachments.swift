@@ -50,6 +50,7 @@ extension LocalStore {
                 throw StoreError.fileSystem
             }
             let staging = try self.fileURL("Staging/\(id).haloattach")
+            try self.ensureAttachmentsDirectory()
             try self.writePrivate(sealed, to: staging)
             let relative = "Attachments/\(id)"
             let destination = try self.fileURL(relative)
@@ -151,6 +152,7 @@ extension LocalStore {
     /// left. Only a note attachment's own name (a lowercase UUID with no extension) is a candidate: Ask's chat files
     /// (`<id>.haloatt`) share the folder and are swept only by `sweepAttachments()`, so this never deletes them.
     func sweepAttachmentFiles() async throws {
+        guard attachmentsDirectoryExists() else { return }
         let paths = try await read { db in
             try String.fetchSet(db, sql: "SELECT relative_path FROM attachment")
         }
@@ -167,6 +169,35 @@ extension LocalStore {
     }
 
     var attachmentsURL: URL { root.appending(path: "Attachments", directoryHint: .isDirectory) }
+
+    /// Whether `Attachments/` is a real directory. A link or a file in its place counts as absent here, and the
+    /// writes refuse it (`ensureAttachmentsDirectory()`).
+    func attachmentsDirectoryExists() -> Bool {
+        let type = try? fileManager.attributesOfItem(atPath: attachmentsURL.path)[.type] as? FileAttributeType
+        return type == .typeDirectory
+    }
+
+    /// Creates `Attachments/` on the first note attachment, private and Class A like the library's other folders, and
+    /// backed up (D12). Nothing creates it at open: `add-ask` makes it lazily too, and the shipping relocation's
+    /// inventory sees it only when an attachment exists. A link or a file in its place is refused.
+    func ensureAttachmentsDirectory() throws {
+        if let type = try? fileManager.attributesOfItem(atPath: attachmentsURL.path)[.type] as? FileAttributeType {
+            guard type == .typeDirectory else { throw StoreError.invalidPath }
+            return
+        }
+        let previous = umask(0o077)
+        defer { _ = umask(previous) }
+        var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        if Self.canApplyClassAOnDirectory { attributes[.protectionKey] = FileProtectionType.complete }
+        do {
+            try fileManager.createDirectory(
+                at: attachmentsURL, withIntermediateDirectories: false, attributes: attributes)
+        } catch {
+            throw StoreError.fileSystem
+        }
+        try setMode(0o700, at: attachmentsURL)
+        try protect(attachmentsURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: false)
+    }
 
     /// A note attachment file's name: the row id, a lowercase UUID, with no extension (`newID()`).
     static func isNoteAttachmentName(_ name: String) -> Bool {

@@ -73,7 +73,7 @@ import Testing
         #expect(
             titles == [
                 "Go to Home", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations", "View as Timeline",
-                "View as List", "View as Calendar", "Search Library", "Show Trash", "New Folder…", "Record Meeting",
+                "View as List", "View as Calendar", "Search Library", "Record Meeting", "Show Trash", "New Folder…",
                 "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
             ])
         for forbidden in [
@@ -236,7 +236,7 @@ import Testing
         let snapshot = LibrarySnapshot(
             notes: [LibraryItem(id: "n", title: "Pricing plan", createdAt: base)],
             dictations: [LibraryItem(id: "d", title: "Dictation", createdAt: base, preview: "Pricing call")])
-        var state = palette(LibraryTestSupport.dictationsOnly, snapshot: snapshot)
+        var state = palette(LibrarySectionRegistry(shipped: [.home, .ask, .dictations]), snapshot: snapshot)
         state.setText("pricing")
         #expect(state.rows.map(\.target) == [.search("pricing"), .ask("pricing")])
     }

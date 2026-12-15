@@ -1472,7 +1472,10 @@ public struct InputEnvironment: Sendable, Equatable {
     /// check (fix-secure-field-history D1). Nil while Halo's own field has the focus: the words go there and it is never
     /// a password field, so the app under Quick Ask is not read (add-ask D44).
     private func releaseTarget(start: InsertionTarget?) async -> InsertionTarget? {
-        guard inProcessTarget?() == nil, let app = frontmost() ?? start?.app else { return nil }
+        // A focused note editor of Halo's own is never a password field and takes no target read (add-notes-editor D8).
+        guard inProcessTarget?() == nil, inserter.ownTarget() == nil, let app = frontmost() ?? start?.app else {
+            return nil
+        }
         return await InsertionTarget.capture(
             app: app, readFocus: typingAllowed(app), accessibility: accessibility, ownWindow: inserter.ownWindow)
     }

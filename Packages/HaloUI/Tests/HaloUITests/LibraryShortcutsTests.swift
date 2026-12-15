@@ -165,6 +165,6 @@ import Testing
 
     @Test func viewRowsAreNotMenuRows() {
         let view = shipping.filter { $0.scope == .view }.map(\.chord.display)
-        #expect(view == ["⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⌘↓", "↑", "↓", "←", "→", "↩", "⎋", "Space"])
+        #expect(view == ["⌘↓", "⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "↑", "↓", "←", "→", "↩", "⎋", "Space"])
     }
 }

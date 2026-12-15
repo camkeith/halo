@@ -194,6 +194,8 @@ import Testing
 
     private func attachmentFiles(_ store: LocalStore) async throws -> [URL] {
         let directory = await store.attachmentsURL
+        // The folder exists only once an attachment was written.
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
     }
 }

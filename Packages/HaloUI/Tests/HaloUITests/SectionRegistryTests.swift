@@ -52,7 +52,7 @@ import Testing
         #expect(chat?.plural == "chats")
         #expect(LibrarySection.ask.itemKind == chat)
         #expect(LibrarySectionRegistry.shipping.kinds(in: .ask).map(\.rawValue) == ["chat"])
-        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.meeting, .dictation])
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.note, .meeting, .dictation])
     }
 
     @Test func trashVisibilityFollowsThePassedCount() {

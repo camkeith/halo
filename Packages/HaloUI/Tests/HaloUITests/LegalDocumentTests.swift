@@ -94,7 +94,7 @@ import Testing
         #expect(privacy.contains("removes its words from the search index"))
         #expect(privacy.contains("local snapshots of your disk for up to 24 hours"))
         // Notes, attachments, Today, remote images, history and text services (add-notes-editor D21).
-        #expect(privacy.contains("a Mac app for dictation and notes."))
+        #expect(privacy.contains("a Mac app for dictation, for notes,"))
         #expect(privacy.contains("**Today's note.**"))
         #expect(privacy.contains("whatever Keep dictations says"))
         #expect(privacy.contains("only when you click Load or Load All"))
