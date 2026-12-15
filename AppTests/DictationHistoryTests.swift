@@ -133,7 +133,7 @@ import Testing
     @Test func verifiedSettlementPersistsTheFieldGroup() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         let group = UUID()
