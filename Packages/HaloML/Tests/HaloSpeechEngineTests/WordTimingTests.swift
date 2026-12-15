@@ -43,25 +43,37 @@ import Testing
         #expect(text == "alpha bravo alpha bravo alpha bravo")
     }
 
-    /// The engine that wrote the text does not choose the engine that times the audio (D4).
-    @Test func aTimingPassIgnoresThePreferredEngine() async throws {
+    /// A timing pass honours the preferred engine (add-model-self-test D20): the app sends dictation's route, so a
+    /// ready Ultra whose check failed is not used when v2 is asked for; with no pick the table decides (D4).
+    @Test func aTimingPassHonoursThePreferredEngine() async throws {
         let store = try FakeStore()
         defer { store.remove() }
         try store.install(.ultra)
+        try store.install(.parakeetV2)
+        let ultra = FakeRunner(timings: Self.twoWords)
+        let v2 = FakeRunner(timings: Self.twoWords)
         let engine = SpeechEngine(
-            loader: FakeLoader(runners: [.ultra: FakeRunner(timings: Self.twoWords)]).load,
+            loader: FakeLoader(runners: [.ultra: ultra, .parakeetV2: v2]).load,
             apple: FakeAppleBackend(languages: [.en]), root: store.root, specs: store.specs, keepAlive: {})
         _ = await engine.prepare()
-        await eventually("ultra ready") { await engine.status.engines[.ultra] == .ready }
+        await eventually("both ready") {
+            let engines = await engine.status.engines
+            return engines[.ultra] == .ready && engines[.parakeetV2] == .ready
+        }
         let (timed, session) = try await engine.beginSession(
-            language: .en, kind: .history, preferred: .appleSpeech, wordTimes: true
+            language: .en, kind: .history, preferred: .parakeetV2, wordTimes: true
         ).get()
-        #expect(timed == .ultra)
-        #expect(session is TimedHistorySession)
-        let (retried, _) = try await engine.beginSession(
-            language: .en, kind: .history, preferred: .appleSpeech
-        ).get()
-        #expect(retried == .appleSpeech)
+        #expect(timed == .parakeetV2)
+        let pass = try #require(session as? TimedHistorySession)
+        let audio = Self.samples(seconds: 10)
+        await pass.append(audio)
+        let (_, words) = try await pass.finishWithWords(isCancelled: { false })
+        #expect(words.map(\.text) == ["alpha", "bravo"])
+        // Each runner also decoded one second of silence when it loaded; only v2 decoded the recording.
+        #expect(v2.calls.withLock { $0.batchInputs.contains(audio) })
+        #expect(!ultra.calls.withLock { $0.batchInputs.contains(audio) })
+        let (unpicked, _) = try await engine.beginSession(language: .en, kind: .history, wordTimes: true).get()
+        #expect(unpicked == .ultra)
     }
 
     @Test func aDictationSessionIgnoresWordTimes() async throws {

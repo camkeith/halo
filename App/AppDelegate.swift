@@ -6,6 +6,15 @@ import HaloPlatform
 import HaloUI
 import Observation
 import SwiftUI
+import os
+
+/// The two ways to obtain speech status: only prepare may start a load.
+protocol SpeechStatusSource: Sendable {
+    func prepare() async throws -> SpeechServiceStatus
+    func status() async throws -> SpeechServiceStatus
+}
+
+extension SpeechServiceClient: SpeechStatusSource {}
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var mainWindowController: MainWindowController?
@@ -14,6 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
+    /// Proves each installed model runs on this Mac (add-model-self-test D1); nil for a test host and a snapshot run.
+    private var selfTests: ModelSelfTests?
+    /// "Halo Needs Attention" leads only for a failed model check, so it opens Settings › Models (D11).
+    private var attentionOpensModels = false
+    /// The models whose files failed their SHA-256 at launch and still do, which the repair toast speaks for; nil
+    /// until the launch check ends (D17).
+    private var damagedAtLaunch: Set<ModelSpec.ID>?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
@@ -36,12 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The notch shelf's recent dictations (improve-notch-island D15).
     private var recentDictations: RecentDictationsCache?
     private var wakeObserver: NSObjectProtocol?
-    /// The speech service's latest status, for the status item's engine line (add-dictation D11).
-    private var speechStatus: SpeechServiceStatus? {
-        didSet {
-            if speechStatus != oldValue { island?.speechStatusChanged() }
-        }
-    }
+    /// The speech service's latest status, which the client keeps for every reader (add-model-self-test D9).
+    private var speechStatus: SpeechServiceStatus? { speechClient?.latest.value }
+    /// Reads the status once a second while a speech engine loads.
+    private var speechFollow: Task<Void, Never>?
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
@@ -105,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Test-host evidence reads the actual startup objects, not the environment guard.
         var liveStartupIsIdle: Bool {
             localStore == nil && resourceCoordinator == nil && speechClient == nil
-                && languageModels == nil && dictation == nil && onboardingWindowController == nil
+                && languageModels == nil && selfTests == nil && dictation == nil && onboardingWindowController == nil
         }
 
         func applicationDidFinishLaunching(_ notification: Notification) {
@@ -120,13 +134,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if NotchFixtures.runIfRequested() { return }
                 // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
                 if PermissionProbe.runIfRequested() { return }
+                // Debug self-test probe (`-HaloSelfTestProbe <absolute file>`): checks every installed model, writes
+                // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
+                if SelfTestProbe.runIfRequested() { return }
                 // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
                 if G0Runner.runIfRequested() { return }
             #endif
             statusItemController = StatusItemController(
                 openWindow: { [weak self] in self?.showMainWindow() },
                 openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
-                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                // Diagnostics… is hidden while "Halo Needs Attention" leads, so this is also the lead's action, which opens
+                // Settings › Models when only a failed model check needs the user (add-model-self-test D11).
+                openDiagnostics: { [weak self] in
+                    guard let self else { return }
+                    if attentionOpensModels { showSettings(tab: "Models") } else { showDiagnostics(nil) }
+                },
                 menuWillShow: { [weak self] in
                     self?.updateStatusItem()
                     self?.refreshSpeechStatusIfNotReady()
@@ -172,15 +194,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if let dictations = self?.dictations { dictations.captureWillStart() } else { player?.pause() }
                 })
             self.history = history
-            retry = DictationRetry.live(speech)
             // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
-            let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
+            // The cleaner reads the self-tests' S1-mini gate and sessions take their route-around (add-model-self-test
+            // D9, D10); the checks are created just below, over the controller's signals.
+            let cleanupGate = OSAllocatedUnfairLock(initialState: true)
+            let wiring = DictationWiring(
+                monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
+                allowsModel: { cleanupGate.withLock { $0 } },
+                engineRoute: { [weak self] pin in
+                    guard let selfTests = self?.selfTests else { return pin }
+                    return selfTests.preferredEngine(pin: pin)
+                })
             dictation = wiring
-            if let retry {
-                makeDictations(wiring: wiring, history: history, retry: retry, player: player)
-            }
+            // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
+            // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
+            let selfTests = ModelSelfTests(
+                installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
+                quiet: QuietGate(isHeld: { coordinator.isGuardHeld }, heldChanges: coordinator.guardChanges()),
+                speechPin: { [settings = wiring.settings] in settings.speechPin },
+                language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
+            selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
+            self.selfTests = selfTests
+            // A pass over a stored dictation takes the engine dictation would use for its language (D9).
+            let retry = DictationRetry.live(
+                speech,
+                route: { [settings = wiring.settings] language in
+                    selfTests.speechRoute(pin: settings.speechPin, language: language)
+                })
+            self.retry = retry
+            makeDictations(wiring: wiring, history: history, retry: retry, player: player)
             attachDictation(wiring)
             observeLibraryInputs()
+            observeSpeechStatus()
             // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
             let signals = wiring.controller.signals()
             Task { [weak self] in
@@ -204,14 +249,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .mainWindow:
                 showMainWindow()
             case .onboarding:
-                let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech, dictation: wiring)
+                let onboarding = makeOnboarding(
+                    monitor: monitor, installs: installs, speech: speech, selfTests: selfTests, dictation: wiring)
                 onboarding.show()
             }
             updateStatusItem()
 
             Task {
                 await coordinator.refresh()
+                selfTests.start()
                 llm.start()
+                // A damaged model is offered for repair, never downloaded on its own (add-model-self-test D17).
+                offerRepair(coordinator: coordinator)
                 producers.resumeSavedChecklist(downloadChoice.firstRunOrder)
                 #if DEBUG
                     await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
@@ -219,10 +268,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Loads the installed speech models, including one installed just above (add-speech-service D11).
                 do {
                     let status = try await speech.prepare()
-                    speechStatus = status
-                    await retry?.noteStatus(status)
-                    updateDictationStatus()
-                    Task { await followSpeechLoads(from: status) }
                     let engines = SpeechEngineID.allCases.compactMap { id in
                         status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                     }
@@ -407,6 +452,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             key: "dictation.notSaved.\(id)",
             title: outOfSpace ? "Your Mac is out of space. Not saved to Dictations." : "Couldn't save to Dictations.",
             detail: "Use Paste Last Transcript.", tier: .p1, role: .error)
+    }
+
+    /// One toast for the models whose files failed their SHA-256 at launch: Repair downloads them again through the
+    /// store's repair path; Not Now, or letting it close, leaves them as they are (add-model-self-test D17).
+    private func offerRepair(coordinator: ResourceCoordinator) {
+        let ids = DamagedModels.ids(readiness: coordinator.readiness)
+        damagedAtLaunch = Set(ids)
+        let toast = DamagedModels.toast(for: ids, offline: modelEgressSettings.isOffline) { [weak coordinator] in
+            guard let coordinator else { return false }
+            let damaged = DamagedModels.ids(readiness: coordinator.readiness).filter(ids.contains)
+            for id in damaged { coordinator.install(id) }
+            return !damaged.isEmpty
+        }
+        if let toast { notices?.postToast(toast) }
+    }
+
+    /// One toast when a selected model fails its check after onboarding; Settings opens Settings › Models. The status
+    /// item's attention item stays as the lasting state (add-model-self-test D11).
+    private func announceFailedChecks() {
+        guard progress.completed, let selfTests else { return }
+        let ids = FailedChecks.ids(selected: downloadChoice.attentionOrder, checks: selfTests.checks)
+        let toast = FailedChecks.toast(for: ids) { [weak self] in self?.showSettings(tab: "Models") }
+        if let toast { notices?.postToast(toast) }
     }
 
     /// What Halo learned, with Undo of that change set (D12, D13).
@@ -624,7 +692,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The onboarding window and its model; Open Halo on Complete closes it and opens the main window (D12).
     private func makeOnboarding(
-        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, dictation: DictationWiring
+        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, selfTests: ModelSelfTests,
+        dictation: DictationWiring
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
         let hub = dictation.hub
@@ -632,16 +701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             progress: progress, monitor: monitor,
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { hub.client() }, installs: installs,
-            prepare: { [weak self] in
-                let status = try await speech.prepare()
-                await self?.recordSpeechStatus(status)
-                return status
-            },
-            readStatus: { [weak self] in
-                let status = try await speech.status()
-                await self?.recordSpeechStatus(status)
-                return status
-            }, transcriber: .live(speech), dictation: .live(dictation),
+            selfTests: selfTests, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
@@ -763,16 +823,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 inactiveSeconds: { dictation.inactiveSeconds },
                 environment: { InputEnvironment.current() },
+                speech: { speech.latest.value },
                 fetchSpeech: { [weak self] in
-                    guard let status = try? await speech.prepare() else { return nil }
-                    self?.speechStatus = status
-                    return status
+                    await Self.refreshSpeechStatus(speech, checking: self?.selfTests?.isChecking ?? false)
                 },
-                readSpeech: { [weak self] in
-                    guard let status = try? await speech.status() else { return nil }
-                    self?.speechStatus = status
-                    return status
-                },
+                readSpeech: { try? await speech.status() },
                 ultraDownloading: {
                     switch coordinator?.readiness[ultra] {
                     case .downloading, .verifying: true
@@ -815,6 +870,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 removeModels: { [weak self] ids in self?.onboardingInstalls?.remove(ids) },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
+                selfTests: selfTests,
                 languageModels: languageModels,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self] in
@@ -866,7 +922,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller =
             diagnosticsWindowController
             ?? DiagnosticsWindowController(
-                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient, dictation: dictation)
+                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient,
+                selfTests: selfTests, dictation: dictation)
         diagnosticsWindowController = controller
         return controller
     }
@@ -882,9 +939,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         progress.skipped = []
         progress.step = .welcome
         pushNoticeHealth()
-        guard let healthMonitor, let onboardingInstalls, let speechClient, let dictation else { return }
+        guard let healthMonitor, let onboardingInstalls, let speechClient, let selfTests, let dictation else { return }
         makeOnboarding(
-            monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, dictation: dictation
+            monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, selfTests: selfTests,
+            dictation: dictation
         ).show()
     }
 
@@ -933,10 +991,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItem() {
         guard let healthMonitor else { return }
         healthMonitor.refresh()
-        let attention = needsAttention(
+        let other = needsAttention(
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
             skipped: progress.skipped, downloadConsent: progress.downloadConsent,
             selectedModelIDs: downloadChoice.attentionOrder, listener: dictation?.controller.listener ?? .off)
+        let failed = Set(selfTests?.checks.filter { $0.value.isFailed }.map(\.key) ?? [])
+        let attention = needsAttention(
+            report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
+            skipped: progress.skipped, downloadConsent: progress.downloadConsent,
+            selectedModelIDs: downloadChoice.attentionOrder, listener: dictation?.controller.listener ?? .off,
+            failedChecks: failed)
+        attentionOpensModels = attention && !other
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
         updateDictationStatus()
     }
@@ -970,6 +1035,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notices.bar = bar
         notices.toast = notificationToasts
         notices.status = statusItemController
+        // Writing says why after a macOS update while the usual engine recompiles (add-model-self-test D16).
+        let gettingReady: @MainActor () -> Bool = { [weak self] in
+            self?.selfTests?.gettingReadyAfterUpdate(pin: settings.speechPin) ?? false
+        }
+        bar.gettingReady = gettingReady
         let status = statusItemController
         let island = IslandLiveLink(
             IslandLiveLink.Sources(
@@ -985,7 +1055,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hasRetryAudio: { [weak self] session in await self?.history?.hasRetryAudio(session: session) ?? false },
                 hasCommittedTranscript: { [weak self] session in
                     await self?.history?.hasCommittedTranscript(session: session) ?? false
-                }
+                },
+                gettingReady: gettingReady
             ))
         self.island = island
         tools.host = island.host
@@ -1130,20 +1201,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NoticeCenter.RetryResult(committed: record, session: session)
     }
 
-    /// Shares the latest onboarding speech reply with the notch.
-    private func recordSpeechStatus(_ status: SpeechServiceStatus) {
-        speechStatus = status
-    }
-
     /// B5's Try again: asks the speech service to start and load its models again.
     private func restartSpeech() {
         guard let speechClient else { return }
-        Task {
-            guard let status = try? await speechClient.prepare() else { return }
-            speechStatus = status
-            await retry?.noteStatus(status)
-            updateDictationStatus()
-        }
+        Task { _ = try? await speechClient.prepare() }
     }
 
     /// The notice keys a visible Halo window already shows (D16): the model ledger and the library's state.
@@ -1153,7 +1214,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let onboarding = NSApp.windows.contains {
             $0.identifier == OnboardingWindowController.identifier && $0.isVisible
         }
-        if onboarding || settingsWindowController?.showsTab("Models") == true { keys.formUnion(models) }
+        if onboarding || settingsWindowController?.showsTab("Models") == true {
+            keys.formUnion(models)
+            // Their rows show the damage and the failed check too (add-model-self-test D11, D17).
+            keys.formUnion(
+                [DamagedModels.toastKey, FailedChecks.toastKey].map { NoticeCatalog.featureKeyPrefix + $0 })
+        }
+        keys.formUnion(
+            DamagedModels.quietNoticeKeys(
+                readiness: resourceCoordinator?.readiness ?? [:], atLaunch: damagedAtLaunch))
         if let window = mainWindowController?.window, window.isVisible,
             libraryModel.state.destination == .section(.dictations)
         {
@@ -1184,6 +1253,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notices.health(
             NoticeMapping.Health(report: report, listener: dictation.controller.listener, skipped: progress.skipped),
             needsAttention: attention)
+        if let damaged = damagedAtLaunch, !damaged.isEmpty {
+            let still = damaged.filter { DamagedModels.isDamaged(readiness[$0]) }
+            damagedAtLaunch = still
+            if still.isEmpty { notices.retireToast(key: DamagedModels.toastKey) }
+        }
         notices.readiness(readiness)
         island?.downloadReadinessChanged(readiness)
     }
@@ -1231,7 +1305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController?.update(
             dictation: StatusItemController.Dictation(
                 state: controller.state, transcript: controller.lastTranscript,
-                speech: speechStatus, language: dictation.settings.language,
+                engine: selfTests?.speechRoute(pin: dictation.settings.speechPin).engine,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil))
     }
 
@@ -1252,11 +1326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         guard Self.cleanupModelBecameReady(wasReady: wasReady, isReady: ready) else { return }
-        Task {
-            guard let status = try? await speech.prepare() else { return }
-            speechStatus = status
-            updateDictationStatus()
-        }
+        Task { _ = try? await speech.prepare() }
     }
 
     static func isReady(_ readiness: ModelReadiness?) -> Bool {
@@ -1269,6 +1339,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isReady && wasReady == false
     }
 
+    /// `prepare` starts a load not running yet, and starts a failed one again. While a model check waits for its
+    /// engine, only the check may do that, so Settings and the status menu read `status` instead and a failed load
+    /// stays visible to the check (add-model-self-test D2 step 2).
+    static func refreshSpeechStatus(
+        _ speech: any SpeechStatusSource, checking: Bool
+    ) async -> SpeechServiceStatus? {
+        checking ? try? await speech.status() : try? await speech.prepare()
+    }
+
     /// When the status has no engine for the dictation language, or a speech engine is still loading, asks the service
     /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
     /// Only a missing engine asks `prepare`, which starts a load again; a load in progress is only read.
@@ -1278,33 +1357,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { return }
         let missing = speechStatus.engine(for: dictation.settings.language) == nil
         Task {
-            let status: SpeechServiceStatus?
-            if missing {
-                status = try? await speechClient.prepare()
-            } else {
-                status = try? await speechClient.status()
-            }
-            guard let status else { return }
-            await noteSpeechStatus(status)
+            let checking = !missing || selfTests?.isChecking == true
+            _ = await Self.refreshSpeechStatus(speechClient, checking: checking)
         }
     }
 
-    /// After the launch `prepare`, reads the service's status once a second while a speech engine loads, so the
-    /// status menu's engine line and retry follow Parakeet as it becomes ready (QA DIAG-5). Apple Speech can serve
-    /// the language while Parakeet loads, so a missing engine alone does not cover this. It reads with `status()`,
-    /// never `prepare()`: `prepare` marks a model that is not installed or failed loading again, so the loop would
-    /// never end and would restart a failed load every second.
-    private func followSpeechLoads(from status: SpeechServiceStatus) async {
-        guard let speechClient else { return }
-        await speechClient.followLoads(from: status) { @MainActor [weak self] next in
-            await self?.noteSpeechStatus(next)
+    /// Every new status, whoever read it, reaches the notch here; the status menu follows through `observeDictation`.
+    private func observeSpeechStatus() {
+        withObservationTracking {
+            _ = speechStatus
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeSpeechStatus() }
         }
+        island?.speechStatusChanged()
+        followSpeechLoads()
     }
 
-    private func noteSpeechStatus(_ status: SpeechServiceStatus) async {
-        speechStatus = status
-        await retry?.noteStatus(status)
-        updateDictationStatus()
+    /// While a speech engine loads, reads the service's status once a second, so every reader follows Parakeet as it
+    /// becomes ready (QA DIAG-5). Apple Speech can serve the language while Parakeet loads, so a missing engine alone
+    /// does not cover this. It reads with `status()`, never `prepare()`: `prepare` marks a model that is not installed
+    /// or failed loading again, so the loop would never end and would restart a failed load every second.
+    private func followSpeechLoads() {
+        guard speechFollow == nil, let speechClient, let speechStatus, speechStatus.isLoading else { return }
+        speechFollow = Task { [weak self] in
+            await speechClient.followLoads(from: speechStatus)
+            self?.speechFollow = nil
+        }
     }
 
     /// The status may still change: no engine serves `language` yet, or a speech engine is loading.

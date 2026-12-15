@@ -62,7 +62,7 @@ import Testing
     struct Wait: Sendable {
         let readiness: ModelReadiness?
         let consent: Bool
-        let engine: EngineReadiness
+        let check: ModelCheckPhase?
         let line: String
     }
 
@@ -70,25 +70,28 @@ import Testing
     nonisolated static let installed = ModelReadiness.ready(URL(filePath: "/Models"))
     nonisolated static let waits: [Wait] = [
         Wait(
-            readiness: nil, consent: false, engine: .loading,
+            readiness: nil, consent: false, check: nil,
             line: "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."),
-        Wait(readiness: nil, consent: true, engine: .loading, line: downloadingLine),
+        Wait(readiness: nil, consent: true, check: nil, line: downloadingLine),
         Wait(
-            readiness: .downloading(completedBytes: 1, totalBytes: 2), consent: true, engine: .loading,
+            readiness: .downloading(completedBytes: 1, totalBytes: 2), consent: true, check: nil,
             line: downloadingLine),
-        Wait(readiness: .verifying, consent: true, engine: .loading, line: downloadingLine),
+        Wait(readiness: .verifying, consent: true, check: nil, line: downloadingLine),
         Wait(
-            readiness: .failed(.download(description: "offline")), consent: true, engine: .loading,
+            readiness: .failed(.download(description: "offline")), consent: true, check: nil,
             line: "The speech model didn't download. Try Again starts the download again."),
         Wait(
-            readiness: installed, consent: true, engine: .loading,
+            readiness: installed, consent: true, check: nil,
             line: "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."),
-        Wait(readiness: installed, consent: true, engine: .failed, line: "Parakeet Ultra couldn't start."),
+        Wait(
+            readiness: installed, consent: true, check: .failed(.loadFailed),
+            line: "Parakeet Ultra couldn't start on this Mac."),
     ]
 
     @Test(arguments: waits)
     func waitingLine(_ wait: Wait) {
-        let reason = WaitReason.from(ultra: wait.readiness, consent: wait.consent, engine: wait.engine)
+        let reason = WaitReason.from(
+            readiness: wait.readiness, consent: wait.consent, engine: "Parakeet Ultra", check: wait.check)
         let state = OnboardingModel.makeState(F.tryIt(.waitingForModel(reason)))
         #expect(state.paragraph == wait.line)
     }

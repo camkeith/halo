@@ -162,6 +162,8 @@ struct NotchEnvironment: Equatable {
         var haptic: @MainActor () -> Void = {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .drawCompleted)
         }
+        /// Whether the speech model is being prepared again after a macOS update (add-model-self-test D16).
+        var gettingReady: @MainActor () -> Bool = { false }
         /// The dial showed the one-time presenting hint (D8): `DictationSettings.presentingHintShown` is set.
         var presentingHintSeen: @MainActor () -> Void = {}
     }
@@ -193,6 +195,7 @@ struct NotchEnvironment: Equatable {
     /// Ready's hold, then the wings land.
     private var readyTask: Task<Void, Never>?
     private var writingTask: Task<Void, Never>?
+    private var gettingReadyTask: Task<Void, Never>?
     private var gateTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
     /// Outgoing words may be retained only for this visual transition, never after invalidation.
@@ -465,6 +468,7 @@ struct NotchEnvironment: Equatable {
             stopElapsed(freeze: true)
             stepWing(.finalizing)
             scheduleWritingStreak()
+            scheduleGettingReady()
         case .inserted(_, let app):
             stopElapsed()
             guard machine.tracked != .rest, machine.tracked != .ready else { return }
@@ -499,6 +503,28 @@ struct NotchEnvironment: Equatable {
             self.stepWing(.finalizing)
             self.render()
         }
+    }
+
+    /// After 1 s of Writing, says why when the speech model is being prepared after a macOS update: in the dial's
+    /// meta row and the VoiceOver value, announced once (add-model-self-test D16).
+    private func scheduleGettingReady() {
+        gettingReadyTask?.cancel()
+        gettingReadyTask = nil
+        guard deps.gettingReady() else { return }
+        gettingReadyTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(FloatingBarMotion.gettingReadyDelay))
+            guard let self, !Task.isCancelled else { return }
+            self.gettingReadyTask = nil
+            self.writingIsSlow()
+        }
+    }
+
+    func writingIsSlow() {
+        guard machine.tracked == .writing, deps.gettingReady() else { return }
+        machine.handle(.gettingReady)
+        // The bar announces the same words when it is the surface.
+        if environment.notchShowsCapture { deps.notices.announce(FloatingBarWritingNote.afterMacOSUpdate.text) }
+        render()
     }
 
     /// Ready: the half turn and the latency stamp, `hold`, then the wings land.
@@ -1767,7 +1793,7 @@ struct NotchEnvironment: Equatable {
             case .pending, .unknown, .timer, .figure, .empty: return "Listening"
             }
         case .writing:
-            return IslandCaptureCopy.writing
+            return machine.gettingReady ? IslandCaptureCopy.gettingReady : IslandCaptureCopy.writing
         }
     }
 

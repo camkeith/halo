@@ -51,8 +51,8 @@
             "notice-compact-error", "notice-hover", "notice-hover-m0", "notice-hover-reduced", "notice-d1-word",
             "notice-d5", "notice-m4-wide", "notice-b1", "notice-d9", "notice-d12", "dial", "dial-caption",
             "dial-short", "dial-password", "dial-outcome-d1", "dial-outcome-d2", "dial-outcome-d6", "dial-outcome-d10",
-            "dial-capturing-toggle", "dial-capturing-ptt", "dial-writing", "dial-figure-download", "dial-figure-p2",
-            "dial-figure-unseen-p1", "dial-pinned-focus", "dial-presenting-hint", "dial-undone",
+            "dial-capturing-toggle", "dial-capturing-ptt", "dial-writing", "dial-getting-ready", "dial-figure-download",
+            "dial-figure-p2", "dial-figure-unseen-p1", "dial-pinned-focus", "dial-presenting-hint", "dial-undone",
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
             "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware", "capture-ready-cue",
             "dial-cue",
@@ -228,11 +228,12 @@
                 return dial(
                     inputs(layout, last: pasteable), metrics: metrics, shape: .capturingDial, leading: listening,
                     trailing: .text(TimerFormat.dictation(41)), meta: "Listening \u{00B7} into Slack")
-            case "dial-writing":
+            case "dial-writing", "dial-getting-ready":
                 return dial(
                     inputs(.writing, last: pasteable), metrics: metrics, shape: .capturingDial,
                     leading: wing(.writing(labeled: false), fill: 0.4, streak: true),
-                    trailing: .text(TimerFormat.dictation(41)), meta: IslandCaptureCopy.writing)
+                    trailing: .text(TimerFormat.dictation(41)),
+                    meta: name == "dial-writing" ? IslandCaptureCopy.writing : IslandCaptureCopy.gettingReady)
             case "dial-figure-download":
                 return dial(
                     inputs(last: pasteable), metrics: metrics,

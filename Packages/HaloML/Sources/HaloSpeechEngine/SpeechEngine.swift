@@ -66,6 +66,13 @@ public actor SpeechEngine {
         }
     }
 
+    /// Refreshes the Apple languages and returns the status without starting or restarting any load, so a failed
+    /// load stays visible to a model self-test's wait (add-model-self-test D2 step 2).
+    public func currentStatus() async -> SpeechServiceStatus {
+        appleLanguages = await apple.installedLanguages()
+        return await status
+    }
+
     /// Refreshes the Apple languages, starts loading every model that is not installed or failed (without waiting
     /// for it) and returns the status at once. Idempotent: a loading or ready model is not loaded again.
     public func prepare() async -> SpeechServiceStatus {
@@ -83,15 +90,16 @@ public actor SpeechEngine {
     /// Chooses the session's engine once (D4) and opens a session on it. Once `finishing` returns true, appends start
     /// no re-warm, so the final does not queue behind one (D7). Always-on sessions share Ultra through
     /// `AneScheduler.alwaysOnLive` so a dictation final preempts them (D32); history sessions use
-    /// `AneScheduler.historyPass` (add-dictation-history D9). A Parakeet session takes its boost session from
-    /// `boost` (add-personalization D6); Apple sessions are never boosted.
+    /// `AneScheduler.historyPass` (add-dictation-history D9), and so do self-test sessions, which re-warm at
+    /// `.utility` (add-model-self-test D5). A Parakeet session takes its boost session from `boost`
+    /// (add-personalization D6); Apple sessions are never boosted.
     public func beginSession(
         language: DictationLanguage, kind: SpeechSessionKind = .dictation,
         finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil,
         boost: PendingBoost? = nil, wordTimes: Bool = false
     ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
-        // A timing pass times the audio with the best engine, whichever engine wrote the text (add-transcript-player D4).
-        let preferred = kind == .history && wordTimes ? nil : preferred
+        // A timing pass honours `preferred` like any session: the app sends dictation's route, never the engine that
+        // wrote the text (add-transcript-player D4, add-model-self-test D20).
         var engine = route(language, preferred: preferred)
         if engine == nil || engine == .appleSpeech {
             appleLanguages = await apple.installedLanguages()
@@ -122,7 +130,7 @@ public actor SpeechEngine {
                 switch kind {
                 case .dictation: .dictationFinal
                 case .alwaysOn: .alwaysOnLive
-                case .history: .historyPass
+                case .history, .selfTest: .historyPass
                 }
             let rewarmPriority: TaskPriority = kind == .dictation ? .userInitiated : .utility
             let session = DictationSession(

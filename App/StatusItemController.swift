@@ -33,9 +33,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     struct Dictation: Equatable {
         var state: DictationState = .idle
         var transcript: LastTranscript?
-        /// The latest speech service status; nil until it answers.
-        var speech: SpeechServiceStatus?
-        var language: DictationLanguage = .en
+        /// The engine a dictation starting now gets (`SpeechRoute.engine`); nil while none can serve.
+        var engine: SpeechEngineID?
         /// The newest recovered dictation while the recovered flag is set (add-dictation-history D4); nil hides
         /// "Recovered Dictations".
         var recoveredID: String?
@@ -86,7 +85,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
             content.hasTranscript = dictation.transcript != nil
             content.recoveredID = dictation.recoveredID
-            if let engine = dictation.speech?.engine(for: dictation.language) {
+            if let engine = dictation.engine {
                 content.engineLine = "\(engine.displayName) · On this Mac"
             }
             return content

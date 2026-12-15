@@ -43,12 +43,15 @@
             let dictionaryView = DictionarySettingsView(
                 state: dictionary, actions: DictionarySettingsActions(), opening: opening)
             let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
+            // A check's track is drawn frozen at its first frame (add-model-self-test D15).
             let models = ModelsSettingsView(
                 state: models
                     ?? modelsState(
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
-                actions: ModelsSettingsActions(), languageModels: language?.input, opening: modelsOpening)
+                actions: ModelsSettingsActions(), languageModels: language?.input, opening: modelsOpening
+            )
+            .environment(\.checkTrackFrozen, true)
             let privacy = PrivacySettingsView(
                 state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
@@ -150,6 +153,10 @@
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(4, language: language, scrollTo: offset)
+        }
+        /// Models in a check state (add-model-self-test D8), scrolled `down` points when the row is below the fold.
+        static func modelsWindow(_ state: ModelsSettingsViewState, down: CGFloat? = nil) -> NSWindow {
+            paneWindow(4, models: state, down: down)
         }
         static func privacyWindow() -> NSWindow { paneWindow(5) }
         static func advancedWindow() -> NSWindow { paneWindow(6) }
@@ -266,40 +273,121 @@
             ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .missing)))
         }
 
+        /// Parakeet Ultra's check runs (since 7 s ago); S1-mini waits for its turn.
+        static var modelsChecking: ModelsSettingsViewState {
+            checkedModels(ultra: .checking(since: Date() - 7), s1Mini: .queued)
+        }
+
+        /// Parakeet Ultra couldn't start and nothing later passed: the sentence, Check Again and "Use Apple Speech".
+        /// A failed load leaves Ultra out of the routing table, so Automatic's English line names Apple Speech.
+        static var modelsCheckFailed: ModelsSettingsViewState {
+            checkedModels(ultra: ultraFailed(.loadFailed, route: .offer(.appleSpeech)), routedName: "Apple Speech")
+        }
+
+        /// S1-mini waits for its check while Parakeet Ultra's runs; scrolled to the Cleanup section.
+        static var modelsCleanupQueued: ModelsSettingsViewState {
+            checkedModels(ultra: .checking(since: Date() - 7), s1Mini: .queued)
+        }
+
+        /// S1-mini didn't pass its check: the sentence, Check Again, and dictation on Halo's rules.
+        static var modelsCleanupCheckFailed: ModelsSettingsViewState {
+            let spec = ModelRegistry.s1MiniQ4KM
+            let sentence = LedgerRow.checkSentence(
+                name: spec.displayName, failure: .cleanupFailed, cleanup: true, route: .none)
+            return checkedModels(s1Mini: .failed(sentence, fallbackTitle: nil, fallbackChecking: nil))
+        }
+
+        /// How far down the Models pane its Cleanup section starts, past This Mac and the four Speech rows.
+        static let cleanupSectionOffset: CGFloat = 620
+
+        /// "Use Apple Speech" was pressed and its check runs on Ultra's failed row.
+        static var modelsFallbackChecking: ModelsSettingsViewState {
+            checkedModels(
+                ultra: ultraFailed(
+                    .transcriptMismatch, route: .fallbackChecking(engine: .appleSpeech, since: Date() - 7)))
+        }
+
+        /// Parakeet Ultra didn't pass and Parakeet v2 did, so Automatic routes English to v2 (D9).
+        static var modelsFallbackPassed: ModelsSettingsViewState {
+            checkedModels(
+                ultra: ultraFailed(.transcriptMismatch, route: .routed(engine: .parakeetV2, seconds: 0.09)),
+                v2: (.ready, .passed(seconds: 0.09)), routedAround: true)
+        }
+
+        /// A failed Ultra check as `ModelsPaneBuilder.check` maps it: the ledger's sentence and the route's button.
+        private static func ultraFailed(_ failure: ModelSelfTestFailure, route: CheckRoute) -> ModelsSettingsInput.Check
+        {
+            let spec = ModelRegistry.parakeetUltra
+            return .failed(
+                LedgerRow.checkSentence(name: spec.displayName, failure: failure, cleanup: false, route: route),
+                fallbackTitle: route.offerTitle, fallbackChecking: route.fallbackSince)
+        }
+
         /// The Models pane on a Mac with `memoryBytes` (add-llm-service D16), the word-boosting model not downloaded.
         static func modelsState(chip: String, memoryBytes: UInt64) -> ModelsSettingsViewState {
             ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: .missing), chip: chip, memoryBytes: memoryBytes))
         }
 
+        /// Every model ready and checked on this Mac (add-model-self-test D8), with `ultra`, `v2` and `s1Mini` changed.
+        private static func checkedModels(
+            ultra: ModelsSettingsInput.Check = .passed(seconds: 0.07),
+            v2: (phase: ModelsSettingsInput.Phase, check: ModelsSettingsInput.Check) = (.missing, .none),
+            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false,
+            routedName: String? = nil
+        ) -> ModelsSettingsViewState {
+            ModelsSettingsViewState.make(
+                modelsInput(
+                    boosting: boostingModel(phase: .missing), ultra: ultra, v2: v2, s1Mini: s1Mini,
+                    routedAround: routedAround, routedName: routedName))
+        }
+
+        /// The Models pane on this M4 Max with Automatic and English. `routedAround` sends English to Parakeet v2
+        /// around a failed Parakeet Ultra.
         private static func modelsInput(
-            boosting: ModelsSettingsInput.Model, chip: String = "Apple M4 Max", memoryBytes: UInt64 = 51_539_607_552
+            boosting: ModelsSettingsInput.Model, chip: String = "Apple M4 Max", memoryBytes: UInt64 = 51_539_607_552,
+            ultra: ModelsSettingsInput.Check = .passed(seconds: 0.07),
+            v2: (phase: ModelsSettingsInput.Phase, check: ModelsSettingsInput.Check) = (.missing, .none),
+            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false,
+            routedName: String? = nil
         ) -> ModelsSettingsInput {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
-                phase: ModelsSettingsInput.Phase, checked: Bool = true
+                phase: ModelsSettingsInput.Phase, checked: Bool = true, check: ModelsSettingsInput.Check
             ) -> ModelsSettingsInput.Model {
                 ModelsSettingsInput.Model(
                     id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
                     revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
-                    inUse: inUse, phase: phase, checked: checked)
+                    inUse: inUse, phase: phase, checked: checked, check: check)
             }
+            func failed(_ check: ModelsSettingsInput.Check) -> Bool {
+                if case .failed = check { return true }
+                return false
+            }
+            let ultraName = ModelRegistry.parakeetUltra.displayName
+            let v2Name = ModelRegistry.parakeetV2.displayName
+            let routed = routedName ?? (routedAround ? v2Name : ultraName)
+            let ultraID = ModelRegistry.parakeetUltra.id
+            let s1ID = ModelRegistry.s1MiniQ4KM.id
             return ModelsSettingsInput(
                 chip: chip, memoryBytes: memoryBytes, freeBytes: 120_400_000_000,
                 choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
-                routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
+                routedName: routed, appleLanguageNames: ["English", "French", "German"],
                 models: [
                     model(
                         ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
-                        required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
+                        required: ModelsPaneBuilder.requiredReason(ultraID, checkFailed: failed(ultra)),
+                        inUse: routed == ultraName, phase: .ready, check: ultra),
                     model(
                         ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
-                        inUse: false, phase: .missing, checked: false),
+                        inUse: routed == v2Name, phase: v2.phase, checked: v2.phase == .ready, check: v2.check),
                     model(
                         ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
-                        required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
+                        required: ModelsPaneBuilder.requiredReason(s1ID, checkFailed: failed(s1Mini)), inUse: false,
+                        phase: .ready, check: s1Mini),
                     boosting,
-                ])
+                ],
+                routedAroundName: routedAround ? ultraName : nil)
         }
 
         /// The word-boosting model's row as Settings › Models builds it (add-personalization D16).

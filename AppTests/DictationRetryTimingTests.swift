@@ -23,9 +23,35 @@ extension DictationRetryTests {
         let state = speech.state.withLock { $0 }
         #expect(state.events == ["begin", "finishing", "finished", "begin", "finishing", "finished"])
         #expect(state.requests.map(\.wordTimes) == [true, false])
-        // The service picks the timing engine (D4).
+        // With no failed check the route asks for nothing, and the service's own table picks the timing engine (D4).
         #expect(state.requests.first?.preferredEngine == nil)
         #expect(state.requests.allSatisfy { $0.kind == .history })
+    }
+
+    /// The timing pass goes around a failed check as dictation, Retry and Transcribe do (add-model-self-test D9), for
+    /// the dictation's own language.
+    @Test func theTimingPassAsksForTheRoutedEngine() async {
+        let status = SpeechServiceStatus(
+            engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: [.en, .de])
+        let failed: [SpeechEngineID: SpeechEngineCheck] = [
+            .ultra: .failed(.transcriptMismatch), .parakeetV2: .passed, .appleSpeech: .passed,
+        ]
+        func asked(
+            _ language: DictationLanguage, checks: [SpeechEngineID: SpeechEngineCheck]
+        ) async -> SpeechSessionRequest? {
+            let speech = FakeSpeech()
+            let retry = DictationRetry(speech: speech.transcriber, checks: checks, status: { status })
+            _ = await retry.automaticEngine(for: language)
+            let audio = DecryptedAudio(copying: historySamples(16_000))
+            _ = await retry.wordTimes(audio: audio, language: language)
+            return speech.state.withLock { $0.requests.first }
+        }
+        let english = await asked(.en, checks: failed)
+        #expect(english?.preferredEngine == .parakeetV2)
+        #expect(english?.wordTimes == true)
+        #expect(english?.kind == .history)
+        #expect(await asked(.de, checks: failed)?.preferredEngine == .appleSpeech)
+        #expect(await asked(.en, checks: [.ultra: .passed, .parakeetV2: .passed])?.preferredEngine == nil)
     }
 
     @Test func aQueuedPassForAHiddenDictationNeverBeginsASession() async {

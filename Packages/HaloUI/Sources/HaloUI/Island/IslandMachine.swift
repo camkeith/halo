@@ -93,6 +93,9 @@ public enum IslandEvent: Sendable, Equatable {
     case hide
     case show
     case holdFinished
+    /// The speech model is being prepared again after a macOS update while this dictation is Writing
+    /// (add-model-self-test D16); sent after 1 s of Writing.
+    case gettingReady
 }
 
 /// The capture machine (improve-notch-island D11; v1 design.md 7.1 rows C1 to C14 and C23 to C25 without the
@@ -108,6 +111,9 @@ public struct IslandMachine: Sendable, Equatable {
     public var widened: Bool
     /// Capture kept while the hull is hidden (C25).
     public var underlying: IslandCapture
+    /// Writing waits on the speech model's preparation after a macOS update (add-model-self-test D16). Ends with
+    /// Writing.
+    public private(set) var gettingReady = false
 
     /// The capture the dictation is in, hidden or not: `underlying` while Hide Halo hides the hull.
     public var tracked: IslandCapture { capture == .hidden ? underlying : capture }
@@ -128,7 +134,7 @@ public struct IslandMachine: Sendable, Equatable {
         case .rest: "Rest"
         case .warming, .listening: "Listening"
         case .paused: "Dictation paused"
-        case .writing: "Writing"
+        case .writing: gettingReady ? IslandCaptureCopy.gettingReady : IslandCaptureCopy.writing
         case .ready: "Text inserted"
         case .hidden: "Hidden"
         }
@@ -229,6 +235,9 @@ public struct IslandMachine: Sendable, Equatable {
             guard capture == .ready else { return current(token: .none) }
             destination = .empty
             return apply(.rest, token: shape(.land), destination: .empty, wings: (0, 0))
+        case .gettingReady:
+            if capture == .writing { gettingReady = true }
+            return current(token: .none)
         }
     }
 
@@ -323,7 +332,10 @@ public struct IslandMachine: Sendable, Equatable {
     ) -> IslandStep {
         capture = next
         self.destination = destination
-        if next != .hidden { underlying = next }
+        if next != .hidden {
+            underlying = next
+            if next != .writing { gettingReady = false }
+        }
         let pair = wings ?? wingPair(for: next)
         if pair.0 >= HaloTokens.Island.wingMeeting - 0.1 { widened = true }
         let move = travels(token)
@@ -346,6 +358,8 @@ public struct IslandMachine: Sendable, Equatable {
 public enum IslandCaptureCopy {
     public static let paused = "Dictation paused"
     public static let writing = "Writing"
+    /// Writing after 1 s while the speech model is prepared again after a macOS update (add-model-self-test D16).
+    public static let gettingReady = "Writing, getting ready after the macOS update"
 
     public static func noInput(microphone: String) -> String {
         "No microphone input from \(microphone)"

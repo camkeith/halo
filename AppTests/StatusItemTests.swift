@@ -50,7 +50,7 @@ import Testing
     }
 
     @Test func idle() {
-        let menu = Self.menu(Dictation(speech: Self.ultraReady))
+        let menu = Self.menu(Dictation(engine: .ultra))
         #expect(
             Self.titles(menu)
                 == [
@@ -63,7 +63,7 @@ import Testing
     }
 
     @Test func listeningHandsFree() {
-        let dictation = Dictation(state: .listening(.handsFree, sessionID: Self.session), speech: Self.ultraReady)
+        let dictation = Dictation(state: .listening(.handsFree, sessionID: Self.session), engine: .ultra)
         #expect(
             Self.titles(Self.menu(dictation))
                 == [
@@ -76,7 +76,7 @@ import Testing
     }
 
     @Test func paused() {
-        let dictation = Dictation(state: .paused(.toggle, sessionID: Self.session), speech: Self.ultraReady)
+        let dictation = Dictation(state: .paused(.toggle, sessionID: Self.session), engine: .ultra)
         #expect(Self.titles(Self.menu(dictation)).prefix(3) == ["Insert Now", "Resume Dictation", "Cancel Dictation"])
         let content = Content.make(dictation)
         #expect(content.imageName == "halo-menubar-18")
@@ -315,11 +315,9 @@ import Testing
     }
 
     @Test func engineLine() {
-        let ready = Content.make(Dictation(speech: Self.ultraReady))
+        let ready = Content.make(Dictation(engine: .ultra))
         #expect(ready.engineLine == "Parakeet Ultra · On this Mac")
         #expect(Content.make(Dictation()).engineLine == "Speech model not ready")
-        let loading = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [])
-        #expect(Content.make(Dictation(speech: loading)).engineLine == "Speech model not ready")
     }
 
     /// Apple Speech serves English while Parakeet Ultra loads, so the launch status already has an engine; the app keeps
@@ -327,7 +325,6 @@ import Testing
     @Test func speechStatusSettlesOnlyOnceNothingLoads() {
         let appleWhileUltraLoads = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.en])
         #expect(appleWhileUltraLoads.engine(for: .en) == .appleSpeech)
-        #expect(Content.make(Dictation(speech: appleWhileUltraLoads)).engineLine.hasPrefix("Apple"))
         #expect(AppDelegate.speechStatusIsSettling(appleWhileUltraLoads, language: .en))
         #expect(!AppDelegate.speechStatusIsSettling(Self.ultraReady, language: .en))
         let nothing = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
@@ -401,7 +398,7 @@ import Testing
     }
 
     @Test func recoveredDictationsIsHiddenByDefault() {
-        let menu = Self.menu(Dictation(speech: Self.ultraReady))
+        let menu = Self.menu(Dictation(engine: .ultra))
         #expect(menu.recoveredItem.isHidden)
         #expect(!Self.titles(menu).contains("Recovered Dictations"))
     }
@@ -415,7 +412,7 @@ import Testing
         #expect(recovery.hasUnseenRecovered)
         let menu = Self.menu(
             Dictation(
-                speech: Self.ultraReady,
+                engine: .ultra,
                 recoveredID: recovery.hasUnseenRecovered ? recovery.newestRecoveredID : nil))
         #expect(!menu.recoveredItem.isHidden)
         #expect(Self.titles(menu).first == "Recovered Dictations")
@@ -480,7 +477,7 @@ import Testing
     }
 
     @Test func defaultMenuShowsEscOnCancelAndNoKeyOnStart() {
-        let menu = Self.menu(Dictation(speech: Self.ultraReady), subtitle: Self.subtitle())
+        let menu = Self.menu(Dictation(engine: .ultra), subtitle: Self.subtitle())
         #expect(menu.dictationItem.keyEquivalent == "")
         #expect(menu.cancelItem.keyEquivalent == KeyChord.escape)
         #expect(menu.cancelItem.keyEquivalentModifierMask == [])
@@ -488,12 +485,12 @@ import Testing
     }
 
     @Test func aReservedShortcutChangesTheMenuLabelAndPreservesStart() {
-        let menu = Self.menu(Dictation(speech: Self.ultraReady))
+        let menu = Self.menu(Dictation(engine: .ultra))
         var starts = 0
         menu.actions = StatusItemController.Actions(
             start: { starts += 1 }, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false })
         let layout = StatusItemController.Layout.make(attention: false, onboardingComplete: true)
-        let content = Content.make(Dictation(speech: Self.ultraReady))
+        let content = Content.make(Dictation(engine: .ultra))
 
         menu.chord = nil
         menu.subtitle = "VoiceOver uses\nControl and Option"
@@ -564,7 +561,7 @@ import Testing
     /// No subtitle widens the menu: with every key and behavior, the menu is as wide as without a subtitle. The
     /// menu's own layout measures it, in the font AppKit draws subtitles in.
     @Test func longestSubtitlesDoNotWidenTheMenu() {
-        let dictation = Dictation(transcript: Self.transcript, speech: Self.ultraReady)
+        let dictation = Dictation(transcript: Self.transcript, engine: .ultra)
         let base = Self.menu(dictation).menu.size.width
         #expect(base > 0)
         for key in DictationSettingsViewState.Key.allCases {

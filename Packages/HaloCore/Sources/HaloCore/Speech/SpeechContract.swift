@@ -66,7 +66,7 @@ public enum SpeechEngineState: Codable, Sendable, Equatable {
     case failed(description: String)
 }
 
-/// The reply to `prepare`.
+/// The reply to `prepare` and `status`.
 public struct SpeechServiceStatus: Codable, Sendable, Equatable {
     public var engines: [SpeechEngineID: SpeechEngineState]
     public var appleLanguages: [DictationLanguage]
@@ -170,6 +170,9 @@ public enum SpeechSessionKind: String, Codable, Sendable, Equatable {
     /// A retry or crash-recovery pass over stored audio (add-dictation-history D9). It has its own slot, so it never
     /// replaces a live dictation and the next key press never cancels it.
     case history
+    /// A model self-test over the fixed sample sentence (add-model-self-test D5). It has its own slot, so it never
+    /// replaces a dictation or a history pass, and its time stays out of `endOfSpeechToText` and `historyPass`.
+    case selfTest
 }
 
 /// The argument of `beginSession`.
@@ -321,8 +324,9 @@ extension BoostVocabularyRequest: SpeechJSONMessage {}
 @objc(HaloSpeechServiceXPC) public protocol HaloSpeechServiceXPC: HaloServiceXPC {
     /// Starts loading what is not loaded yet; replies `SpeechServiceStatus` at once.
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void)
-    /// Replies `SpeechServiceStatus` and starts nothing: a model that is not installed or failed keeps that state,
-    /// where `prepare` would mark it loading again (QA DIAG-5).
+    /// Replies `SpeechServiceStatus`, the same payload as `prepare`, and starts nothing: a model that is not
+    /// installed or failed keeps that state, where `prepare` would mark it loading again (QA DIAG-5,
+    /// add-model-self-test D2 step 2).
     func status(withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way. `language` is a `DictationLanguage` raw value. `preferredEngine` is a `SpeechEngineID` raw value,
     /// or empty for Automatic.

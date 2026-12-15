@@ -25,7 +25,11 @@ The service SHALL compute words only for a `history` session that asked for them
 - **THEN** its reply has `words` nil and its final pass runs the same code and scheduling as a session without the field
 
 ### Requirement: Word timing engine choice
-For a word timing pass the service SHALL use Parakeet Ultra when it can serve the language and is ready, else Parakeet TDT v2 for English, else Apple Speech for a language it serves, with audio time ranges. With no such engine the pass SHALL fail with `noEngine`.
+For a word timing pass the service SHALL use the session's preferred engine when it can serve the language, as for any session; otherwise it SHALL use Parakeet Ultra when it can serve the language and is ready, else Parakeet TDT v2 for English, else Apple Speech for a language it serves, with audio time ranges. With no such engine the pass SHALL fail with `noEngine`.
+
+#### Scenario: Preferred engine
+- **WHEN** Parakeet Ultra and Parakeet TDT v2 are both ready and an English timing pass asks for Parakeet TDT v2
+- **THEN** Parakeet TDT v2 times the audio
 
 #### Scenario: No engine
 - **WHEN** no installed engine can serve the dictation's language

@@ -111,10 +111,20 @@
             ("onboarding-ledger-not-downloaded", { F.window(F.ledger(F.notDownloaded)) }),
             ("onboarding-ledger-downloading", { F.window(F.ledger(F.downloading)) }),
             ("onboarding-ledger-verifying", { F.window(F.ledger(F.verifying)) }),
-            ("onboarding-ledger-loading", { F.window(F.ledger(F.loading)) }),
+            ("onboarding-ledger-checking", { F.window(F.ledger(F.checking)) }),
             ("onboarding-ledger-ready", { F.window(F.ledger(F.ready)) }),
             ("onboarding-ledger-failed", { F.window(F.ledger(F.failed)) }),
+            ("onboarding-ledger-check-failed-fallback-passed", { F.window(F.ledger(F.checkFailedFallbackPassed)) }),
+            ("onboarding-ledger-check-failed-apple", { F.window(F.ledger(F.checkFailedApple)) }),
+            ("onboarding-ledger-check-failed-no-fallback", { F.window(F.ledger(F.checkFailedNoFallback)) }),
+            ("onboarding-ledger-fallback-checking", { F.window(F.ledger(F.fallbackChecking)) }),
+            ("onboarding-ledger-fallback-failed", { F.window(F.ledger(F.fallbackFailed)) }),
+            ("onboarding-ledger-cleanup-check-failed", { F.window(F.ledger(F.cleanupCheckFailed)) }),
+            ("onboarding-try-checking", { F.window(F.tryChecking) }),
+            ("onboarding-try-waiting-v2", { F.window(F.tryWaitingV2) }),
+            ("onboarding-try-check-failed-fallback", { F.window(F.tryCheckFailedFallback) }),
             ("onboarding-complete", { F.window(F.complete) }),
+            ("onboarding-complete-check-pending", { F.window(F.completeCheckPending) }),
             ("onboarding-complete-clipboard-only", { F.window(F.completeClipboardOnly) }),
             ("onboarding-complete-copied", { F.window(F.completeCopied) }),
             ("onboarding-microphone-device-missing", { F.window(F.microphoneDeviceMissing) }),
@@ -214,6 +224,7 @@
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("floating-bar-getting-ready", { FloatingBarFixtures.window(.gettingReady) }),
             ("floating-bar-notice-d12", { FloatingBarFixtures.window(.noticeD12) }),
             ("floating-bar-notice-b2-long", { FloatingBarFixtures.window(.noticeB2Long) }),
             ("floating-bar-notice-d5-word", { FloatingBarFixtures.window(.noticeD5Word) }),
@@ -307,6 +318,15 @@
             ("settings-models-boosting", { S.modelsBoostingWindow(installed: false) }),
             ("settings-models-boosting-installed", { S.modelsBoostingWindow(installed: true) }),
             ("settings-models-repair", { S.modelsRepairWindow() }),
+            ("settings-models-checking", { S.modelsWindow(S.modelsChecking) }),
+            ("settings-models-check-failed", { S.modelsWindow(S.modelsCheckFailed) }),
+            ("settings-models-fallback-checking", { S.modelsWindow(S.modelsFallbackChecking) }),
+            ("settings-models-fallback-passed", { S.modelsWindow(S.modelsFallbackPassed) }),
+            ("settings-models-cleanup-queued", { S.modelsWindow(S.modelsCleanupQueued, down: S.cleanupSectionOffset) }),
+            (
+                "settings-models-cleanup-check-failed",
+                { S.modelsWindow(S.modelsCleanupCheckFailed, down: S.cleanupSectionOffset) }
+            ),
             ("settings-about-attribution", { S.aboutBottomWindow() }),
             (
                 "legal-third-party-notices",
@@ -348,6 +368,12 @@
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-model-damaged", { featureToastWindow(damagedToast(offline: false)) }),
+            ("notification-toast-model-damaged-offline", { featureToastWindow(damagedToast(offline: true)) }),
+            (
+                "notification-toast-model-check-failed",
+                { featureToastWindow(FailedChecks.toast(for: [ModelRegistry.parakeetUltra.id])) }
+            ),
         ]
 
         private static func dictionaryRefusalWindow() -> NSWindow {
@@ -388,6 +414,22 @@
             let notice = AppDelegate.notSavedToast(id: "fixture", outOfSpace: true)
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
+
+        /// Parakeet Ultra failed its SHA-256 at launch, with and without Offline (add-model-self-test D17).
+        private static func damagedToast(offline: Bool) -> NoticeCenter.FeatureToast? {
+            DamagedModels.toast(for: [ModelRegistry.parakeetUltra.id], offline: offline)
+        }
+
+        private static func featureToastWindow(_ feature: NoticeCenter.FeatureToast?) -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let toast = NotificationToast(
+                message: feature?.title ?? "", detail: feature?.detail, actionTitle: feature?.primary?.title,
+                actionHint: feature?.primary?.hint, onAction: {},
+                secondaryAction: feature?.secondary.map { .init(title: $0.title, hint: $0.hint) {} }, onDismiss: {})
             let host = WindowNotificationToast()
             precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
             return window

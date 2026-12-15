@@ -137,7 +137,7 @@ private struct ActionsRow: View {
                         title: title, value: state.holdToTalkValue, enabled: state.primaryEnabled,
                         listening: state.isListening, actions: actions)
                 } else {
-                    Button(title) { actions.perform(primary, asPrimary: true) }
+                    Button(title) { actions.perform(primary, asPrimary: true, modelID: state.tryFallback?.id) }
                         .buttonStyle(HaloButtonStyle(.primary, size: .large))
                         .keyboardShortcut(.defaultAction)
                         .disabled(!state.primaryEnabled)

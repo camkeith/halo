@@ -14,9 +14,10 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         makeWindow(rootView: OnboardingHost(model: model))
     }
 
-    /// A window showing fixed content; the snapshot fixtures and tests use it directly.
+    /// A window showing fixed content; the snapshot fixtures and tests use it directly. A check's track is drawn
+    /// frozen at its first frame, so a still capture shows the segment (add-model-self-test D15).
     static func makeWindow(state: OnboardingViewState, actions: OnboardingActions) -> NSWindow {
-        makeWindow(rootView: OnboardingView(state: state, actions: actions))
+        makeWindow(rootView: OnboardingView(state: state, actions: actions).environment(\.checkTrackFrozen, true))
     }
 
     private static func makeWindow(rootView: some View) -> NSWindow {
