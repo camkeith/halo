@@ -19,7 +19,7 @@
             return plan
         }
 
-        static let loads: Set<String> = ["spin", "idle", "meeting"]
+        static let loads: Set<String> = ["spin", "idle", "meeting", LLMConditionLoad.askTwoStreams]
 
         /// The load for a plan's `load` name; nil for an unknown name, or `meeting` without a service. `meeting`
         /// records over `speech` with `fixture` on both tracks.

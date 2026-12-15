@@ -109,7 +109,7 @@ import Testing
         let (app, store) = try await launch()
         #expect(namespaces == [identifier])
         #expect(app.libraryModel.state.registry.shipped.contains(.ask))
-        #expect(try await store.migrationIdentifiers().last == "v6-ask")
+        #expect(try await store.migrationIdentifiers().suffix(2) == ["v6-ask", "v6-meeting-capture"])
         #expect(try await store.dictationRawText(id: sourceID) == quote)
         let window = app.makeMainWindowController().window
         window.setFrameAutosaveName("")
