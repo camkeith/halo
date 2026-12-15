@@ -122,6 +122,10 @@ import Testing
         Row(
             .en, nil, ultra: bad, v2: good, apple: .none, .passedReplaces, .parakeetV2, asks: .parakeetV2,
             around: .ultra),
+        // The first later engine that passed and serves, Parakeet TDT v2, comes before Apple Speech.
+        Row(
+            .en, nil, ultra: bad, v2: good, apple: .passed, .passedReplaces, .parakeetV2, asks: .parakeetV2,
+            around: .ultra),
         Row(
             .en, nil, ultra: (.ready, .timedOut), v2: good, apple: .none, .passedReplaces, .parakeetV2,
             asks: .parakeetV2, around: .ultra),
@@ -331,6 +335,20 @@ import Testing
                 return
             }
             if case .failed? = checks[preferred] { Issue.record("\(row.testDescription) asks for a failed engine") }
+            // It asks for the first engine after the failed one, in table order, that can replace it and serves; one
+            // that only loads ranks after every one that serves.
+            let table = SpeechEngineID.allCases
+            let later = table.filter {
+                takes($0, row.language) && table.firstIndex(of: $0)! > table.firstIndex(of: around)!
+            }
+            let replacing = later.filter { engine in
+                if row.language == .en { return checks[engine] == .passed }
+                if case .failed? = checks[engine] { return false }
+                return true
+            }
+            let loading = replacing.filter { status.engines[$0] == .loading }
+            let first = replacing.first(where: serving.contains) ?? loading.first
+            #expect(preferred == first, name)
         }
     }
 
