@@ -382,7 +382,7 @@ import Testing
             "v10-dictation-field-groups", "v11-dictation-start-precision",
         ]
         let gained = [
-            "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor",
+            "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
         ]
         for name in applied {
             let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)

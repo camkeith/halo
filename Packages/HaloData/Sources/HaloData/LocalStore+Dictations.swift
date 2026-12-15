@@ -648,16 +648,31 @@ extension LocalStore {
         do {
             try await durableWrite { db in
                 let time = try self.dictationStartInsert(in: db, start: start)
-                try db.execute(
-                    literal: """
-                        INSERT INTO dictation (
-                          id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text, state, language, mode,
-                          app_name, tz_offset_min
-                        ) VALUES (
-                          \(id), \(time.values), \(expires), \(bundleID), '', NULL, 'recording', \(language), \(mode),
-                          \(appName), \(timeZoneOffsetMinutes)
-                        )
-                        """)
+                // A test can open a store stopped before v8-speech-timing, which has no offset column.
+                let hasOffset = try db.columns(in: "dictation").contains { $0.name == "tz_offset_min" }
+                if hasOffset {
+                    try db.execute(
+                        literal: """
+                            INSERT INTO dictation (
+                              id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text, state, language,
+                              mode, app_name, tz_offset_min
+                            ) VALUES (
+                              \(id), \(time.values), \(expires), \(bundleID), '', NULL, 'recording', \(language),
+                              \(mode), \(appName), \(timeZoneOffsetMinutes)
+                            )
+                            """)
+                } else {
+                    try db.execute(
+                        literal: """
+                            INSERT INTO dictation (
+                              id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text, state, language,
+                              mode, app_name
+                            ) VALUES (
+                              \(id), \(time.values), \(expires), \(bundleID), '', NULL, 'recording', \(language),
+                              \(mode), \(appName)
+                            )
+                            """)
+                }
                 try db.execute(
                     sql: """
                         INSERT INTO recording (
@@ -747,18 +762,36 @@ extension LocalStore {
             fields.audioMilliseconds = Self.milliseconds(samples)
         }
         let arguments = Self.textArguments(fields) + [id]
+        let withoutTiming: StatementArguments = [
+            fields.rawText, fields.cleanedText ?? fields.rawText, fields.cleanupModel, fields.cleanupMilliseconds,
+            fields.engine, fields.language, fields.audioMilliseconds, fields.decodeMilliseconds, id,
+        ]
         let finished = fields
         try await durableWrite { db in
             try Self.storeEnd(db, end)
-            try db.execute(
-                sql: """
-                    UPDATE dictation SET
-                      raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
-                      engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms), decode_ms = ?,
-                      speech_ms = ?, word_count = ?, state = 'done'
-                    WHERE id = ?
-                    """,
-                arguments: arguments)
+            // A test can finish a journal in a store stopped before v8-speech-timing.
+            let hasTiming = try db.columns(in: "dictation").contains { $0.name == "speech_ms" }
+            if hasTiming {
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET
+                          raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
+                          engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
+                          decode_ms = ?, speech_ms = ?, word_count = ?, state = 'done'
+                        WHERE id = ?
+                        """,
+                    arguments: arguments)
+            } else {
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET
+                          raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
+                          engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
+                          decode_ms = ?, state = 'done'
+                        WHERE id = ?
+                        """,
+                    arguments: withoutTiming)
+            }
             try Self.storeReplacements(db, id: id, finished.replacements)
         }
         try await settleNoAudio(end)
