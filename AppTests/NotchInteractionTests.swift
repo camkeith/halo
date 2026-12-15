@@ -60,6 +60,38 @@ import Testing
         #expect(await eventually { rig.dial?.slots[2]?.symbol == "doc.on.doc" })
     }
 
+    @Test func copyAsSpokenUsesTheSameCopiedConfirmation() throws {
+        let rig = NotchToolsRig(rig: NotchRig(perform: { $0 == .copyLastAsSpoken }))
+        rig.last = Self.transcript()
+        rig.sync()
+        _ = try #require(rig.openDial()?.slots[2])
+        rig.rig.host.perform(.copyLastAsSpoken)
+        #expect(rig.dial?.slots[2]?.symbol == "checkmark")
+        #expect(rig.dial?.slots[2]?.label == "Copied")
+    }
+
+    @Test func shelfCopyReadsCopiedUntilTheSetClears() throws {
+        let tools = NotchToolsRig()
+        tools.rig.update {
+            $0.settings.showRecentDictations = true
+            $0.historyOn = true
+        }
+        tools.rig.host.setShelf([
+            NotchShelfRow(
+                id: "earlier", time: "13:41", app: "Slack", duration: 4, preview: "See you at three.",
+                outcome: .inserted)
+        ])
+        tools.rig.host.showControls()
+        tools.rig.host.showControls()
+        tools.rig.host.setShelfCopied(["earlier"])
+        let confirmed = try #require(tools.dial?.shelf.first { $0.id == "earlier" })
+        #expect(confirmed.copyConfirmed && confirmed.showsCopy)
+        #expect(confirmed.accessibilityActions == ["Copy"])
+        tools.rig.host.setShelfCopied([])
+        let cleared = try #require(tools.dial?.shelf.first { $0.id == "earlier" })
+        #expect(!cleared.copyConfirmed && !cleared.showsCopy)
+    }
+
     @Test func aNewTranscriptDoesNotInheritTheCopyCheckmark() throws {
         let rig = NotchToolsRig(rig: NotchRig(perform: { $0 == .copyLast }))
         rig.last = Self.transcript()

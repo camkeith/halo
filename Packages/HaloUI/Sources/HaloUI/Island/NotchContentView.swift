@@ -505,10 +505,11 @@ public struct NotchContentView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if item.showsCopy {
+                let copyLabel = item.copyConfirmed ? DictationsCopy.copied : DictationsCopy.copy
                 Button {
                     actions.copyRow(item.id)
                 } label: {
-                    Image(systemName: "doc.on.doc")
+                    DictationCopyGlyph(copied: item.copyConfirmed)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(HaloTokens.Color.ink.color)
                         .frame(width: 24, height: 24)
@@ -517,8 +518,8 @@ public struct NotchContentView: View {
                                 .fill(HaloTokens.Color.sunken.color))
                 }
                 .buttonStyle(.plain)
-                .help("Copy")
-                .accessibilityLabel("Copy")
+                .help(copyLabel)
+                .accessibilityLabel(copyLabel)
             }
         }
         .padding(.horizontal, HaloTokens.Spacing.xs)

@@ -18,11 +18,11 @@ import Testing
 
     private static func items(
         _ rows: [NotchShelfRow], last: String? = nil, limit: Int = 3, showWords: Bool = true,
-        hovered: String? = nil, focused: String? = nil
+        hovered: String? = nil, focused: String? = nil, copied: Set<String> = []
     ) -> [NotchShelf.Item] {
         NotchShelf.items(
             rows: rows, lastDictationID: last, limit: limit, showWords: showWords, hovered: hovered,
-            focused: focused, measure: measure)
+            focused: focused, copied: copied, measure: measure)
     }
 
     @Test func everyOutcomeFailsClosed() {
@@ -100,5 +100,16 @@ import Testing
         let hovered = Self.items(rows, hovered: "a")
         #expect(hovered.map(\.showsCopy) == [true, false])
         #expect(Self.items([Self.row("c", .held)], focused: "c")[0].showsCopy == false)
+    }
+
+    @Test func aCopiedRowKeepsCopyWithoutHoverAndKeepsTheCopyAction() {
+        let rows = [Self.row("a", .inserted), Self.row("b", .inserted)]
+        let copied = Self.items(rows, copied: ["b"])
+        #expect(copied.map(\.showsCopy) == [false, true])
+        #expect(copied.map(\.copyConfirmed) == [false, true])
+        #expect(copied[1].accessibilityActions == ["Copy"])
+        let held = Self.items([Self.row("c", .held)], copied: ["c"])
+        #expect(!held[0].showsCopy && !held[0].copyConfirmed)
+        #expect(held[0].accessibilityActions.isEmpty)
     }
 }

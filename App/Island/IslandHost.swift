@@ -285,6 +285,8 @@ private final class MenuTrackingReceiver: NSObject {
     private var aiEditTask: Task<Void, Never>?
     /// The shelf's rows from `RecentDictationsCache`, newest first (D15); read from memory only.
     private(set) var shelfRows: [NotchShelfRow] = []
+    /// Rows whose Copy button reads "Copied" (issue #92). The dictation model owns the two-second timer.
+    private var shelfCopied: Set<String> = []
     private var hoveredRow: String?
     /// The last dictation the user deleted: its words leave the dial at once (D14).
     private var deletedSession: UUID?
@@ -1451,7 +1453,7 @@ private final class MenuTrackingReceiver: NSObject {
                 canUseTranscript(session)
             else { return }
             let accepted = deps.perform(action)
-            if case .copyLast = action {
+            if action == .copyLast || action == .copyLastAsSpoken {
                 if accepted {
                     confirmCopy(session: session, clock: deps.copyClock)
                 } else {
@@ -1469,6 +1471,12 @@ private final class MenuTrackingReceiver: NSObject {
             if case .startDictation = action { hover.dismiss(at: now) }
         }
         render(cause: .pointer)
+    }
+
+    /// An accepted Copy Last, including from the status menu, confirms the dial's Copy control (issue #92).
+    func noteAcceptedCopy(session: UUID) {
+        confirmCopy(session: session, clock: deps.copyClock)
+        render()
     }
 
     /// Copy confirms the accepted session for the shared interval (D12).
@@ -1536,6 +1544,15 @@ private final class MenuTrackingReceiver: NSObject {
         guard rows != shelfRows else { return }
         if bodyFade != nil { hideAll() }
         shelfRows = rows
+        render()
+    }
+
+    /// The shelf follows the dictation model's copied rows. A row keeps its checkmark after hover leaves, until
+    /// that model's timer drops the id.
+    func setShelfCopied(_ ids: Set<String>) {
+        guard ids != shelfCopied else { return }
+        shelfCopied = ids
+        guard hover.phase == .hub else { return }
         render()
     }
 
@@ -2152,7 +2169,8 @@ private final class MenuTrackingReceiver: NSObject {
         if case .hub(let rows, _) = shape {
             shelf = NotchShelf.items(
                 rows: shelfRows, lastDictationID: lastDictationID, limit: rows,
-                showWords: snapshot.settings.showLastDictation, hovered: hoveredRow, focused: focusedRowID(limit: rows))
+                showWords: snapshot.settings.showLastDictation, hovered: hoveredRow,
+                focused: focusedRowID(limit: rows), copied: shelfCopied)
         }
         let meta: NotchContentState.Meta =
             if case .rest = inputs.layout, let aiEditMeta {

@@ -224,8 +224,8 @@ struct LibraryItemView: View {
                     }
                     .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: copied)
                 }
-                .accessibilityLabel("Copy")
-                .help("Copy")
+                .accessibilityLabel(copied ? DictationsCopy.copied : DictationsCopy.copy)
+                .help(DictationsCopy.copy)
                 .disabled(text == nil)
             }
         }

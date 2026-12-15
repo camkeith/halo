@@ -1088,6 +1088,7 @@ import Testing
         #expect(MeetingNotice.consentReminder.actions == [.copyMessage])
         #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
         #expect(rig.pasteboard.string(forType: .string) == "I'm recording this call on my Mac for my notes.")
+        #expect(rig.announcements.contains { $0.text == "Copied" && $0.priority == .medium })
         await stopAndSettle(rig, id)
     }
 

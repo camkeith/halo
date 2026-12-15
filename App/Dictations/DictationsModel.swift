@@ -70,6 +70,8 @@ extension DictationsStore {
         var dwellClock: any Clock<Duration> = ContinuousClock()
         /// Speaks a copy or a transcription starting and ending to VoiceOver.
         var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
+        /// Shelf Copy buttons follow this set. The model owns the two-second timer (issue #92).
+        var onCopiedIDs: @MainActor (Set<String>) -> Void = { _ in }
         /// The dictionary and snippets as dictation last copied them, for Retry and first transcription, and the
         /// common-word answers for a set of words (add-personalization D5, D23). Empty until the library opens.
         var glossary: @MainActor () -> AppGlossary = { .empty }
@@ -880,12 +882,14 @@ extension DictationsStore {
         copiedID = id
         copiedIDs.insert(id)
         environment.announce(DictationsCopy.copied)
+        environment.onCopiedIDs(copiedIDs)
         copiedTasks[id] = Task { [weak self, clock = environment.copyClock] in
             try? await clock.sleep(for: DictationsCopy.confirmationDuration)
             guard !Task.isCancelled, let self else { return }
             self.copiedIDs.remove(id)
             self.copiedTasks[id] = nil
             if self.copiedID == id { self.copiedID = nil }
+            self.environment.onCopiedIDs(self.copiedIDs)
         }
     }
 
@@ -942,15 +946,17 @@ extension DictationsStore {
         guard !ids.isEmpty else { return }
         loadGeneration += 1
         summaries.removeAll { ids.contains($0.id) }
+        var copiedChanged = false
         for id in ids {
             transcriptions[id] = nil
             timings.remove(id)
             recovering.remove(id)
             rowFineness[id] = nil
             copiedTasks.removeValue(forKey: id)?.cancel()
-            copiedIDs.remove(id)
+            if copiedIDs.remove(id) != nil { copiedChanged = true }
         }
         if let copiedID, ids.contains(copiedID) { self.copiedID = nil }
+        if copiedChanged { environment.onCopiedIDs(copiedIDs) }
         // The deleted recording's audio is unloaded and zeroed, and its word times go (add-transcript-player D6, D9).
         if let loadedID = player.loadedID, ids.contains(loadedID) { unloadPlayer() }
         if let selection, ids.contains(selection) {
