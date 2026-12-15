@@ -377,7 +377,16 @@ import Testing
         let window = MainWindowController(model: library, ask: session).window
         window.setFrameAutosaveName("")
         defer { window.close() }
-        let content = try #require(window.contentView)
+        // What VoiceOver reads in the conversation: on macOS 27 a reply's value reaches an accessibility client but
+        // not an in-process walk of the views (issue #209).
+        let client = AccessibilityClientWindow(window)
+        for _ in 0..<20 where !window.isOnActiveSpace { try await Task.sleep(for: .milliseconds(50)) }
+        guard window.isOnActiveSpace else {
+            withOffSpaceKnownIssue(window) { Issue.record("The accessibility client cannot list the window") }
+            return
+        }
+        func hasMountedCopy(_ text: String) -> Bool { client.contains(text, inside: "AXScrollArea(Conversation)") }
+        func reading() -> String { client.texts(inside: "AXScrollArea(Conversation)").joined(separator: " | ") }
         let paused = "Paused while you dictate"
         let partial = "The first part of the answer."
         var chats: [String] = []
@@ -394,42 +403,27 @@ import Testing
         let dictation = UUID()
         let start = ContinuousClock.now
         await service.holdGuard(session: dictation, at: start)
+        func waitForCopy(_ text: String, in chat: String) async throws {
+            do {
+                try await AskFirstSendTests.waitForAsk { session.transcript?.thread.id == chat && hasMountedCopy(text) }
+            } catch {
+                Issue.record("The conversation reads: \(reading())")
+                throw error
+            }
+        }
         for chat in chats {
             library.state.open(.item(.chat, chat))
-            try await AskFirstSendTests.waitForAsk {
-                session.transcript?.thread.id == chat && hasMountedCopy(partial, in: content)
-            }
-            try await AskFirstSendTests.waitForAsk { hasMountedCopy(paused, in: content) }
+            try await waitForCopy(partial, in: chat)
+            try await waitForCopy(paused, in: chat)
         }
         await service.releaseGuard(session: dictation, at: start)
         for chat in chats.reversed() {
             library.state.open(.item(.chat, chat))
-            try await AskFirstSendTests.waitForAsk {
-                session.transcript?.thread.id == chat && hasMountedCopy(partial + " Now it continues.", in: content)
-            }
-            #expect(!hasMountedCopy(paused, in: content))
+            try await waitForCopy(partial + " Now it continues.", in: chat)
+            #expect(!hasMountedCopy(paused))
         }
         await service.finish()
         for chat in chats { await runner.waitForReply(in: chat) }
-    }
-
-    private func hasMountedCopy(_ text: String, in content: NSView) -> Bool {
-        content.layoutSubtreeIfNeeded()
-        var pending: [Any] = allViews(in: content).filter { $0 is AskThreadView }
-        var visited = Set<ObjectIdentifier>()
-        while let next = pending.popLast() {
-            guard let element = next as? any NSAccessibilityProtocol,
-                visited.insert(ObjectIdentifier(element)).inserted
-            else { continue }
-            if element.accessibilityLabel()?.contains(text) == true
-                || (element.accessibilityValue() as? String)?.contains(text) == true
-            {
-                return true
-            }
-            pending.append(contentsOf: element.accessibilityChildren() ?? [])
-            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
-        }
-        return false
     }
 
     private actor HeldReplies: AskStreamingService {
@@ -640,7 +634,9 @@ import Testing
         try #require(panel.makeFirstResponder(field))
         field.insertText("First question", replacementRange: NSRange(location: 0, length: 0))
         field.keyDown(with: Key.returnKey.event(in: panel))
-        try await AskFirstSendTests.waitForAsk { session.preview?.text == "Working" && field.string.isEmpty }
+        try await AskFirstSendTests.waitForAsk {
+            session.preview?.text == "Working" && field.string.isEmpty && !session.isSending
+        }
         let chat = try #require(controller.chatID)
         field.insertText("Keep this draft", replacementRange: NSRange(location: 0, length: 0))
         await session.attachFiles(in: panel)
@@ -1215,7 +1211,9 @@ import Testing
         type("What did we promise Dev?")
         composer.keyDown(with: Key.returnKey.event(in: window))
         try await waitForStore { await service.isHeld }
-        try await waitForAsk { session.preview != nil && composer.string.isEmpty }
+        // The send holds the composer until it has enqueued the reply and refreshed the recent chats, which can be
+        // after the preview shows; attaching before then does nothing, as the attach guard says (issue #209).
+        try await waitForAsk { session.preview != nil && composer.string.isEmpty && !session.isSending }
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
         await session.attachFiles(in: window)
@@ -1314,7 +1312,7 @@ import Testing
         try await waitForAsk { composer() != nil }
         try send("First question")
         try await waitForStore { await service.isHeld }
-        try await waitForAsk { session.preview != nil && composer()?.string == "" }
+        try await waitForAsk { session.preview != nil && composer()?.string == "" && !session.isSending }
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
         await session.attachFiles(in: window)
@@ -1391,7 +1389,9 @@ import Testing
         send("What did we promise Dev?")
         try await waitForStore { await service.isHeld }
         await service.emit("Accepted partial")
-        try await waitForAsk { session.preview?.text == "Accepted partial" && composer.string.isEmpty }
+        try await waitForAsk {
+            session.preview?.text == "Accepted partial" && composer.string.isEmpty && !session.isSending
+        }
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
 
@@ -1674,6 +1674,34 @@ import Testing
     }
 
     @Suite @MainActor struct Attachments {
+        /// Attach while the first send is still finishing keeps the chosen files for the next message instead of
+        /// dropping them (issue #209).
+        @Test func filesChosenWhileTheFirstSendFinishesWaitForTheNextMessage() async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            let file = fixture.support.appending(path: "later.txt")
+            try Data("Later notes".utf8).write(to: file)
+            let runner = AskRunner(store: fixture.store, service: RecordingService(), tier: .essentials)
+            let session = AskSession(store: fixture.store, runner: runner, chooseFiles: { _ in [file] })
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
+                defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            session.draft = "First question"
+            let send = Task { await session.sendFirst { _ in } }
+            for _ in 0..<100 where !session.isSending { await Task.yield() }
+            try #require(session.isSending)
+            await session.attachFiles(in: window)
+            await send.value
+            #expect(!session.isSending && !session.isAttaching)
+            #expect(session.draftFiles.map(\.file.reference.name) == ["later.txt"])
+            let chatID = try #require(session.transcript?.thread.id)
+            let sent = try #require(try await fixture.store.conversation(id: chatID)?.selectedPath().first)
+            #expect(sent.text == "First question")
+            #expect(sent.attachments.isEmpty)
+        }
+
         @Test func chooserDraftSurvivesFileGrowthAndReopensAfterRetry() async throws {
             let fixture = try await TemporaryStore()
             defer { fixture.remove() }
