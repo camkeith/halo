@@ -182,6 +182,10 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
 
     public var showsMoveToTrash: Bool { showsNoteActions || shipped.contains(.ask) }
 
+    /// Some shipped kind can be in Trash: notes and chats through Move to Trash, meetings through Delete Meeting
+    /// (add-meeting-capture D6). The window loads Trash only then.
+    public var keepsTrash: Bool { showsMoveToTrash || shipped.contains(.meetings) }
+
     /// The Lens tag control exists only with Tags and at least one tag.
     public func showsTagLens(hasTags: Bool) -> Bool { shipped.contains(.tags) && hasTags }
 

@@ -153,8 +153,15 @@ Option-Cmd-R (configurable, a `KeyboardShortcuts` name in `HaloPlatform`) SHALL 
 - **WHEN** the owner records Option-Cmd-R for the dictation toggle
 - **THEN** the recorder refuses it as already used by Record meeting
 
-### Requirement: Status menu and Record Meeting commands
-The status menu SHALL show a disabled header "Recording <h:mm:ss>" or "Paused <h:mm:ss>" in Martian Mono while a meeting is open, Record Meeting or Stop Recording Meeting with the shortcut, Pause Meeting or Resume Meeting, Open Meeting, and "Record <App> call" during an offer; the status item SHALL show its capture dot (never gold) while recording. The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start or stop a meeting. The notch dial has no meeting tool.
+### Requirement: Status menu
+The status menu SHALL show a disabled header "Recording <h:mm:ss>" or "Paused <h:mm:ss>" in Martian Mono while a meeting is open, Record Meeting or Stop Recording Meeting with the shortcut, Pause Meeting or Resume Meeting, Open Meeting, and "Record <App> call" during an offer; the status item SHALL show its capture dot (never gold) while recording.
+
+#### Scenario: Menu header
+- **WHEN** a meeting has recorded for 12 minutes and 4 seconds
+- **THEN** the status menu's first item reads "Recording 0:12:04" and is disabled
+
+### Requirement: Record Meeting commands
+The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start a meeting when none records and stop the recording one otherwise. The notch dial has no meeting tool.
 
 #### Scenario: Dead control fixed
 - **WHEN** the owner chooses Record Meeting in the status menu while no meeting records
@@ -163,10 +170,6 @@ The status menu SHALL show a disabled header "Recording <h:mm:ss>" or "Paused <h
 #### Scenario: Shortcut reaches the coordinator
 - **WHEN** the owner presses Option-Cmd-R while dictation is idle and no meeting records
 - **THEN** `DictationController.onRecordMeeting` runs and a meeting starts (or the first-use window opens)
-
-#### Scenario: Menu header
-- **WHEN** a meeting has recorded for 12 minutes and 4 seconds
-- **THEN** the status menu's first item reads "Recording 0:12:04" and is disabled
 
 ### Requirement: Meetings Settings pane
 Settings SHALL show a Meetings pane with Record meeting (shortcut recorder), Ask to record when a call starts (default on), Stop after 15 minutes without speech (default on), Remind me to tell people I'm recording (default on), a Meeting audio row (state with Turn On or Open System Settings), a Calendar row (state with Allow or Open System Settings), and Set Up Meetings….

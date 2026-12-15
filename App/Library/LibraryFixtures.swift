@@ -97,7 +97,7 @@
         ) -> LibraryWindowState {
             var state = LibraryWindowState(
                 registry: registry, snapshot: snapshot,
-                trash: registry.shipped.contains(.trash)
+                trash: registry.keepsTrash
                     ? trash.filter { registry.visibleKinds.contains($0.kind) } : [],
                 destination: destination, modes: [destination.section: mode], calendarPeriod: period,
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),

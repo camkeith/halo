@@ -282,7 +282,7 @@ final class LibraryWindowModel {
                 }
                 tags = try await store.tags().map { LibraryTag(id: $0.id, path: $0.path, noteCount: $0.noteCount) }
             }
-            if registry.showsMoveToTrash || registry.shipped.contains(.meetings) {
+            if registry.keepsTrash {
                 // Trash lists the shipped kinds only: notes with Notes, meetings with Meetings, chats with Ask.
                 trash = try await store.trashRows().compactMap { row in
                     let kind = Self.kind(row.kind)

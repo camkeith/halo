@@ -92,7 +92,11 @@ import Testing
         #expect(shipping.showsKindsMenu)
         #expect(shipping.widerScopeAddsKinds(from: .dictations))
         #expect(!shipping.widerScopeAddsKinds(from: .home))
+        // Deleted meetings and chats wait in Trash, so the shipping window loads it; a build with neither does not.
+        #expect(shipping.keepsTrash)
+        #expect(LibrarySectionRegistry(shipped: [.home, .meetings]).keepsTrash)
         let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
+        #expect(!dictationsOnly.keepsTrash)
         #expect(!dictationsOnly.showsKindsMenu)
         #expect(!dictationsOnly.widerScopeAddsKinds(from: .dictations))
 
