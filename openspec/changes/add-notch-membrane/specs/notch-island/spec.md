@@ -21,6 +21,24 @@ The approach window SHALL be a borderless, nonactivating panel at level 27 that 
 - **WHEN** a hosted test inspects the approach window after each gate change
 - **THEN** it ignores mouse events, cannot become key or main, has an alpha above 0 and at most 0.01, and registers no dragged types
 
+### Requirement: The housing sensor stays in front
+While the housing sensor is ordered in, it SHALL be the frontmost of Halo's level-27 windows, in front of the hull panel, and the approach window SHALL be ordered behind both; the sensor SHALL be raised again whenever the hull panel is ordered in or committed while the sensor is active.
+
+#### Scenario: Window order with the swell drawn
+- **WHEN** the swell is drawn and a hosted test reads the order of Halo's windows
+- **THEN** the sensor is in front of the hull panel and the hull panel is in front of the approach window
+
+### Requirement: Hover underneath the approach band keeps working
+The approach window SHALL NOT change what other apps show for a pointer under the band: hover highlights, cursor shapes, tooltips and accessibility hit testing SHALL behave as without Halo. If they cannot on a macOS version, Halo SHALL NOT ship the approach window there.
+
+#### Scenario: Browser tab under the band
+- **WHEN** a maximized browser's tab strip lies under the band below the housing and the pointer rests on a tab there, outside the drawn swell
+- **THEN** the tab shows its hover highlight and close button, a text field there shows the I-beam, and an accessibility hit test at that point returns the browser's element
+
+#### Scenario: Status item tooltip beside the notch
+- **WHEN** the pointer rests on a status item within 72 pt of the housing, outside the drawn shape
+- **THEN** the status item's tooltip appears as it does with Halo not running
+
 ### Requirement: The lower edge swells toward the pointer
 While the pointer is in the approach band, the notch's lower edge SHALL swell toward it by a closeness c that is 0 at the band's outer edge, 1 at the housing, and follows a smoothstep of the remaining distance. The swell SHALL be a Gaussian bump of at most 7 pt with a 26 pt sigma, centred on the pointer's x clamped away from the bottom corners, tapering to flat at the corners, at 35 percent while the pointer is level with the housing and full once it is 1.2 housing heights down.
 
@@ -70,11 +88,21 @@ A sample that the sweep filter classes as a pass (within the last 50 ms, horizon
 - **THEN** no swell appears until the pointer moves
 
 ### Requirement: The membrane hands off to Aware unchanged
-The housing SHALL remain the sensor's: Aware, the dwell, the rest commit, a click and the dial SHALL be armed and decided exactly as without the membrane, and motion in the swell SHALL NOT arm them. When Aware commits, the shape SHALL move from the swell's current shape and velocity to Aware on Aware's `detent` spring. When Aware or the dial closes by pointer while the pointer is in the band, the shape SHALL return to the swell for the current pointer instead of to rest.
+The housing SHALL remain the sensor's: Aware, the dwell, the rest commit, a click and the dial SHALL be armed and decided exactly as without the membrane, and motion in the swell SHALL NOT arm them. When Aware commits, the shape SHALL move from the swell's current shape and velocity to Aware on Aware's `detent` spring.
 
 #### Scenario: Reaching into the housing
 - **WHEN** the pointer approaches from below, enters the housing and slows
-- **THEN** the swell flattens into Aware's lean without a jump, at the same moment Aware would appear without the membrane
+- **THEN** the sensor receives its entry and motion events, and the swell flattens into Aware's lean without a jump, at the same moment Aware would appear without the membrane
+
+### Requirement: The hover gate sees only what it sees without the membrane
+While only the swell is drawn, motion seen by the hit tester's monitors SHALL update the hit test and the membrane only and SHALL NOT reach the hover gate; the hover gate SHALL receive the housing sensor's samples only, as without the membrane.
+
+#### Scenario: Same samples with and without the swell
+- **WHEN** the same pointer path into the housing is fed once with the swell drawn and once with the membrane off
+- **THEN** the hover gate receives the same samples, and Aware and the dial commit at the same times
+
+### Requirement: Leaving Aware or the dial by pointer returns to the swell
+When Aware or the dial closes because of the pointer while the pointer is in the band, the shape SHALL return to the swell for the current pointer instead of to rest, and that exit SHALL keep the membrane armed. An exit with any other cause SHALL disarm it until the pointer moves.
 
 #### Scenario: Leaving Aware downward
 - **WHEN** Aware retracts because the pointer left the housing downward and stays 20 pt below it
@@ -92,18 +120,22 @@ The approach window SHALL never take a click. Every click in the band outside th
 - **THEN** the click reaches the window underneath
 
 ### Requirement: Only the drawn swell takes a click
-While the swell is drawn, the hull panel SHALL accept a click only inside the drawn shape, outside the housing (which stays the sensor's) and outside the covered menu bar bands, by the existing point-in-path test against the presented shape. A click on the swell SHALL open the dial as a click on the housing does.
+While the swell is drawn, the hull panel SHALL accept a click only inside the drawn shape, outside the housing (which stays the sensor's) and outside the menu bar on both sides of the housing (the covered bands with both gaps taken as 0, whatever gap was last measured), by the existing point-in-path test against the presented shape. A click on the swell SHALL open the dial as a click on the housing does.
 
 #### Scenario: Click on the swell
 - **WHEN** the user clicks the black bulge below the housing
 - **THEN** the dial opens as it does for a click on the housing
 
 #### Scenario: Lean over the menu bar
-- **WHEN** neither menu bar gap is known and the user clicks the black lean beside the housing in the menu bar
+- **WHEN** the user clicks the black lean beside the housing in the menu bar, whatever menu bar gap Halo last measured
 - **THEN** the click reaches the status item or menu underneath
 
+#### Scenario: Stale gap beside the notch
+- **WHEN** Halo's cached right gap is 40 pt but a status item has since moved against the housing, and the user clicks it through the lean
+- **THEN** the status item's menu opens and the dial does not
+
 ### Requirement: The membrane respects open menus and held buttons
-On entering the band, Halo SHALL check once, off the main thread, whether a pop-up menu is on screen, and SHALL draw no swell until that answer arrives. A pop-up menu on screen, a mouse button held, or another app beginning menu tracking SHALL relax the swell and keep it flat until the pointer leaves the band and enters it again with no menu open. Halo SHALL NOT read the window list on every pointer sample.
+On entering the band, Halo SHALL check once, off the main thread, whether a pop-up menu is on screen, at the first sample that would draw a swell and is not a pass, and SHALL draw no swell until that answer arrives. A pop-up menu on screen, a mouse button held, or another app beginning menu tracking SHALL relax the swell and keep it flat until the pointer leaves the band and enters it again with no menu open. Halo SHALL NOT read the window list on every pointer sample.
 
 #### Scenario: Menu open while approaching
 - **WHEN** a menu bar menu is open and the pointer moves into the band
@@ -112,6 +144,13 @@ On entering the band, Halo SHALL check once, off the main thread, whether a pop-
 #### Scenario: Menu opened through the band
 - **WHEN** the notch is leaning toward the pointer and the user clicks a menu title beside it
 - **THEN** the swell relaxes and stays flat while the menu is open
+
+### Requirement: Menu tracking is observed only in the band
+Halo SHALL observe other apps' menu tracking only while the pointer is in the approach band, and SHALL stop when the pointer leaves the band and the swell settles, or when the membrane's gate closes.
+
+#### Scenario: Observer outside the band
+- **WHEN** the island is at rest and the pointer is outside the band
+- **THEN** Halo has no menu-tracking observer installed
 
 ### Requirement: Where the membrane does not show
 The membrane SHALL NOT show, and the approach window SHALL be ordered out, when the notch opens only on click (a full-screen app, full-screen state unknown, an auto-hiding menu bar, or "Open the notch: On click"), with Reduce Motion on, while any other notch shape is drawn (capture wings from warming through Ready, Aware, the dial, the hub, a notch notice, the Ask ring), while Hide While Presenting is on, while Halo is hidden, on the lock screen, or when the island is not the surface.
@@ -128,6 +167,21 @@ The membrane SHALL NOT show, and the approach window SHALL be ordered out, when 
 - **WHEN** a dictation is capturing and the pointer moves into the band
 - **THEN** the capture wings keep their own hover behaviour and nothing swells
 
+### Requirement: Closing the gate removes a drawn swell
+When the membrane's gate closes while a swell is drawn and no other shape is committed, Halo SHALL remove the hit tester's monitors, set the hull panel to ignore mouse events, stop observing menu tracking, order the approach window out, remove the swell and order the hull panel out. The swell SHALL retract on the `membrane` spring only for "Open the notch" turning to On click or the menu bar starting to auto-hide, and SHALL disappear at once for every other cause.
+
+#### Scenario: Switching to a full-screen Space with the swell drawn
+- **WHEN** the swell is drawn under a still pointer and the user switches to a full-screen app's Space
+- **THEN** no swell is drawn there, the hull panel and the approach window are ordered out, and a click at the top of the full-screen app reaches the app
+
+#### Scenario: Reduce Motion turns on with the swell drawn
+- **WHEN** the swell is drawn and Reduce Motion turns on
+- **THEN** the swell disappears at once without animation, and no event monitor or approach window remains
+
+#### Scenario: Open the notch turns to On click with the swell drawn
+- **WHEN** the swell is drawn and the user sets "Open the notch" to On click
+- **THEN** the swell retracts on the `membrane` spring, the hull panel orders out when it settles, and the hull panel ignores mouse events from the moment the setting changes
+
 ### Requirement: The hotkey wins over the membrane
 The dictation hotkey SHALL preempt a drawn swell in the same frame, the capture wings growing from the swell's current shape, and the approach window SHALL be ordered out only after the first wing frame is on screen. A toast posted while only the swell is drawn SHALL play no outline cue.
 
@@ -140,18 +194,22 @@ The dictation hotkey SHALL preempt a drawn swell in the same frame, the capture 
 - **THEN** the toast shows and the notch plays no cue on its outline
 
 ### Requirement: The membrane costs nothing at rest
-At rest, and while the pointer is still or moves anywhere outside the approach band on any display, the island SHALL run no display link, timer, poll or mouse monitor and SHALL cause no wakeups beyond today's rest; the membrane SHALL add only the approach window and its one tracking area.
+At rest, and while the pointer is still or moves anywhere outside the approach band on any display, the island SHALL run no display link, timer, poll, mouse monitor or menu-tracking observer and SHALL cause no wakeups beyond today's rest; the membrane SHALL add only the approach window and its one tracking area.
 
 #### Scenario: Pointer moving elsewhere
 - **WHEN** the pointer moves continuously for 60 s more than 72 pt from the housing
 - **THEN** Halo's CPU time and wakeups equal those with the membrane gate closed, within measurement noise
+
+#### Scenario: Menus opened elsewhere
+- **WHEN** the pointer is outside the band and another app opens and closes menus 30 times a minute for 60 s
+- **THEN** Halo observes no menu-tracking notification and its wakeups equal those with the membrane gate closed, within measurement noise
 
 ### Requirement: The membrane's cost inside the band is bounded
 Inside the approach band Halo SHALL wake once per pointer event plus hull frames until the swell settles, SHALL install the hit tester's monitors only while the swell is drawn, and SHALL return to the rest cost within 0.5 s of the pointer leaving the band. Halo SHALL emit one `membraneStep` signpost in the `latency` category per retarget.
 
 #### Scenario: After leaving the band
 - **WHEN** the pointer leaves the band and 0.5 s pass
-- **THEN** no event monitor, display link or timer of the island is installed and the hull panel is ordered out
+- **THEN** no event monitor, menu-tracking observer, display link or timer of the island is installed and the hull panel is ordered out
 
 ### Requirement: Membrane accessibility and contrast
 The membrane SHALL post no announcement and change no accessibility value. Under Increase Contrast the swell SHALL carry Aware's 1 pt `border-hc-dark` lower edge along its drawn lower edge, faded in with closeness.

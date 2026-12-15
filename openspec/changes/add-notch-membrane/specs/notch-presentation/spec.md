@@ -11,4 +11,4 @@ At rest the island SHALL draw nothing and SHALL run no display link, timer, poll
 
 #### Scenario: Idle Mac with the membrane available
 - **WHEN** the island is at rest with "Open the notch" On hover and Reduce Motion off, and the pointer is more than 72 pt from the housing
-- **THEN** the sensor and the approach window are the only island windows, each with one tracking area, and no island timer, display link or event monitor is installed
+- **THEN** the sensor and the approach window are the only island windows, each with one tracking area, and no island timer, display link, event monitor or menu-tracking observer is installed

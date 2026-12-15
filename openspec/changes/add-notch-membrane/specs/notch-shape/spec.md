@@ -18,7 +18,7 @@ Every visible shape SHALL be built by one function from four parameters (half-wi
 - **THEN** it contains exactly the same points as the nine-element path for the same w, d, e and r
 
 ### Requirement: What you see is what you hit
-At rest only a housing-sized sensor SHALL take pointer events; the approach window that senses the membrane's band SHALL receive motion but never a click. While a shape is visible, the panel SHALL take a click only where the pointer is inside the shape and outside a covered band, and, while only the membrane's swell is drawn, also outside the housing, which stays the sensor's. The panel SHALL re-evaluate this both on pointer events and, without an event, whenever the shape changes under a still pointer, when the click gate opens and when the menu bar gaps change. A click outside an expanded shape SHALL close it and still reach its target.
+At rest only a housing-sized sensor SHALL take pointer events; the approach window that senses the membrane's band SHALL receive motion but never a click. While a shape is visible, the panel SHALL take a click only where the pointer is inside the shape and outside a covered band, and, while only the membrane's swell is drawn, also outside the housing, which stays the sensor's, and outside the menu bar on both sides of the housing whatever gap was last measured. The panel SHALL re-evaluate this both on pointer events and, without an event, whenever the shape changes under a still pointer, when the click gate opens and when the menu bar gaps change. A click outside an expanded shape SHALL close it and still reach its target.
 
 #### Scenario: Shape grows under a still pointer
 - **WHEN** a P1 notice unfolds under a pointer that does not move
