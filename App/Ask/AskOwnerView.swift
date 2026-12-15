@@ -337,7 +337,7 @@ struct AskOwnerView: View {
 /// Evaluates its content in its own body, so what the content reads (the composer's draft, which every keystroke
 /// changes) invalidates only this view and not the thread rows built beside it.
 struct AskObservationScope<Content: View>: View {
-    let content: () -> Content
+    @ViewBuilder let content: () -> Content
 
     var body: some View { content() }
 }
