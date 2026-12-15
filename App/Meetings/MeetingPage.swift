@@ -105,7 +105,7 @@ extension LocalStore: MeetingPageStore {}
             setLanguage: { [weak self] raw in self?.run { await $0.setLanguage(raw) } },
             setInPerson: { [weak self] on in self?.run { await $0.setInPerson(on) } },
             pause: { [weak self] in self?.run { await $0.context.coordinator?.pause() } },
-            resume: { [weak self] in self?.run { await $0.context.coordinator?.resume() } },
+            resume: { [weak self] in self?.run { await $0.context.coordinator?.resume(meetingID: $0.id) } },
             stop: { [weak self] in self?.run { await $0.stopRecording() } },
             perform: { [weak self] action in self?.run { await $0.perform(action) } },
             renameCallAudio: { [weak self] label in self?.run { await $0.renameCallAudio(label) } },
@@ -180,6 +180,8 @@ extension LocalStore: MeetingPageStore {}
         }
         // Only a meeting that reached Trash loses its pass; Restore queues it again.
         context.coordinator?.postPass.cancel(id)
+        // Its stop or recovery toast goes too, so their buttons cannot act on a meeting in Trash (#116).
+        context.coordinator?.meetingTrashed(id)
         deleted = true
         stop()
         context.onChanged()

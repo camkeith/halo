@@ -73,7 +73,11 @@ final class LibraryWindowModel {
     /// Changes when a chat enters or leaves Trash or is erased; Recent and All Chats read again on it.
     var chatsRevision: String { "\(state.trash.filter { $0.kind == .chat }.map(\.id))-\(chatsErased)" }
     /// The window's undo manager; the controller points it at its window, tests at their own.
-    @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil }
+    @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil } {
+        didSet { registerPendingMeetingUndo() }
+    }
+    /// Change sets of meetings a toast moved to Trash before the window had an undo manager.
+    @ObservationIgnored private var pendingMeetingUndo: [String] = []
     /// A VoiceOver announcement; tests record it.
     @ObservationIgnored var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
 
@@ -880,10 +884,27 @@ final class LibraryWindowModel {
 
     // MARK: Undo and Redo (D12)
 
-    /// The window owns this Undo registration so it stays available after the meeting page is popped.
+    /// The window owns this Undo registration so it stays available after the meeting page is popped. A meeting
+    /// deleted from its toast before the main window exists keeps its Undo until the window has an undo manager.
     func meetingDeleted(id: String, changeSet: String) {
-        registerUndo(name: "Delete Meeting") { [changeSet] }
+        if registerUndo(name: "Delete Meeting", { [changeSet] }) == nil { pendingMeetingUndo.append(changeSet) }
         state.path.removeAll { $0 == .item(.meeting, id) }
+    }
+
+    /// Registers the Undo of meetings deleted before the window existed, each as its own step, oldest first.
+    private func registerPendingMeetingUndo() {
+        guard !pendingMeetingUndo.isEmpty, let manager = undoManager() else { return }
+        let changeSets = pendingMeetingUndo
+        pendingMeetingUndo.removeAll()
+        // The window attaches in one event, but the deletes were separate actions.
+        let groupsByEvent = manager.groupsByEvent
+        manager.groupsByEvent = false
+        defer { manager.groupsByEvent = groupsByEvent }
+        for changeSet in changeSets {
+            manager.beginUndoGrouping()
+            registerUndo(name: "Delete Meeting") { [changeSet] }
+            manager.endUndoGrouping()
+        }
     }
 
     /// What one Undo or Redo did: the change sets it recorded, and the outcome to report when part or all of it could

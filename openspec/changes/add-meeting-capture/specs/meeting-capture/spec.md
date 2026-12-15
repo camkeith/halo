@@ -98,7 +98,7 @@ During a meeting, exact zeros on the Others track SHALL trigger the probe only a
 
 #### Scenario: Zeros while a call plays, probe not granted
 - **WHEN** the Others track carries 60 s of exact zeros while a candidate runs output and the Me track has speech flags, and the fake probe returns all zeros
-- **THEN** the bar shows "Halo can't hear the call." with Open Settings once and the meeting's `others_captured` is `no`
+- **THEN** a toast shows "Halo can't hear the call." with Open Settings once and the meeting's `others_captured` is `no`
 
 #### Scenario: Zeros while a call plays, probe granted
 - **WHEN** the same 60 s of zeros occurs and the fake probe returns a non-zero sample
@@ -131,11 +131,11 @@ Free space on the store's volume SHALL be checked at start and every 60 s. From 
 
 #### Scenario: Low disk at start
 - **WHEN** the free-space source reports 1.5 GB and the owner starts a meeting
-- **THEN** the meeting starts and the bar shows "Only 1.5 GB free. Halo stops recording at 1 GB."
+- **THEN** the meeting starts and a toast shows "Only 1.5 GB free. Halo stops recording at 1 GB."
 
 #### Scenario: Too little disk at start
 - **WHEN** the free-space source reports 0.8 GB and the owner starts a meeting
-- **THEN** no meeting row is created and the bar shows "Not enough space to record. Free up space and try again."
+- **THEN** no meeting row is created and a toast shows "Not enough space to record. Free up space and try again."
 
 ### Requirement: Encrypted meeting journal
 Each track SHALL be journaled with `beginMeetingJournal`, `appendMeetingAudio` and `finishMeetingJournal`: one AES-256-GCM frame per 16,000 samples, each frame `fsync`ed and every tenth with `F_FULLFSYNC`, staged under `Staging/` and moved to `Audio/` at finish. Confirmed live caption segments SHALL be stored as `live` segments when they arrive.

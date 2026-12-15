@@ -459,9 +459,20 @@ final class GatedMeetingStore: MeetingStore {
     var micFails = false
     private(set) var systems: [FakeSystemAudio] = []
     private(set) var mics: [NullMic] = []
+    /// Every notice the coordinator showed, on the bar or as a toast.
     private(set) var notices: [MeetingNotice] = []
+    /// The notices shown on the bar (only the call offer, #116).
+    private(set) var barNotices: [MeetingNotice] = []
+    /// Every toast posted, oldest first, and the keys retired.
+    private(set) var toasts: [NoticeCenter.FeatureToast] = []
+    private(set) var retired: [String] = []
+    /// The live toast per key (an index into `toasts`), as the notice center keeps them: a newer one replaces it,
+    /// a retire or a claimed action removes it.
+    private(set) var liveToasts: [String: Int] = [:]
     private(set) var announcements: [(text: String, priority: MeetingAnnouncer.Priority)] = []
     private(set) var opened: [String] = []
+    /// Meetings a toast's Delete moved to Trash, with their change sets.
+    private(set) var trashed: [(id: String, changeSet: String)] = []
     private(set) var firstUses = 0
     private(set) var coordinator: MeetingCoordinator!
 
@@ -511,10 +522,52 @@ final class GatedMeetingStore: MeetingStore {
                     announcements.append((text, priority))
                 },
                 clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase))
-        coordinator.onNotice = { [unowned self] notice in notices.append(notice) }
+        coordinator.onNotice = { [unowned self] notice in
+            notices.append(notice)
+            barNotices.append(notice)
+        }
+        coordinator.onToast = { [unowned self] notice, toast in
+            notices.append(notice)
+            toasts.append(toast)
+            liveToasts[toast.key] = toasts.count - 1
+            return true
+        }
+        coordinator.onRetireToast = { [unowned self] key in
+            retired.append(key)
+            liveToasts[key] = nil
+        }
         coordinator.onOpenMeeting = { [unowned self] id in opened.append(id) }
+        coordinator.onTrashedMeeting = { [unowned self] id, changeSet in trashed.append((id, changeSet)) }
         coordinator.onFirstUse = { [unowned self] in firstUses += 1 }
         coordinator.activate()
+    }
+
+    /// Chooses `action` on the live toast under `key`, as the notice center does: the action is claimed before it
+    /// runs, a refusal leaves the toast, and the work it started is awaited. False when nothing ran.
+    @discardableResult
+    func choose(_ action: MeetingNoticeAction, on key: String = MeetingToasts.stopKey) async -> Bool {
+        guard let index = liveToasts[key] else { return false }
+        return await choose(action, onToastAt: index)
+    }
+
+    /// Chooses `action` on toast `index` even when it is no longer live: a stale button a test kept.
+    @discardableResult
+    func choose(_ action: MeetingNoticeAction, onToastAt index: Int) async -> Bool {
+        let toast = toasts[index]
+        guard
+            let button = [toast.primary, toast.secondary].compactMap({ $0 }).first(where: {
+                $0.title == action.rawValue
+            })
+        else { return false }
+        let wasLive = liveToasts[toast.key] == index
+        if wasLive { liveToasts[toast.key] = nil }
+        let before = coordinator.toastWork
+        guard button.perform() else {
+            if wasLive, liveToasts[toast.key] == nil { liveToasts[toast.key] = index }
+            return false
+        }
+        if let work = coordinator.toastWork, work != before { await work.value }
+        return true
     }
 
     func remove() {

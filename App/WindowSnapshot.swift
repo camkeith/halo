@@ -306,21 +306,34 @@
                 "floating-bar-meeting-panel-offer",
                 { FloatingBarFixtures.panel(.meetingNotice(.offer(appName: "Zoom"))) }
             ),
-            ("floating-bar-meeting-stopped-call-ended", { notice(.stopped(.callEnded, nobodySpoke: false)) }),
-            ("floating-bar-meeting-stopped-calendar-ended", { notice(.stopped(.calendarEnded, nobodySpoke: false)) }),
-            ("floating-bar-meeting-stopped-silence", { notice(.stopped(.silence, nobodySpoke: false)) }),
-            ("floating-bar-meeting-stopped-no-one-spoke", { notice(.stopped(.silence, nobodySpoke: true)) }),
-            ("floating-bar-meeting-stopped-sleep", { notice(.stopped(.sleep, nobodySpoke: false)) }),
-            ("floating-bar-meeting-stopped-disk-full", { notice(.stopped(.diskFull, nobodySpoke: false)) }),
-            ("floating-bar-meeting-stopped-save-failed", { notice(.stopped(.saveFailed, nobodySpoke: false)) }),
-            ("floating-bar-meeting-others-silent", { notice(.othersSilent) }),
-            ("floating-bar-meeting-others-unavailable", { notice(.othersUnavailable) }),
-            ("floating-bar-meeting-consent-reminder", { notice(.consentReminder) }),
-            ("floating-bar-meeting-recovered", { notice(.recovered(count: 1)) }),
-            ("floating-bar-meeting-disk-low", { notice(.diskLow(freeBytes: 1_540_000_000)) }),
-            ("floating-bar-meeting-disk-too-low", { notice(.diskTooLow) }),
-            ("floating-bar-meeting-microphone-unavailable", { notice(.microphoneUnavailable) }),
-            ("floating-bar-meeting-presenting-hint", { notice(.presentingHint(chord: nil)) }),
+            // Every meeting notice but the offer is a toast (#116).
+            (
+                "notification-toast-meeting-stopped-call-ended",
+                { meetingToast(.stopped(.callEnded, nobodySpoke: false)) }
+            ),
+            (
+                "notification-toast-meeting-stopped-calendar-ended",
+                { meetingToast(.stopped(.calendarEnded, nobodySpoke: false)) }
+            ),
+            ("notification-toast-meeting-stopped-silence", { meetingToast(.stopped(.silence, nobodySpoke: false)) }),
+            (
+                "notification-toast-meeting-stopped-no-one-spoke",
+                { meetingToast(.stopped(.silence, nobodySpoke: true)) }
+            ),
+            ("notification-toast-meeting-stopped-sleep", { meetingToast(.stopped(.sleep, nobodySpoke: false)) }),
+            ("notification-toast-meeting-stopped-disk-full", { meetingToast(.stopped(.diskFull, nobodySpoke: false)) }),
+            (
+                "notification-toast-meeting-stopped-save-failed",
+                { meetingToast(.stopped(.saveFailed, nobodySpoke: false)) }
+            ),
+            ("notification-toast-meeting-others-silent", { meetingToast(.othersSilent) }),
+            ("notification-toast-meeting-others-unavailable", { meetingToast(.othersUnavailable) }),
+            ("notification-toast-meeting-consent-reminder", { meetingToast(.consentReminder) }),
+            ("notification-toast-meeting-recovered", { meetingToast(.recovered(count: 1)) }),
+            ("notification-toast-meeting-disk-low", { meetingToast(.diskLow(freeBytes: 1_540_000_000)) }),
+            ("notification-toast-meeting-disk-too-low", { meetingToast(.diskTooLow) }),
+            ("notification-toast-meeting-microphone-unavailable", { meetingToast(.microphoneUnavailable) }),
+            ("notification-toast-meeting-presenting-hint", { meetingToast(.presentingHint(chord: nil)) }),
             ("meeting-recording", { M.window(.recording) }),
             ("meeting-paused", { M.window(.paused) }),
             ("meeting-empty", { M.window(.empty) }),
@@ -473,6 +486,11 @@
 
         private static func notice(_ notice: MeetingNotice) -> NSWindow {
             FloatingBarFixtures.window(.meetingNotice(notice))
+        }
+
+        /// A meeting outcome's toast, from the same builder the coordinator posts through (#116).
+        private static func meetingToast(_ notice: MeetingNotice) -> NSWindow {
+            featureToastWindow(MeetingToasts.toast(for: notice) { _ in true })
         }
 
         private static func dictionaryRefusalWindow() -> NSWindow {
