@@ -23,6 +23,10 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         let finishing: OSAllocatedUnfairLock<Bool>
         /// The session's boost session, started by `setVocabulary` (add-personalization D6).
         let boost: PendingBoost
+        /// A history session that asked for word times (add-transcript-player D4).
+        let wordTimes: Bool
+        /// Set by `cancelSession` while a timing pass finishes; the pass stops before its next window.
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
         var invalid = false
         var samples = 0
 
@@ -70,6 +74,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         var meetings: [String: OpenMeeting] = [:]
         /// The open session id for each slot (at most one per slot).
         var bySlot: [Slot: String] = [:]
+        /// Timing passes still finishing, so `cancelSession` can stop them between windows.
+        var timing: [String: OSAllocatedUnfairLock<Bool>] = [:]
 
         /// Removes the session in `slot`, if any, and returns what to cancel.
         mutating func vacate(_ slot: Slot) -> (session: OpenSession?, meeting: OpenMeeting?) {
@@ -121,6 +127,15 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
+    /// Never starts a load: a check waits with it (add-model-self-test D2 step 2) and the app follows loads already
+    /// running (QA DIAG-5).
+    public func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        Task {
+            let status = await engine.currentStatus()
+            reply((try? status.jsonData()) ?? Data())
+        }
+    }
+
     public func prewarm(language: String, preferredEngine: String) {
         guard let language = DictationLanguage(rawValue: language) else { return }
         let preferred = SpeechEngineID(rawValue: preferredEngine)
@@ -152,7 +167,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                 await engine.startLoadsIfNeeded()
                 let opened = await engine.beginSession(
                     language: request.language, kind: request.kind,
-                    finishing: { finishing.withLock { $0 } }, preferred: request.preferredEngine, boost: boost)
+                    finishing: { finishing.withLock { $0 } }, preferred: request.preferredEngine, boost: boost,
+                    wordTimes: request.wordTimes)
                 switch opened {
                 case .success((let id, let session)):
                     Self.send(SessionStartOutcome.started(id), to: reply)
@@ -164,7 +180,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             }
             let session = OpenSession(
                 id: request.sessionID.uuidString, kind: request.kind, language: request.language, audio: input,
-                consumer: consumer, finishing: finishing, boost: boost)
+                consumer: consumer, finishing: finishing, boost: boost,
+                wordTimes: request.kind == .history && request.wordTimes)
             table.byID[session.id] = session
             table.bySlot[slot] = session.id
             return replaced
@@ -253,6 +270,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             if table.bySlot[slot] == sessionID {
                 table.bySlot[slot] = nil
             }
+            if session.wordTimes { table.timing[sessionID] = session.cancelled }
             return session
         }
         guard let finished else {
@@ -285,6 +303,12 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         finished.finishing.withLock { $0 = true }
         finished.audio.finish()
         let engine = engine
+        if finished.wordTimes {
+            // A history session never holds the P3 class, so it closes before its timing pass runs.
+            engine.sessionClosed(finished.kind)
+            finishTiming(finished, sessionID: sessionID, reply: reply)
+            return
+        }
         Task(priority: .userInitiated) {
             // The session keeps the P3 class blocked until its final pass is done, so a repass block that waited
             // while it was open cannot take the ANE before the final is queued (add-meeting-capture D8).
@@ -321,6 +345,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
 
     public func cancelSession(sessionID: String) {
         let (session, meeting) = open.withLock { table -> (OpenSession?, OpenMeeting?) in
+            table.timing[sessionID]?.withLock { $0 = true }
             if let session = table.byID.removeValue(forKey: sessionID) {
                 let slot = Slot(kind: session.kind, track: nil)
                 if table.bySlot[slot] == sessionID { table.bySlot[slot] = nil }
@@ -404,6 +429,52 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                     MeetingTranscriptOutcome.failed(MeetingPassFailure(error: error, stoppedMilliseconds: 0)),
                     to: reply)
             }
+        }
+    }
+
+    /// The timing pass of a history session that asked for word times (add-transcript-player D4), inside a
+    /// `wordTiming` signpost interval. A `cancelSession` during it stops the pass before its next window and replies
+    /// `sessionNotFound` (the app has already dropped it). Logs the engine, milliseconds and a code only.
+    private func finishTiming(_ finished: OpenSession, sessionID: String, reply: @escaping @Sendable (Data) -> Void) {
+        let open = open
+        let received = ContinuousClock.now
+        Task(priority: .utility) {
+            let signposter = HaloLog.signposter
+            let interval = signposter.beginInterval("wordTiming", id: signposter.makeSignpostID())
+            defer {
+                signposter.endInterval("wordTiming", interval)
+                _ = open.withLock { $0.timing.removeValue(forKey: sessionID) }
+            }
+            let outcome: TranscriptionOutcome
+            switch await finished.consumer.value {
+            case .success((let engine, let session)):
+                let cancelled = finished.cancelled
+                do {
+                    guard let timed = session as? any WordTimedSession else {
+                        throw SpeechServiceError.engineFailed(description: "no word times")
+                    }
+                    let (text, words) = try await timed.finishWithWords(isCancelled: { cancelled.withLock { $0 } })
+                    let ms = Self.milliseconds(since: received)
+                    HaloLog.speech.notice(
+                        "\(WordTimingLogLine.line(engine: engine, milliseconds: ms, failure: nil), privacy: .public)")
+                    outcome = .transcribed(
+                        Transcript(
+                            text: text, engine: engine, language: finished.language, mode: .batch,
+                            audioMilliseconds: finished.samples * 1_000 / SpeechAudioFormat.sampleRate,
+                            decodeMilliseconds: ms, words: words))
+                } catch {
+                    let wasCancelled = error is WordTimingCancelled || cancelled.withLock { $0 }
+                    let line = WordTimingLogLine.line(
+                        engine: engine, milliseconds: Self.milliseconds(since: received),
+                        failure: wasCancelled ? "cancelled" : "engine")
+                    HaloLog.speech.notice("\(line, privacy: .public)")
+                    outcome = .failed(
+                        wasCancelled ? .sessionNotFound : .engineFailed(description: String(describing: error)))
+                }
+            case .failure(let error):
+                outcome = .failed(error)
+            }
+            Self.send(outcome, to: reply)
         }
     }
 

@@ -251,7 +251,7 @@ import Testing
         let matched = attributed.runs.filter { $0.accessibilityTextCustom == ["match"] }
         #expect(matched.map { String(attributed[$0.range].characters) } == ["pricing"])
         #expect(results.groups[0].rows[1].excerpt == nil)
-        #expect(row.accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
+        #expect(row.accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let days = results.days(calendar: enUS, now: now)
         #expect(days.map(\.header) == ["Today"])
         #expect(days.map(\.date) == ["Fri, Dec 4"])
@@ -266,10 +266,10 @@ import Testing
             LibraryItem(id: "c", title: "Dictation", createdAt: created.addingTimeInterval(-120), preview: "Three"),
         ])
         let state = LibraryViewState(section: .home, snapshot: snapshot)
-        let days = state.timeline(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
-        #expect(days[0].rows[0].accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
+        let rail = state.rail(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
+        #expect(rail.rows.last?.accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let list = state.list(lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: enUS)
-        #expect(list[0].accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
+        #expect(list[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let grid = CalendarGrid.month(containing: created, calendar: enUS, items: state.items)
         let cell = grid.days.first { $0.date == enUS.startOfDay(for: created) }!
         #expect(cell.accessibilityLabel(calendar: enUS) == "Friday, December 4, 3 dictations")

@@ -24,10 +24,12 @@ import Testing
             try await ServiceClient(kind: .speech, endpoint: listener.endpoint).ping()
         }
 
-        guard case .connectionFailed = error else {
+        guard case .connectionFailed(let description) = error else {
             Issue.record("expected connectionFailed, got \(String(describing: error))")
             return
         }
+        #expect(!description.isEmpty)
+        #expect(description != "xpc_transport")
         withExtendedLifetime(delegate) {}
     }
 

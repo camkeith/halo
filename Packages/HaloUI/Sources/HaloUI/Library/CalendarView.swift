@@ -2,9 +2,12 @@ import AppKit
 import SwiftUI
 
 /// Calendar (design.md D7): the Lens range as a week of seven columns or a month of six rows of seven days, from
-/// the calendar's first weekday, inside one vertical scroll view. The header (period, Week and Month, Today and the
-/// chevrons) is a pinned row of that scroll view. The chevrons and Today have no key equivalents: Command-Left and
-/// Command-Right belong to add-time-views, and the palette offers the period commands.
+/// the calendar's first weekday, inside one vertical scroll view. The header is a pinned row of that scroll view
+/// (improve-timeline D12): on the leading edge the previous chevron, Today and the next chevron as one fixed-width
+/// group, then the period title, because the buttons change the date the title shows; on the trailing edge the Week
+/// and Month control at the small size, subordinate to the toolbar's view mode picker. The chevrons and Today have no
+/// key equivalents: Command-Left and Command-Right belong to add-time-views, and the palette offers the period
+/// commands.
 struct CalendarView: View {
     @Binding var state: LibraryWindowState
     @FocusState private var focusedDay: Date?
@@ -58,6 +61,27 @@ struct CalendarView: View {
 
     private func header(_ grid: CalendarGrid) -> some View {
         HStack(spacing: HaloTokens.Spacing.md) {
+            HStack(spacing: HaloTokens.Spacing.xs) {
+                Button {
+                    state.stepCalendar(by: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .accessibilityLabel(grid.period == .week ? "Previous week" : "Previous month")
+                .help(grid.period == .week ? "Previous week" : "Previous month")
+                Button("Today") { state.calendarToday() }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                Button {
+                    state.stepCalendar(by: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .accessibilityLabel(grid.period == .week ? "Next week" : "Next month")
+                .help(grid.period == .week ? "Next week" : "Next month")
+            }
+            .fixedSize()
             Text(periodTitle(grid))
                 .haloTextStyle(HaloTokens.Typography.titlePane)
                 .foregroundStyle(HaloTokens.Color.ink.color)
@@ -68,27 +92,9 @@ struct CalendarView: View {
                 Text("Month").tag(CalendarGrid.Period.month)
             }
             .pickerStyle(.segmented)
+            .controlSize(.small)
             .labelsHidden()
             .fixedSize()
-            Button("Today") { state.calendarToday() }
-                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-            HStack(spacing: HaloTokens.Spacing.xs) {
-                Button {
-                    state.stepCalendar(by: -1)
-                } label: {
-                    Image(systemName: "chevron.left")
-                }
-                .accessibilityLabel(grid.period == .week ? "Previous week" : "Previous month")
-                .help(grid.period == .week ? "Previous week" : "Previous month")
-                Button {
-                    state.stepCalendar(by: 1)
-                } label: {
-                    Image(systemName: "chevron.right")
-                }
-                .accessibilityLabel(grid.period == .week ? "Next week" : "Next month")
-                .help(grid.period == .week ? "Next week" : "Next month")
-            }
-            .buttonStyle(HaloButtonStyle(.plain, size: .small))
         }
         .padding(.horizontal, HaloTokens.Layout.contentInset)
         .padding(.vertical, HaloTokens.Spacing.md)
@@ -99,7 +105,7 @@ struct CalendarView: View {
     private func periodTitle(_ grid: CalendarGrid) -> String {
         switch grid.period {
         case .month:
-            return LibraryFormat.english(grid.interval.start, "MMMM yyyy", calendar: state.calendar)
+            return LibraryFormat.words(grid.interval.start, "MMMMyyyy", calendar: state.calendar)
         case .week:
             let phrase = LibraryFormat.rangePhrase(grid.interval, calendar: state.calendar, now: state.now)
             return String(phrase.drop { $0 != " " }.dropFirst())

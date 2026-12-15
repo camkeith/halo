@@ -64,14 +64,15 @@ import protocol SwiftUI.View
             dictation("b", local(2026, 12, 3, 21, 0), "Book the venue"),
             dictation("c", local(2026, 12, 1, 9, 15), "Draft the agenda"),
         ])
-        let days = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(days.map(\.header) == ["Today", "Yesterday", "Tuesday"])
-        #expect(days.map(\.date) == ["Fri, Dec 4", "Thu, Dec 3", "Tue, Dec 1"])
-        #expect(days[0].rows.map(\.title) == ["Send the pricing deck"])
-        #expect(days[0].rows[0].time == "06:30 AM")
+        let rail = state(.home, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(rail.dayHeaders.map(\.header) == ["Tuesday", "Yesterday", "Today"])
+        #expect(rail.dayHeaders.map(\.date) == ["Tue, Dec 1", "Thu, Dec 3", "Fri, Dec 4"])
+        #expect(rail.rows.map(\.title) == ["Draft the agenda", "Book the venue", "Send the pricing deck"])
+        let today = rail.rows[2]
+        #expect(today.time == "6:30 AM")
         // One kind is visible, so no row repeats "Dictation"; a dictation with no facts has no second line.
-        #expect(days[0].rows[0].detail == "")
-        #expect(days[0].rows[0].accessibilityLabel == "06:30 AM, Send the pricing deck, dictation")
+        #expect(today.detail == "")
+        #expect(today.accessibilityLabel == "6:30 AM, Send the pricing deck, dictation")
     }
 
     /// A dictation row carries the facts the Dictations list shows; the kind leads only when kinds are mixed.
@@ -84,16 +85,16 @@ import protocol SwiftUI.View
                 id: "b", title: "Dictation", createdAt: local(2026, 12, 4, 6, 0), kind: .dictation,
                 preview: "Audio only", audioMilliseconds: 3_000, status: .untranscribed),
         ])
-        let alone = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(alone[0].rows.map(\.detail) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
+        let alone = state(.home, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(alone.rows.map(\.detail) == ["0:03 · Not transcribed", "Mail · 0:12 · Recovered"])
         // The app is the caption; the length and the marker (drawn with its status glyph) are the right-hand column,
         // as the Dictations list draws them.
-        #expect(alone[0].rows.map(\.caption) == ["Mail", ""])
-        #expect(alone[0].rows.map(\.ledger.length) == ["0:12", "0:03"])
-        #expect(alone[0].rows.map(\.ledger.marker) == [.recovered, .notTranscribed])
-        let mixed = fixture(.home, snapshot).timeline(
+        #expect(alone.rows.map(\.caption) == ["", "Mail"])
+        #expect(alone.rows.map(\.ledger.length) == ["0:03", "0:12"])
+        #expect(alone.rows.map(\.ledger.marker) == [.notTranscribed, .recovered])
+        let mixed = fixture(.home, snapshot).rail(
             lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
-        #expect(mixed[0].rows.first?.detail == "Dictation · Mail · 0:12 · Recovered")
+        #expect(mixed.rows.first { $0.itemID == "a" }?.detail == "Dictation · Mail · 0:12 · Recovered")
         let list = state(.home, snapshot).list(
             lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(list.map(\.details) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
@@ -110,8 +111,8 @@ import protocol SwiftUI.View
             id: "a", title: "Dictation", createdAt: at, kind: .dictation, preview: "Send the pricing deck",
             appName: "TextEdit", audioMilliseconds: 9_000, outcome: .inserted, fineness: fineness)
         let snapshot = LibrarySnapshot(dictations: [item])
-        let home = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(home[0].rows[0].detail == "TextEdit · 0:09 · 96% your words")
+        let home = state(.home, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(home.rows[0].detail == "TextEdit · 0:09 · 96% your words")
         let clock = DictationsClock(now: now, locale: Locale(identifier: "en_US"), timeZone: losAngeles.timeZone)
         let listed = DictationsViewState.build(
             rows: [
@@ -119,11 +120,11 @@ import protocol SwiftUI.View
                     id: "a", createdAt: at, preview: "Send the pricing deck", appName: "TextEdit",
                     audioMilliseconds: 9_000, fineness: fineness)
             ], selection: nil, detail: nil, clock: clock)
-        #expect(listed.sections[0].rows[0].ledger == home[0].rows[0].ledger)
+        #expect(listed.sections[0].rows[0].ledger == home.rows[0].ledger)
         var hidden = state(.home, snapshot)
         hidden.showFineness = false
-        let quiet = hidden.timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(quiet[0].rows[0].detail == "TextEdit · 0:09")
+        let quiet = hidden.rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(quiet.rows[0].detail == "TextEdit · 0:09")
     }
 
     @Test func daylightSavingDayIsOneDay() {
@@ -132,11 +133,10 @@ import protocol SwiftUI.View
         let late = LibraryTestSupport.local(newYork, 2026, 11, 1, 23, 30)
         #expect(late.timeIntervalSince(early) == 24 * 3600)  // 23 wall-clock hours plus the repeated hour
         let snapshot = LibrarySnapshot(dictations: [dictation("a", early, "Early"), dictation("b", late, "Late")])
-        let days = state(.dictations, snapshot).timeline(
-            lens: .allTime, kinds: [.dictation], calendar: newYork, now: now)
-        #expect(days.count == 1)
-        #expect(days[0].header == "Sunday")
-        #expect(days[0].rows.map(\.title) == ["Late", "Early"])
+        let rail = state(.dictations, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: newYork, now: now)
+        // One Sunday, then the Today header that holds the now line.
+        #expect(rail.dayHeaders.map(\.header) == ["Sunday", "Today"])
+        #expect(rail.rows.map(\.title) == ["Early", "Late"])
     }
 
     @Test func timelineCallsTheDayBeforeASkippedMidnightYesterday() {
@@ -147,8 +147,9 @@ import protocol SwiftUI.View
             dictation("saturday", LibraryTestSupport.local(calendar, 2018, 11, 3, 12), "Saturday item"),
             dictation("friday", LibraryTestSupport.local(calendar, 2018, 11, 2, 12), "Friday item"),
         ])
-        let days = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: calendar, now: sunday)
-        #expect(days.map(\.header) == ["Today", "Yesterday", "Friday"])
+        let rail = state(.home, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: calendar, now: sunday)
+        // The rail reads oldest first (improve-timeline D2).
+        #expect(rail.dayHeaders.map(\.header) == ["Friday", "Yesterday", "Today"])
     }
 
     @Test func tagInTheLensMatchesDescendants() {
@@ -166,9 +167,9 @@ import protocol SwiftUI.View
             dictations: [dictation("d", local(2026, 12, 4, 2), "Spoken")],
             tags: tags)
         let lens = Lens(tagPaths: ["Project"])
-        let days = fixture(.home, snapshot).timeline(
+        let rail = fixture(.home, snapshot).rail(
             lens: lens, kinds: [.note, .dictation], calendar: losAngeles, now: now)
-        #expect(days.flatMap(\.rows).map(\.title) == ["Root", "Halo"])
+        #expect(rail.rows.map(\.title) == ["Halo", "Root"])
     }
 
     @Test func sharedRangeSurvivesAModeSwitch() {
@@ -191,7 +192,7 @@ import protocol SwiftUI.View
         #expect(today.showsClear)
         let rows = state(.home, snapshot).list(lens: today, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(rows.map(\.title) == ["Today one"])
-        #expect(rows[0].created == "12/04/2026 06:30 AM")
+        #expect(rows[0].created == "12/04/2026 6:30 AM")
         #expect(rows[0].kindTitle == "Dictation")
     }
 
@@ -284,13 +285,25 @@ import protocol SwiftUI.View
     @Test func timesFollowTheHourCycle() {
         let us = LibraryTestSupport.calendar("Europe/London", locale: "en_US")
         let gb = LibraryTestSupport.calendar("Europe/London", locale: "en_GB")
-        let instant = LibraryTestSupport.local(us, 2026, 12, 4, 15, 42)
+        let instant = LibraryTestSupport.local(us, 2026, 12, 4, 14, 18)
         let morning = LibraryTestSupport.local(us, 2026, 12, 4, 6, 41)
         let lastYear = LibraryTestSupport.local(us, 2025, 11, 27, 9, 0)
-        #expect(LibraryFormat.time(instant, calendar: us) == "03:42 PM")
-        #expect(LibraryFormat.time(morning, calendar: us) == "06:41 AM")
-        #expect(LibraryFormat.time(instant, calendar: gb) == "15:42")
+        // The locale's own `jmm` pattern: a 12-hour hour is never padded; en_GB's 24-hour clock pads as it writes it.
+        #expect(LibraryFormat.time(instant, calendar: us) == "2:18 PM")
+        #expect(LibraryFormat.time(morning, calendar: us) == "6:41 AM")
+        #expect(LibraryFormat.time(instant, calendar: gb) == "14:18")
         #expect(LibraryFormat.time(morning, calendar: gb) == "06:41")
+        // The Mac's 24-hour switch rides on the locale's hour cycle, either way round.
+        var us24 = Locale.Components(identifier: "en_US")
+        us24.hourCycle = .zeroToTwentyThree
+        var gb12 = Locale.Components(identifier: "en_GB")
+        gb12.hourCycle = .oneToTwelve
+        var usOn24 = us
+        usOn24.locale = Locale(components: us24)
+        var gbOn12 = gb
+        gbOn12.locale = Locale(components: gb12)
+        #expect(LibraryFormat.time(instant, calendar: usOn24) == "14:18")
+        #expect(LibraryFormat.time(morning, calendar: gbOn12) == "6:41 am")
         #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
         #expect(LibraryFormat.rowDate(instant, calendar: us, now: instant) == "Dec 4")
         #expect(LibraryFormat.rowDate(instant, calendar: gb, now: instant) == "4 Dec")
@@ -298,23 +311,26 @@ import protocol SwiftUI.View
         #expect(LibraryFormat.headerDate(instant, calendar: us, now: instant) == "Fri, Dec 4")
         #expect(LibraryFormat.headerDate(instant, calendar: gb, now: instant) == "Fri 4 Dec")
         #expect(LibraryFormat.headerDate(lastYear, calendar: us, now: instant) == "Thu, Nov 27, 2025")
+        // The calendar's month title comes from the locale's template, not a fixed pattern.
+        #expect(LibraryFormat.words(instant, "MMMMyyyy", calendar: us) == "December 2026")
+        #expect(LibraryFormat.words(instant, "MMMMyyyy", calendar: gb) == "December 2026")
     }
 
     @Test func hiddenKindsStayOutOfTheTimeline() {
         let snapshot = LibrarySnapshot(
             notes: [note("n", "Hidden note", local(2026, 12, 4, 6))],
             dictations: [dictation("d", local(2026, 12, 4, 5), "Shown")])
-        let days = state(.home, snapshot).timeline(
+        let rail = state(.home, snapshot).rail(
             lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
-        #expect(days.flatMap(\.rows).map(\.title) == ["Shown"])
+        #expect(rail.rows.map(\.title) == ["Shown"])
     }
 
     @Test func notesShowTheirFolder() {
         let snapshot = LibrarySnapshot(
             notes: [note("n", "Plan", local(2026, 12, 4, 6), folder: "f")],
             folders: [LibraryFolder(id: "f", name: "Work")])
-        let rows = fixture(.notes, snapshot).timeline(lens: .allTime, kinds: [.note], calendar: losAngeles, now: now)
-        #expect(rows.flatMap(\.rows).map(\.detail) == ["Work"])
+        let rail = fixture(.notes, snapshot).rail(lens: .allTime, kinds: [.note], calendar: losAngeles, now: now)
+        #expect(rail.rows.map(\.detail) == ["Work"])
     }
 
     private func local(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {

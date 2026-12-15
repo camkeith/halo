@@ -332,6 +332,73 @@ import Testing
         #expect(fixture.source.requestedPaths == [Self.paths[1]])
     }
 
+    // MARK: - installCompletions (add-model-self-test D6)
+
+    @Test("installCompletions counts a completed install") func installCompletionsCountsACompletedInstall()
+        async throws
+    {
+        let fixture = Fixture()
+        let coordinator = fixture.coordinator()
+        #expect(coordinator.installCompletions[Self.id] == nil)
+        await coordinator.install(Self.id)?.value
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+        #expect(coordinator.installCompletions[Self.id] == 1)
+
+        // An install call for a model that is already ready returns early and counts nothing.
+        #expect(coordinator.install(Self.id) == nil)
+        #expect(coordinator.installCompletions[Self.id] == 1)
+    }
+
+    @Test("installCompletions ignores refresh and verify") func installCompletionsIgnoresRefreshAndVerify()
+        async throws
+    {
+        let fixture = Fixture()
+        try fixture.write([0, 1, 2], into: fixture.installDirectory)
+        let coordinator = fixture.coordinator()
+        await coordinator.refresh()
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+        await coordinator.verify(Self.id)
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+        #expect(coordinator.installCompletions[Self.id] == nil)
+        #expect(fixture.source.requests.isEmpty)
+    }
+
+    @Test("installCompletions ignores a failed or cancelled install")
+    func installCompletionsIgnoresAFailedOrCancelledInstall() async throws {
+        let fixture = Fixture()
+        fixture.source.failOnce(Self.paths[1], at: .beforeWriting)
+        let coordinator = fixture.coordinator()
+        await coordinator.install(Self.id)?.value
+        #expect(
+            {
+                if case .failed(.download) = coordinator.readiness[Self.id] { true } else { false }
+            }())
+        #expect(coordinator.installCompletions[Self.id] == nil)
+
+        let held = Self.paths[2]
+        fixture.source.suspend(held)
+        let cancelled = coordinator.install(Self.id)
+        try await fixture.source.waitUntilSuspended(held)
+        coordinator.cancel(Self.id)
+        #expect(try await eventually(coordinator) { $0 == .missing })
+        fixture.source.release(held)
+        await cancelled?.value
+        #expect(coordinator.readiness[Self.id] == .missing)
+        #expect(coordinator.installCompletions[Self.id] == nil)
+    }
+
+    @Test("installCompletions counts a redownload") func installCompletionsCountsARedownload() async throws {
+        let fixture = Fixture()
+        try fixture.write([0, 1, 2], into: fixture.installDirectory)
+        let coordinator = fixture.coordinator()
+        await coordinator.refresh()
+        #expect(coordinator.installCompletions[Self.id] == nil)
+
+        await coordinator.redownload(Self.id)?.value
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+        #expect(coordinator.installCompletions[Self.id] == 1)
+    }
+
     // MARK: - registration and stamps (add-llm-service D11, D12)
 
     @Test func registeredSpecReadsMissingThenReadyAfterInstall() async throws {

@@ -11,9 +11,10 @@ import Testing
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
+    private let v6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private let identifiers = [
-        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-meeting-capture",
+        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-meeting-capture",
     ]
     private let personalizationTables = [
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
@@ -283,6 +284,46 @@ import Testing
         let data = try Data(contentsOf: url)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         #expect(hash == v5Digest)
+    }
+
+    @Test func v6TextMatchesThePin() throws {
+        let url = repoRoot().appending(
+            path: "Packages/HaloData/Sources/HaloData/Migrations/v6-retry-previous.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == v6Digest)
+    }
+
+    /// A dictation retried before v6 kept only its raw words as the previous transcript: Restore still shows them, as
+    /// it did, and swapping back brings back the retry's cleaned text (QA F2).
+    @Test func aV5RetriedDictationStillRestoresItsWords() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        let id = try await old.insertDictation(
+            rawText: "before the retry", cleanedText: "Before the retry.", bundleID: nil, createdAt: Date())
+        try await old.withWrite { db in
+            try db.execute(
+                sql: """
+                    UPDATE dictation SET previous_text = raw_text, previous_engine = engine,
+                      raw_text = 'after the retry', cleaned_text = 'After the retry.', cleanup_model = 'rules'
+                    WHERE id = ?
+                    """,
+                arguments: [id])
+        }
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        #expect(try await store.restorePreviousTranscript(id: id))
+        let restored = try #require(try await store.dictation(id: id))
+        #expect(restored.shownText == "before the retry")
+        #expect(restored.cleanupModel == nil)
+        #expect(try await store.restorePreviousTranscript(id: id))
+        let again = try #require(try await store.dictation(id: id))
+        #expect(again.shownText == "After the retry.")
+        #expect(again.cleanupModel == "rules")
     }
 
     @Test func aV4DictationMigratesToV5WithEmptyPersonalization() async throws {

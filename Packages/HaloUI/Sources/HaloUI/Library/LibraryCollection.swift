@@ -16,7 +16,7 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let caption: String
     /// The trailing column: a dictation's length ("0:12") over its marker or fineness, a meeting's over its phase.
     public let ledger: DictationLedger
-    /// "03:42 PM, Send the pricing deck, dictation" (D21).
+    /// "3:42 PM, Send the pricing deck, dictation" (D21).
     public let accessibilityLabel: String
 
     /// A meeting waits for its final transcript: the Writing motion in the row's trailing slot.
@@ -28,16 +28,6 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     public var detail: String {
         ([caption] + ledger.words).filter { !$0.isEmpty }.joined(separator: " · ")
     }
-}
-
-/// One day of the Timeline: "Today", "Yesterday" or the weekday on the leading edge, and the short date ("Fri, Dec
-/// 4") in Martian Mono on the trailing edge.
-public struct TimelineDay: Equatable, Sendable, Identifiable {
-    /// The local start of the day.
-    public let id: Date
-    public let header: String
-    public let date: String
-    public let rows: [TimelineRow]
 }
 
 /// One List row (design.md D6). Folder and Tags are drawn only with Notes.
@@ -109,31 +99,6 @@ extension LibraryViewState {
         return snapshot.items(of: wanted).filter { lens.admits($0, tagPaths: paths) }
     }
 
-    /// Items grouped by local day, newest day first and newest first within a day (D5).
-    public func timeline(lens: Lens, kinds: Set<ItemKind>, calendar: Calendar, now: Date = Date()) -> [TimelineDay] {
-        let items = filtered(lens: lens, kinds: kinds).sorted(by: Self.newestFirst)
-        let showsKind = kinds.intersection(registry.kinds(in: section)).count > 1
-        var days: [TimelineDay] = []
-        var current: (day: Date, rows: [TimelineRow])?
-        func close() {
-            guard let open = current else { return }
-            days.append(
-                TimelineDay(
-                    id: open.day, header: LibraryFormat.dayHeader(open.day, calendar: calendar, now: now),
-                    date: LibraryFormat.headerDate(open.day, calendar: calendar, now: now), rows: open.rows))
-        }
-        for item in items {
-            let day = calendar.startOfDay(for: item.createdAt)
-            if current?.day != day {
-                close()
-                current = (day, [])
-            }
-            current?.rows.append(timelineRow(item, showsKind: showsKind, calendar: calendar))
-        }
-        close()
-        return days
-    }
-
     /// The List's rows in `sort` order.
     public func list(lens: Lens, kinds: Set<ItemKind>, sort: ListSort, calendar: Calendar) -> [ListRow] {
         let items = filtered(lens: lens, kinds: kinds).sorted { lhs, rhs in
@@ -188,12 +153,12 @@ extension LibraryViewState {
                 title: "Nothing of this kind", sentence: "There are no \(names) yet.", action: .showAllKinds))
     }
 
-    /// "03:42 PM, Send the pricing deck, dictation" (D21).
+    /// "3:42 PM, Send the pricing deck, dictation" (D21).
     public static func rowLabel(time: String, title: String, kind: ItemKind) -> String {
         "\(time), \(title), \(kind.singular)"
     }
 
-    private func timelineRow(_ item: LibraryItem, showsKind: Bool, calendar: Calendar) -> TimelineRow {
+    func timelineRow(_ item: LibraryItem, showsKind: Bool, calendar: Calendar) -> TimelineRow {
         let time = LibraryFormat.time(item.createdAt, calendar: calendar)
         var parts = showsKind ? [item.kind.title] : []
         if let folder = item.folderID.flatMap({ folderNames[$0] }) { parts.append(folder) }

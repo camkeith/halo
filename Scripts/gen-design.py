@@ -150,7 +150,7 @@ def swift_source(tokens):
     motion = tokens["motion"]
     seconds = [(camel(k), v) for k, v in motion["durations"].items()]
     seconds += [("liveAttack", motion["live"]["attackMs"]), ("liveRelease", motion["live"]["releaseMs"])]
-    for spring_name in ("detent", "retract", "wingsLead"):
+    for spring_name in ("detent", "retract", "unfold"):
         spring = motion["springs"].get(spring_name)
         if not isinstance(spring, dict) or not is_number(spring.get("duration")):
             fail("motion.springs.%s needs a numeric duration" % spring_name)
@@ -161,6 +161,7 @@ def swift_source(tokens):
             fail("motion %s: not a number: %r" % (key, ms))
         out.append("        public static let %s: Double = %s" % (key, repr(ms / 1000)))
     out.append("    }")
+    out += numeric_enum("LiveSurface", [(k, v / 1000 if ms else v) for k, v, ms in live_surface(tokens)])
 
     island = tokens.get("island")
     if not isinstance(island, dict):
@@ -200,8 +201,8 @@ def validate_island_contrast(tokens):
         fail("contrastTests.text_on_island_hull_4.5 must cover ink/ink-2/ink-3/gold-ink/warning/error/info on island-hull")
     if set(nontext.get("fg") or []) < required_nontext or "island-hull" not in (nontext.get("bg") or []):
         fail("contrastTests.nontext_on_island_hull_3 must cover mark-light/mark-shadow/border/graphite on island-hull")
-    if "island_ghost_and_processing" not in tests:
-        fail("contrastTests.island_ghost_and_processing is required")
+    if "island_ghost" not in tests:
+        fail("contrastTests.island_ghost is required")
     hover = tests.get("dial_hover_ink_on_sidebar_selection_4.5") or {}
     if "ink" not in (hover.get("fg") or []) or "sidebar-selection" not in (hover.get("bg") or []):
         fail("contrastTests.dial_hover_ink_on_sidebar_selection_4.5 must pair ink on sidebar-selection")
@@ -272,6 +273,13 @@ def css_block(selector, declarations, indent=""):
     return lines
 
 
+def live_surface(tokens):
+    """The Listening fill's liquid edge: (name, number, is milliseconds) (update-live-mark-surface)."""
+    surface = tokens["motion"]["live"]["surface"]
+    return [(key[:-2], value, True) if key.endswith("Ms") else (key, value, False)
+            for key, value in sorted(surface.items()) if is_number(value)]
+
+
 def css_source(tokens):
     colors = sorted(tokens["color"].items())
 
@@ -292,6 +300,7 @@ def css_source(tokens):
               for k, v in sorted(motion["curves"]["cubic"].items())]
     sizes += [("--live-attack", number(motion["live"]["attackMs"]) + "ms"),
               ("--live-release", number(motion["live"]["releaseMs"]) + "ms")]
+    sizes += [("--live-surface-" + kebab(k), number(v) + ("ms" if ms else "")) for k, v, ms in live_surface(tokens)]
     sizes += [("--space-" + k, number(v) + "px") for k, v in sorted(tokens["spacing"].items()) if is_number(v)]
     sizes += [("--radius-" + k, number(v) + "px") for k, v in sorted(tokens["radius"].items()) if is_number(v)]
     for name, style in sorted(tokens["typography"]["styles"].items()):

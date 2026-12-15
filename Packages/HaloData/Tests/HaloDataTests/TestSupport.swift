@@ -11,10 +11,10 @@ struct StoreFixture {
     let root: URL
     let keys: MemoryKeyStore
 
-    init() {
+    init(bundleIdentifier: String = "io.github.camkeith.halo.dev") {
         support = FileManager.default.temporaryDirectory.appending(
             path: "halo-data-\(UUID().uuidString)", directoryHint: .isDirectory)
-        root = StoreLocation.root(applicationSupport: support, bundleIdentifier: "io.github.camkeith.halo.dev")
+        root = StoreLocation.root(applicationSupport: support, bundleIdentifier: bundleIdentifier)
         keys = MemoryKeyStore()
     }
 

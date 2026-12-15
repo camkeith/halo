@@ -111,31 +111,13 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
     public var id: Self { self }
 }
 
-/// A confirmation on the main window (D6, D13), or what an Undo could not do (D12).
+/// A confirmation on the main window (D6, D13).
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
     case deleteNow(rowID: String)
     case emptyTrash
-    /// The store's reason the change can no longer be undone ("This change is too old to undo.").
-    case undoUnavailable(String)
-    /// Undo kept a field that changed after the change.
-    case undoKeptLaterChange
-    /// An Undo or Redo write failed, possibly after another member of the group committed.
-    case revertFailed(isRedo: Bool, hasInverse: Bool)
-    /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
-    /// sentence says why.
-    case changeNotMade(String)
-
     public var id: Self { self }
-
-    /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
-    public var isNotice: Bool {
-        switch self {
-        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade: true
-        case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
-        }
-    }
 }
 
 /// The words and buttons of a `LibraryAlert`. Undoable changes are not destructive-styled; Delete Now and Empty
@@ -160,17 +142,32 @@ public enum LibraryAppCommand: Equatable, Sendable {
 /// views change navigation, selection and the Lens through the binding and ask for store work through
 /// `LibraryActions`. Snapshots and tests build it directly with fixture data.
 public struct LibraryWindowState: Equatable, Sendable {
-    public var registry: LibrarySectionRegistry
-    public var snapshot: LibrarySnapshot
+    public var registry: LibrarySectionRegistry { didSet { refreshTimelineRail() } }
+    public var snapshot: LibrarySnapshot { didSet { refreshTimelineRail() } }
     public var trash: [LibraryTrashItem]
     public var load: LibraryLoadState
     /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
     public var outOfSpace = false
-    public var destination: LibraryDestination
+    public var destination: LibraryDestination {
+        didSet {
+            if destination != oldValue { resetTimelinePosition() }
+            refreshTimelineRail()
+        }
+    }
     /// The last mode per section; a missing entry is the section's default (D4).
     public var modes: [LibrarySection: LibraryViewMode]
-    public var lens: Lens
-    public var kinds: KindSelection
+    public var lens: Lens {
+        didSet {
+            if Self.railLens(lens) != Self.railLens(oldValue) { resetTimelinePosition() }
+            refreshTimelineRail()
+        }
+    }
+    public var kinds: KindSelection {
+        didSet {
+            if kinds != oldValue { resetTimelinePosition() }
+            refreshTimelineRail()
+        }
+    }
     public var path: [LibraryRoute]
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
     public var selection: Set<String>
@@ -197,9 +194,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var recordMeetingHint: String? = nil
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
-    public var calendar: Calendar
+    public var calendar: Calendar { didSet { refreshTimelineRail() } }
     /// A fixed instant for fixtures and tests; nil is the clock.
-    public var fixedNow: Date?
+    public var fixedNow: Date? { didSet { refreshTimelineRail() } }
+    /// The window's clock (improve-timeline D13): the App moves it at each minute, on a day or clock change and on
+    /// wake, so "Today", the now line and the gaps before it stay current. A stored value, so a tick notifies.
+    public var clock: Date { didSet { refreshTimelineRail() } }
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
     /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
@@ -210,7 +210,40 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// off).
     public var ownerRowDates: [LibrarySection: [Date]]
     /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
-    public var showFineness: Bool
+    public var showFineness: Bool { didSet { refreshTimelineRail() } }
+    /// How many items the Timeline rail holds (improve-timeline D3): one page, grown by `loadOlderTimeline()`.
+    public var timelinePageLimit: Int { didSet { refreshTimelineRail() } }
+    /// Incremented to ask the Timeline to scroll the now line to the center (D9).
+    public var scrollToNowRequest: Int
+    /// The rail entry at the top of the list when an item was opened, restored after Back (D2); nil opens at now.
+    public var timelineTopID: String?
+    /// Halo is listening (later, recording): the now line is gold-ink only while this is true (D4).
+    public var isLive: Bool
+    /// System Settings › Accessibility › Reduce Motion, set by the App (D8).
+    public var reduceMotion: Bool
+    /// Dictation ids that arrived live in the last reload and draw in with motion (D13).
+    public var arrivals: Set<String>
+    /// The newest `createdAt` the Timeline has drawn in this run; rows after it draw in on the next visit (D8).
+    public var railSeenThrough: Date?
+    /// The Timeline as a chronological rail, rebuilt only when its inputs change (D3).
+    public private(set) var timelineRail = TimelineRail()
+    /// Incremented on each rail rebuild, so tests can prove what does not rebuild it.
+    private(set) var railRevision = 0
+    private var railKey: RailKey?
+    private let timelineRowMemo = TimelineRowMemo()
+
+    /// Everything the rail is built from (D3). The query is left out: while it is set the results show instead.
+    private struct RailKey: Equatable, Sendable {
+        let snapshot: LibrarySnapshot
+        let registry: LibrarySectionRegistry
+        let destination: LibraryDestination
+        let lens: Lens
+        let kinds: Set<ItemKind>
+        let calendar: Calendar
+        let showFineness: Bool
+        let limit: Int
+        let now: Date
+    }
 
     public init(
         registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot = .empty,
@@ -224,7 +257,10 @@ public struct LibraryWindowState: Equatable, Sendable {
         hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil, sheet: LibrarySheet? = nil,
         alert: LibraryAlert? = nil, calendar: Calendar = .current, fixedNow: Date? = nil,
         skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = [],
-        ownerRowDates: [LibrarySection: [Date]] = [:], showFineness: Bool = true
+        ownerRowDates: [LibrarySection: [Date]] = [:], showFineness: Bool = true,
+        timelinePageLimit: Int = TimelineRail.pageSize, scrollToNowRequest: Int = 0, timelineTopID: String? = nil,
+        isLive: Bool = false, reduceMotion: Bool = false, arrivals: Set<String> = [], railSeenThrough: Date? = nil,
+        clock: Date = Date()
     ) {
         self.registry = registry
         self.snapshot = snapshot
@@ -256,9 +292,18 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.ownedSections = ownedSections
         self.ownerRowDates = ownerRowDates
         self.showFineness = showFineness
+        self.timelinePageLimit = timelinePageLimit
+        self.scrollToNowRequest = scrollToNowRequest
+        self.timelineTopID = timelineTopID
+        self.isLive = isLive
+        self.reduceMotion = reduceMotion
+        self.arrivals = arrivals
+        self.railSeenThrough = railSeenThrough
+        self.clock = clock
+        refreshTimelineRail()
     }
 
-    public var now: Date { fixedNow ?? Date() }
+    public var now: Date { fixedNow ?? clock }
 
     public var section: LibrarySection { destination.section }
 
@@ -313,7 +358,10 @@ public struct LibraryWindowState: Equatable, Sendable {
         if case .item(let kind, _) = route, ownedSections.contains(kind.section),
             destination != .section(kind.section)
         {
+            // The rail position the view recorded before opening survives the section change (D2).
+            let top = timelineTopID
             select(.section(kind.section))
+            timelineTopID = top
         }
         path.append(route)
     }
@@ -381,8 +429,54 @@ public struct LibraryWindowState: Equatable, Sendable {
             outOfSpace: outOfSpace)
     }
 
-    public var timelineDays: [TimelineDay] {
-        viewState.timeline(lens: effectiveLens, kinds: currentKinds, calendar: calendar, now: now)
+    // MARK: Timeline rail
+
+    /// The Lens as the rail reads it: the effective range and tags, without the query.
+    private static func railLens(_ lens: Lens) -> Lens {
+        var lens = lens
+        lens.query = ""
+        return lens
+    }
+
+    /// Rebuilds `timelineRail` when one of its inputs changed (D3); otherwise does nothing.
+    private mutating func refreshTimelineRail() {
+        let lens = Self.railLens(effectiveLens)
+        let key = RailKey(
+            snapshot: snapshot, registry: registry, destination: destination, lens: lens, kinds: currentKinds,
+            calendar: calendar, showFineness: showFineness, limit: timelinePageLimit, now: now)
+        guard key != railKey else { return }
+        railKey = key
+        timelineRail = viewState.rail(
+            lens: lens, kinds: key.kinds, calendar: calendar, now: now, limit: timelinePageLimit,
+            memo: timelineRowMemo)
+        railRevision += 1
+    }
+
+    /// A new section, Lens or kinds starts the rail at one page, opened at now.
+    private mutating func resetTimelinePosition() {
+        timelinePageLimit = TimelineRail.pageSize
+        timelineTopID = nil
+    }
+
+    /// Adds one page of older items to the rail when any remain (D3). The page grows from the rows shown, not from
+    /// the last limit: a page cut back to a whole day can already hold more rows than its limit, and growing the
+    /// limit alone could then land in that same day and add nothing.
+    public mutating func loadOlderTimeline() {
+        guard timelineRail.hasOlder else { return }
+        timelinePageLimit = max(timelinePageLimit, timelineRail.rowIDs.count) + TimelineRail.pageSize
+    }
+
+    /// Now, in the Lens bar and the palette: scrolls the now line back to the center (D9).
+    public mutating func scrollTimelineToNow() {
+        scrollToNowRequest += 1
+        timelineTopID = nil
+    }
+
+    /// The window draws a rail with the now line (D9): Timeline, not searching, a library-owned root with items,
+    /// and a Lens range that contains now. Otherwise neither Now nor Scroll to Now is offered.
+    public var timelineShowsNow: Bool {
+        mode == .timeline && !isSearching && !ownedSections.contains(section) && body(elapsed: .infinity) == .items
+            && timelineRail.containsNow
     }
 
     public var listRows: [ListRow] {
@@ -515,7 +609,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         }
         switch mode {
         case .list: return listRows.map(\.id)
-        default: return timelineDays.flatMap { $0.rows.map(\.id) }
+        default: return timelineRail.rowIDs
         }
     }
 
@@ -562,8 +656,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         PaletteContext(
             registry: registry, section: section, mode: mode, availableModes: availableModes,
             hasLastTranscript: hasLastTranscript,
-            copyLastTranscriptHint: copyLastTranscriptHint, meetingOpen: meetingOpen,
-            recordMeetingHint: recordMeetingHint)
+            copyLastTranscriptHint: copyLastTranscriptHint, canScrollToNow: timelineShowsNow,
+            meetingOpen: meetingOpen, recordMeetingHint: recordMeetingHint)
     }
 
     /// A meeting records or is paused: Record reads Stop Recording.
@@ -586,6 +680,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .previousPeriod: stepCalendar(by: -1)
             case .nextPeriod: stepCalendar(by: 1)
             case .today: calendarToday()
+            case .scrollToNow: scrollTimelineToNow()
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
@@ -630,25 +725,6 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Erase \(Self.trashCount(trash)) now?", message: "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
-        case .undoUnavailable(let reason):
-            return LibraryAlertCopy(
-                title: "Nothing was undone", message: reason, confirm: "OK", isDestructive: false)
-        case .undoKeptLaterChange:
-            return LibraryAlertCopy(
-                title: "Part of this change was kept",
-                message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
-                isDestructive: false)
-        case .revertFailed(let isRedo, let hasInverse):
-            let inverse = isRedo ? "Undo" : "Redo"
-            let message =
-                hasInverse
-                ? "\(inverse) is available for the steps Halo completed."
-                : "This attempt added no \(inverse) command."
-            return LibraryAlertCopy(
-                title: isRedo ? "Redo stopped" : "Undo stopped", message: message, confirm: "OK", isDestructive: false)
-        case .changeNotMade(let reason):
-            return LibraryAlertCopy(
-                title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)
         }
     }
 }

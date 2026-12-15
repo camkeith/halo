@@ -9,9 +9,14 @@ enum StoreTime {
         formatter().string(from: date)
     }
 
+    /// Parses the stored form. It runs once per listed row, so it uses one immutable value-type style instead of a
+    /// new formatter per call (improve-timeline Q2: a formatter per row made 10,000 rows take about a second).
     static func date(from string: String) -> Date? {
-        formatter().date(from: string)
+        try? parser.parse(string)
     }
+
+    /// `yyyy-MM-dd'T'HH:mm:ss'Z'` in UTC, the form `string(from:)` writes.
+    private static let parser = Date.ISO8601FormatStyle()
 
     static func expires(after date: Date) -> String {
         string(from: date.addingTimeInterval(retentionSeconds))

@@ -23,7 +23,9 @@ import Testing
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
         var downloads: [String] = []
+        var removals: [String] = []
         var browserURLs: [URL] = []
+        var reportCopies = 0
     }
 
     static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
@@ -34,7 +36,6 @@ import Testing
                 defaults: UserDefaults(suiteName: "halo.settings.personal.\(UUID().uuidString)")!),
             personalStore: { nil },
             commonWords: rareWords(),
-            alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             history: HistorySettingsModel(settings: temporaryHistorySettings()),
             report: { world.report },
             refreshHealth: { world.healthRefreshes += 1 },
@@ -43,7 +44,9 @@ import Testing
             dictationRunning: { world.running },
             inactiveSeconds: { 0 },
             environment: { SettingsFixtures.environment },
+            speech: { SettingsFixtures.readySpeech },
             fetchSpeech: { SettingsFixtures.readySpeech },
+            readSpeech: { SettingsFixtures.readySpeech },
             ultraDownloading: { false },
             makeCapture: {
                 let capture = OnboardingModelTests.FakeCapture()
@@ -58,13 +61,14 @@ import Testing
             showDiagnostics: {},
             downloadModels: {},
             downloadModel: { world.downloads.append($0) },
+            removeModels: { world.removals.append(contentsOf: $0) },
             downloadChoice: DownloadChoice(
                 progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.choice.\(UUID())")!),
                 memoryBytes: 16 * HardwareModelTiers.gibibyte),
             coordinator: nil,
             resetOnboarding: {},
             resetSettings: {},
-            copyReport: {},
+            copyReport: { world.reportCopies += 1 },
             openLegal: { _ in },
             openBrowser: { world.browserURLs.append($0) },
             apps: SettingsFixtures.apps,
@@ -76,11 +80,10 @@ import Testing
 
     @Test func closingSettingsDiscardsBothImportPreviews() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
-        controller.dictionary.importData(Data("Pending word".utf8))
-        controller.snippets.importData(Data("Pending trigger,Pending expansion".utf8))
+        controller.dictionary.importData(Data("Private fixture".utf8))
+        controller.snippets.importData(Data("Private trigger,Private text".utf8))
         let word = try #require(controller.dictionary.state.pendingImport?.confirmationID)
         let snippet = try #require(controller.snippets.state.pendingImport?.confirmationID)
-
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         #expect(controller.dictionary.state.pendingImport == nil)
         #expect(controller.snippets.state.pendingImport == nil)
@@ -100,8 +103,54 @@ import Testing
         #expect(controller.snippets.state.pendingImport?.confirmationID == replacementSnippet)
     }
 
-    @Test(arguments: [false, true])
-    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(close: Bool) async throws {
+    @Test(arguments: [ImportSummary.Kind.words, .snippets])
+    func dismissingAnOlderImportRefusalKeepsTheReplacement(kind: ImportSummary.Kind) throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        var sources = Self.sources(FakeWorld())
+        sources.postPaneOutcome = { rig.notices.post($0.notice) }
+        let controller = SettingsWindowController(sources: sources)
+        let isDictionary = kind == .words
+        let importData: (Data) -> Void =
+            isDictionary ? { controller.dictionary.importData($0) } : { controller.snippets.importData($0) }
+        let preview = {
+            isDictionary ? controller.dictionary.state.pendingImport : controller.snippets.state.pendingImport
+        }
+        let expectedDetail =
+            isDictionary
+            ? "Halo can import plain text, CSV or TSV files." : "Halo imports files up to 3 MB."
+        let refused = isDictionary ? Data([0]) : Data(count: VocabularyImport.maximumBytes + 1)
+        let valid = Data((isDictionary ? "Replacement word" : "Replacement trigger,Replacement expansion").utf8)
+
+        importData(valid)
+        #expect(preview() != nil)
+        importData(refused)
+        let first = try #require(toast.shown)
+        #expect(first.notice.detail == expectedDetail)
+        #expect(preview() == nil)
+
+        importData(refused)
+        let replacement = try #require(toast.shown)
+        #expect(replacement.notice == first.notice)
+        #expect(replacement.presentationID != first.presentationID)
+        rig.notices.closeCard(presentationID: first.presentationID, surface: first.surface)
+        #expect(toast.shown?.presentationID == replacement.presentationID)
+
+        importData(valid)
+        let held = try #require(preview()?.confirmationID)
+        rig.notices.closeCard(presentationID: replacement.presentationID, surface: replacement.surface)
+        #expect(toast.shown == nil)
+        #expect(preview()?.confirmationID == held)
+    }
+
+    enum ImportRequestInvalidation: CaseIterable {
+        case close, newerPicker, directImport
+    }
+
+    @Test(arguments: ImportRequestInvalidation.allCases)
+    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(invalidation: ImportRequestInvalidation) async throws
+    {
         let (requests, arrived) = AsyncStream.makeStream(of: CheckedContinuation<URL?, Never>.self)
         defer { arrived.finish() }
         var replies = requests.makeAsyncIterator()
@@ -120,23 +169,41 @@ import Testing
         try Data("First,One\nSecond,Two".utf8).write(to: older)
         try Data("Third,Three".utf8).write(to: newer)
 
-        let panes: [(choose: () -> Task<Void, Never>, discard: () -> Void, preview: () -> ImportSummary?)] = [
-            (dictionary.chooseImport, dictionary.discardImport, { dictionary.state.pendingImport }),
-            (snippets.chooseImport, snippets.discardImport, { snippets.state.pendingImport }),
-        ]
+        let panes:
+            [(
+                choose: () -> Task<Void, Never>, discard: () -> Void, importData: (Data) -> Void,
+                preview: () -> ImportSummary?
+            )] = [
+                (
+                    dictionary.chooseImport, dictionary.discardImport, { dictionary.importData($0) },
+                    { dictionary.state.pendingImport }
+                ),
+                (
+                    snippets.chooseImport, snippets.discardImport, { snippets.importData($0) },
+                    { snippets.state.pendingImport }
+                ),
+            ]
         for pane in panes {
             let firstTask = pane.choose()
             let first = try #require(await replies.next())
-            if close {
+            switch invalidation {
+            case .close:
                 pane.discard()
                 first.resume(returning: older)
                 await firstTask.value
                 #expect(pane.preview() == nil)
-            } else {
+            case .newerPicker:
                 let secondTask = pane.choose()
                 let second = try #require(await replies.next())
                 second.resume(returning: newer)
                 await secondTask.value
+                let current = pane.preview()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(current?.adding == 1)
+                #expect(pane.preview()?.confirmationID == current?.confirmationID)
+            case .directImport:
+                pane.importData(Data("Direct,Import".utf8))
                 let current = pane.preview()
                 first.resume(returning: older)
                 await firstTask.value
@@ -157,6 +224,22 @@ import Testing
         actions.openLicensing()
         #expect(
             world.browserURLs.map(\.absoluteString) == ["https://github.com/camkeith/halo/blob/develop/LICENSING.md"])
+    }
+
+    /// Advanced's Copy Report reads "Copied" for the same moment as the Diagnostics button, then "Copy Report"
+    /// again (issue #181).
+    @Test func advancedCopyReportConfirms() async throws {
+        let world = FakeWorld()
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        #expect(!controller.reportCopied)
+        controller.copyReport()
+        #expect(world.reportCopies == 1)
+        #expect(controller.reportCopied)
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        while controller.reportCopied && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!controller.reportCopied)
     }
 
     @Test func closingTheLegalWindowDoesNotReleaseIt() {
@@ -190,14 +273,31 @@ import Testing
         #expect(
             tabs.tabViewItems.map(\.label)
                 == [
-                    "General", "Dictation", "Dictionary", "Snippets", "Meetings", "Always-on", "Models", "Privacy",
-                    "Advanced", "About",
+                    "General", "Dictation", "Dictionary", "Snippets", "Meetings", "Models", "Privacy", "Advanced",
+                    "About",
                 ])
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 
-    /// Ten tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16,
-    /// widened for Meetings by add-meeting-capture).
+    /// The window is named for the selected pane, so VoiceOver, the Window menu and Mission Control can tell it apart.
+    @Test func theWindowIsNamedForTheSelectedPane() throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(window.title == "Dictation")
+        tabs.selectedTabViewItemIndex = 6
+        #expect(window.title == "Privacy")
+    }
+
+    /// An unselected tab under the pointer takes the hover fill; the selected tab keeps the system pill alone.
+    @Test func onlyAnUnselectedTabShowsTheHoverFill() {
+        #expect(SettingsTab.showsHoverFill(hovering: true, selected: false))
+        #expect(!SettingsTab.showsHoverFill(hovering: true, selected: true))
+        #expect(!SettingsTab.showsHoverFill(hovering: false, selected: false))
+    }
+
+    /// Every tab fits the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16),
+    /// Meetings included when the library is open (add-meeting-capture).
     @Test func everyTabIsVisibleInTheToolbar() async throws {
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
         defer { window.close() }
@@ -208,9 +308,9 @@ import Testing
         let visible = (toolbar.visibleItems ?? []).map(\.label).filter(labels.contains)
         #expect(visible == labels, "visible \(visible)")
         // `visibleItems` lists an item even when it sits under the window buttons, so the drawn items are measured
-        // too: ten, inside the window, clear of the zoom button. AppKit centers them; ten labels span 632 pt
-        // (measured 2026-12-07: at 720 pt the leftmost started 44 pt in, under the zoom button), so at 800 pt the
-        // leftmost starts 84 pt in.
+        // too: all of them, inside the window, clear of the zoom button. AppKit centers them; nine labels with
+        // Meetings span 632 pt (measured 2026-12-07: at 720 pt the leftmost started 44 pt in, under the zoom button),
+        // so at 800 pt the leftmost starts 84 pt in.
         let frame = try #require(window.contentView?.superview)
         let zoom = try #require(window.standardWindowButton(.zoomButton))
         let zoomEdge = zoom.convert(zoom.bounds, to: nil).maxX
@@ -225,8 +325,9 @@ import Testing
         }
     }
 
-    /// The live window lists the same nine tabs in the same order as the fixtures.
-    @Test func theLiveWindowHasTheNineTabs() throws {
+    /// The live window lists the same eight tabs in the same order as the fixtures. Always-on has no pane until its
+    /// feature ships.
+    @Test func theLiveWindowHasTheEightTabs() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
         controller.show()
         let window = try #require(controller.window)
@@ -234,10 +335,12 @@ import Testing
         let tabs = try #require(window.contentViewController as? NSTabViewController)
         #expect(
             tabs.tabViewItems.map(\.label) == [
-                "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Models", "Privacy", "Advanced",
-                "About",
+                "General", "Dictation", "Dictionary", "Snippets", "Models", "Privacy", "Advanced", "About",
             ])
         #expect(window.undoManager === controller.undoManager)
+        #expect(window.title == "Dictation")
+        controller.show(tab: "About")
+        #expect(window.title == "About")
     }
 
     /// AppKit would tint the selected tab with the graphite accent, dimmer than the others in dark (13.2 defect 5), so
@@ -250,11 +353,11 @@ import Testing
         let tabs = try #require(window.contentViewController as? SettingsTabViewController)
         let toolbar = try #require(window.toolbar)
         #expect(toolbar.displayMode == .iconOnly)
-        #expect(toolbar.items.count == 10)
+        #expect(toolbar.items.count == 9)
         #expect(toolbar.items.allSatisfy { $0.view is NSHostingView<SettingsTab> })
         #expect(tabs.selection.label == "Dictation")
 
-        tabs.selectedTabViewItemIndex = 7
+        tabs.selectedTabViewItemIndex = 6
         #expect(tabs.selection.label == "Privacy")
         #expect(toolbar.selectedItemIdentifier?.rawValue == "Privacy")
 
@@ -277,7 +380,7 @@ import Testing
                     pressure: type == .leftMouseDown ? 1 : 0))
             window.sendEvent(event)
         }
-        try await waitUntil { tabs.selectedTabViewItemIndex == 6 }
+        try await waitUntil { tabs.selectedTabViewItemIndex == 5 }
         #expect(tabs.selection.label == "Models")
     }
 
@@ -298,33 +401,6 @@ import Testing
         sources.downloadChoice = choice
         sources.downloadModels = { requests.append(choice.installOrder) }
 
-        func ownsForeground() -> Bool {
-            NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
-        }
-        func foregroundReport() -> String {
-            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
-            return
-                "policy=\(NSApp.activationPolicy().rawValue) active=\(NSApp.isActive) pid=\(getpid()) frontPID=\(frontPID)"
-                + " keyWindow=\(NSApp.keyWindow?.windowNumber ?? -1)"
-        }
-        func awaitOwnership(_ ready: () -> Bool, report: () -> String) async throws {
-            let deadline = ContinuousClock.now + .seconds(8)
-            while !ready() && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(30))
-            }
-            try #require(ready(), "\(report())")
-        }
-
-        let originalPolicy = NSApp.activationPolicy()
-        if originalPolicy != .regular {
-            try #require(NSApp.setActivationPolicy(.regular), "\(foregroundReport())")
-        }
-        defer {
-            if originalPolicy != .regular { #expect(NSApp.setActivationPolicy(originalPolicy)) }
-        }
-        if !ownsForeground() { NSApp.activate() }
-        try await awaitOwnership(ownsForeground, report: foregroundReport)
-
         let controller = SettingsWindowController(sources: sources)
         controller.show(tab: "Models")
         let window = try #require(controller.window)
@@ -335,21 +411,22 @@ import Testing
         try #require(tab.label == "Models")
         let pane = try #require(tab.viewController?.view)
         func mounted() -> Bool {
-            ownsForeground() && window.isVisible && window.isKeyWindow && NSApp.keyWindow === window
+            window.isVisible && window.isKeyWindow && NSApp.keyWindow === window
                 && tabs.tabView.selectedTabViewItem === tab && pane.window === window
         }
         func mountReport() -> String {
             let selected = tabs.tabView.selectedTabViewItem
-            return foregroundReport() + " targetWindow=\(window.windowNumber) visible=\(window.isVisible)"
+            return "active=\(NSApp.isActive) targetWindow=\(window.windowNumber) visible=\(window.isVisible)"
                 + " key=\(window.isKeyWindow) sameKey=\(NSApp.keyWindow === window)"
                 + " tab=\(selected?.label ?? "nil") sameTab=\(selected === tab) paneWindow=\(pane.window?.windowNumber ?? -1)"
                 + " attached=\(pane.window === window) hasScroll=\(outermostScrollView(in: pane) != nil)"
         }
-        try await awaitOwnership(
-            {
-                window.contentView?.layoutSubtreeIfNeeded()
-                return mounted() && outermostScrollView(in: pane) != nil
-            }, report: mountReport)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !(mounted() && outermostScrollView(in: pane) != nil) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        try #require(mounted(), "\(mountReport())")
         let scroll = try #require(outermostScrollView(in: pane))
         let document = try #require(scroll.documentView)
         let app = AXUIElementCreateApplication(getpid())
@@ -390,6 +467,23 @@ import Testing
             return try #require(matched, "Unexpected mounted state for \(name)")
         }
 
+        /// A checklist row is one checkbox named for the model, its role and its size (QA MODELS-9).
+        func checkbox(_ spec: ModelSpec, role: String, checked: Bool) async throws -> AXUIElement {
+            let name = ModelDownloadCopy.checkLabel(
+                name: spec.displayName, detail: "\(role) · \(ModelDownloadCopy.size(spec.totalBytes))")
+            let found = try await find(kAXCheckBoxRole, name)
+            try #require(found != nil, "Missing mounted checkbox: \(name)")
+            var matched: AXUIElement?
+            try await waitUntil {
+                guard let element = namedAXElement(in: windowAX, role: kAXCheckBoxRole, name: name),
+                    (axAttribute(element, kAXValueAttribute) as? NSNumber)?.boolValue == checked
+                else { return false }
+                matched = element
+                return true
+            }
+            return try #require(matched, "Unexpected mounted state for \(name)")
+        }
+
         let initial = ModelDownloadCopy.title(count: 1, bytes: speech.totalBytes)
         let edited = ModelDownloadCopy.title(count: 1, bytes: cleanup.totalBytes)
         _ = try await button(initial, enabled: true)
@@ -399,12 +493,12 @@ import Testing
         _ = try await button(initial, enabled: false)
         let notice = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
         try #require(notice != nil)
-        let uncheck = try await button(speech.displayName, enabled: true, value: "Checked")
+        let uncheck = try await checkbox(speech, role: "Dictation", checked: true)
         try #require(AXUIElementPerformAction(uncheck, kAXPressAction as CFString) == .success)
-        _ = try await button(speech.displayName, enabled: true, value: "Not checked")
-        let check = try await button(cleanup.displayName, enabled: true, value: "Not checked")
+        _ = try await checkbox(speech, role: "Dictation", checked: false)
+        let check = try await checkbox(cleanup, role: "Cleanup", checked: false)
         try #require(AXUIElementPerformAction(check, kAXPressAction as CFString) == .success)
-        _ = try await button(cleanup.displayName, enabled: true, value: "Checked")
+        _ = try await checkbox(cleanup, role: "Cleanup", checked: true)
         _ = try await button(edited, enabled: false)
 
         network.setOffline(false)
@@ -491,6 +585,64 @@ import Testing
         #expect(capture.stops == 1)
     }
 
+    /// Becoming key asks `prepare` once, then follows a load with `status` reads. `prepare` marks a model that is not
+    /// installed loading again, so polling it asked every second while the window was open (QA DIAG-5).
+    @Test func speechFollowsLoadsWithoutPreparingAgain() async throws {
+        let calls = SpeechCalls()
+        var sources = Self.sources(FakeWorld())
+        sources.fetchSpeech = {
+            calls.prepares += 1
+            return SpeechServiceStatus(engines: [.ultra: .loading, .parakeetV2: .loading], appleLanguages: [.en])
+        }
+        sources.readSpeech = {
+            calls.reads += 1
+            return SpeechServiceStatus(
+                engines: [.ultra: .notInstalled, .parakeetV2: .notInstalled], appleLanguages: [.en])
+        }
+        let controller = SettingsWindowController(sources: sources)
+        defer { controller.windowWillClose(Notification(name: NSWindow.willCloseNotification)) }
+        controller.windowDidBecomeKey(Self.key)
+        try await waitUntil { calls.reads == 1 }
+        // Long enough for another round of the once-a-second loop.
+        try await Task.sleep(for: .milliseconds(1_500))
+        #expect(calls.prepares == 1)
+        #expect(calls.reads == 1)
+    }
+
+    /// Help › Acknowledgements opens About scrolled to its Acknowledgements section, not at the top (QA DIAG-12).
+    @Test func acknowledgementsScrollsAboutToItsSection() async throws {
+        let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
+        controller.showAcknowledgements()
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let about = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
+        #expect(about.label == "About")
+        #expect(window.title == "About")
+        let pane = try #require(about.viewController?.view)
+        try await waitUntil { (outermostScrollView(in: pane)?.contentView.bounds.minY ?? 0) > 100 }
+    }
+
+    /// Only the Dictation pane draws the meter: Halo › About Halo and Help › Acknowledgements open Settings on About,
+    /// and the microphone stays off there (QA DIAG-1).
+    @Test func meterRunsOnlyOnTheDictationPane() async throws {
+        let world = FakeWorld()
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        controller.show(tab: "About")
+        defer { controller.window?.close() }
+        controller.windowDidBecomeKey(Self.key)
+        #expect(!controller.meterRunning)
+        #expect(world.captures.isEmpty)
+
+        controller.show(tab: "Dictation")
+        try await waitUntil { controller.meterRunning }
+        let capture = try #require(world.captures.last)
+
+        controller.show(tab: "About")
+        try await waitUntil { !controller.meterRunning }
+        #expect(capture.stops == 1)
+    }
+
     @Test func meterStopsWhenADictationStarts() async throws {
         let world = FakeWorld()
         let controller = SettingsWindowController(sources: Self.sources(world))
@@ -558,6 +710,12 @@ import Testing
     window.orderFront(nil)
     window.contentView?.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(200))
+}
+
+/// Counts the Settings window's speech asks.
+@MainActor private final class SpeechCalls {
+    var prepares = 0
+    var reads = 0
 }
 
 /// Polls `condition` on the main actor for up to 5 s.

@@ -32,10 +32,24 @@ public final class AppleSpeechBackend: SpeechRecognizerBackend {
     }
 
     public func makeSession(language: DictationLanguage) async throws -> any TranscriptionSession {
+        try await session(language: language, timed: false)
+    }
+
+    /// The same session with `.audioTimeRange` on every result run (add-transcript-player D4).
+    public func makeTimedSession(language: DictationLanguage) async throws -> any WordTimedSession {
+        try await session(language: language, timed: true)
+    }
+
+    private func session(language: DictationLanguage, timed: Bool) async throws -> AppleSpeechSession {
         guard let identifier = SpeechRouting.appleLocaleIdentifier(for: language) else {
             throw SpeechServiceError.noEngine(language)
         }
-        let transcriber = SpeechTranscriber(locale: Locale(identifier: identifier), preset: .transcription)
+        let locale = Locale(identifier: identifier)
+        let transcriber =
+            timed
+            ? SpeechTranscriber(
+                locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+            : SpeechTranscriber(locale: locale, preset: .transcription)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
             throw SpeechServiceError.engineFailed(description: "no audio format for \(identifier)")
         }
@@ -43,27 +57,47 @@ public final class AppleSpeechBackend: SpeechRecognizerBackend {
         let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
         try await analyzer.start(inputSequence: stream)
         let results = Task {
-            var texts: [String] = []
+            var segments: [AppleSpeechSession.Segment] = []
             for try await result in transcriber.results where result.isFinal {
-                texts.append(String(result.text.characters))
+                segments.append(
+                    AppleSpeechSession.Segment(
+                        text: String(result.text.characters), words: timed ? Self.words(in: result.text) : []))
             }
-            return texts
+            return segments
         }
         return try AppleSpeechSession(analyzer: analyzer, input: input, results: results, format: format)
+    }
+
+    /// Each run that carries an audio time range, as one timed word.
+    static func words(in text: AttributedString) -> [TranscriptWord] {
+        text.runs[\.audioTimeRange].compactMap { range, run -> TranscriptWord? in
+            guard let timeRange = range else { return nil }
+            let word = String(text[run].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !word.isEmpty, timeRange.start.isNumeric, timeRange.end.isNumeric else { return nil }
+            return TranscriptWord(
+                text: word, startMilliseconds: Int((timeRange.start.seconds * 1_000).rounded()),
+                endMilliseconds: Int((timeRange.end.seconds * 1_000).rounded()))
+        }
     }
 }
 
 /// One `SpeechAnalyzer` run: 16 kHz Float32 chunks converted to the analyzer's format, at most 1 s per buffer (one
 /// large buffer silently lost text, 09).
-actor AppleSpeechSession: TranscriptionSession {
+actor AppleSpeechSession: WordTimedSession {
+    /// One final result: its text and, for a timed session, its words.
+    struct Segment: Sendable {
+        var text: String
+        var words: [TranscriptWord]
+    }
+
     private let analyzer: SpeechAnalyzer
     private let input: AsyncStream<AnalyzerInput>.Continuation
-    private let results: Task<[String], any Error>
+    private let results: Task<[Segment], any Error>
     private let sourceFormat: AVAudioFormat
     private let converter: AVAudioConverter
 
     init(
-        analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation, results: Task<[String], any Error>,
+        analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation, results: Task<[Segment], any Error>,
         format: AVAudioFormat
     ) throws {
         guard
@@ -89,13 +123,42 @@ actor AppleSpeechSession: TranscriptionSession {
     }
 
     func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?) {
+        let segments = try await finalSegments()
+        return (Self.text(of: segments), .batch, nil)
+    }
+
+    /// The timed finish: words capped to their last 1.2 s (`AppleWordTiming`). Apple's model runs out of process and
+    /// never takes the Parakeet slot; a cancellation is checked as results arrive and ends the analyzer.
+    func finishWithWords(isCancelled: @escaping @Sendable () -> Bool) async throws -> (
+        text: String, words: [TranscriptWord]
+    ) {
+        let analyzer = analyzer
+        let watcher = Task {
+            while !Task.isCancelled {
+                if isCancelled() {
+                    await analyzer.cancelAndFinishNow()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        defer { watcher.cancel() }
+        let segments = try await finalSegments()
+        if isCancelled() || Task.isCancelled { throw WordTimingCancelled() }
+        let words = TimingWindows.monotonic(AppleWordTiming.capped(segments.flatMap(\.words)))
+        return (Self.text(of: segments), words)
+    }
+
+    private func finalSegments() async throws -> [Segment] {
         // Flush what the converter still holds (resampling keeps a tail).
         if let tail = convert(nil) { input.yield(AnalyzerInput(buffer: tail)) }
         input.finish()
         try await analyzer.finalizeAndFinishThroughEndOfInput()
-        let texts = try await results.value
-        let text = texts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
-        return (text, .batch, nil)
+        return try await results.value
+    }
+
+    private static func text(of segments: [Segment]) -> String {
+        segments.map { $0.text.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     func cancel() async {

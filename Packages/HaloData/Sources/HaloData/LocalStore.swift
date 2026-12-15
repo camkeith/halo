@@ -130,14 +130,17 @@ public actor LocalStore {
     static let meetingMigration = "v6-meeting-capture"
     static let meetingMigrationFormerNames: Set<String> = ["v4-meeting-capture", "v5-meeting-capture"]
     private static let migrationMeetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
+    private static let migrationV6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
     let root: URL
-    private let keys: any KeyStore
+    private let keys: (any KeyStore)?
     let fileManager = FileManager.default
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
+    private let requiresRelocationWriterLease: Bool
+    private var relocationWriterLease: ShippingLibraryLease?
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -167,10 +170,40 @@ public actor LocalStore {
         self.init(root: root, keys: keys, migrationTarget: nil)
     }
 
-    init(root: URL, keys: any KeyStore, migrationTarget: String?) {
+    init(
+        root: URL, keys: (any KeyStore)?, migrationTarget: String?,
+        requiresRelocationWriterLease: Bool = false
+    ) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
+        self.requiresRelocationWriterLease = requiresRelocationWriterLease
+    }
+
+    static func openCommitted(
+        _ library: ShippingActivationReceipt.CommittedLibrary
+    ) async throws -> LocalStore {
+        let store = LocalStore(
+            root: library.databaseURL.deletingLastPathComponent(), keys: nil, migrationTarget: nil,
+            requiresRelocationWriterLease: true)
+        try await store.openCommitted(library)
+        return store
+    }
+
+    private func openCommitted(_ library: ShippingActivationReceipt.CommittedLibrary) async throws {
+        let writer = try library.takeWriter()
+        relocationWriterLease = writer.lease
+        do {
+            try createDirectories()
+            try await openWithKeys(database: writer.pair.database, audio: writer.pair.audio, databaseExists: true)
+        } catch {
+            closeStorage()
+            throw error
+        }
+    }
+
+    isolated deinit {
+        if requiresRelocationWriterLease { closeStorage() }
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
@@ -179,47 +212,74 @@ public actor LocalStore {
     public func open() async throws {
         try await exclusive {
             guard self.pool == nil else { return }
+            guard self.keys != nil else { throw StoreError.notOpen }
             do {
-                try await self.openNow()
+                try await self.openWithWriterLease { try await self.openNow() }
             } catch let error as StoreError {
-                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=\(error.reason, privacy: .public)")
                 throw error
+            } catch let error as POSIXError where self.requiresRelocationWriterLease && error.code == .EWOULDBLOCK {
+                HaloLog.store.notice("store open failed reason=relocationBusy")
+                throw error
             } catch {
-                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=fileSystem")
                 throw StoreError.fileSystem
             }
         }
     }
 
-    private func closeAfterFailedOpen() {
-        for key in Array(openJournals.keys) {
-            closeJournal(key)
+    private func openWithWriterLease(_ load: () async throws -> Void) async throws {
+        if requiresRelocationWriterLease {
+            relocationWriterLease = try ShippingLibraryLease.open(at: root)
         }
-        pool = nil
-        databaseKey = nil
-        audioKey = nil
-        lastMeetingRecoveryBatch = nil
+        do {
+            try await load()
+        } catch {
+            closeStorage()
+            // Only the directory lock acquisition can report relocation contention.
+            if requiresRelocationWriterLease, (error as? POSIXError)?.code == .EWOULDBLOCK {
+                throw StoreError.fileSystem
+            }
+            throw error
+        }
     }
 
-    public func close() async {
-        await acquire()
+    private func closeStorage() {
         // An open journal stays `recording` on disk; the next open recovers it.
         for key in Array(openJournals.keys) {
             closeJournal(key)
         }
+        if relocationWriterLease != nil {
+            // A pool alias can outlive this actor. Close its connections before unlocking.
+            do {
+                try pool?.close()
+            } catch {
+                HaloLog.store.notice("store close deferred reason=fileSystem")
+            }
+        }
         pool = nil
         databaseKey = nil
         audioKey = nil
         lastMeetingRecoveryBatch = nil
+        relocationWriterLease = nil
+    }
+
+    public func close() async {
+        await acquire()
+        closeStorage()
         release()
     }
 
     /// Restores the two keys from `recovery.bin` and opens the same database.
     public func unlock(secret: Data) async throws {
         try await exclusive {
-            try await self.unlockNow(secret: secret)
+            guard self.keys != nil else { throw StoreError.notOpen }
+            if !self.requiresRelocationWriterLease {
+                try await self.unlockNow(secret: secret)
+                return
+            }
+            guard self.pool == nil else { return }
+            try await self.openWithWriterLease { try await self.unlockNow(secret: secret) }
         }
     }
 
@@ -426,9 +486,12 @@ public actor LocalStore {
         }
     }
 
-    public func deleteDictation(id: String) async throws {
+    /// Publishes only rows deleted by the committed write. A later checkpoint or unlink can still throw.
+    public func deleteDictation(
+        id: String, onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws {
         try await exclusive {
-            try await self.deleteDictationNow(id: id)
+            try await self.deleteDictationNow(id: id, includingRecording: false, onCommit: onCommit)
         }
     }
 
@@ -603,6 +666,16 @@ public actor LocalStore {
         }
     }
 
+    /// The recording's samples in one zeroable buffer for the transcript player (add-transcript-player D9). Nothing is
+    /// written to disk; the caller zeroes it when the detail closes.
+    public func readSampleBuffer(recordingID: String) async throws -> DecryptedSamples {
+        try await exclusive {
+            try await self.withRecordingFile(recordingID: recordingID) { url, fileKey, context in
+                try AudioFile.readSampleBuffer(from: url, fileKey: fileKey, context: context)
+            }
+        }
+    }
+
     /// Up to `count` one-second frames of a finished recording from frame `first` (0-based), decrypted. Only those
     /// frames are read, and the store is free between calls, so a long meeting track streams with a few seconds in
     /// memory. Throws `invalidAudio` for a recording with no finished frames or a `first` past its last frame.
@@ -633,7 +706,6 @@ public actor LocalStore {
                 count: count, total: row.frames)
         }
     }
-
     public func runRetention(at instant: Date) async throws {
         try await exclusive {
             try await self.retainNow(at: instant)
@@ -776,6 +848,7 @@ public actor LocalStore {
     }
 
     private func unlockNow(secret: Data) async throws {
+        guard let keys else { throw StoreError.notOpen }
         let envelope: Data
         do {
             envelope = try Data(contentsOf: recoveryURL)
@@ -900,17 +973,29 @@ public actor LocalStore {
         try await requireFullTruncate()
     }
 
-    func deleteDictationNow(id: String) async throws {
-        closeJournal(id)
+    func deleteDictationNow(
+        id: String, includingRecording: Bool = true,
+        onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws {
+        if includingRecording { closeJournal(id) }
         try await shred(
-            pathsSQL: "SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
-            arguments: [id]
+            pathsSQL: """
+                SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?
+                AND (? OR NOT EXISTS (SELECT 1 FROM dictation WHERE id = ? AND state = 'recording'))
+                """,
+            arguments: [id, includingRecording, id], onCommit: onCommit
         ) { db in
             try db.execute(
-                sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
-                arguments: [id]
+                sql: """
+                    DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?
+                    AND (? OR NOT EXISTS (SELECT 1 FROM dictation WHERE id = ? AND state = 'recording'))
+                    """,
+                arguments: [id, includingRecording, id]
             )
-            try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id])
+            let ids = try String.fetchAll(
+                db, sql: "DELETE FROM dictation WHERE id = ? AND (? OR state != 'recording') RETURNING id",
+                arguments: [id, includingRecording])
+            return Set(ids)
         }
     }
 
@@ -1178,6 +1263,16 @@ public actor LocalStore {
     }
 
     func readSamplesNow(recordingID: String) async throws -> [Float] {
+        try await withRecordingFile(recordingID: recordingID) { url, fileKey, context in
+            try AudioFile.readSamples(from: url, fileKey: fileKey, context: context)
+        }
+    }
+
+    /// Runs `body` with the recording's file, its unwrapped file key, whose bytes are reset afterwards, and the read
+    /// context its subject needs (a meeting track's 16-bit frames, add-meeting-capture D6).
+    private func withRecordingFile<T>(
+        recordingID: String, _ body: (URL, SymmetricKey, AudioFile.ReadContext) throws -> T
+    ) async throws -> T {
         guard let audioKey else { throw StoreError.notOpen }
         let row = try await read { db -> (path: String, wrapped: Data, subject: String)? in
             guard
@@ -1190,11 +1285,11 @@ public actor LocalStore {
             return (path, wrapped, fetched["subject_kind"])
         }
         guard let row else { throw StoreError.invalidAudio }
-        var fileKey = try unwrap(row.wrapped, audioKey: audioKey)
+        var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
         defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-        return try AudioFile.readSamples(
-            from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
-            context: row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation)
+        return try body(
+            try fileURL(row.path), SymmetricKey(data: fileKey),
+            row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation)
     }
 
     private func thinNow(at instant: Date, capBytes: Int?) async throws -> StorageReport {
@@ -1297,6 +1392,7 @@ public actor LocalStore {
     }
 
     private func openNow() async throws {
+        guard let keys else { throw StoreError.notOpen }
         try createDirectories()
         let databaseExists = fileManager.fileExists(atPath: databaseURL.path)
         let recoveryExists = fileManager.fileExists(atPath: recoveryURL.path)
@@ -1320,12 +1416,21 @@ public actor LocalStore {
             try await keys.saveAudioKey(keyAudio)
             sealRecovery = true
         }
+        try await openWithKeys(
+            database: keyDB, audio: keyAudio, databaseExists: databaseExists,
+            sealRecoveryWith: sealRecovery ? keys : nil)
+    }
+
+    private func openWithKeys(
+        database keyDB: Data, audio keyAudio: Data, databaseExists: Bool, sealRecoveryWith keys: (any KeyStore)? = nil
+    ) async throws {
         databaseKey = keyDB
         audioKey = keyAudio
         try openPool(key: keyDB, databaseExisted: databaseExists)
         try migrate()
-        if try headerIsPlaintext() {
-            pool = nil
+        // Committed admission checks its pinned header before SQLite takes its file locks.
+        if self.keys != nil, try headerIsPlaintext() {
+            if !requiresRelocationWriterLease { pool = nil }
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
@@ -1334,7 +1439,7 @@ public actor LocalStore {
         try setMode(0o600, at: databaseURL)
         try emptyDirectory(exportsURL)
         try await repairRecordingPaths()
-        if sealRecovery {
+        if let keys {
             var secret = try RecoverySecret.random()
             defer { secret.resetBytes(in: 0..<secret.count) }
             let envelope = try RecoverySecret.seal(databaseKey: keyDB, audioKey: keyAudio, secret: secret)
@@ -1379,8 +1484,18 @@ public actor LocalStore {
         var configuration = Configuration()
         configuration.maximumReaderCount = Self.readerCount
         configuration.busyMode = .immediateError
-        configuration.prepareDatabase { db in
-            try Self.prepare(db, key: key)
+        if requiresRelocationWriterLease {
+            let lease = relocationWriterLease
+            configuration.prepareDatabase { [weak lease] db in
+                // A retained pool can otherwise create a new snapshot after close.
+                guard let lease else { throw StoreError.notOpen }
+                try lease.retainThroughClose(of: db.sqliteConnection)
+                try Self.prepare(db, key: key)
+            }
+        } else {
+            configuration.prepareDatabase { db in
+                try Self.prepare(db, key: key)
+            }
         }
         do {
             pool = try DatabasePool(path: databaseURL.path, configuration: configuration)
@@ -1397,7 +1512,7 @@ public actor LocalStore {
         }
     }
 
-    private static func prepare(_ db: Database, key: Data) throws {
+    static func prepareCipher(_ db: Database, key: Data) throws {
         try db.useRawKey(key)
         let version = try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         let provider = try String.fetchOne(db, sql: "PRAGMA cipher_provider") ?? ""
@@ -1405,6 +1520,10 @@ public actor LocalStore {
         guard version.hasPrefix("4.20.0"), provider == "commoncrypto", hmac == "HMAC_SHA256" else {
             throw StoreError.cipherMismatch
         }
+    }
+
+    private static func prepare(_ db: Database, key: Data) throws {
+        try prepareCipher(db, key: key)
         try db.execute(sql: "PRAGMA secure_delete = ON")
         try db.execute(sql: "PRAGMA temp_store = MEMORY")
         try db.execute(sql: "PRAGMA cache_size = -\(cacheKiBPerConnection)")
@@ -1427,22 +1546,35 @@ public actor LocalStore {
 
     private func migrate() throws {
         guard let pool else { throw StoreError.notOpen }
+        let migrator = try Self.migrationPlan()
+        if let migrationTarget {
+            try migrator.migrate(pool, upTo: migrationTarget)
+        } else {
+            try migrator.migrate(pool)
+        }
+    }
+
+    /// Shared with the release snapshot check so both paths use the same order and verified SQL resources.
+    static func migrationPlan() throws -> DatabaseMigrator {
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
         let v3 = try migrationSQL(name: "v3")
         let v4 = try migrationSQL(name: "v4-library-views")
         let v5 = try migrationSQL(name: "v5-personalization")
+        let v6 = try migrationSQL(name: "v6-retry-previous")
         let meetings = try migrationSQL(name: Self.meetingMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
         let v4Digest = SHA256.hash(data: Data(v4.utf8)).map { String(format: "%02x", $0) }.joined()
         let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
+        let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
-            v5Digest == Self.migrationV5Digest, meetingDigest == Self.migrationMeetingDigest
+            v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest,
+            meetingDigest == Self.migrationMeetingDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1463,22 +1595,23 @@ public actor LocalStore {
         migrator.registerMigration("v5-personalization") { db in
             try db.execute(sql: v5)
         }
-        // The v1 migration train (lead, wave 1): v6-ask (add-ask) registers here, before v6-meeting-capture, then
-        // v7-notes-editor and v8-speech-timing follow it. The meeting, personalization and Ask migrations touch
-        // disjoint tables, so either order is the same schema, and GRDB runs a migration registered before one already
-        // applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask at its next open).
+        migrator.registerMigration("v6-retry-previous") { db in
+            try db.execute(sql: v6)
+        }
+        // The v1 migration train (lead 2026-12-14): v6-retry-previous, then v6-ask (add-ask) registers here, before
+        // v6-meeting-capture, then v7-notes-editor, v8-speech-timing, v10-dictation-field-groups,
+        // v11-dictation-start-precision and v12-trash. The meeting migration touches the meeting and recording tables
+        // only, disjoint from v6-retry-previous (dictation) and the Ask tables, so either order is the same schema, and
+        // GRDB runs a migration registered before one already applied (a Debug library that took v6-meeting-capture
+        // before v6-retry-previous existed gains it at its next open).
         migrator.registerMigration(Self.meetingMigration, merging: Self.meetingMigrationFormerNames) { db, applied in
             guard applied.isDisjoint(with: Self.meetingMigrationFormerNames) else { return }
             try db.execute(sql: meetings)
         }
-        if let migrationTarget {
-            try migrator.migrate(pool, upTo: migrationTarget)
-        } else {
-            try migrator.migrate(pool)
-        }
+        return migrator
     }
 
-    private func migrationSQL(name: String) throws -> String {
+    private static func migrationSQL(name: String) throws -> String {
         guard
             let url = Bundle.module.url(forResource: name, withExtension: "sql", subdirectory: "Migrations")
                 ?? Bundle.module.url(forResource: name, withExtension: "sql")
@@ -1486,18 +1619,22 @@ public actor LocalStore {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    func shred(
-        pathsSQL: String, arguments: StatementArguments, delete: @escaping @Sendable (Database) throws -> Void
-    ) async throws {
-        let paths = try await write { db -> [String] in
+    @discardableResult func shred<Result: Sendable>(
+        pathsSQL: String, arguments: StatementArguments,
+        onCommit: (@MainActor @Sendable (Result) -> Void)? = nil,
+        delete: @escaping @Sendable (Database) throws -> Result
+    ) async throws -> Result {
+        let (paths, result) = try await write { db in
             let paths = try String.fetchAll(db, sql: pathsSQL, arguments: arguments)
-            try delete(db)
-            return paths
+            return (paths, try delete(db))
         }
+        // The database write has committed. Revoke UI actions without waiting for secure cleanup.
+        await onCommit?(result)
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
         }
+        return result
     }
 
     /// The journal handler has to be registered before retention, so a due trash purge drops versions.
@@ -1639,17 +1776,19 @@ public actor LocalStore {
     /// True when a Class A directory still accepts a new file. A stuck class returns EPERM on create.
     static let canApplyClassAOnDirectory = ClassAProbe.directory
 
-    func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
-        if excludeBackup {
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var mutable = url
-            do {
-                try mutable.setResourceValues(values)
-            } catch {
-                throw StoreError.fileSystem
-            }
+    static func excludeFromBackup(_ url: URL) throws {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = url
+        do {
+            try mutable.setResourceValues(values)
+        } catch {
+            throw StoreError.fileSystem
         }
+    }
+
+    func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
+        if excludeBackup { try Self.excludeFromBackup(url) }
         if complete {
             do {
                 try (url as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
@@ -1728,8 +1867,11 @@ public actor LocalStore {
         guard fileManager.fileExists(atPath: databaseURL.path) else { return false }
         let handle = try FileHandle(forReadingFrom: databaseURL)
         defer { try? handle.close() }
-        let prefix = try handle.read(upToCount: 16) ?? Data()
-        return prefix == Self.sqliteHeader
+        return try Self.headerIsPlaintext(handle)
+    }
+
+    static func headerIsPlaintext(_ database: FileHandle) throws -> Bool {
+        try database.read(upToCount: sqliteHeader.count) == sqliteHeader
     }
 
     func wrap(fileKey: Data, audioKey: Data) throws -> Data {
@@ -1740,7 +1882,7 @@ public actor LocalStore {
         return wrapped
     }
 
-    func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
+    static func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
         guard wrapped.first == 1, wrapped.count > 1 else { throw StoreError.invalidAudio }
         do {
             let box = try AES.GCM.SealedBox(combined: wrapped.dropFirst())

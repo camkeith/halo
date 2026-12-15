@@ -143,6 +143,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: audio.path))
     }
 
+    /// The key-down secure-field crash proof (fix-secure-field-history D7): a journal with less than one second of
+    /// audio has no sealed frame, so a crash before its discard commits leaves nothing that recovery keeps.
     @Test func aJournalWithNoCompleteFrameIsDeleted() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -182,6 +184,33 @@ import Testing
         #expect(try await wrappedKey(reopened, recordingID: recordingID) != nil)
         #expect(try Data(contentsOf: url) == original)
         await #expect(throws: (any Error).self) { try await reopened.readSamples(recordingID: recordingID) }
+    }
+
+    /// A dictation refused at a password field is discarded while it records; once the discard commits, a relaunch
+    /// recovers nothing from its journal (fix-secure-field-history D7).
+    @Test func aDiscardedJournalIsNotRecovered() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let id = UUID()
+        let first = fixture.store()
+        try await first.open()
+        try await beginJournal(first, id: id)
+        try await appendInChunks(first, id: id, samples: sineSamples(48_000))
+        try await first.discardDictation(id: id)
+        await first.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(await store.lastRecoveryCounts == DictationRecoveryCounts(recovered: 0, empty: 0))
+        #expect(try await store.dictation(id: LocalStore.key(id)) == nil)
+        let recordings = try await store.withDatabase { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM recording") ?? -1
+        }
+        #expect(recordings == 0)
+        #expect(try await store.recoveredDictationIDs().isEmpty)
+        #expect(regularFiles(under: fixture.root.appending(path: "Staging")).isEmpty)
+        #expect(regularFiles(under: fixture.root.appending(path: "Audio")).isEmpty)
+        await store.close()
     }
 
     @Test func aCorruptOnlyFrameIsKeptUnreadable() async throws {

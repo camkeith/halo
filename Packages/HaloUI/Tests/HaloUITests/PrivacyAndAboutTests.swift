@@ -66,6 +66,10 @@ import Testing
         #expect(detail("EventSource")?.hasPrefix("MIT") == true)
         #expect(detail("Swift Numerics")?.hasPrefix("Apache License 2.0") == true)
         #expect(Set(software.map(\.id)).count == software.count)
+        // Sparkle ships only in the Distribution app; About lists it beside its bundled notice.
+        #expect(detail("Sparkle") == nil)
+        #expect(AboutSettingsViewState.sparkle.detail.hasPrefix("MIT"))
+        #expect(!software.map(\.id).contains(AboutSettingsViewState.sparkle.id))
     }
 
     @Test func generalStatesAppearanceAndTheMenuBarWithoutAControlForEither() {

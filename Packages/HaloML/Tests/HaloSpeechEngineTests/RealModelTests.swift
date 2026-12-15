@@ -2,12 +2,13 @@ import AVFoundation
 import Foundation
 import HaloCore
 import Testing
+import os
 
 @testable import HaloSpeechEngine
 
 /// Real models on the dev Mac (add-speech-service D12). Opt-in only: `TEST_RUNNER_HALO_MODEL_TESTS=1 make test`.
 /// Reads the installed store at `ModelStoreLocation.defaultRoot()`, never writes or downloads, and synthesizes its
-/// audio with `/usr/bin/say` into a temporary directory it deletes.
+/// audio with `/usr/bin/say` into a temporary directory it deletes (the self-test case speaks into memory instead).
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_MODEL_TESTS"] == "1"), .serialized)
 struct RealModelTests {
     static let sentence =
@@ -330,6 +331,83 @@ struct RealModelTests {
             "RealModelTests: localvqe 600 s ms=\(ms) peakResidentMB=\(Self.peakResidentMegabytes()) on \(Self.machine())"
         )
         #expect(output.count == mic.count)
+    }
+
+    /// The self-test's speech check on the real model (add-model-self-test D14): this Mac's en-US voice speaks the
+    /// fixed sentence into memory, Ultra transcribes it, and the check's own rule judges the transcript.
+    @Test func ultraPassesSelfTestSentence() async throws {
+        let runner = try Self.runner(await Self.ultra.value, .ultra)
+        let samples = try await Self.selfTestSpeech()
+        let result = try await transcribe(samples, on: parakeetSession(runner, .ultra))
+        #expect(result.mode == .batch)
+        #expect(ModelSelfTestCheck.transcriptPasses(result.text))
+        try expectUltraUnchanged()
+    }
+
+    /// `ModelSelfTestSample.sentence` in this Mac's en-US voice through `AVSpeechSynthesizer.write`, converted to
+    /// 16 kHz mono in memory; nothing touches the disk. The buffer callback may run on any thread.
+    @MainActor static func selfTestSpeech() async throws -> [Float] {
+        guard let voice = AVSpeechSynthesisVoice(language: "en-US") else {
+            throw Failure(description: "no en-US voice")
+        }
+        let utterance = AVSpeechUtterance(string: ModelSelfTestSample.sentence)
+        utterance.voice = voice
+        let synthesizer = AVSpeechSynthesizer()
+        let state = OSAllocatedUnfairLock(
+            initialState: (samples: [Float](), rate: 0.0, done: CheckedContinuation<Void, Never>?.none))
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            state.withLock { $0.done = continuation }
+            let ceiling = Task {
+                try? await Task.sleep(for: .seconds(10))
+                state.withLock { $0.done.take() }?.resume()
+            }
+            synthesizer.write(utterance) { @Sendable buffer in
+                guard let pcm = buffer as? AVAudioPCMBuffer else { return }
+                guard pcm.frameLength > 0, let data = pcm.floatChannelData else {
+                    ceiling.cancel()
+                    state.withLock { $0.done.take() }?.resume()
+                    return
+                }
+                let chunk = Array(UnsafeBufferPointer(start: data[0], count: Int(pcm.frameLength)))
+                let rate = pcm.format.sampleRate
+                state.withLock {
+                    $0.samples += chunk
+                    $0.rate = rate
+                }
+            }
+        }
+        withExtendedLifetime(synthesizer) {}
+        let (samples, rate) = state.withLock { ($0.samples, $0.rate) }
+        guard !samples.isEmpty, rate > 0,
+            let inputFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+            let outputFormat = AVAudioFormat(
+                standardFormatWithSampleRate: Double(SpeechAudioFormat.sampleRate), channels: 1),
+            let converter = AVAudioConverter(from: inputFormat, to: outputFormat),
+            let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(samples.count)),
+            let output = AVAudioPCMBuffer(
+                pcmFormat: outputFormat,
+                frameCapacity: AVAudioFrameCount(Double(samples.count) * outputFormat.sampleRate / rate) + 1_024),
+            let inputData = input.floatChannelData
+        else { throw Failure(description: "the synthesizer produced no audio") }
+        input.frameLength = AVAudioFrameCount(samples.count)
+        inputData[0].update(from: samples, count: samples.count)
+        // The converter calls its input block synchronously inside convert(to:error:withInputFrom:), as in
+        // AppleSpeechBackend. A captured Mutex here does not compile with Xcode 27.2 ("copy of noncopyable typed
+        // value").
+        nonisolated(unsafe) var pending: AVAudioPCMBuffer? = input
+        var error: NSError?
+        _ = converter.convert(to: output, error: &error) { _, status in
+            let next = pending
+            pending = nil
+            status.pointee = next == nil ? .endOfStream : .haveData
+            return next
+        }
+        guard error == nil, output.frameLength > 0, let outputData = output.floatChannelData else {
+            throw Failure(description: "conversion to 16 kHz failed")
+        }
+        // 300 ms of silence at each end, as the app's `SelfTestSpeechSample.padding` adds.
+        let pad = [Float](repeating: 0, count: SpeechAudioFormat.sampleRate * 3 / 10)
+        return pad + Array(UnsafeBufferPointer(start: outputData[0], count: Int(output.frameLength))) + pad
     }
 
     /// s1-mini through the real pipeline (add-dictation-cleanup task 4.3): the model card's example takes the model

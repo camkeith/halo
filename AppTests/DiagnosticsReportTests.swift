@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HaloCore
 import HaloModels
@@ -110,6 +111,29 @@ import Testing
         DiagnosticsInputs.makeState(inputs).sections.flatMap(\.rows).first { $0.id == id }
     }
 
+    /// The speech row names the engine dictation really uses (add-model-self-test D9).
+    @Test func speechRowFollowsTheRoute() {
+        var inputs = Self.inputs
+        func row(_ engines: [SpeechEngineID: SpeechEngineState], _ checks: [SpeechEngineID: SpeechEngineCheck])
+            -> DiagnosticsViewState.Row?
+        {
+            let status = SpeechServiceStatus(engines: engines, appleLanguages: [.en])
+            inputs.speech = status
+            inputs.route = SpeechRoute(language: .en, choice: nil, status: status, checks: checks)
+            return Self.row("speech", inputs)
+        }
+        let ready: [SpeechEngineID: SpeechEngineState] = [.ultra: .ready, .parakeetV2: .ready]
+        #expect(row(ready, [.ultra: .passed, .parakeetV2: .passed])?.status == .ready)
+        let failed = row(ready, [.ultra: .failed(.transcriptMismatch), .parakeetV2: .passed])
+        #expect(failed?.status == .attention)
+        #expect(failed?.words == "Parakeet Ultra didn't pass its check on this Mac.")
+        #expect(failed?.consequence == "Dictation uses Parakeet TDT v2 until it does.")
+        let loading = row(
+            [.ultra: .loading, .parakeetV2: .ready],
+            [.ultra: .passed, .parakeetV2: .failed(.transcriptMismatch), .appleSpeech: .passed])
+        #expect(loading?.consequence == "Dictation uses Apple Speech until Parakeet Ultra is ready.")
+    }
+
     /// Secure Input names its holder and the configured key, and never says typing is paused (add-dictation D13).
     @Test func secureInputNamesTheHolderAndTheKey() {
         var inputs = Self.inputs
@@ -159,6 +183,46 @@ import Testing
         #expect(failed?.status == .problem)
         #expect(failed?.consequence == "Halo couldn't start its key listener.")
         #expect(failed?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
+    }
+
+    /// Copy Report carries the listener's state, so a refused tap the window shows as a problem is in the report
+    /// too, not hidden behind `hotkey=ready` (QA DIAG-8).
+    @Test func reportNamesTheListenerState() {
+        var inputs = Self.inputs
+        inputs.report.hotkeyReady = true
+        inputs.listener = .failed
+        let text = DiagnosticsInputs.reportText(inputs)
+        #expect(text.contains("hotkey=ready\n"))
+        #expect(text.contains("listener=failed\n"))
+        inputs.listener = .listening
+        #expect(DiagnosticsInputs.reportText(inputs).contains("listener=listening\n"))
+        inputs.listener = .off
+        #expect(DiagnosticsInputs.reportText(inputs).contains("listener=off\n"))
+    }
+
+    /// Copy Report confirms: the button reads "Copied", then "Copy Report" again (QA DIAG-9). A private pasteboard
+    /// keeps the user's clipboard untouched.
+    @Test func copyReportConfirms() async throws {
+        let monitor = HealthMonitor(
+            probes: OnboardingModelTests.FakeSystem().probes,
+            facts: SystemFacts(
+                osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
+                signature: .certificate))
+        let diagnostics = DiagnosticsWindowController(monitor: monitor, coordinator: nil, speech: nil, dictation: nil)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo.diagnostics.tests.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        #expect(!diagnostics.reportCopied)
+        diagnostics.copyReport(to: pasteboard)
+        #expect(pasteboard.string(forType: .string)?.hasPrefix("Halo Diagnostics") == true)
+        #expect(diagnostics.reportCopied)
+        var inputs = Self.inputs
+        inputs.copied = true
+        #expect(DiagnosticsInputs.makeState(inputs).copyReportTitle == "Copied")
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        while diagnostics.reportCopied && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!diagnostics.reportCopied)
     }
 
     /// The hotkey row and its consequence name the key Halo tells the user to press, and the Globe key needs

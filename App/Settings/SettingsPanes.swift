@@ -50,17 +50,22 @@ enum SpeechChoiceMap {
     }
 }
 
-/// Builds the Models pane from the registry and, when present, the live store. A nil coordinator reads every model
-/// as not downloaded, which is what a test host shows.
+/// Builds the Models pane from the registry and, when present, the live store and the self-tests. A nil coordinator
+/// reads every model as not downloaded, which is what a test host shows; nil self-tests show no check.
 enum ModelsPaneBuilder {
     static func state(
         settings: DictationSettings, speech: SpeechServiceStatus?, coordinator: ResourceCoordinator?,
+        selfTests: ModelSelfTests? = nil,
         locale: Locale = .current, chip: String = MacFacts.chipName(),
         memoryBytes: UInt64 = MacFacts.memoryBytes, freeBytes: Int64 = MacFacts.freeBytes(),
         choice: DownloadChoice, modelDownloadsOffline: Bool = false
     ) -> ModelsSettingsViewState {
         let pin = settings.speechPin
-        let routed = speech?.engine(for: settings.language, preferred: pin)
+        // The engine dictation uses, around a speech model that failed its check (add-model-self-test D9).
+        let route = SpeechRoute(
+            language: settings.language, choice: pin, status: speech, checks: selfTests?.speechChecks ?? [:])
+        let routed = route.engine
+        let around = pin == nil && routed == route.preferred ? route.around?.displayName : nil
         let names = (speech?.appleLanguages ?? []).map { languageName($0, locale: locale) }.sorted()
         let input = ModelsSettingsInput(
             chip: chip,
@@ -72,8 +77,13 @@ enum ModelsPaneBuilder {
             languageIsEnglish: settings.language == .en,
             routedName: routed?.displayName,
             appleLanguageNames: names,
-            models: ModelRegistry.all.map { model($0, routed: routed, coordinator: coordinator, choice: choice) },
-            memoryKnown: choice.memoryKnown, modelDownloadsOffline: modelDownloadsOffline
+            models: ModelRegistry.all.map {
+                model(
+                    $0, routed: routed, coordinator: coordinator, choice: choice,
+                    check: check($0, selfTests: selfTests, pin: pin))
+            },
+            memoryKnown: choice.memoryKnown, modelDownloadsOffline: modelDownloadsOffline,
+            routedAroundName: around
         )
         return ModelsSettingsViewState.make(input)
     }
@@ -82,8 +92,27 @@ enum ModelsPaneBuilder {
         locale.localizedString(forLanguageCode: language.rawValue)?.capitalized ?? language.rawValue
     }
 
+    /// A model's latest check as the Models row reads it, with the ledger's D8 sentence and D9 fallback.
+    static func check(
+        _ spec: ModelSpec, selfTests: ModelSelfTests?, pin: SpeechEngineID?
+    ) -> ModelsSettingsInput.Check {
+        switch selfTests?.checks[spec.id] {
+        case nil: return .none
+        case .queued?: return .queued
+        case .checking(let since)?: return .checking(since: since)
+        case .passed(let milliseconds, _)?: return .passed(seconds: milliseconds.map { Double($0) / 1000 })
+        case .failed(let failure)?:
+            let route = selfTests?.route(for: spec.id, pin: pin) ?? .none
+            let sentence = LedgerRow.checkSentence(
+                name: spec.displayName, failure: failure, cleanup: spec.id == ModelRegistry.s1MiniQ4KM.id,
+                route: route)
+            return .failed(sentence, fallbackTitle: route.offerTitle, fallbackChecking: route.fallbackSince)
+        }
+    }
+
     private static func model(
-        _ spec: ModelSpec, routed: SpeechEngineID?, coordinator: ResourceCoordinator?, choice: DownloadChoice
+        _ spec: ModelSpec, routed: SpeechEngineID?, coordinator: ResourceCoordinator?, choice: DownloadChoice,
+        check: ModelsSettingsInput.Check
     ) -> ModelsSettingsInput.Model {
         let phase = phase(spec.id, coordinator: coordinator)
         let engine: SpeechEngineID? =
@@ -92,12 +121,8 @@ enum ModelsPaneBuilder {
             case ModelRegistry.parakeetV2.id: .parakeetV2
             default: nil
             }
-        let required: String? =
-            switch spec.id {
-            case ModelRegistry.parakeetUltra.id: "Halo needs Parakeet Ultra to dictate."
-            case ModelRegistry.s1MiniQ4KM.id: "Halo keeps S1-mini for cleanup."
-            default: nil
-            }
+        let checkFailed = if case .failed = check { true } else { false }
+        let required = requiredReason(spec.id, checkFailed: checkFailed)
         let kind: ModelsSettingsInput.Kind = spec.id == ModelRegistry.s1MiniQ4KM.id ? .cleanup : .speech
         let role =
             switch spec.id {
@@ -112,7 +137,20 @@ enum ModelsPaneBuilder {
             id: spec.id, name: name, kind: kind, role: role, bytes: spec.totalBytes,
             revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
             inUse: engine != nil && engine == routed, phase: phase, recommended: choice.recommended.contains(spec.id),
-            checked: choice.contains(spec.id))
+            checked: choice.contains(spec.id), check: check)
+    }
+
+    /// Why Remove is off for a model Halo keeps. Once its check failed, dictation may not use it, so the line says
+    /// what keeping it is for instead (add-model-self-test D8).
+    static func requiredReason(_ id: String, checkFailed: Bool) -> String? {
+        switch id {
+        case ModelRegistry.parakeetUltra.id:
+            checkFailed
+                ? "Halo keeps Parakeet Ultra so Check Again can try it." : "Halo needs Parakeet Ultra to dictate."
+        case ModelRegistry.s1MiniQ4KM.id:
+            checkFailed ? "Halo keeps S1-mini so Check Again can try it." : "Halo keeps S1-mini for cleanup."
+        default: nil
+        }
     }
 
     private static func phase(_ id: String, coordinator: ResourceCoordinator?) -> ModelsSettingsInput.Phase {
@@ -198,8 +236,16 @@ enum AboutPaneBuilder {
             version: version, build: build,
             models: (ModelRegistry.all + ModelRegistry.meetings + languageModels).map {
                 AboutSettingsViewState.Credit(
-                    id: $0.id, name: $0.displayName, detail: "\($0.license). \($0.attribution)")
+                    id: $0.id, name: $0.displayName,
+                    detail: creditDetail(license: $0.license, attribution: $0.attribution))
             })
+    }
+
+    /// "<license>. <attribution>", or the attribution alone when it already names the license in either spelling
+    /// ("CC-BY-4.0" and "CC BY 4.0"), so no credit states its license twice (QA DIAG-15).
+    static func creditDetail(license: String, attribution: String) -> String {
+        func folded(_ text: String) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        return folded(attribution).contains(folded(license)) ? attribution : "\(license). \(attribution)"
     }
 
     static func current(languageModels: [ModelSpec] = []) -> AboutSettingsViewState {
@@ -207,6 +253,20 @@ enum AboutPaneBuilder {
         let version = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
         return state(version: version, build: build, languageModels: languageModels)
+    }
+
+    /// Shows a bundled plain-text notice (`ThirdPartyNotices` in every build, `Sparkle-LICENSE` in Distribution); nil
+    /// when the build does not carry it.
+    static func noticeAction(
+        _ resource: String, in bundle: Bundle = .main,
+        show: @escaping @MainActor @Sendable (String) -> Void
+    ) -> (@MainActor @Sendable () -> Void)? {
+        guard let url = bundle.url(forResource: resource, withExtension: "txt") else { return nil }
+        return {
+            show(
+                (try? String(contentsOf: url, encoding: .utf8))
+                    ?? "These licenses and notices couldn't be read from this copy of Halo.")
+        }
     }
 }
 

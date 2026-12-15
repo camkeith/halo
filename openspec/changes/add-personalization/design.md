@@ -313,6 +313,8 @@ Two new tabs after Dictation: **Dictionary** (symbol `character.book.closed`) an
 
 **Other panes.** Dictation: the shortcut list gains "Teach Halo the selected word", and the Learning section above. Privacy: the "On this Mac" list gains "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text Halo reads on screen are used for that dictation only; nothing read is kept unless it ends up in your dictated text." Models: the boosting model row from `ModelRegistry.all` with its size, revision and hallmark like the others, labelled "Word boosting (Parakeet CTC 110M)"; while it is not downloaded its checkbox row starts unchecked (it is not part of "Recommended for this Mac"), and the Dictionary pane's Download is the primary path. About: its CC-BY-4.0 attribution from the registry.
 
+**Later: eight tabs.** QA round 1 (DIAG-7) removed the Always-on pane until `add-always-on` ships, so the window shows eight tabs at the same 720 point width, titled with the selected pane (DIAG-13).
+
 **Reset.** `AppDelegate`'s reset closure calls `personalizationSettings.reset()` too. Reset Settings does not delete the dictionary or snippets (they are library data, not settings).
 
 ### D17. Notices
@@ -379,7 +381,7 @@ Develop's Dictations detail already has Retry with another engine, first transcr
 - **Markers follow the text they were counted on.** Markers and the Changes list are drawn when the detail shows `cleaned_text` or `corrected_text`; in the Undo AI edit view they are hidden. After Correct…, each live row is found again in the corrected text by its occurrence; a row whose words are gone is not drawn.
 - **A correction wins over Undo AI edit.** While `corrected_text` exists, Undo AI edit is not offered and the detail says "Corrected by you. Use Correct… to change it again." (`dictations-corrected` snapshot), so no control does nothing.
 - **Retry and first transcription.** They run `DictationPersonalization` with the current app glossary, no screen names, no context read and no boost vocabulary (the service's retry path takes no vocabulary). In the same transaction as the new text they clear `corrected_text` and replace the dictation's replacement rows with the new log. When `corrected_text` exists, Retry first asks "Retry replaces your corrected text." with Retry and Cancel.
-- **Restore previous transcript** swaps the texts as today, clears `corrected_text` and deletes the replacement rows (the previous text has no log).
+- **Restore previous transcript** swaps the current and previous transcripts whole: since `v6-retry-previous` (QA round 1, F2) a retry keeps the replaced transcript's `corrected_text` in `previous_corrected_text` and its replacement rows in `dictation_previous_replacement`, and Restore swaps both back with the texts, so it is its own inverse and the correction and markers come back. A previous transcript kept before v6 has no correction or log; Restoring it shows its raw words with no corrected text and no replacements.
 - Tombstones written by replacement Undo stay; they describe future dictations, not this one.
 
 ## Dependency pins

@@ -182,7 +182,7 @@ The Dictations list SHALL support ↑ and ↓ to move, Return to open the dictat
 - **THEN** a confirmation is shown and nothing is deleted until it is confirmed
 
 ### Requirement: Dictations states
-The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked and loading (no search matches is the library's no-result state). With no list to show (empty, history off, library locked) the state SHALL fill the section root, with no empty column.
+The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked, list unreadable and loading (no search matches is the library's no-result state). With no list to show (empty, history off, library locked, list unreadable) the state SHALL fill the section root, with no empty column.
 
 #### Scenario: Empty
 - **WHEN** the library holds no dictations and history is on
@@ -212,6 +212,11 @@ The Dictations section SHALL show a real state for every condition, with no plac
 #### Scenario: Library locked
 - **WHEN** the encrypted library cannot be opened
 - **THEN** the section shows "Couldn't open your library" with "Try Again", which opens the library again (QA RES-1), or "Your Mac is out of space" with "Try Again" when the library's disk is nearly full (QA RES-3)
+
+#### Scenario: List unreadable
+- **WHEN** the library is open but the first read of the dictation list fails
+- **THEN** the section shows "Couldn't open your library" and "Your dictations are still on this Mac." with "Try Again", which reads the list again (QA F12), never a skeleton that stays
+- **AND** a list already shown stays when a later read fails
 
 #### Scenario: Hostable
 - **WHEN** the library window hosts the list view as the Dictations section root and the detail view as a pushed dictation
@@ -260,7 +265,7 @@ The detail SHALL offer Play, Retry, Copy and Delete, Undo AI Edit only when it a
 
 #### Scenario: Audio expired
 - **WHEN** the dictation's audio was deleted by the audio retention setting
-- **THEN** Play and Retry are absent and a line states when and why the audio was deleted, and the text stays
+- **THEN** Play and Retry are absent and the line "Audio deleted. The text stays." says the audio is gone, without naming a window (the window that deleted it is not stored, and the setting may have changed since; QA F8), and the text stays
 
 ### Requirement: Dictations accessibility
 Every Dictations row, control and reading SHALL have an accessibility label or value computed from state: each row reads its time, app, duration, marker and preview; the fineness line is focusable and its value includes the per-mille reading; Play and Pause are labelled as verbs; the playback position value is read in whole seconds, so it changes at most once a second during playback; a running transcription is announced as "Transcribing".
@@ -379,7 +384,7 @@ Halo SHALL let the user re-transcribe a dictation's stored audio with any ready 
 - **THEN** the detail shows no Retry control
 
 ### Requirement: Retry keeps the previous transcript
-A retry SHALL replace the text, engine and decode time and SHALL keep the previous text, engine and decode time so that Restore Previous Transcript, and Edit › Undo while the window is open, bring them back, including after the window closes or Halo relaunches.
+A retry SHALL replace the transcript and SHALL keep the whole previous transcript (raw and cleaned text, cleanup model and time, the Undo AI Edit choice, corrected text, engine, decode time and replacements) so that Restore Previous Transcript, and Edit › Undo while the window is open, bring back exactly what the dictation showed, including after the window closes or Halo relaunches (QA F2).
 
 #### Scenario: Undo and Redo
 - **WHEN** the user retries a dictation, chooses Edit › Undo Retry, then Edit › Redo Retry
@@ -388,6 +393,10 @@ A retry SHALL replace the text, engine and decode time and SHALL keep the previo
 #### Scenario: Previous text survives
 - **WHEN** the user retries a dictation, closes the window and relaunches Halo
 - **THEN** Restore Previous Transcript still brings back the earlier text
+
+#### Scenario: Restore keeps the cleaned text
+- **WHEN** cleanup changed a dictation's words and the user retries it, then chooses Restore Previous Transcript
+- **THEN** the detail shows the cleaned text it showed before the retry, with Undo AI Edit offered, not the raw words
 
 ### Requirement: Retry progress and failure
 While a retry or a recovery transcription runs, the item SHALL show the Writing motion and keep its text; a failure SHALL leave the text unchanged and say so. A retry or transcription the user starts SHALL be announced to VoiceOver when it starts ("Transcribing") and when it ends ("Transcribed" or the failure line).
@@ -433,9 +442,13 @@ Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its r
 - **WHEN** a dictation was left recording because its transcription failed after a failed audio write and its audio could not be moved, another dictation is recording, and the user chooses Delete All Dictations and confirms
 - **THEN** the stale dictation and its audio are deleted, and the dictation recording now keeps its journal and is stored when it finishes
 
-#### Scenario: A delete fails
-- **WHEN** a delete of one dictation, or Delete All Dictations, fails in the library
-- **THEN** the detail (or Settings › Privacy under Delete All Dictations) says the dictations are still on this Mac, and VoiceOver hears the same line for a single delete
+#### Scenario: A single delete is refused before commit
+- **WHEN** the library refuses a confirmed deletion of one dictation
+- **THEN** the dictation stays available and one dismissible toast announces that it was kept
+
+#### Scenario: Delete All is refused before commit
+- **WHEN** the library refuses Delete All Dictations
+- **THEN** Settings › Privacy explains under the Delete All Dictations button that the dictations are still on this Mac
 
 ### Requirement: Retention choices
 Settings › Privacy SHALL offer "Keep dictations" (24 hours, 7 days, 30 days, Forever, Don't keep; default 30 days) and "Keep dictation audio" (Until transcribed, 24 hours, 7 days, 30 days, Same as dictations; default Same as dictations), each ordered shortest to longest, where the audio picker shows only the choices shorter than the dictation window plus Until transcribed and Same as dictations. Audio SHALL never be kept longer than its dictation. Reset Settings SHALL restore the defaults.

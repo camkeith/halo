@@ -10,6 +10,8 @@ enum DiagnosticsFix: Equatable {
     case open(SystemSettingsPane)
     case quitAndReopen
     case install(ModelSpec.ID)
+    /// System Settings › Menu Bar, for Halo's icon parked behind the camera (improve-notch-island D7).
+    case openMenuBar
 
     var id: String {
         switch self {
@@ -17,6 +19,7 @@ enum DiagnosticsFix: Equatable {
         case .open(let pane): "open.\(pane.rawValue)"
         case .quitAndReopen: "quitAndReopen"
         case .install(let model): "install.\(model)"
+        case .openMenuBar: "openMenuBar"
         }
     }
 
@@ -25,6 +28,8 @@ enum DiagnosticsFix: Equatable {
             self = .requestMicrophone
         } else if id == "quitAndReopen" {
             self = .quitAndReopen
+        } else if id == "openMenuBar" {
+            self = .openMenuBar
         } else if id.hasPrefix("open."), let pane = SystemSettingsPane(rawValue: String(id.dropFirst(5))) {
             self = .open(pane)
         } else if id.hasPrefix("install.") {
@@ -40,10 +45,13 @@ enum DiagnosticsFix: Equatable {
 struct DiagnosticsInputs: Equatable {
     var report: HealthReport
     var readiness: [ModelSpec.ID: ModelReadiness]
-    /// The latest `prepare()` reply; nil until the service answers, or when it failed to.
+    /// The service's latest status; nil until it answers, or when it failed to.
     var speech: SpeechServiceStatus?
-    /// Whether a `prepare()` call has finished, answered or not.
+    /// Whether the service answered or failed to.
     var speechAnswered = false
+    /// The engine dictation uses (add-model-self-test D9); nil with no model checks, when the table's English answer
+    /// stands in.
+    var route: SpeechRoute?
     /// Panes Halo opened whose check still read off after Halo came back (D5 "Known caches"): typing and
     /// hotkey only, offered Quit and Reopen.
     var stale: Set<SystemSettingsPane> = []
@@ -52,6 +60,10 @@ struct DiagnosticsInputs: Equatable {
     var key: DictationKey? = .fn
     /// The key listener's own state (add-dictation D13).
     var listener: ListenerState = .off
+    /// Halo's status item is parked behind the camera housing (improve-notch-island D7).
+    var menuBarIconHidden = false
+    /// Copy Report just copied the report (QA DIAG-9).
+    var copied = false
 
     // MARK: View state
 
@@ -65,9 +77,14 @@ struct DiagnosticsInputs: Equatable {
                     rows: [inputs.microphoneRow, inputs.typingRow, inputs.hotkeyRow]),
                 Section(title: titles[1], rows: [inputs.globeRow, inputs.secureInputRow]),
                 Section(title: titles[2], rows: ModelRegistry.onboarding.map(inputs.modelRow) + [inputs.speechRow]),
-                Section(title: titles[3], rows: [inputs.macOSRow, inputs.clipboardRow, inputs.signatureRow]),
+                Section(
+                    title: titles[3],
+                    rows: [inputs.macOSRow, inputs.clipboardRow, inputs.signatureRow]
+                        + [inputs.menuBarRow].compactMap {
+                            $0
+                        }),
             ],
-            checkedAt: inputs.checkedAt
+            checkedAt: inputs.checkedAt, copied: inputs.copied
         )
     }
 
@@ -253,6 +270,13 @@ struct DiagnosticsInputs: Equatable {
             return Row(id: "speech", name: name, status: .problem, words: "The speech service didn't answer.")
         }
         let ultra = speech.engines[.ultra] ?? .notInstalled
+        let serving = if let route { route.engine } else { speech.engine(for: .en) }
+        if ultra == .ready, route?.around == .ultra, let serving, serving != .ultra {
+            return Row(
+                id: "speech", name: name, status: .attention,
+                words: "Parakeet Ultra didn't pass its check on this Mac.",
+                consequence: "Dictation uses \(serving.displayName) until it does.")
+        }
         if ultra == .ready {
             return Row(id: "speech", name: name, status: .ready, words: SpeechEngineID.ultra.displayName)
         }
@@ -262,7 +286,7 @@ struct DiagnosticsInputs: Equatable {
             case .failed: "Parakeet Ultra couldn't start."
             case .notInstalled, .ready: "Parakeet Ultra isn't installed"
             }
-        guard let fallback = speech.engine(for: .en) else {
+        guard let fallback = serving else {
             return Row(id: "speech", name: name, status: ultra == .loading ? .pending : .problem, words: words)
         }
         return Row(
@@ -272,6 +296,17 @@ struct DiagnosticsInputs: Equatable {
 
     private var macOSRow: Row {
         Row(id: "macos", name: "macOS", status: .info, words: "\(report.osVersion) · \(report.regime.typingListName)")
+    }
+
+    /// Only while the status item is hidden behind the camera (D7 (3)).
+    private var menuBarRow: Row? {
+        guard menuBarIconHidden else { return nil }
+        return Row(
+            id: "menuBarIcon", name: "Menu bar icon", status: .attention, words: "Hidden",
+            consequence: StatusItemPlacement.hiddenLine,
+            fix: .init(
+                id: DiagnosticsFix.openMenuBar.id, title: StatusItemPlacement.linkTitle,
+                symbol: StatusItemPlacement.linkSymbol))
     }
 
     private var clipboardRow: Row {
@@ -317,6 +352,8 @@ struct DiagnosticsInputs: Equatable {
             "typing=\(report.scope.rawValue)",
             "hotkey=\(report.hotkeyReady ? "ready" : "off")",
             "inputMonitoring=\(report.inputMonitoring ? "granted" : "off")",
+            // The key listener's own state, which can fail while the permission reads granted (add-dictation D13).
+            "listener=\(inputs.listener.reportCode)",
             "postEvent=\(report.postEventPreflight ? "yes" : "no") (launch-cached)",
             "globe=\(report.globe.rawValue)",
             "secureInput=\(report.secureInput ? "on" : "off")",
@@ -362,6 +399,17 @@ struct DiagnosticsInputs: Equatable {
         case .notInstalled: "notInstalled"
         case .loading: "loading"
         case .ready: "ready"
+        case .failed: "failed"
+        }
+    }
+}
+
+extension ListenerState {
+    /// Copy Report's `listener=` value.
+    fileprivate var reportCode: String {
+        switch self {
+        case .off: "off"
+        case .listening: "listening"
         case .failed: "failed"
         }
     }

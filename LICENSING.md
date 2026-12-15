@@ -59,6 +59,7 @@ Components from other projects keep their own licenses. Models are downloaded on
 | swift-crypto | 4.5.2 (`da9d28d6`) | Halo.app and HaloLLM.xpc (through swift-huggingface) | Apache-2.0 | `LICENSE.txt` in [apple/swift-crypto](https://github.com/apple/swift-crypto) |
 | swift-asn1 | 1.7.6 (`811e7af3`) | not linked (resolved only for swift-crypto's `CryptoExtras`, which Halo does not use) | Apache-2.0 | `LICENSE.txt` in [apple/swift-asn1](https://github.com/apple/swift-asn1) |
 | KeyboardShortcuts | 3.1.0 (`772133d9`) | Halo.app | MIT | `license` in [sindresorhus/KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) |
+| Sparkle | 2.10.1 (`ab7d7129`) | Halo.app in the Distribution build only (the `HaloDistribution` target); not in Debug, Release or either service | MIT, with the bundled notices of the code it includes (bsdiff, sais-lite, Ed25519, `SUSignatureVerifier.m`) | [docs/third-party/Sparkle-LICENSE.txt](docs/third-party/Sparkle-LICENSE.txt), also in the Distribution app bundle |
 | GRDB (vendored fork) | v7.12.1 (`ba709ef3`) | Halo.app | MIT | [Packages/HaloData/Vendor/GRDB/LICENSE](Packages/HaloData/Vendor/GRDB/LICENSE) |
 | SQLCipher (vendored) | v4.20.0 (`355d4db9`) | Halo.app | BSD-3-Clause | [Packages/HaloData/Vendor/SQLCipher/LICENSE.txt](Packages/HaloData/Vendor/SQLCipher/LICENSE.txt) |
 | llama.cpp and ggml (vendored) | b12887 (`e89795bf`) | HaloSpeech.xpc | MIT | [Packages/HaloML/Vendor/LlamaCPU/LICENSE](Packages/HaloML/Vendor/LlamaCPU/LICENSE), also in the app bundle |
@@ -75,7 +76,7 @@ Components from other projects keep their own licenses. Models are downloaded on
 
 The website's lock file pins 477 packages in all, by license: MIT 398, Apache-2.0 17, ISC 14, MPL-2.0 12, LGPL-3.0-or-later 10, BSD-2-Clause 9, BSD-3-Clause 7, Apache-2.0 AND LGPL-3.0-or-later 3, BlueOak-1.0.0 3, CC0-1.0 2, Apache-2.0 AND LGPL-3.0-or-later AND MIT 1, 0BSD 1. The LGPL entries are the image tool's (sharp's) libvips platform binaries and the MPL entries are the CSS tool lightningcss and its platform binaries; both are used only to build the site and never shipped. The full list is in `website/package-lock.json`.
 
-Code nested inside a listed component is covered by that component's own notices: FluidAudio's `ThirdPartyLicenses/` folder and mlx-swift's `ACKNOWLEDGMENTS.md`, for example. Build-only tools (XcodeGen, Terraform and its AWS provider, the GitHub Actions) and one consolidated set of third-party notices come with the release pipeline change.
+Code nested inside a listed component is covered by that component's own notices: FluidAudio's `ThirdPartyLicenses/` folder and mlx-swift's `ACKNOWLEDGMENTS.md`, for example. The full license and notice texts of everything in the app are in [App/Resources/Legal/ThirdPartyNotices.txt](App/Resources/Legal/ThirdPartyNotices.txt), which ships in every build (Settings › About › Third-Party Licenses) and in the disk image. Build-only tools (XcodeGen, Terraform and its AWS provider, the GitHub Actions) are not listed there.
 
 Apple's frameworks that Halo uses, such as `SpeechTranscriber` and Core ML, are part of macOS.
 

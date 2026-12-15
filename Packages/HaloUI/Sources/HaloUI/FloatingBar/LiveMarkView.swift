@@ -110,7 +110,7 @@ struct ReducedMotionMark: View {
         case .writing(let labeled): return "writing-\(labeled)-\(appearance)"
         case .ready(let labeled): return "ready-\(labeled)-\(appearance)"
         case .paused(let labeled): return "paused-\(labeled)-\(appearance)"
-        case .notice: return "notice-\(appearance)"
+        case .notice, .meetingNotice: return "notice-\(appearance)"
         case .hidden, .meeting: return "hidden-\(appearance)"
         }
     }
@@ -123,23 +123,31 @@ struct HourglassMark: NSViewRepresentable {
     var level: @MainActor () -> Double
     var ribbonHeight: CGFloat = HourglassSamples.canvas
     var rehearsal = false
+    /// The undrawn ribbon's opacity while gold: the bar's token, or `island.ghostOpacity` on black
+    /// (improve-notch-island D11).
+    var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity
+    /// The warmup draw-on's start while the notch waits for the first audio (improve-notch-island).
+    var warmingSince: TimeInterval? = nil
+    var meterActivity: NotchMeterActivity? = nil
 
     func makeNSView(context: Context) -> HourglassMarkView {
         let view = HourglassMarkView(frame: .zero)
-        view.appearance = Self.appearance(context.environment)
-        view.ribbonHeight = ribbonHeight
-        view.rehearsal = rehearsal
-        view.level = level
-        view.apply(model)
+        configure(view, context: context)
         return view
     }
 
     func updateNSView(_ view: HourglassMarkView, context: Context) {
+        configure(view, context: context)
+    }
+
+    private func configure(_ view: HourglassMarkView, context: Context) {
         view.appearance = Self.appearance(context.environment)
         view.ribbonHeight = ribbonHeight
         view.rehearsal = rehearsal
         view.level = level
-        view.apply(model)
+        view.meterActivity = meterActivity
+        view.ghostOpacity = ghostOpacity
+        view.apply(model, warmingSince: warmingSince)
     }
 
     /// Increase Contrast keeps its high-contrast variant of the forced appearance.

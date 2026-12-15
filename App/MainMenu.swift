@@ -5,7 +5,17 @@ import HaloUI
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
-    static func make(registry: LibrarySectionRegistry = .shipping) -> NSMenu {
+    /// AppKit adds Start Dictation (Apple's dictation) and Emoji & Symbols to the Edit menu as the app launches. Halo
+    /// is the dictation app, so Apple's item would offer a second dictation beside Halo's own (QA DIAG-14); the
+    /// registered default turns it off before AppKit builds the menu. Nothing is written to the defaults domain.
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [disabledDictationKey: true])
+    }
+
+    static let disabledDictationKey = "NSDisabledDictationMenuItem"
+
+    /// `checksForUpdates` adds Check for Updates…, only in a build that can update (add-release-pipeline D6).
+    static func make(registry: LibrarySectionRegistry = .shipping, checksForUpdates: Bool = false) -> NSMenu {
         // Halo's windows never use tabs, so AppKit must not add Show Tab Bar, Show All Tabs, the tab items and Merge
         // All Windows to the View and Window menus (QA round 1 F5: no dead controls).
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -35,7 +45,11 @@ enum MainMenu {
         let mainMenu = NSMenu()
         // The File menu holds only note commands, so it exists only when Notes ship.
         let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
-        for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
+        let menus =
+            [appMenu(checksForUpdates: checksForUpdates)] + fileMenu + [
+                editMenu(), viewMenu(registry: registry), controlsMenu(), windowMenu, helpMenu,
+            ]
+        for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
@@ -43,11 +57,11 @@ enum MainMenu {
         return mainMenu
     }
 
-    private static func appMenu() -> NSMenu {
-        menu(
+    private static func appMenu(checksForUpdates: Bool) -> NSMenu {
+        let updates = checksForUpdates ? [item(UpdateCopy.menuTitle, #selector(AppDelegate.checkForUpdates(_:)))] : []
+        return menu(
             "Halo",
-            [
-                item("About Halo", #selector(AppDelegate.showAbout(_:))),
+            [item("About Halo", #selector(AppDelegate.showAbout(_:)))] + updates + [
                 .separator(),
                 // Opens the Settings window (add-dictation D11).
                 item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
@@ -124,6 +138,29 @@ enum MainMenu {
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]
         return menu("View", items)
+    }
+
+    /// Playback (add-transcript-player D13), between View and Window as media apps have it. The main window answers
+    /// these; an item is enabled only while a playable dictation is shown or selected and no text is being edited, so
+    /// a disabled item leaves Space and the brackets to the focused view.
+    private static func controlsMenu() -> NSMenu {
+        menu(
+            "Controls",
+            [
+                item("Play or Pause", #selector(MainWindowController.togglePlayback(_:))),
+                .separator(),
+                chordItem(
+                    "Skip Back 5 Seconds", #selector(MainWindowController.skipBackPlayback(_:)),
+                    LibraryShortcuts.skipBack),
+                chordItem(
+                    "Skip Forward 5 Seconds", #selector(MainWindowController.skipForwardPlayback(_:)),
+                    LibraryShortcuts.skipForward),
+                .separator(),
+                chordItem("Slower", #selector(MainWindowController.slowerPlayback(_:)), LibraryShortcuts.slower),
+                chordItem("Faster", #selector(MainWindowController.fasterPlayback(_:)), LibraryShortcuts.faster),
+                .separator(),
+                item("Jump to Playing", #selector(DictationDetailScrollView.jumpToPlaying(_:))),
+            ])
     }
 
     private static func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {

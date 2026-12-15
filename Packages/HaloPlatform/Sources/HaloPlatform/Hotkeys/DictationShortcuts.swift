@@ -3,13 +3,15 @@ import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
 
-/// A Halo action the user can record a shortcut for (add-dictation D4).
+/// A Halo action the user can record a shortcut for (add-dictation D4; the last four improve-notch-island D20).
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
     /// Starts or stops a meeting from anywhere (add-meeting-capture D18).
     case recordMeeting
     /// Adds the selected word to the dictionary (add-personalization D13).
     case teachHalo
+
+    case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -20,6 +22,40 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .copyLastTranscript: "Copy last transcript"
         case .recordMeeting: "Record meeting"
         case .teachHalo: "Teach Halo the selected word"
+        case .showHaloControls: "Show Halo Controls"
+        case .hideWhilePresenting: "Hide While Presenting"
+        case .undoAIEdit: "Undo AI Edit"
+        case .openDictations: "Open Dictations"
+        }
+    }
+}
+
+/// What each recorded shortcut runs (improve-notch-island D20). Each handler does nothing until the App sets it.
+@MainActor
+public struct ShortcutHandlers {
+    /// Dictation shortcuts, Teach Halo and Record Meeting (the controller hands Record Meeting to the meeting
+    /// coordinator, add-meeting-capture D18).
+    public var dictation: @MainActor (ShortcutAction) -> Void = { _ in }
+    /// Opens the notch dial pinned; pressed again, the hub or close (D17).
+    public var showHaloControls: @MainActor () -> Void = {}
+    /// Turns Hide While Presenting on or off (D8).
+    public var hideWhilePresenting: @MainActor () -> Void = {}
+    /// Undo or Redo AI Edit on the last dictation (D13).
+    public var undoAIEdit: @MainActor () -> Void = {}
+    /// Opens Dictations, as the status menu's Open Dictations.
+    public var openDictations: @MainActor () -> Void = {}
+
+    public init() {}
+
+    /// Runs `action`'s handler.
+    public func handle(_ action: ShortcutAction) {
+        switch action {
+        case .toggleDictation, .pauseDictation, .pasteLastTranscript, .copyLastTranscript, .teachHalo, .recordMeeting:
+            dictation(action)
+        case .showHaloControls: showHaloControls()
+        case .hideWhilePresenting: hideWhilePresenting()
+        case .undoAIEdit: undoAIEdit()
+        case .openDictations: openDictations()
         }
     }
 }
@@ -84,7 +120,7 @@ public enum DictationShortcuts {
 
     /// The default chords, from the same values as the `KeyboardShortcuts.Name` initials, so the
     /// library's shortcut table can check its global rows against them (add-library-views D14).
-    /// Toggle has no default.
+    /// Toggle, Undo AI Edit and Open Dictations have no default.
     public static let defaultChords: [ShortcutAction: SessionHotkey] = {
         var chords: [ShortcutAction: SessionHotkey] = [:]
         for action in ShortcutAction.allCases {
@@ -123,12 +159,16 @@ public enum DictationShortcuts {
 public final class LiveShortcuts {
     fileprivate init() {}
 
-    /// Installs the always-on handlers (Record Meeting among them) and keeps the pause name disabled:
-    /// Halo registers the pause chord itself, only during a
-    /// locked session, through `SessionKeyRegistrar`.
-    public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
+    /// What each shortcut runs. `install()` reads it at every press, so the App can set the notch's handlers after
+    /// the dictation controller's (improve-notch-island D20).
+    public var handlers = ShortcutHandlers()
+
+    /// Installs the always-on handlers for every action except pause (Record Meeting among them), and keeps the
+    /// pause name disabled: Halo registers the pause chord itself, only during a locked session, through
+    /// `SessionKeyRegistrar`.
+    public func install() {
         for action in Self.alwaysOn {
-            KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
+            KeyboardShortcuts.onKeyDown(for: action.name) { [weak self] in self?.handlers.handle(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
@@ -137,7 +177,7 @@ public final class LiveShortcuts {
     private static let alwaysOn = ShortcutAction.allCases.filter { $0 != .pauseDictation }
 
     /// Disables (`true`) or re-enables (`false`) the always-on shortcuts while the onboarding
-    /// Shortcuts step shows (D4). Pause stays disabled either way, as `install(onPress:)`
+    /// Shortcuts step shows (D4). Pause stays disabled either way, as `install()`
     /// leaves it. KeyboardShortcuts keeps disabled names in memory only, so a quit or crash
     /// never leaves a shortcut off.
     public func suspend(_ on: Bool) {
@@ -172,6 +212,13 @@ public final class LiveShortcuts {
                 takenBySystem: takenBySystem, heldBySession: heldBySession, probeRefused: probeRefused)
         }
         return result
+    }
+
+    /// Reset Settings: every action's shortcut back to its default chord (none for Toggle and Teach Halo). The pause
+    /// name stays disabled, since Halo registers that chord itself during a locked session.
+    public func resetToDefaults() {
+        KeyboardShortcuts.reset(ShortcutAction.allCases.map(\.name))
+        KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
 
     /// The recorded shortcuts as plain values.
@@ -248,6 +295,10 @@ extension ShortcutAction {
         case .copyLastTranscript: .copyLastTranscript
         case .recordMeeting: .recordMeeting
         case .teachHalo: .teachHalo
+        case .showHaloControls: .showHaloControls
+        case .hideWhilePresenting: .hideWhilePresenting
+        case .undoAIEdit: .undoAIEdit
+        case .openDictations: .openDictations
         }
     }
 }
@@ -265,6 +316,11 @@ extension ShortcutAction {
             .init(
                 carbonKeyCode: Int(DictationShortcuts.recordMeetingDefault.keyCode),
                 carbonModifiers: Int(DictationShortcuts.recordMeetingDefault.carbonModifiers))
+        // The first candidate of improve-notch-island D20 that Halo's tables do not refuse (task 11.1):
+        // Control-Shift-Command-N for Show Halo Controls, Control-Shift-Command-H for Hide While Presenting.
+        case .showHaloControls: .init(.n, modifiers: [.control, .shift, .command])
+        case .hideWhilePresenting: .init(.h, modifiers: [.control, .shift, .command])
+        case .undoAIEdit, .openDictations: nil
         }
     }
 }
@@ -280,4 +336,10 @@ extension KeyboardShortcuts.Name {
     fileprivate static let recordMeeting = Self(
         "recordMeeting", initial: ShortcutAction.recordMeeting.defaultShortcut)
     fileprivate static let teachHalo = Self("teachHalo")
+    fileprivate static let showHaloControls = Self(
+        "showHaloControls", initial: ShortcutAction.showHaloControls.defaultShortcut)
+    fileprivate static let hideWhilePresenting = Self(
+        "hideWhilePresenting", initial: ShortcutAction.hideWhilePresenting.defaultShortcut)
+    fileprivate static let undoAIEdit = Self("undoAIEdit")
+    fileprivate static let openDictations = Self("openDictations")
 }

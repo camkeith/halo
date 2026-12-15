@@ -126,6 +126,54 @@ import Testing
         #expect(!dictations.rows.map(\.title).contains("View as Calendar"))
     }
 
+    /// Scroll to Now is offered only where the rail draws the now line (improve-timeline D9); Today stays a Calendar
+    /// command.
+    @Test func scrollToNowFollowsTheRail() {
+        let now = LibraryTestSupport.now
+        let snapshot = LibrarySnapshot(dictations: [
+            LibraryItem(id: "d", title: "Dictation", createdAt: now.addingTimeInterval(-60), preview: "Send it")
+        ])
+        func offered(_ state: LibraryWindowState) -> Bool {
+            PaletteCommand.available(in: state.paletteContext).contains(.scrollToNow)
+        }
+        func today(_ state: LibraryWindowState) -> Bool {
+            PaletteCommand.available(in: state.paletteContext).contains(.today)
+        }
+        let calendar = LibraryTestSupport.calendar("America/Los_Angeles")
+        var state = LibraryWindowState(registry: .shipping, snapshot: snapshot, calendar: calendar, fixedNow: now)
+        #expect(offered(state))
+        #expect(!today(state))
+        #expect(PaletteCommand.scrollToNow.title == "Scroll to Now")
+
+        var past = state
+        past.lens.range = DateInterval(start: now.addingTimeInterval(-3_600), end: now.addingTimeInterval(-30))
+        #expect(!offered(past))
+        var searching = state
+        searching.lens.query = "send"
+        #expect(!offered(searching))
+        var owned = state
+        owned.ownedSections = [.dictations]
+        owned.select(.section(.dictations))
+        #expect(!offered(owned))
+        var filtered = state
+        filtered.lens.range = DateInterval(start: now.addingTimeInterval(-30), end: now.addingTimeInterval(3_600))
+        #expect(filtered.body(elapsed: .infinity) != .items)
+        #expect(!offered(filtered))
+        let empty = LibraryWindowState(registry: .shipping, calendar: calendar, fixedNow: now)
+        #expect(!offered(empty))
+
+        var calendarMode = state
+        calendarMode.setMode(.calendar)
+        #expect(today(calendarMode))
+        #expect(!offered(calendarMode))
+
+        state.overlay = .palette
+        #expect(state.run(.command(.scrollToNow)) == nil)
+        #expect(state.scrollToNowRequest == 1)
+        #expect(state.lens.range == nil)
+        #expect(state.overlay == nil)
+    }
+
     @Test func downTwiceSelectsTheThirdRowAndEscapeCloses() {
         var state = palette(.shipping)
         #expect(state.selection == 0)

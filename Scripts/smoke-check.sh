@@ -243,7 +243,8 @@ if [ -n "$(find "$APP" -name 'SQLCipher.framework' -print 2>/dev/null)" ]; then
 fi
 report 15 sqlcipher-binding "$p"
 
-# 16. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings).
+# 16. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings), and the third-party
+#     notices that About opens are the checked copy (add-release-pipeline D10).
 p=""
 for name in privacy terms; do
     found=$(find "$APP/Contents/Resources" -name "${name}.md" -print -quit)
@@ -253,6 +254,8 @@ for name in privacy terms; do
         p+="${name}.md differs from docs/legal; "
     fi
 done
+cmp -s "$APP/Contents/Resources/ThirdPartyNotices.txt" "$ROOT/App/Resources/Legal/ThirdPartyNotices.txt" ||
+    p+="ThirdPartyNotices.txt is missing or differs from App/Resources/Legal; "
 report 16 legal "$p"
 
 # 17. llama.cpp is CPU only and static in HaloSpeech (add-dictation-cleanup D6): no ggml Metal symbol in any

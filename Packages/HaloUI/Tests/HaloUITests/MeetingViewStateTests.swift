@@ -71,7 +71,7 @@ import Testing
         #expect(state.othersLabel == "Dana")
         #expect(
             rows(state)[0].speakerHint
-                == "Everyone you heard through your Mac. Halo keeps the audio so voices can be told apart later.")
+                == "Everyone you heard through your Mac.")
         #expect(MeetingViewState.make(input()).othersLabel == "Others")
         #expect(MeetingViewState.renameHint == "Best for one-to-one calls")
     }

@@ -8,6 +8,7 @@ import os
 private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Sendable {
     struct Record {
         var prepares = 0
+        var statuses = 0
         var prewarms: [String] = []
         var chunkFirstSamples: [Float] = []
         var cancelled: [String] = []
@@ -16,6 +17,10 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         var gates: [Bool] = []
         var vocabularies: [Data] = []
         var boostingPrepares: [Bool] = []
+        /// Prepares, boosting prepares, begins and finishes in arrival order.
+        var events: [String] = []
+        /// The next `finishSession` invalidates its connection instead of replying, as if the service exited.
+        var dropNextFinish = false
         var finishes: [String] = []
     }
 
@@ -39,7 +44,15 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void) {
-        record.withLock { $0.prepares += 1 }
+        record.withLock {
+            $0.prepares += 1
+            $0.events.append("prepare")
+        }
+        reply((try? Self.status.jsonData()) ?? Data())
+    }
+
+    func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        record.withLock { $0.statuses += 1 }
         reply((try? Self.status.jsonData()) ?? Data())
     }
 
@@ -48,6 +61,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record.withLock { $0.events.append("begin") }
         let outcome: SessionStartOutcome =
             switch (try? SpeechSessionRequest(jsonData: request))?.language {
             case .ja: .failed(.noEngine(.ja))
@@ -63,7 +77,16 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
-        record.withLock { $0.finishes.append(sessionID) }
+        let drop = record.withLock { record in
+            record.events.append("finish")
+            record.finishes.append(sessionID)
+            defer { record.dropNextFinish = false }
+            return record.dropNextFinish
+        }
+        if drop {
+            NSXPCConnection.current()?.invalidate()
+            return
+        }
         let outcome: TranscriptionOutcome =
             sessionID == SpeechServiceClientTests.unknownSession.uuidString
             ? .failed(.sessionNotFound) : .transcribed(Self.transcript)
@@ -107,7 +130,10 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func prepareBoosting(enabled: Bool) {
-        record.withLock { $0.boostingPrepares.append(enabled) }
+        record.withLock {
+            $0.boostingPrepares.append(enabled)
+            $0.events.append("boost:\(enabled)")
+        }
     }
 
     /// Echoes the request's text upper-cased, so the test sees the request arrive and the reply decode.
@@ -119,10 +145,80 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 }
 
+/// The engine's load rules over XPC (add-speech-service D3): `prepare` marks every model that is not installed or
+/// failed loading again and replies at once, while `status` starts nothing. Ultra loads for `ultraReads` status reads,
+/// then is ready; Parakeet v2 is not installed, so its check ends at once.
+private final class LoadingSpeechResponder: NSObject, HaloSpeechServiceXPC, Sendable {
+    struct State {
+        var engines: [SpeechEngineID: SpeechEngineState] = [.ultra: .notInstalled, .parakeetV2: .notInstalled]
+        var ultraReads = 0
+        var prepares = 0
+        var statuses = 0
+    }
+
+    let state: OSAllocatedUnfairLock<State>
+
+    init(ultraReads: Int) {
+        state = OSAllocatedUnfairLock(initialState: State(ultraReads: ultraReads))
+    }
+
+    private static func reply(_ engines: [SpeechEngineID: SpeechEngineState], _ reply: (Data) -> Void) {
+        let status = SpeechServiceStatus(engines: engines, appleLanguages: [.en])
+        reply((try? status.jsonData()) ?? Data())
+    }
+
+    func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
+        reply((try? PingReply(kind: .speech, version: "1", build: "1", processID: getpid()).jsonData()) ?? Data())
+    }
+
+    func prepare(withReply reply: @escaping @Sendable (Data) -> Void) {
+        let engines = state.withLock { state in
+            state.prepares += 1
+            for (engine, value) in state.engines where value != .ready { state.engines[engine] = .loading }
+            return state.engines
+        }
+        Self.reply(engines, reply)
+    }
+
+    func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        let engines = state.withLock { state in
+            state.statuses += 1
+            // v2's check ends at once: it is not installed.
+            if state.engines[.parakeetV2] == .loading { state.engines[.parakeetV2] = .notInstalled }
+            if state.engines[.ultra] == .loading {
+                if state.ultraReads > 0 { state.ultraReads -= 1 } else { state.engines[.ultra] = .ready }
+            }
+            return state.engines
+        }
+        Self.reply(engines, reply)
+    }
+
+    func prewarm(language: String, preferredEngine: String) {}
+    func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
+    func appendAudio(sessionID: String, samples: Data) {}
+    func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
+    func cancelSession(sessionID: String) {}
+    func setVocabulary(_ request: Data) {}
+    func prepareBoosting(enabled: Bool) {}
+    func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
+}
+
 extension SpeechServiceClient {
-    /// What the interruption handler does: counts the interruption, then delivers the hop.
+    /// What the interruption handler does for the current connection: counts the interruption, then delivers the
+    /// hop's effect.
     fileprivate func interrupt() {
-        connectionInterrupted(count: countInterruption())
+        guard let id = connectionIdentity, let count = countInterruption(of: id) else {
+            Issue.record("no connection to interrupt")
+            return
+        }
+        connectionInterrupted(count: count)
+    }
+
+    /// What the interruption handler of connection `id` does: a retired connection's interruption is not counted
+    /// and never hops.
+    fileprivate func interrupt(_ id: UUID) {
+        guard let count = countInterruption(of: id) else { return }
+        connectionInterrupted(id, count: count)
     }
 }
 
@@ -135,6 +231,39 @@ extension SpeechServiceClient {
         return (delegate, startListener(delegate))
     }
 
+    @Test(arguments: [true, false])
+    func refusesUntrustedSpeechPeerOnEachConnection(checkOnClient: Bool) async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let responder = RecordingSpeechResponder()
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: checkOnClient ? nil : policy,
+            makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        if checkOnClient {
+            #expect(
+                try await SpeechServiceClient(endpoint: listener.endpoint).prepare() == RecordingSpeechResponder.status)
+        }
+        let client = SpeechServiceClient(endpoint: listener.endpoint, peerSigning: checkOnClient ? policy : nil)
+        for _ in 0..<2 {
+            let error = await #expect(throws: ServiceClientError.self) {
+                try await client.prepare()
+            }
+            guard case .connectionFailed(let description) = error else {
+                Issue.record("expected connectionFailed")
+                return
+            }
+            #expect((description == "xpc_transport") == checkOnClient)
+            let stillHoldsConnection = await client.hasInterruptionHandler
+            try #require(!stillHoldsConnection, "retry must not reuse the rejected connection")
+        }
+        // The outbound requirement authenticates replies; the inbound one must also stop delivery.
+        if !checkOnClient { #expect(responder.record.withLock { $0.prepares } == 0) }
+    }
+
     @Test func repliesDecodeToTheirTypes() async throws {
         let responder = RecordingSpeechResponder()
         let (delegate, listener) = Self.serve(responder)
@@ -143,6 +272,7 @@ extension SpeechServiceClient {
         let session = UUID()
 
         #expect(try await client.prepare() == RecordingSpeechResponder.status)
+        #expect(try await client.status() == RecordingSpeechResponder.status)
         await client.prewarm(.de)
         #expect(try await client.beginSession(SpeechSessionRequest(sessionID: session, language: .en)) == .ultra)
         #expect(try await client.finishSession(sessionID: session) == RecordingSpeechResponder.transcript)
@@ -154,6 +284,8 @@ extension SpeechServiceClient {
                 == CleanupModelReply(text: "SEND IT", failure: nil, modelMilliseconds: 7))
 
         let record = responder.record.withLock { $0 }
+        #expect(record.prepares == 2)
+        #expect(record.statuses == 1)
         #expect(record.prewarms == ["de"])
         #expect(record.cancelled == [session.uuidString])
         withExtendedLifetime(delegate) {}
@@ -288,6 +420,39 @@ extension SpeechServiceClient {
         withExtendedLifetime(delegate) {}
     }
 
+    @Test("a selfTest finish records no endOfSpeechToText interval")
+    func selfTestFinishSkipsTheDictationLatencyInterval() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let intervals = OSAllocatedUnfairLock(initialState: [String]())
+        let client = SpeechServiceClient(
+            endpoint: listener.endpoint,
+            latencyInterval: { name in
+                { intervals.withLock { $0.append("\(name)") } }
+            })
+
+        let session = UUID()
+        _ = try await client.beginSession(
+            SpeechSessionRequest(sessionID: session, language: .en, kind: .selfTest, preferredEngine: .ultra))
+        let transcript = try await client.finishSession(sessionID: session, kind: .selfTest)
+        #expect(transcript == RecordingSpeechResponder.transcript)
+        #expect(intervals.withLock { $0 }.isEmpty)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test("status reads the service without a prepare") func statusSendsNoPrepare() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        #expect(try await client.status() == RecordingSpeechResponder.status)
+        let record = responder.record.withLock { $0 }
+        #expect(record.statuses == 1)
+        #expect(record.prepares == 0)
+        withExtendedLifetime(delegate) {}
+    }
+
     @Test func serviceErrorsAreThrownAsIs() async throws {
         let (delegate, listener) = Self.serve(RecordingSpeechResponder())
         defer { listener.invalidate() }
@@ -355,6 +520,46 @@ extension SpeechServiceClient {
         withExtendedLifetime(delegate) {}
     }
 
+    /// add-speech-service D2 and add-personalization D6: when the service exits during a call, the failed call
+    /// retires its connection, and the replacement opens at once, before the next key-down, with `prepare` and the
+    /// boosting prepare first, whichever of the interruption and the failed reply reaches the client first.
+    @Test(arguments: [false, true])
+    func serviceExitDuringACallRestartsTheLoadsOnTheNextConnection(interruptionFirst: Bool) async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let session = UUID()
+
+        await client.prepareBoosting(enabled: true)
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: session, language: .en))
+        let first = try #require(await client.connectionIdentity)
+        responder.record.withLock { $0.dropNextFinish = true }
+
+        // After the interruption's hop the begun session is lost and fails at once (QA RES-4), so the call that meets
+        // the exit then is another session's finish.
+        let finishing = interruptionFirst ? UUID() : session
+        if interruptionFirst { await client.interrupt(first) }
+        await #expect(throws: ServiceClientError.self) {
+            try await client.finishSession(sessionID: finishing)
+        }
+        if !interruptionFirst { await client.interrupt(first) }
+
+        let replacement = await client.connectionIdentity
+        #expect(replacement != nil && replacement != first, "the replacement opens without waiting for a call")
+        // A later round trip on the replacement is delivered after its one-way restart messages.
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
+        let events = responder.record.withLock { $0.events }
+        // XPC's own interruption of the old connection can also restart the loads there, and those duplicates can
+        // arrive at any point. The replacement's restart must arrive before the call made on it.
+        let afterExit = try #require(events.lastIndex(of: "finish")).advanced(by: 1)
+        let nextCall = try #require(events.lastIndex(of: "begin"))
+        #expect(nextCall > afterExit)
+        let beforeNextCall = events[afterExit..<nextCall]
+        #expect(beforeNextCall.contains("prepare") && beforeNextCall.contains("boost:true"))
+        withExtendedLifetime(delegate) {}
+    }
+
     /// QA RES-4: a session open when the service crashed is gone with it. Its finish fails at once instead of waiting
     /// for the relaunched service to load its models and answer `sessionNotFound`, and its audio is not sent there.
     @Test func interruptionFailsTheOpenSessionsFast() async throws {
@@ -395,7 +600,8 @@ extension SpeechServiceClient {
 
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: lost, language: .en))
         // The handler counts the interruption on the connection's queue; its hop has not reached the actor yet.
-        let count = client.countInterruption()
+        let connection = try #require(await client.connectionIdentity)
+        let count = try #require(client.countInterruption(of: connection))
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: relaunched, language: .en))
         await client.connectionInterrupted(count: count)
 
@@ -422,12 +628,14 @@ extension SpeechServiceClient {
         let lost = UUID()
         let later = UUID()
 
+        _ = try await client.prepare()
+        let connection = try #require(await client.connectionIdentity)
         // The reply is read under the current count (no interruption yet).
         let acceptedUnder = 0
         // The service dies: the handler counts the interruption and its hop reaches the actor first.
         await client.interrupt()
         // Then `beginSession` resumes and records the session.
-        await client.sessionAccepted(lost, under: acceptedUnder)
+        await client.sessionAccepted(lost, on: connection, under: acceptedUnder)
 
         await client.appendAudio(sessionID: lost, samples: [0.5])
         await #expect(throws: SpeechServiceError.sessionNotFound) {
@@ -442,6 +650,101 @@ extension SpeechServiceClient {
         let record = responder.record.withLock { $0 }
         #expect(record.finishes == [later.uuidString])
         #expect(record.chunkFirstSamples == [0.25])
+        withExtendedLifetime(delegate) {}
+    }
+    /// QA RES-4 with add-release-pipeline's retirement: a failed call retires its connection, and the sessions open on
+    /// it are gone with its service, so their finish fails at once and is never sent to the replacement.
+    @Test func retiringAConnectionLosesItsOpenSessions() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let open = UUID()
+        let later = UUID()
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: open, language: .en))
+        let first = try #require(await client.connectionIdentity)
+        responder.record.withLock { $0.dropNextFinish = true }
+        await #expect(throws: ServiceClientError.self) {
+            try await client.finishSession(sessionID: UUID())
+        }
+        #expect(await client.connectionIdentity != first)
+
+        await client.appendAudio(sessionID: open, samples: [0.5])
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: open)
+        }
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: later, language: .en))
+        await client.appendAudio(sessionID: later, samples: [0.25])
+        #expect(try await client.finishSession(sessionID: later) == RecordingSpeechResponder.transcript)
+
+        let record = responder.record.withLock { $0 }
+        #expect(!record.finishes.contains(open.uuidString))
+        #expect(record.chunkFirstSamples == [0.25])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// The launch `prepare` marks the missing Parakeet v2 loading. Following the loads reads `status`, which starts
+    /// nothing, so it ends once Ultra is ready and v2's check is over; polling `prepare` would mark v2 loading on every
+    /// read and never end (QA DIAG-5).
+    @Test func followingLoadsEndsWhenTheLoadsEnd() async throws {
+        let responder = LoadingSpeechResponder(ultraReads: 2)
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        let launch = try await client.prepare()
+        #expect(launch.engines == [.ultra: .loading, .parakeetV2: .loading])
+        // Every answer reaches the one latest status before its caller gets it (add-model-self-test D9).
+        #expect(await client.latest.value == launch)
+        let noted = OSAllocatedUnfairLock<[SpeechServiceStatus]>(initialState: [])
+        await client.followLoads(from: launch, interval: .milliseconds(5)) { status in
+            noted.withLock { $0.append(status) }
+        }
+
+        let statuses = noted.withLock { $0 }
+        #expect(statuses.last?.engines == [.ultra: .ready, .parakeetV2: .notInstalled])
+        #expect(await client.latest.value == statuses.last)
+        #expect(statuses.dropLast().allSatisfy { $0.isLoading })
+        #expect(statuses.count == 3)
+        let counts = responder.state.withLock { ($0.prepares, $0.statuses) }
+        #expect(counts.0 == 1)
+        #expect(counts.1 == 3)
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// The relaunched service loads its models again, so readers stop trusting the old service's ready engines.
+    @Test func anInterruptionsPrepareReachesTheLatestStatus() async throws {
+        let responder = LoadingSpeechResponder(ultraReads: 0)
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        _ = try await client.status()
+        await client.latest.note(SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]))
+        await client.interrupt()
+        for _ in 0..<1_000 where await client.latest.value?.isLoading != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await client.latest.value?.engines == [.ultra: .loading, .parakeetV2: .loading])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// Nothing loading: there is nothing to follow, and nothing is asked.
+    @Test func followingASettledStatusAsksNothing() async throws {
+        let responder = LoadingSpeechResponder(ultraReads: 0)
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let settled = SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [])
+        #expect(!settled.isLoading)
+        await client.followLoads(from: settled, interval: .milliseconds(5)) { _ in Issue.record("noted a status") }
+        #expect(responder.state.withLock { $0.statuses } == 0)
         withExtendedLifetime(delegate) {}
     }
 }

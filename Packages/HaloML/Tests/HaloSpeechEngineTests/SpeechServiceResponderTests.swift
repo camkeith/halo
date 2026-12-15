@@ -78,6 +78,27 @@ import Testing
         #expect(loader.loads.withLock { $0.isEmpty })
     }
 
+    /// `status` starts no load, and keeps a model that is not installed so, where `prepare` marks it loading again
+    /// (QA DIAG-5).
+    @Test func statusStartsNoLoad() async throws {
+        defer { tearDown() }
+        let before = try await client.status()
+        #expect(before.engines == [.ultra: .notInstalled, .parakeetV2: .notInstalled])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loader.loads.withLock { $0.isEmpty })
+
+        try await ultraReady()
+        // Parakeet v2 is not installed: once its check ends, `status` reads it so on every call.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try await client.status().engines[.parakeetV2] != .notInstalled {
+            #expect(ContinuousClock.now < deadline, "v2 never settled")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try await client.status().engines == [.ultra: .ready, .parakeetV2: .notInstalled])
+        #expect(try await client.status().isLoading == false)
+        #expect(try await client.prepare().engines[.parakeetV2] == .loading)
+    }
+
     @Test func roundTripKeepsEveryChunkInOrder() async throws {
         defer { tearDown() }
         try await ultraReady()
@@ -202,6 +223,23 @@ import Testing
         defer { tearDown() }
         try await ultraReady()
         try await bothFinish(first: .dictation, second: .history)
+    }
+
+    @Test("status over XPC starts no load") func statusOverXPCStartsNoLoad() async throws {
+        defer { tearDown() }
+        let status = try await client.status()
+        #expect(status.engines[.ultra] == .notInstalled)
+        #expect(status.appleLanguages == [.ja])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loader.loads.withLock { $0.isEmpty })
+    }
+
+    @Test("selfTest and history sessions stay open together")
+    func selfTestAndHistorySessionsStayOpenTogether() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await bothFinish(first: .history, second: .selfTest)
+        try await bothFinish(first: .selfTest, second: .history)
     }
 
     @Test func secondHistoryBeginCancelsTheFirstHistorySession() async throws {

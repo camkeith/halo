@@ -95,7 +95,7 @@ import Testing
         #expect(DictationsViewState.dayTitle(old, clock: usClock) == "Sunday, November 29")
         #expect(DictationsViewState.time(Self.at1402, clock: gbClock) == "14:02")
         let usTime = DictationsViewState.time(Self.at1402, clock: usClock)
-        #expect(usTime == "02:02 PM")
+        #expect(usTime == "2:02 PM")
 
         let gb = detailState(detail())
         #expect(gb.hallmark == "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 0.21 s \u{00B7} 14:02")
@@ -103,9 +103,9 @@ import Testing
         #expect(gb.time == "14:02")
         #expect(gb.subtitle == "Notes \u{00B7} 0:12 \u{00B7} English")
         let us = detailState(detail(), clock: Self.clockUS)
-        #expect(us.hallmark?.hasSuffix("02:02 PM") == true)
+        #expect(us.hallmark?.hasSuffix("\u{00B7} 2:02 PM") == true)
         #expect(us.title == "Thursday, December 3")
-        #expect(us.time == "02:02 PM")
+        #expect(us.time == "2:02 PM")
     }
 
     @Test func dayHeadersUseTheLibraryLedgerWords() {
@@ -146,11 +146,13 @@ import Testing
     }
 
     @Test func expiredAudioHasNoPlayOrRetryAndSaysWhy() {
-        let state = detailState(detail(audio: .deletedAfter("7 days"), retry: [Self.v2]))
+        let state = detailState(detail(audio: .deleted, retry: [Self.v2]))
         #expect(state.play == nil)
         #expect(state.retry == nil)
         #expect(state.copy && state.actionsEnabled)
-        #expect(state.notices == ["Audio deleted after 7 days. The text stays."])
+        // No window is named: the audio window is not kept with the recording, and the setting may have changed
+        // since (QA F8).
+        #expect(state.notices == ["Audio deleted. The text stays."])
         let menu = rowState(row("a", Self.at1402, canPlay: false, retry: [Self.v2])).menu
         #expect(menu == [.copy, .correct, .delete])
     }
@@ -323,12 +325,23 @@ import Testing
         let loading = DictationsViewState.build(
             rows: [], selection: nil, detail: nil, availability: .loading, clock: Self.clockGB)
         #expect(loading.emptyKind == .loading)
+
+        // A list that could not be read says so, with Try Again (QA F12).
+        let unavailable = DictationsViewState.build(
+            rows: [], selection: nil, detail: nil, availability: .unavailable, clock: Self.clockGB)
+        #expect(unavailable.emptyKind == .unavailable)
+        #expect(unavailable.emptyKind.title == "Couldn't open your library")
+        #expect(unavailable.emptyKind.sentence == "Your dictations are still on this Mac.")
+        #expect(unavailable.emptyKind.action == .tryAgain)
+        #expect(unavailable.emptyKind.actionTitle == "Try Again")
+        #expect(unavailable.sections.isEmpty)
     }
 
     /// The states with no list take the whole section.
     @Test func statesWithNoListFillTheSection() {
         for kind in [
             DictationsEmptyKind.empty(chord: "Fn", windowWords: nil), .historyOff, .libraryLocked, .libraryOutOfSpace,
+            .unavailable,
         ] {
             #expect(kind.fillsSection, "\(kind)")
         }
@@ -350,14 +363,11 @@ import Testing
         #expect(filtered.selection == "a")
     }
 
-    @Test func copyReadsCopiedAndAFailedDeleteSaysSo() {
+    @Test func copyReadsCopied() {
         #expect(detailState(detail()).copyTitle == "Copy")
         var copied = detail()
         copied.copied = true
         #expect(detailState(copied).copyTitle == "Copied")
-        var failed = detail()
-        failed.deleteFailed = true
-        #expect(detailState(failed).failureLine == DictationsCopy.deleteFailed)
     }
 
     // MARK: Accessibility, keyboard and menu
@@ -428,7 +438,7 @@ import Testing
         let inputs: [DictationDetailInput] = [
             detail(), detail(raw: "a", cleaned: "A", undone: true, last: true), detail(outcome: .copied),
             detail(outcome: .held), detail(outcome: .cancelled), detail(recovered: true),
-            detail(audio: .deletedAfter("24 hours")), detail(audio: .deletedWhenTranscribed),
+            detail(audio: .deleted),
             detail(raw: "", status: .untranscribed), detail(raw: "", status: .untranscribed, audio: .unreadable),
             detail(retry: [Self.v2], previous: "Parakeet Ultra", transcription: .running),
             detail(transcription: .failed(engine: "Apple Speech")), detail(fineness: Self.cleaned),
@@ -446,12 +456,12 @@ import Testing
         }
         let kinds: [DictationsEmptyKind] = [
             .empty(chord: "Fn", windowWords: "30 days"), .empty(chord: "Fn", windowWords: nil), .historyOff,
-            .historyOffWithRecovered, .libraryLocked, .libraryOutOfSpace,
+            .historyOffWithRecovered, .libraryLocked, .libraryOutOfSpace, .unavailable,
         ]
         for kind in kinds { strings += [kind.title, kind.sentence, kind.actionTitle].compactMap { $0 } }
         strings += [
             DictationsCopy.deleteTitle, DictationsCopy.deleteMessage, DictationsCopy.deleteButton,
-            DictationsCopy.audioOnly, DictationsCopy.copied, DictationsCopy.deleteFailed,
+            DictationsCopy.audioOnly, DictationsCopy.copied,
             DictationsCopy.transcribed,
         ]
         for text in strings {

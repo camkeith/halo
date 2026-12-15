@@ -163,13 +163,17 @@ final class FakeLoader: ModelLoading {
     let reply = Mutex(FixtureTokenizer.tokens("OK"))
     let failing = Mutex<Set<String>>([])
     let loads = Mutex<[String]>([])
+    let architectureChecks = Recorder<String>()
 
     init(tokenizer: TokenizerBridge, log: StepLog) {
         self.tokenizer = tokenizer
         self.log = log
     }
 
-    func unsupportedArchitecture(spec: ModelSpec, directory: URL) async -> String? { nil }
+    func unsupportedArchitecture(spec: ModelSpec, directory: URL) async -> String? {
+        architectureChecks.append(spec.id)
+        return nil
+    }
 
     func predictedBytes(spec: ModelSpec, directory: URL, context: Int) -> Int64 {
         spec.files.reduce(0) { $0 + $1.size }
@@ -236,7 +240,8 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
 
     init(
         gibibytes: UInt64 = 48, clock: ManualClock? = nil, verifier: ServiceVerifier? = nil,
-        loader: FakeLoader? = nil, onExit: @escaping @Sendable () -> Void = {}
+        loader: FakeLoader? = nil, guardNow: (@Sendable () -> ContinuousClock.Instant)? = nil,
+        onExit: @escaping @Sendable () -> Void = {}
     ) async throws {
         let tokenizer = try await FixtureTokenizer.load()
         let log = StepLog()
@@ -253,7 +258,7 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
             now = clock.now
             sleep = clock.sleep
         }
-        let gate = GPUGate(now: now, watchdogInterval: nil)
+        let gate = GPUGate(now: guardNow ?? now, watchdogInterval: nil)
         self.gate = gate
         let defaults = UserDefaults(suiteName: "HaloLLMEngineTests-\(UUID())")!
         self.defaults = defaults

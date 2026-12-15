@@ -1,4 +1,5 @@
 #if DEBUG
+    import CoreGraphics
     import Foundation
     import HaloPlatform
     import Testing
@@ -91,6 +92,76 @@
                 try JSONSerialization.jsonObject(with: Data(failed.utf8)) as? [String: Any])
             #expect(Set(object.keys) == ["pair", "condition", "fixture", "outcome"])
             #expect(failed.filter { $0 == "\n" }.count == 1)
+        }
+
+        /// #174: a trial runs only while Halo is the frontmost app, the G0 Target window is its key window and the text
+        /// view has focus; the first failing check names the reason.
+        @Test func theTargetCheckRefusesAnythingButHalosFocusedKeyWindow() {
+            let own: pid_t = 4_242
+            #expect(
+                G0TargetRefusal.check(frontmostPID: own, ownPID: own, isKeyWindow: true, textViewHasFocus: true) == nil)
+            #expect(
+                G0TargetRefusal.check(frontmostPID: 77, ownPID: own, isKeyWindow: true, textViewHasFocus: true)
+                    == .notFrontmost)
+            #expect(
+                G0TargetRefusal.check(frontmostPID: nil, ownPID: own, isKeyWindow: true, textViewHasFocus: true)
+                    == .notFrontmost)
+            #expect(
+                G0TargetRefusal.check(frontmostPID: own, ownPID: own, isKeyWindow: false, textViewHasFocus: true)
+                    == .notKeyWindow)
+            #expect(
+                G0TargetRefusal.check(frontmostPID: own, ownPID: own, isKeyWindow: true, textViewHasFocus: false)
+                    == .notFocused)
+            #expect(String(describing: G0TargetRefusal.notFrontmost).hasPrefix("target not frontmost"))
+        }
+
+        /// The window's own reading: another app in front refuses first; a window that was never shown is not key.
+        @Test func aTargetWindowThatIsNotKeyIsRefused() {
+            let target = G0TargetWindow()
+            let own = ProcessInfo.processInfo.processIdentifier
+            #expect(target.refusal(frontmostPID: own &+ 1) == .notFrontmost)
+            #expect(target.refusal(frontmostPID: own) == .notKeyWindow)
+        }
+
+        /// A refusal before the trial presses nothing, so no dictation starts.
+        @Test func aRefusedTargetNeverPressesTheKey() async {
+            let keys = FixtureKeySource()
+            var checks = 0
+            await #expect(throws: G0TargetRefusal.notFrontmost) {
+                try await G0Runner.hold(keys, for: .milliseconds(10)) {
+                    checks += 1
+                    return .notFrontmost
+                }
+            }
+            #expect(checks == 1)
+            #expect(keys.currentFlags().isEmpty)
+        }
+
+        /// Focus lost while the key is held: the run stops without releasing, so the trial is never delivered.
+        @Test func focusLostDuringTheTrialNeverReleasesTheKey() async {
+            let keys = FixtureKeySource()
+            var checks = 0
+            await #expect(throws: G0TargetRefusal.notKeyWindow) {
+                try await G0Runner.hold(keys, for: .milliseconds(10)) {
+                    checks += 1
+                    return checks == 1 ? nil : .notKeyWindow
+                }
+            }
+            #expect(checks == 2)
+            #expect(keys.currentFlags() == .maskSecondaryFn)
+        }
+
+        /// A target that stays Halo's focused key window gets the whole press and release.
+        @Test func aHeldTargetPressesAndReleases() async throws {
+            let keys = FixtureKeySource()
+            try await G0Runner.hold(keys, for: .milliseconds(10)) { nil }
+            var events = keys.events.makeAsyncIterator()
+            var flags: [CGEventFlags] = []
+            for _ in 0..<2 {
+                if case .flags(_, let value, _)? = await events.next(isolation: #isolation) { flags.append(value) }
+            }
+            #expect(flags == [CGEventFlags.maskSecondaryFn, CGEventFlags()])
+            #expect(keys.currentFlags().isEmpty)
         }
 
         @Test func capturePadsTheLastChunk() {

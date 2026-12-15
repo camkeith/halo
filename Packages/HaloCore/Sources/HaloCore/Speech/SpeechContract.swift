@@ -18,12 +18,28 @@ public enum DictationLanguage: String, Codable, CaseIterable, Sendable {
 public enum SpeechAudioFormat {
     public static let sampleRate = 16_000
 
+    /// Little-endian Float32 bytes in memory that is zeroed when the last copy is freed, so audio sent to a
+    /// service (a dictation, or a recording decrypted for a timing pass) leaves no plain bytes behind
+    /// (add-transcript-player D9).
     public static func data(from samples: [Float]) -> Data {
-        var data = Data(capacity: samples.count * 4)
-        for sample in samples {
-            withUnsafeBytes(of: sample.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+        data(from: samples, released: nil)
+    }
+
+    /// `released` sees the bytes after zeroing, just before they are freed (tests).
+    static func data(from samples: [Float], released: (@Sendable (UnsafeRawBufferPointer) -> Void)?) -> Data {
+        let count = samples.count * 4
+        guard count > 0 else { return Data() }
+        let bytes = UnsafeMutableRawPointer.allocate(byteCount: count, alignment: 4)
+        for (index, sample) in samples.enumerated() {
+            bytes.storeBytes(of: sample.bitPattern.littleEndian, toByteOffset: index * 4, as: UInt32.self)
         }
-        return data
+        return Data(
+            bytesNoCopy: bytes, count: count,
+            deallocator: .custom { pointer, length in
+                _ = memset_s(pointer, length, 0, length)
+                released?(UnsafeRawBufferPointer(start: pointer, count: length))
+                pointer.deallocate()
+            })
     }
 
     /// Throws `invalidAudio` when the byte count is not a multiple of 4.
@@ -50,7 +66,7 @@ public enum SpeechEngineState: Codable, Sendable, Equatable {
     case failed(description: String)
 }
 
-/// The reply to `prepare`.
+/// The reply to `prepare` and `status`.
 public struct SpeechServiceStatus: Codable, Sendable, Equatable {
     public var engines: [SpeechEngineID: SpeechEngineState]
     public var appleLanguages: [DictationLanguage]
@@ -141,6 +157,9 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
 
     /// Whether a session in `language` would start now (add-permissions-onboarding D3).
     public func canServe(_ language: DictationLanguage) -> Bool { engine(for: language) != nil }
+
+    /// A speech engine is loading.
+    public var isLoading: Bool { engines.values.contains(.loading) }
 }
 
 /// Which client owns a speech session. Dictation and always-on may run together; each kind has at most one open
@@ -151,6 +170,9 @@ public enum SpeechSessionKind: String, Codable, Sendable, Equatable {
     /// A retry or crash-recovery pass over stored audio (add-dictation-history D9). It has its own slot, so it never
     /// replaces a live dictation and the next key press never cancels it.
     case history
+    /// A model self-test over the fixed sample sentence (add-model-self-test D5). It has its own slot, so it never
+    /// replaces a dictation or a history pass, and its time stays out of `endOfSpeechToText` and `historyPass`.
+    case selfTest
     /// Live captions and speech flags for one meeting track (add-meeting-capture D7, D9). Each track has its own
     /// session, so two may be open at once; replies come from `appendAudioForUpdate`.
     case meetingLive
@@ -187,11 +209,14 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
     public var speakerRanges: [MeetingTimeRange]?
     /// The spans where bleed gating was on; the repass transcribes only speech windows inside them.
     public var gatedRanges: [MeetingTimeRange]?
+    /// Asks a `history` session for word times (add-transcript-player D4). The service ignores it on `dictation` and
+    /// `alwaysOn` sessions, so their path and reply never change. An older payload without it decodes as false.
+    public var wordTimes: Bool
 
     public init(
         sessionID: UUID, language: DictationLanguage, kind: SpeechSessionKind = .dictation,
-        preferredEngine: SpeechEngineID? = nil, track: MeetingTrack? = nil, echoReference: Bool? = nil,
-        speakerRanges: [MeetingTimeRange]? = nil, gatedRanges: [MeetingTimeRange]? = nil
+        preferredEngine: SpeechEngineID? = nil, wordTimes: Bool = false, track: MeetingTrack? = nil,
+        echoReference: Bool? = nil, speakerRanges: [MeetingTimeRange]? = nil, gatedRanges: [MeetingTimeRange]? = nil
     ) {
         self.sessionID = sessionID
         self.language = language
@@ -201,6 +226,7 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
         self.echoReference = echoReference
         self.speakerRanges = speakerRanges
         self.gatedRanges = gatedRanges
+        self.wordTimes = wordTimes
     }
 
     public init(from decoder: Decoder) throws {
@@ -213,6 +239,21 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
         echoReference = try container.decodeIfPresent(Bool.self, forKey: .echoReference)
         speakerRanges = try container.decodeIfPresent([MeetingTimeRange].self, forKey: .speakerRanges)
         gatedRanges = try container.decodeIfPresent([MeetingTimeRange].self, forKey: .gatedRanges)
+        wordTimes = try container.decodeIfPresent(Bool.self, forKey: .wordTimes) ?? false
+    }
+}
+
+/// One recognized word with its time in the recording (add-transcript-player D4). Only a `history` session that
+/// asked for `wordTimes` returns these; they carry the words the transcript text already exposes and never reach a log.
+public struct TranscriptWord: Codable, Sendable, Equatable, Hashable {
+    public var text: String
+    public var startMilliseconds: Int
+    public var endMilliseconds: Int
+
+    public init(text: String, startMilliseconds: Int, endMilliseconds: Int) {
+        self.text = text
+        self.startMilliseconds = startMilliseconds
+        self.endMilliseconds = endMilliseconds
     }
 }
 
@@ -249,10 +290,14 @@ public struct Transcript: Codable, Sendable, Equatable {
     /// What word boosting changed; nil when the session had no boost vocabulary or an older service replied (the
     /// synthesized decoder reads an optional with `decodeIfPresent`).
     public var boostReplacements: [BoostReplacement]?
+    /// The timed words of a `history` session that asked for `wordTimes` (add-transcript-player D4); nil otherwise,
+    /// and nil from an older service.
+    public var words: [TranscriptWord]?
 
     public init(
         text: String, engine: SpeechEngineID, language: DictationLanguage, mode: TranscriptionMode,
-        audioMilliseconds: Int, decodeMilliseconds: Int, boostReplacements: [BoostReplacement]? = nil
+        audioMilliseconds: Int, decodeMilliseconds: Int, boostReplacements: [BoostReplacement]? = nil,
+        words: [TranscriptWord]? = nil
     ) {
         self.text = text
         self.engine = engine
@@ -261,6 +306,7 @@ public struct Transcript: Codable, Sendable, Equatable {
         self.audioMilliseconds = audioMilliseconds
         self.decodeMilliseconds = decodeMilliseconds
         self.boostReplacements = boostReplacements
+        self.words = words
     }
 }
 
@@ -394,6 +440,10 @@ extension BoostVocabularyRequest: SpeechJSONMessage {}
 @objc(HaloSpeechServiceXPC) public protocol HaloSpeechServiceXPC: HaloServiceXPC {
     /// Starts loading what is not loaded yet; replies `SpeechServiceStatus` at once.
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void)
+    /// Replies `SpeechServiceStatus`, the same payload as `prepare`, and starts nothing: a model that is not
+    /// installed or failed keeps that state, where `prepare` would mark it loading again (QA DIAG-5,
+    /// add-model-self-test D2 step 2).
+    func status(withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way. `language` is a `DictationLanguage` raw value. `preferredEngine` is a `SpeechEngineID` raw value,
     /// or empty for Automatic.
     func prewarm(language: String, preferredEngine: String)

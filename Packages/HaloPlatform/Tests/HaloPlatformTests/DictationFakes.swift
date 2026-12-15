@@ -233,6 +233,7 @@ final class FakeSpeech: Sendable {
     private struct State {
         var log: [String] = []
         var requests: [SpeechSessionRequest] = []
+        var prewarmEngines: [SpeechEngineID?] = []
         var texts: [Int: String] = [:]
         var defaultText = "hello there"
         var beginError: SpeechServiceError?
@@ -247,6 +248,8 @@ final class FakeSpeech: Sendable {
 
     var log: [String] { state.withLock { $0.log } }
     var requests: [SpeechSessionRequest] { state.withLock { $0.requests } }
+    /// The preferred engine each prewarm asked for.
+    var prewarmEngines: [SpeechEngineID?] { state.withLock { $0.prewarmEngines } }
     var vocabularies: [BoostVocabularyRequest] { state.withLock { $0.vocabularies } }
 
     func setText(_ text: String, forSession number: Int) { state.withLock { $0.texts[number] = text } }
@@ -280,7 +283,12 @@ final class FakeSpeech: Sendable {
 
     var transcriber: DictationTranscriber {
         DictationTranscriber(
-            prewarm: { language, _ in self.record("prewarm \(language.rawValue)") },
+            prewarm: { language, preferred in
+                self.state.withLock { state in
+                    state.log.append("prewarm \(language.rawValue)")
+                    state.prewarmEngines.append(preferred)
+                }
+            },
             begin: { request in
                 await withCheckedContinuation { continuation in
                     let held = self.state.withLock { state -> Bool in
@@ -335,12 +343,13 @@ final class FakeSpeech: Sendable {
 }
 
 /// The AX client for target reads (a focused element per pid) that inserts into the insertion `World`. With `hold()`
-/// every read waits until `release()`.
+/// every read waits until `release()`, then answers the focus it saw when it was asked, like an AX call whose reply
+/// is late.
 final class FakeTargetAX: AccessibilityClient {
     private struct State {
         var reads: [pid_t: FocusRead] = [:]
         var held = false
-        var waiting: [CheckedContinuation<Void, Never>] = []
+        var waiting: [(CheckedContinuation<FocusRead, Never>, FocusRead)] = []
         var targetReads = 0
         var context = ContextRead.empty
         var selection: String?
@@ -373,25 +382,25 @@ final class FakeTargetAX: AccessibilityClient {
     }
 
     func release() {
-        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+        let waiting = state.withLock { state -> [(CheckedContinuation<FocusRead, Never>, FocusRead)] in
             state.held = false
             defer { state.waiting = [] }
             return state.waiting
         }
-        for continuation in waiting { continuation.resume() }
+        for (continuation, read) in waiting { continuation.resume(returning: read) }
     }
 
     func focusedTarget(pid: pid_t) async -> FocusRead {
         await withCheckedContinuation { continuation in
-            let held = state.withLock { state -> Bool in
+            let answer = state.withLock { state -> FocusRead? in
                 state.targetReads += 1
-                guard state.held else { return false }
-                state.waiting.append(continuation)
-                return true
+                let read = state.reads[pid] ?? .noFocusedElement
+                guard state.held else { return read }
+                state.waiting.append((continuation, read))
+                return nil
             }
-            if !held { continuation.resume() }
+            if let answer { continuation.resume(returning: answer) }
         }
-        return state.withLock { $0.reads[pid] ?? .noFocusedElement }
     }
 
     func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool {
@@ -504,6 +513,10 @@ final class DictationRig {
     /// What the controller reported learning from the same field.
     var learnedPairs: [(id: UUID, pairs: [LearnedPair])] = []
     var announcements: [String] = []
+    /// The announcer's cached output route and VoiceOver flag, and the tones it played.
+    var headphones = true
+    var voiceOver = false
+    private(set) var tones = 0
     var scope = ControlScope.full
     /// Whether the frontmost app is trusted for Halo (the per-target check the context read needs).
     var trusted = true
@@ -511,6 +524,8 @@ final class DictationRig {
     var frontmost: FrontmostApp? = DictationRig.notes
     /// Halo's focused text view while `frontmost` is `halo`.
     var ownTextView: NSTextView?
+    /// Takes Halo's focus after `reads` more focus reads.
+    var nextOwnTextView: (reads: Int, view: NSTextView)?
     var active = false
     /// Key events the controller has handled (it asks whether Halo is active once per event).
     private(set) var handledEvents = 0
@@ -518,7 +533,10 @@ final class DictationRig {
     private var tick: UInt64 = 1_000_000
     private(set) var controller: DictationController!
 
-    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
+    init(
+        timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none,
+        preferredEngine: (@MainActor () -> SpeechEngineID?)? = nil
+    ) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         personalization = PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!)
         cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
@@ -533,7 +551,7 @@ final class DictationRig {
             poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
-            ownWindow: OwnWindowText(pid: Self.halo.pid) { [weak self] in self?.ownTextView })
+            ownWindow: OwnWindowText(pid: Self.halo.pid) { [weak self] in self?.readOwnTextView() })
         controller = DictationController(
             .init(
                 source: source,
@@ -564,10 +582,17 @@ final class DictationRig {
                     return active
                 },
                 voiceOverRunning: { false },
-                announcer: Announcer { [weak self] in self?.announcements.append($0) },
+                announcer: DictationAnnouncer(
+                    post: { [weak self] in self?.announcements.append($0.text) },
+                    playTone: { [weak self] in self?.tones += 1 },
+                    isVoiceOverEnabled: { [weak self] in self?.voiceOver ?? false },
+                    isHeadphones: { [weak self] in MainActor.assumeIsolated { self?.headphones ?? false } },
+                    setting: { [settings] in settings.announceListening },
+                    clock: clock),
                 clock: clock,
                 timebase: timebase,
                 history: history,
+                preferredEngine: preferredEngine,
                 personalization: personalization,
                 commonWords: SpellCheckerCommonWords(
                     lookup: SpellLookup(
@@ -589,6 +614,14 @@ final class DictationRig {
     }
 
     var state: DictationState { controller.state }
+
+    private func readOwnTextView() -> NSTextView? {
+        if let next = nextOwnTextView {
+            if next.reads == 0 { ownTextView = next.view }
+            nextOwnTextView = next.reads == 0 ? nil : (next.reads - 1, next.view)
+        }
+        return ownTextView
+    }
 
     /// The machine ticks of the next key event.
     var nextTick: UInt64 { tick + 1_000 }

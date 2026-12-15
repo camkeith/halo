@@ -36,7 +36,7 @@ Models SHALL list the speech and cleanup models from `ModelRegistry` with size, 
 #### Scenario: Required model
 
 - **WHEN** Parakeet Ultra is installed
-- **THEN** its row shows the SHA-256 hallmark and Remove is disabled
+- **THEN** its row shows the SHA-256 hallmark and the sentence that says why Halo needs it, and offers no Remove or Discard button
 
 #### Scenario: Optional model
 
@@ -75,6 +75,24 @@ Privacy SHALL state that everything stays on this Mac. It SHALL list Microphone,
 - **WHEN** the Privacy pane is shown
 - **THEN** the only leaving item is model downloads from huggingface.co
 
+### Requirement: Reset question
+
+The Reset Settings question SHALL name only settings this build has.
+
+#### Scenario: Reset names shipped settings
+
+- **WHEN** Reset Settings asks for confirmation in a build without Always-on recording
+- **THEN** the question does not mention Always-on
+
+### Requirement: Legible destructive confirmations
+
+Every confirmation whose button deletes something that cannot be undone SHALL use Halo's own confirmation sheet, whose destructive label has a contrast of at least 4.5:1 in light and dark. Cancel SHALL have the default focus. Escape and Cancel SHALL change nothing, and the destructive button SHALL act once. A check SHALL fail when a system alert or confirmation dialog has a destructive button.
+
+#### Scenario: Remove a model
+
+- **WHEN** the user chooses Remove on an installed speech, cleanup or language model, or Discard on a stopped download
+- **THEN** Halo's sheet asks, and Escape closes it with the model and its files unchanged
+
 ### Requirement: Advanced and About
 
 Advanced SHALL open Diagnostics, copy the diagnostics report and state that logs stay on this Mac and contain no dictated or written text. About SHALL show the version and build, the thick mark at 64 pt, each registry model's license and attribution including the S1-mini naming clause, and the licenses of Archivo, Martian Mono, KeyboardShortcuts, FluidAudio, mlx-swift and swift-huggingface. Source and issues SHALL open in the browser and SHALL say so.
@@ -83,6 +101,15 @@ Advanced SHALL open Diagnostics, copy the diagnostics report and state that logs
 
 - **WHEN** the user looks at View source on GitHub
 - **THEN** the control shows an arrow and its accessibility hint says it opens in the browser
+
+### Requirement: Copy Report confirmation
+
+After Advanced's Copy Report copies the report, its button SHALL read "Copied" for the same moment as the Diagnostics window's, then "Copy Report" again.
+
+#### Scenario: Copy Report confirms
+
+- **WHEN** the user clicks Copy Report in Advanced
+- **THEN** the button reads "Copied" for 2 seconds, then "Copy Report"
 
 ### Requirement: In-app legal documents
 

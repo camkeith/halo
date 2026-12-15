@@ -92,6 +92,15 @@ public enum LibraryShortcuts {
     /// Selection for Find does not hold the chord here.
     public static let correctDictation = KeyChord("e", .command)
 
+    /// The Controls menu (add-transcript-player D13). The skips take Option-Command because Command-arrows are
+    /// add-time-views'. Play or Pause has no menu chord: Space stays with the views (the list, the reading text and
+    /// the focused contour), because a bare Space key equivalent would take the key from a focused button and the
+    /// view-scope Space is reserved for Quick Look.
+    public static let skipBack = KeyChord(KeyChord.leftArrow, [.option, .command])
+    public static let skipForward = KeyChord(KeyChord.rightArrow, [.option, .command])
+    public static let slower = KeyChord("[", [])
+    public static let faster = KeyChord("]", [])
+
     /// Command-1 to Command-9.
     public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
 
@@ -129,6 +138,10 @@ public enum LibraryShortcuts {
         add(back, "Back", owner, .bound)
         add(copy, "Copy", owner, .bound)
         add(correctDictation, "Correct Dictation", "add-personalization", .bound)
+        add(skipBack, "Skip Back 5 Seconds", "add-transcript-player", .bound)
+        add(skipForward, "Skip Forward 5 Seconds", "add-transcript-player", .bound)
+        add(slower, "Slower", "add-transcript-player", .bound)
+        add(faster, "Faster", "add-transcript-player", .bound)
         let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
         add(openQuickly, "Open Quickly", owner, notes)
         add(moveToTrash, "Move to Trash", owner, notes)
@@ -149,11 +162,14 @@ public enum LibraryShortcuts {
         add(KeyChord("v", .command), "Paste", "macOS", .system)
         add(KeyChord("a", .command), "Select All", "macOS", .system)
 
-        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation).
+        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation and
+        // improve-notch-island).
         add(KeyChord(KeyChord.space, [.control, .shift]), "Pause or Resume Dictation", "add-dictation", .global)
         add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
         add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
         add(KeyChord("r", [.option, .command]), "Start or Stop Recording", "add-meeting-capture", .global)
+        add(KeyChord("n", [.control, .shift, .command]), "Show Halo Controls", "improve-notch-island", .global)
+        add(KeyChord("h", [.control, .shift, .command]), "Hide While Presenting", "improve-notch-island", .global)
 
         // Reserved by planned changes (synthesis 5.5).
         add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)

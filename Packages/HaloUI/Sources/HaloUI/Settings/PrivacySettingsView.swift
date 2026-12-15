@@ -1,5 +1,9 @@
 import SwiftUI
 
+public enum DictationDeletion: Equatable, Sendable {
+    case finished, failed, cleanupIncomplete
+}
+
 /// The Privacy pane: everything stays on this Mac, the permissions Halo asks for today, the one way data leaves
 /// (model downloads), and delete controls for data that exists.
 public struct PrivacySettingsViewState: Sendable, Equatable {
@@ -30,19 +34,30 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         public var confirmation: String?
         /// The library is open, so Delete All Dictations can act; the button is absent otherwise.
         public var canDeleteAll: Bool
-        /// True after Delete All Dictations failed; the pane says so under the button.
-        public var deleteAllFailed: Bool
+        public var deletion: DictationDeletion
+        /// True after a shorter choice was refused because the library is not open, so Halo could not count what it
+        /// would delete; the pane says so under the pickers.
+        public var needsLibrary: Bool
+
+        public var deletionWarning: String? {
+            switch deletion {
+            case .finished: nil
+            case .failed: "Couldn't delete your dictations. They are still on this Mac."
+            case .cleanupIncomplete: DictationsCopy.deleteCleanupIncomplete
+            }
+        }
 
         public init(
             keep: String, audio: String, audioChoices: [String], confirmation: String? = nil, canDeleteAll: Bool = true,
-            deleteAllFailed: Bool = false
+            deletion: DictationDeletion = .finished, needsLibrary: Bool = false
         ) {
             self.keep = keep
             self.audio = audio
             self.audioChoices = audioChoices
             self.confirmation = confirmation
             self.canDeleteAll = canDeleteAll
-            self.deleteAllFailed = deleteAllFailed
+            self.deletion = deletion
+            self.needsLibrary = needsLibrary
         }
 
         /// 30 days (synthesis section 11), audio with the dictation, every audio choice offered.
@@ -104,10 +119,12 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let deleteModelsTitle = "Delete Downloaded Models"
     public static let deleteModelsConfirm =
         "Delete every model Halo has downloaded? Dictation needs Parakeet Ultra, and you can download the models again later."
+    /// Reset Settings, in Privacy and Advanced alike.
     public static let resetSettingsTitle = "Reset Settings"
     public static let resetSettingsConfirm =
-        "Reset dictation, dictation history and the speech engine choice to their defaults? Downloaded models "
-        + "stay, and Halo asks before deleting any dictation."
+        "Reset every Dictation setting (shortcuts, microphone, cleanup and learning included), the speech engine "
+        + "choice and dictation history to their defaults? Your dictionary, snippets and downloaded models stay, "
+        + "and Halo asks before deleting any dictation."
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
 
@@ -121,7 +138,9 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let deleteAllConfirm =
         "Delete every dictation and its audio from this Mac? Meetings and notes stay. This can't be undone."
     public static let shortenConfirmTitle = "Delete Now"
-    public static let deleteAllFailed = "Couldn't delete your dictations. They are still on this Mac."
+    public static let needsLibrary =
+        "Halo can't open its encrypted library right now, so it can't count what a shorter time would delete. "
+        + "Your dictations and their audio keep their current times."
 
     public static let meetingsTitle = "Meetings"
     public static let meetingAudioTitle = "Keep my meeting audio"
@@ -130,7 +149,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let meetingsFooter =
         "Encrypted on this Mac. Transcripts stay. These windows apply to deleted meetings in Trash too."
     public static let untilTranscribedNote =
-        "Removes the audio that later passes need, such as telling voices apart."
+        "Deletes a meeting's audio once its final transcript is written, so it can't be replayed or transcribed again."
     public static let deleteMeetingAudioTitle = "Delete All Meeting Audio…"
     public static let deleteMeetingAudioConfirmTitle = "Delete All Meeting Audio"
     public static let deleteMeetingAudioConfirm =
@@ -320,16 +339,14 @@ public struct PrivacySettingsActions: Sendable {
 
 public struct PrivacySettingsView: View {
     private typealias S = PrivacySettingsViewState
-    private static let meetingsSectionID = "privacy-meetings"
 
     private let state: PrivacySettingsViewState
     private let actions: PrivacySettingsActions
+    private static let meetingsSectionID = "privacy-meetings"
+
     private let offline: Binding<Bool>?
     private let scrollToMeetings: Bool
-    @State private var confirmDelete = false
-    @State private var confirmReset = false
-    @State private var confirmDeleteAll = false
-    @State private var confirmDeleteMeetingAudio = false
+    @State private var confirm: Confirm?
 
     public init(
         state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil,
@@ -403,29 +420,26 @@ public struct PrivacySettingsView: View {
                 SettingsLine(text: S.personalizationLine)
                 Button(S.policyTitle) { actions.openPolicy() }
                 Button(S.termsTitle) { actions.openTerms() }
-                Button(S.deleteModelsTitle, role: .destructive) { confirmDelete = true }
-                Button(S.resetSettingsTitle, role: .destructive) { confirmReset = true }
+                Button(S.deleteModelsTitle, role: .destructive) { confirm = .deleteModels }
+                Button(S.resetSettingsTitle, role: .destructive) { confirm = .resetSettings }
             } header: {
                 Text(S.dataTitle)
             }
         }
-        .confirmationDialog(S.deleteModelsTitle, isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button(S.deleteModelsTitle, role: .destructive) { actions.deleteModels() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(S.deleteModelsConfirm)
-        }
-        .confirmationDialog(S.resetSettingsTitle, isPresented: $confirmReset, titleVisibility: .visible) {
-            Button(S.resetSettingsTitle, role: .destructive) { actions.resetSettings() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(S.resetSettingsConfirm)
-        }
-        .confirmationDialog(S.deleteAllConfirmTitle, isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-            Button(S.deleteAllConfirmTitle, role: .destructive) { actions.deleteAllDictations() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(S.deleteAllConfirm)
+        // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119).
+        .sheet(item: $confirm) { asked in
+            HaloDestructiveConfirmation(
+                title: asked.title, message: asked.message, confirmTitle: asked.title,
+                cancel: { confirm = nil },
+                confirm: {
+                    switch asked {
+                    case .deleteModels: actions.deleteModels()
+                    case .resetSettings: actions.resetSettings()
+                    case .deleteAll: actions.deleteAllDictations()
+                    case .deleteMeetingAudio: actions.deleteAllMeetingAudio()
+                    }
+                    confirm = nil
+                })
         }
         .sheet(isPresented: shortening) {
             if let question = state.history.confirmation {
@@ -434,14 +448,6 @@ public struct PrivacySettingsView: View {
                     title: question, confirmTitle: S.shortenConfirmTitle,
                     cancel: actions.cancelHistoryChange, confirm: actions.confirmHistoryChange)
             }
-        }
-        .confirmationDialog(
-            S.deleteMeetingAudioConfirmTitle, isPresented: $confirmDeleteMeetingAudio, titleVisibility: .visible
-        ) {
-            Button(S.deleteMeetingAudioConfirmTitle, role: .destructive) { actions.deleteAllMeetingAudio() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(S.deleteMeetingAudioConfirm)
         }
         .sheet(isPresented: shorteningMeetings) {
             if let question = state.meetings.confirmation {
@@ -468,7 +474,7 @@ public struct PrivacySettingsView: View {
                 SettingsLine(text: S.untilTranscribedNote)
             }
             if state.meetings.canDeleteAll {
-                Button(S.deleteMeetingAudioTitle, role: .destructive) { confirmDeleteMeetingAudio = true }
+                Button(S.deleteMeetingAudioTitle, role: .destructive) { confirm = .deleteMeetingAudio }
                 if state.meetings.deleteAllFailed {
                     HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                         StatusGlyph(.attention)
@@ -502,12 +508,19 @@ public struct PrivacySettingsView: View {
             Picker(S.audioTitle, selection: binding(state.history.audio, actions.setAudio)) {
                 ForEach(state.shownAudioOptions) { Text($0.title).tag($0.id) }
             }
+            if state.history.needsLibrary {
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                    StatusGlyph(.attention)
+                    SettingsLine(text: S.needsLibrary)
+                }
+                .accessibilityElement(children: .combine)
+            }
             if state.history.canDeleteAll {
-                Button(S.deleteAllTitle, role: .destructive) { confirmDeleteAll = true }
-                if state.history.deleteAllFailed {
+                Button(S.deleteAllTitle, role: .destructive) { confirm = .deleteAll }
+                if let warning = state.history.deletionWarning {
                     HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                         StatusGlyph(.attention)
-                        SettingsLine(text: S.deleteAllFailed)
+                        SettingsLine(text: warning)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -516,6 +529,31 @@ public struct PrivacySettingsView: View {
             Text(S.historyTitle)
         } footer: {
             SettingsLine(text: S.historyFooter)
+        }
+    }
+
+    /// The pane's destructive confirmations.
+    private enum Confirm: Identifiable {
+        case deleteModels, resetSettings, deleteAll, deleteMeetingAudio
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .deleteModels: S.deleteModelsTitle
+            case .resetSettings: S.resetSettingsTitle
+            case .deleteAll: S.deleteAllConfirmTitle
+            case .deleteMeetingAudio: S.deleteMeetingAudioConfirmTitle
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .deleteModels: S.deleteModelsConfirm
+            case .resetSettings: S.resetSettingsConfirm
+            case .deleteAll: S.deleteAllConfirm
+            case .deleteMeetingAudio: S.deleteMeetingAudioConfirm
+            }
         }
     }
 

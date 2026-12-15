@@ -204,7 +204,15 @@ When the default input is a Bluetooth device the Microphone step SHALL say that 
 - **THEN** Halo retries the capture on each 500 ms check without leaving the step, and an engine start error reads as the no-sound state, not "Connect a microphone."
 
 ### Requirement: Download consent on Welcome
-The Welcome step SHALL state before its primary action that Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. Get Started SHALL store download consent and install `ModelRegistry.onboarding` one model at a time, in order, while the user continues. Download Later SHALL store no consent, and the ledger SHALL then offer Download Models. Onboarding SHALL make no other network request.
+The Welcome step SHALL state before its primary action that Get Started downloads the checked models, with their size, from Hugging Face, and SHALL show neither that line nor Download Later when none is left to download. Get Started SHALL store download consent and install `ModelRegistry.onboarding` one model at a time, in order, while the user continues. Download Later SHALL store no consent, and the ledger SHALL then offer Download Models. Onboarding SHALL make no other network request.
+
+#### Scenario: Default checklist size
+- **WHEN** Welcome shows with the default checklist and nothing installed
+- **THEN** the line reads that Get Started downloads the checked models (1.1 GB, once) from Hugging Face
+
+#### Scenario: Nothing left to download
+- **WHEN** every checked model is already on this Mac
+- **THEN** Welcome shows no download line and no Download Later, and Get Started continues setup
 
 #### Scenario: Get Started
 - **WHEN** the user presses Get Started
@@ -252,7 +260,11 @@ A download, space or integrity failure, and Parakeet Ultra's engine failing or n
 
 #### Scenario: Engine does not start
 - **WHEN** Ultra reports `.failed` or is not ready 180 seconds after its install
-- **THEN** the row says "Parakeet Ultra couldn't start." and Try Again polls `prepare()` again
+- **THEN** the row says "Parakeet Ultra couldn't start." and Try Again starts the load and its polling again
+
+#### Scenario: A failed engine load is not restarted
+- **WHEN** Ultra's load fails while onboarding follows it
+- **THEN** the row shows the failure at the next poll, within about a second, and no new load starts until Try Again
 
 ### Requirement: Try it without an input device
 With the Microphone allowed but no usable input device, Try it SHALL show "Connect a microphone." with Open Sound Settings and Skip in place of the Hold to Talk control, and SHALL pick up a device connected later.

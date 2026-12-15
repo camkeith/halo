@@ -60,10 +60,12 @@ extension ResourceCoordinator: ModelInstalling {}
 
     /// Starts the sequence unless one is already running. `ids` is the checked selection, in registry order.
     /// A model in `skipped` stays out. A ready model is left alone (`install` returns nil). An empty selection
-    /// does not start.
+    /// does not start. A model whose files failed their SHA-256 is left out: only the user's Repair, Try Again or
+    /// Re-download downloads it again (add-model-self-test D17).
     func start(_ ids: [String] = ModelRegistry.onboarding.map(\.id)) {
         guard let startupPermit else { return }
         self.startupPermit = nil
+        let ids = ids.filter { !DamagedModels.isDamaged(installer.readiness[$0]) }
         guard task == nil, !ids.isEmpty, !isPaused else { return }
         guard (try? egress.check(startupPermit)) != nil else { return pause() }
         run(ids, permit: startupPermit)
@@ -101,6 +103,14 @@ extension ResourceCoordinator: ModelInstalling {}
     func skip(_ id: ModelSpec.ID) {
         skipped.insert(id)
         storeRemoved()
+    }
+
+    /// Settings' Remove and Delete Downloaded Models: each model stays out of the next launch's resume until a
+    /// Download asks for it again, then the installer deletes its files one at a time.
+    func remove(_ ids: [ModelSpec.ID]) {
+        for id in ids { skip(id) }
+        let installer = installer
+        Task { for id in ids { await installer.remove(id) } }
     }
 
     /// Retries only the failed model, without resuming an interrupted checklist or changing its consent.

@@ -13,6 +13,8 @@ protocol DictationHistoryStore: Sendable {
     func appendJournal(id: UUID, samples: [Float]) async throws
     func finishDictationJournal(id: UUID, text: DictationTextFields) async throws
     func markUntranscribed(id: UUID) async throws
+    func dictation(id: String) async throws -> DictationRecord?
+    func readSamples(recordingID: String) async throws -> [Float]
     func discardDictation(id: UUID) async throws
     func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws
     func runRetention(at instant: Date) async throws
@@ -24,7 +26,9 @@ extension LocalStore: DictationHistoryStore {}
 enum DictationHistoryChange: Sendable, Equatable {
     case changed(id: String)
     case removed(id: String)
-    /// Many rows may have changed (a retention sweep, Delete All): reload.
+    /// Delete All committed. Its exact removals already reached the in-memory consumers on the main actor.
+    case deletedAll
+    /// Many rows may have changed (a retention sweep): reload.
     case reloaded
     /// Launch recovery started transcribing this dictation; a `changed` for it follows when the pass ends.
     case transcribing(id: String)
@@ -67,18 +71,19 @@ actor DictationHistory {
 
     private let events: AsyncStream<Event>.Continuation
     private let settings: DictationHistorySettings
-    private let stopPlayback: @MainActor @Sendable () -> Void
+    /// Pauses the transcript player when a dictation is about to capture (add-transcript-player D8).
+    private let pausePlayback: @MainActor @Sendable () -> Void
     /// Mirrors `store != nil` for `isKeeping` on the main actor.
     private let attached = Mutex(false)
     private var store: (any DictationHistoryStore)?
     private var sessions: [UUID: Session] = [:]
     private var subscribers: [UUID: AsyncStream<DictationHistoryChange>.Continuation] = [:]
 
-    init(settings: DictationHistorySettings, stopPlayback: @escaping @MainActor @Sendable () -> Void) {
+    init(settings: DictationHistorySettings, pausePlayback: @escaping @MainActor @Sendable () -> Void) {
         let (stream, continuation) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: .unbounded)
         events = continuation
         self.settings = settings
-        self.stopPlayback = stopPlayback
+        self.pausePlayback = pausePlayback
         Task { [weak self] in
             for await event in stream { await self?.apply(event) }
         }
@@ -93,9 +98,9 @@ actor DictationHistory {
     nonisolated var sink: DictationHistorySink {
         let events = events
         let settings = settings
-        let stopPlayback = stopPlayback
+        let pausePlayback = pausePlayback
         return DictationHistorySink(
-            willCapture: { stopPlayback() },
+            willCapture: { pausePlayback() },
             began: { start in events.yield(.began(start, Self.windows(settings, start: start.startedAt))) },
             audio: { id, samples in events.yield(.audio(id, samples)) },
             transcribed: { id, text in events.yield(.transcribed(id, text)) },
@@ -118,6 +123,28 @@ actor DictationHistory {
     /// Waits until every event enqueued before the call has been applied.
     nonisolated func flush() async {
         await withCheckedContinuation { events.yield(.barrier($0)) }
+    }
+
+    /// Confirm the settled session has a completed transcript, not just a recording journal.
+    func hasCommittedTranscript(session: UUID) async -> Bool {
+        await flush()
+        guard !Task.isCancelled, let store,
+            let record = try? await store.dictation(id: Self.key(session))
+        else { return false }
+        return record.state == .done
+    }
+
+    /// Only the exact failed session's committed, readable audio earns a Retry notice.
+    func hasRetryAudio(session: UUID) async -> Bool {
+        guard await isKeeping, !Task.isCancelled else { return false }
+        // The controller enqueues the terminal journal event before it publishes the settled signal.
+        await flush()
+        guard !Task.isCancelled, let store, let record = try? await store.dictation(id: Self.key(session)),
+            record.state == .untranscribed, record.hasAudio, !record.audioUnreadable,
+            let recordingID = record.recordingID,
+            let samples = try? await store.readSamples(recordingID: recordingID)
+        else { return false }
+        return !samples.isEmpty
     }
 
     /// The changes from now on, in order, until the stream is dropped.
@@ -145,7 +172,8 @@ actor DictationHistory {
     }
 
     /// The stored outcome for how a transcribed session ended (D1). `discarded` never follows `transcribed`; it is
-    /// stored as cancelled if it ever does.
+    /// stored as cancelled if it ever does. A secure-field outcome maps to `held` here but is never stored: `settle`
+    /// discards that session instead (fix-secure-field-history D3).
     static func outcomeCode(_ outcome: DictationOutcome) -> DictationOutcomeCode {
         switch outcome {
         case .inserted(.verified): .inserted
@@ -250,6 +278,11 @@ actor DictationHistory {
         guard let session = sessions[id] else { return }
         guard session.windows.keep else {
             await discard(id, reason: "notKept")
+            return
+        }
+        // A password-field target keeps nothing, even if a caller sent its words first (fix-secure-field-history D3).
+        if case .failed(.notInserted(.secureField, _)) = outcome {
+            await discard(id, reason: "secureField")
             return
         }
         sessions[id] = nil

@@ -72,10 +72,76 @@ enum AudioFile {
         case recording, dictation, meeting
     }
 
+    /// The whole recording as an array (recovery and retry). Pre-sized from the frame headers so growth never frees
+    /// plaintext unzeroed; each frame's plaintext is zeroed after it is decoded (add-transcript-player D9). The array
+    /// it returns is outside that guarantee.
     static func readSamples(from url: URL, fileKey: SymmetricKey, context: ReadContext = .recording) throws -> [Float] {
-        let read = try readCompleteFrames(from: url, fileKey: fileKey, context: context)
-        guard !read.corrupt, !read.tornTail else { throw StoreError.invalidAudio }
-        return read.samples
+        let buffer = try readSampleBuffer(from: url, fileKey: fileKey, context: context)
+        defer { buffer.zero() }
+        return buffer.withSamples(in: 0..<buffer.count) { Array($0) } ?? []
+    }
+
+    /// Called with each frame's plaintext after it was zeroed (tests only).
+    @TaskLocal static var scratchObserver: (@Sendable (Data) -> Void)?
+
+    /// The whole recording in one zeroable buffer (add-transcript-player D9): the frame headers are read first to size
+    /// it, then each frame is decrypted and decoded straight into its slice and its plaintext zeroed before the next.
+    /// Throws `invalidAudio` for a torn or corrupt file, as `readSamples` always has. Both sample formats are read
+    /// (add-meeting-capture D6).
+    static func readSampleBuffer(from url: URL, fileKey: SymmetricKey, context: ReadContext = .recording) throws
+        -> DecryptedSamples
+    {
+        let file = try Data(contentsOf: url)
+        let (uuid, noncePrefix, format, version) = try parseHeader(file, context: context)
+        let width = format.bytesPerSample
+        // Pass 1: validate the frame headers and sum the samples.
+        var frames: [(index: UInt32, start: Int, samples: Int)] = []
+        var offset = headerLength
+        var expected: UInt32 = 0
+        var total = 0
+        while offset < file.count {
+            guard offset + 12 <= file.count else { throw StoreError.invalidAudio }
+            let plainCount = Int(readUInt32(file, at: offset + 4))
+            let cipherCount = Int(readUInt32(file, at: offset + 8))
+            guard readUInt32(file, at: offset) == expected, plainCount > 0, plainCount.isMultiple(of: width),
+                plainCount <= samplesPerFrame * width, cipherCount == plainCount + 16,
+                offset + 12 + cipherCount <= file.count
+            else { throw StoreError.invalidAudio }
+            frames.append((expected, offset, plainCount / width))
+            total += plainCount / width
+            offset += 12 + cipherCount
+            expected += 1
+        }
+        let legacyMeeting = context == .meeting && version == 1
+        if legacyMeeting && frames.isEmpty { throw StoreError.invalidAudio }
+        func open(at offset: Int, index: UInt32) -> (plain: Data, end: Int)? {
+            openFrame(
+                file, at: offset, index: index, recordingID: uuid, noncePrefix: noncePrefix, fileKey: fileKey,
+                format: format, version: version)
+        }
+        // Pass 2: decrypt each frame into its slice.
+        let buffer = DecryptedSamples(count: total)
+        var position = 0
+        do {
+            for frame in frames {
+                guard var opened = open(at: frame.start, index: frame.index) else { throw StoreError.invalidAudio }
+                defer {
+                    opened.plain.resetBytes(in: 0..<opened.plain.count)
+                    scratchObserver?(opened.plain)
+                }
+                if frame.index == 0, legacyMeeting {
+                    try checkLegacyFormat(firstFrameBytes: opened.plain.count, format: format) {
+                        open(at: opened.end, index: 1) != nil
+                    }
+                }
+                try buffer.write(frame: opened.plain, format: format, at: position)
+                position += frame.samples
+            }
+        } catch {
+            buffer.zero()
+            throw error
+        }
+        return buffer
     }
 
     /// Bytes on disk for one frame of `samples` samples.
@@ -160,7 +226,8 @@ enum AudioFile {
                 format: format, version: version)
         }
         while offset < file.count {
-            guard let frame = open(at: offset, index: expected), let decoded = decode(frame.plain, format: format)
+            // Each frame's plaintext and decoded copy are zeroed once handed on (add-transcript-player D9).
+            guard var frame = open(at: offset, index: expected), var decoded = decode(frame.plain, format: format)
             else {
                 // A header-only journal is empty. Any data after it with no verified first frame is evidence
                 // to retain, including a complete frame whose tag failed.
@@ -182,6 +249,8 @@ enum AudioFile {
             }
             body(decoded)
             samples += decoded.count
+            frame.plain.resetBytes(in: 0..<frame.plain.count)
+            decoded.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
             offset = frame.end
             expected += 1
         }
@@ -252,6 +321,47 @@ enum AudioFile {
             throw StoreError.invalidAudio
         }
         return samples
+    }
+
+    /// Checks the recording binding and one complete encrypted frame without replay or repair. Accepts every header
+    /// a reader accepts, a meeting track's 16-bit frames included (add-meeting-capture D6).
+    static func authenticatesFirstFrame(_ handle: FileHandle, id: UUID, fileKey: SymmetricKey, interrupted: Bool) throws
+        -> Bool
+    {
+        let limit = headerLength + frameLength(samples: samplesPerFrame, format: .float32)
+        var bytes = Data()
+        while bytes.count < limit {
+            guard let chunk = try handle.read(upToCount: limit - bytes.count), !chunk.isEmpty else { break }
+            bytes.append(chunk)
+        }
+        let header = try parseHeader(bytes, context: .meeting)
+        guard header.recordingID == id else { throw StoreError.invalidAudio }
+        if bytes.count == headerLength { return false }
+        if interrupted && isIncompleteFirstFrame(bytes, format: header.format) { return false }
+        guard
+            openFrame(
+                bytes, at: headerLength, index: 0, recordingID: id, noncePrefix: header.noncePrefix, fileKey: fileKey,
+                format: header.format, version: header.version)
+                != nil
+        else { throw StoreError.invalidAudio }
+        return true
+    }
+
+    /// A plausible short write has no tag to verify. It must never count as evidence for the audio key.
+    private static func isIncompleteFirstFrame(_ file: Data, format: SampleFormat) -> Bool {
+        let count = file.count - headerLength
+        let width = UInt32(format.bytesPerSample)
+        var fields = file.subdata(in: headerLength..<min(file.count, headerLength + 12))
+        fields.append(Data(count: 12 - fields.count))
+        let plain = readUInt32(fields, at: 4)
+        guard readUInt32(fields, at: 0) == 0, plain.isMultiple(of: width), plain <= UInt32(samplesPerFrame) * width,
+            count < 8 || plain > 0
+        else { return false }
+        var cipherLength = Data()
+        append(plain + 16, to: &cipherLength)
+        let available = min(4, max(0, count - 8))
+        return fields[8..<(8 + available)].elementsEqual(cipherLength.prefix(available))
+            && count < 12 + Int(plain) + 16
     }
 
     /// Frame `index` at `offset`, decrypted, and the offset after it; nil when its header, length or tag fails.

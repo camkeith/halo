@@ -84,6 +84,15 @@ public protocol SlidingSession: Sendable {
 public protocol SpeechRecognizerBackend: Sendable {
     func installedLanguages() async -> Set<DictationLanguage>
     func makeSession(language: DictationLanguage) async throws -> any TranscriptionSession
+    /// A session that also reports word times (add-transcript-player D4), for a `history` timing pass.
+    func makeTimedSession(language: DictationLanguage) async throws -> any WordTimedSession
+}
+
+extension SpeechRecognizerBackend {
+    /// Backends without word ranges cannot serve a timing pass.
+    public func makeTimedSession(language: DictationLanguage) async throws -> any WordTimedSession {
+        throw SpeechServiceError.noEngine(language)
+    }
 }
 
 /// A loaded voice detector (Silero VAD, add-meeting-capture D10). Each session opens its own stream.

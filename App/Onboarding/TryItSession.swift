@@ -7,10 +7,15 @@ import Observation
 /// What Try it needs before it can record (design.md D10 "Readiness"), read from the model on demand.
 struct TryItConditions {
     var microphone: MicrophoneAccess
-    /// The speech service's latest `prepare()` answer; nil until it answers.
+    /// The speech service's latest status; nil until it answers.
     var status: SpeechServiceStatus?
-    /// Why it waits, from the ledger's Parakeet Ultra row.
+    /// The engine Try it routes to (add-model-self-test D9). Another one may write while this one loads.
+    var engine = SpeechEngineID.ultra
+    /// Why it waits, from the ledger row and the check of the engine Try it routes to (add-model-self-test D9).
     var wait: WaitReason
+    /// That engine passed its check on this Mac, so Try it never records into an engine that failed or is
+    /// still being checked.
+    var engineChecked = true
 }
 
 /// What Try it cleans its transcript with (add-dictation-cleanup D15): the user's cleanup settings, the speech
@@ -49,6 +54,9 @@ struct TryItCleanup {
     /// The fastest measured test in this process, in seconds, for the Complete step.
     private(set) var fastest: Double?
 
+    /// Recording or transcribing (hands-free included): model checks wait (add-model-self-test D7).
+    var isBusy: Bool { activity != .idle }
+
     private enum Activity: Equatable { case idle, recording, writing }
     /// What started a recording: the dictation key (or the fallback chord) or the Hold to Talk control.
     private enum Source { case key, control }
@@ -65,6 +73,8 @@ struct TryItCleanup {
     @ObservationIgnored private let capture: () -> (any MicrophoneCapturing)?
     @ObservationIgnored private let transcriber: DictationTranscriber
     @ObservationIgnored private let conditions: () -> TryItConditions
+    /// The engine dictation would prefer: the pin, or the engine routed around a failed check (D9).
+    @ObservationIgnored private let preferredEngine: @MainActor () -> SpeechEngineID?
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let minimumHold: Duration
     @ObservationIgnored private let cap: Duration
@@ -80,6 +90,8 @@ struct TryItCleanup {
     @ObservationIgnored private var forward: Task<Bool, Never>?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var capTask: Task<Void, Never>?
+    /// The recording began while Try it's engine, Parakeet Ultra, was still loading.
+    @ObservationIgnored private var ultraWasLoading = false
     /// The press that stopped a hands-free recording; its release does nothing.
     @ObservationIgnored private var swallowRelease = false
     @ObservationIgnored private let voiceOver: @MainActor () -> Bool
@@ -93,6 +105,7 @@ struct TryItCleanup {
         conditions: @escaping () -> TryItConditions,
         settings: DictationSettings,
         cleanup: TryItCleanup,
+        preferredEngine: (@MainActor () -> SpeechEngineID?)? = nil,
         clock: any Clock<Duration> = ContinuousClock(),
         minimumHold: Duration = .milliseconds(300),
         cap: Duration = .seconds(15),
@@ -104,6 +117,7 @@ struct TryItCleanup {
         self.conditions = conditions
         self.settings = settings
         self.cleanup = cleanup
+        self.preferredEngine = preferredEngine ?? { settings.speechPin }
         self.clock = clock
         self.minimumHold = minimumHold
         self.cap = cap
@@ -138,7 +152,7 @@ struct TryItCleanup {
         case .denied, .restricted: return .microphoneNeeded(denied: true)
         }
         guard capture() != nil else { return .noInputDevice }
-        guard now.status?.canServe(language) == true else { return .waitingForModel(now.wait) }
+        guard now.engineChecked, now.status?.canServe(language) == true else { return .waitingForModel(now.wait) }
         return nil
     }
 
@@ -237,6 +251,8 @@ struct TryItCleanup {
         outcome = .ready
         activity = .recording
         sessionID = id
+        let now = conditions()
+        ultraWasLoading = now.engine == .ultra && now.status?.engines[.ultra] == .loading
         recordingCapture = capture
         recordings += 1
         // The step's meter already runs this capture; starting it again marks the press as the instant the
@@ -246,7 +262,7 @@ struct TryItCleanup {
         try? capture.start()
         let chunks = capture.beginRecording()
         let request = SpeechSessionRequest(
-            sessionID: id, language: language, preferredEngine: settings.speechPin)
+            sessionID: id, language: language, preferredEngine: preferredEngine())
         forward = Task { [transcriber] in
             await transcriber.prewarm(request.language, request.preferredEngine)
             do {
@@ -317,7 +333,8 @@ struct TryItCleanup {
         finish(
             .result(
                 text: text, hallmark: TryPhase.hallmark(engine: name, cleanup: model, seconds: seconds),
-                caption: engine == .ultra ? nil : TryPhase.fallbackCaption(engine: name), spoken: spoken))
+                caption: ultraWasLoading && engine != .ultra ? TryPhase.fallbackCaption(engine: name) : nil,
+                spoken: spoken))
     }
 
     private func finish(_ next: TryPhase) {

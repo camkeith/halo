@@ -7,21 +7,60 @@ import SwiftUI
 
 /// Maps `DictationState` onto the bar. HaloUI does not import HaloPlatform, so the cases live here.
 enum FloatingBarStateMap {
-    /// `saved` is whether a dictation is kept in Dictations now (add-dictation-history D13).
-    static func inputKind(_ state: DictationState, saved: Bool = false) -> FloatingBarInput.Kind {
+    /// What the bar may draw (improve-notch-island D7, D8).
+    enum Presentation: Equatable {
+        /// The bar is the surface.
+        case shows
+        /// The notch island is the surface; the bar stays hidden.
+        case yieldsToIsland
+        /// Halo hidden by the user: show only an admitted blocker or hide confirmation, or the O16 live mark.
+        case hidden(captureIndicator: Bool)
+        /// Hide While Presenting: order out at once, without a farewell frame.
+        case presenting
+        /// The screen is locked or asleep: order out at once, without a fade or input.
+        case screenUnavailable
+        /// Presenting with Halo's status item hidden: only the live mark, no notices, labels, words or names (O16).
+        case captureOnly
+
+        var showsCaptureIndicator: Bool {
+            self == .captureOnly || self == .hidden(captureIndicator: true)
+        }
+
+        func allowsNotice(_ notice: HaloNotice) -> Bool {
+            switch self {
+            case .shows: true
+            case .hidden: notice.tier == .p0 || notice.row == .c1
+            case .yieldsToIsland, .presenting, .screenUnavailable, .captureOnly: false
+            }
+        }
+
+        var isUserHidden: Bool {
+            if case .hidden = self { return true }
+            return false
+        }
+    }
+
+    /// The bar's kind for a dictation state. A failure draws nothing here: its notice comes from `NoticeCenter`
+    /// (improve-notch-island D16).
+    static func inputKind(_ state: DictationState, presentation: Presentation = .shows) -> FloatingBarInput.Kind {
+        switch presentation {
+        case .yieldsToIsland, .hidden(captureIndicator: false), .presenting, .screenUnavailable:
+            return .idle
+        case .captureOnly, .hidden(captureIndicator: true):
+            switch state {
+            case .listening, .paused: return .listening(labeled: false)
+            case .idle, .finalizing, .inserted, .failed: return .idle
+            }
+        case .shows:
+            break
+        }
         switch state {
-        case .idle:
-            .idle
-        case .listening(let mode, _):
-            .listening(labeled: mode != .pushToTalk)
-        case .paused:
-            .paused
-        case .finalizing:
-            .finalizing
-        case .inserted:
-            .inserted
-        case .failed(let failure):
-            if let notice = notice(failure, saved: saved) { .failed(notice) } else { .idle }
+        case .idle: return .idle
+        case .listening(let mode, _): return .listening(labeled: mode != .pushToTalk)
+        case .paused: return .paused
+        case .finalizing: return .finalizing
+        case .inserted: return .inserted
+        case .failed: return .idle
         }
     }
 
@@ -34,91 +73,75 @@ enum FloatingBarStateMap {
         }
     }
 
-    static func notice(_ failure: DictationFailure, saved: Bool = false) -> FloatingBarNotice? {
-        switch failure {
-        case .copiedInstead(.noTextField, _):
-            .noTextField(saved: saved)
-        case .copiedInstead(_, let appName):
-            .copiedInstead(appName: appName)
-        case .notInserted(.focusChanged, _):
-            .focusChanged
-        case .notInserted(.pausedTooLong, _):
-            .pausedTooLong
-        case .notInserted(.interrupted, _):
-            .interrupted
-        case .notInserted(.secureField, _):
-            .secureField
-        case .notInserted(.pasteboardRejected, _):
-            .pasteboardRejected
-        case .microphoneUnavailable:
-            .microphoneUnavailable
-        case .noSpeechEngine:
-            .noSpeechEngine
-        case .transcriptionFailed:
-            .transcriptionFailed
-        case .nothingHeard:
-            nil
+    static func input(
+        _ state: DictationState, presentation: Presentation, notice: HaloNotice? = nil,
+        levelDBFS: Double, reduceMotion: Bool, at: Date
+    ) -> FloatingBarInput {
+        if let notice, presentation.allowsNotice(notice) {
+            return FloatingBarInput(kind: .notice(notice), levelDBFS: levelDBFS, reduceMotion: reduceMotion, at: at)
         }
-    }
-
-    /// The dictation a notice's Open selects: the session of a saved no-field dictation (its last transcript), or the
-    /// newest recovered dictation. Nil when the notice has no Open.
-    static func openID(for notice: FloatingBarNotice, lastSession: UUID?, recoveredID: String?) -> String? {
-        switch notice {
-        case .noTextField(saved: true): lastSession.map(DictationHistory.key)
-        case .recovered: recoveredID
-        default: nil
-        }
+        return FloatingBarInput(
+            kind: inputKind(state, presentation: presentation), levelDBFS: levelDBFS,
+            reduceMotion: reduceMotion, at: at, markOnly: presentation.showsCaptureIndicator)
     }
 }
 
-/// Shows the floating bar for the live dictation controller, and for meetings (add-meeting-capture D15): a dictation
-/// shows its own states, and meeting mode returns when it is idle again. It never becomes key and never announces:
-/// `DictationController` and `MeetingAnnouncer` already speak the state.
+/// Shows the floating bar for the live dictation controller. It never becomes key and never announces:
+/// `DictationController` speaks the state, `NoticeCenter` the notices and `MeetingAnnouncer` the meetings. It also
+/// shows meetings (add-meeting-capture D15): a dictation shows its own states, and meeting mode returns when it is
+/// idle again.
 @MainActor final class FloatingBarController {
-    /// How long a notice the bar shows on its own (the recovered notice) stays, as the island's notices do.
-    static let noticeSeconds = Duration.seconds(4)
-    /// A confirmation waits longer, so there is time to read it and choose Add.
-    static let confirmSeconds = Duration.seconds(8)
-
-    /// A notice shown while no dictation runs: its words, the dictation its Open selects, and its Undo or Add.
-    private struct OwnNotice {
-        var notice: FloatingBarNotice
-        var id: String?
-        var action: (@MainActor () -> Void)?
-    }
-
     private let dictation: DictationController
-    /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
-    private let keepsDictations: @MainActor () -> Bool
-    /// Opens the main window on Dictations, selecting the given dictation.
-    private let openDictations: @MainActor (String?) -> Void
-    /// A notice shown while dictation is idle or has just inserted (the recovered notice, D4; learning and Teach
-    /// Halo, add-personalization D17). A dictation that starts replaces it.
-    private var ownNotice: OwnNotice?
-    /// A learning notice asked for during a dictation, shown when it ends (add-personalization D12).
-    private var pendingNotice: OwnNotice?
-    private var ownNoticeTask: Task<Void, Never>?
+    private let displays: () -> [FloatingBarPanel.Display]
+    private let pointer: () -> CGPoint
+    /// The recorded pause chord ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
+    private let pauseShortcut: @MainActor () -> String?
+    /// The notices' owner: it hands the bar the notice posted for it and runs its action (D16).
+    private let notices: NoticeCenter
+    /// The presentation `NoticeCenter` shows on the bar, nil when none.
+    private var notice: NoticeQueue.Shown?
+    private var captureSession: UUID?
+    /// Meeting mode and meeting notices; empty until `attach(meetings:)`.
+    private let meetings = FloatingBarMeetingFeed()
+    private var captureDisplay: UInt32?
+    private var noticeDisplay: UInt32?
     private var model = FloatingBarModel.hidden
+    #if DEBUG
+        var renderedModel: FloatingBarModel { model }
+    #endif
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?
-    /// Meeting mode and meeting notices; empty until `attach(meetings:)`.
-    private let meetings = FloatingBarMeetingFeed()
+    private var gettingReadyTask: Task<Void, Never>?
+    /// Syncs once when a running timer reaches an hour, so the bar widens for h:mm:ss.
+    private var hourTask: Task<Void, Never>?
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var displayObserver: NSObjectProtocol?
+    /// Whether the speech model is being prepared again after a macOS update (add-model-self-test D16); the app
+    /// binds it to the model checks.
+    var gettingReady: @MainActor () -> Bool = { false }
 
     init(
-        dictation: DictationController, keepsDictations: @escaping @MainActor () -> Bool = { false },
-        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
+        dictation: DictationController, notices: NoticeCenter,
+        displays: @escaping () -> [FloatingBarPanel.Display] = { FloatingBarPanel.Display.live() },
+        pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation },
+        pauseShortcut: @escaping @MainActor () -> String? = { nil }
     ) {
         self.dictation = dictation
-        self.keepsDictations = keepsDictations
-        self.openDictations = openDictations
+        self.notices = notices
+        self.displays = displays
+        self.pointer = pointer
+        self.pauseShortcut = pauseShortcut
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: NSWorkspace.shared, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.sync() }
+        }
+        displayObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPlacement() }
         }
     }
 
@@ -126,10 +149,12 @@ enum FloatingBarStateMap {
         if let reduceMotionObserver {
             NotificationCenter.default.removeObserver(reduceMotionObserver)
         }
+        if let displayObserver {
+            NotificationCenter.default.removeObserver(displayObserver)
+        }
     }
 
-    /// When the notch island is the active surface, the bar stays hidden (v1 meetings still use the bar).
-    private var yieldsToIsland = false
+    private(set) var presentation = FloatingBarStateMap.Presentation.shows
 
     func start() { observe() }
 
@@ -141,54 +166,15 @@ enum FloatingBarStateMap {
     }
 
     /// Whether the island, not the bar, shows dictation now.
-    var showsOnIsland: Bool { yieldsToIsland }
+    var showsOnIsland: Bool { presentation == .yieldsToIsland }
 
-    /// Shows the recovered notice once while dictation is idle, announced to VoiceOver (no dictation speaks for
-    /// it); a dictation that starts replaces it (D4).
-    func showRecovered(count: Int, newestID: String) {
-        guard Self.quiet(dictation.state) else { return }
-        ownNotice = nil
-        pendingNotice = OwnNotice(notice: .recovered(count: count), id: newestID)
-        sync()
-    }
-
-    /// Shows a learning or Teach Halo notice now, or after the dictation that is running ends (add-personalization
-    /// D12, D17); its action button runs `action`.
-    func showPersonal(_ notice: PersonalNotice) {
-        pendingNotice = OwnNotice(notice: notice.notice, action: notice.action)
-        sync()
-    }
-
-    /// Whether the bar may show its own notice: no dictation is running or failing.
-    private static func quiet(_ state: DictationState) -> Bool {
-        switch state {
-        case .idle, .inserted: true
-        case .listening, .paused, .finalizing, .failed: false
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation) {
+        guard self.presentation != presentation else { return }
+        self.presentation = presentation
+        if presentation.showsCaptureIndicator {
+            // Retire the previous frame before installing the mark-only view.
+            panel?.orderOutImmediately()
         }
-    }
-
-    /// Moves a waiting notice onto the bar, announced to VoiceOver as displayed (no dictation speaks for it), for
-    /// its lifetime.
-    private func presentPending() {
-        guard let pending = pendingNotice else { return }
-        pendingNotice = nil
-        ownNotice = pending
-        NSAccessibility.post(
-            element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: pending.notice.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        let lifetime = pending.notice.cancelTitle == nil ? Self.noticeSeconds : Self.confirmSeconds
-        ownNoticeTask?.cancel()
-        ownNoticeTask = Task { [weak self] in
-            try? await Task.sleep(for: lifetime)
-            guard !Task.isCancelled else { return }
-            self?.ownNotice = nil
-            self?.sync()
-        }
-    }
-
-    func setYieldsToIsland(_ yields: Bool) {
-        guard yieldsToIsland != yields else { return }
-        yieldsToIsland = yields
         sync()
     }
 
@@ -203,56 +189,102 @@ enum FloatingBarStateMap {
 
     private func sync() {
         let state = dictation.state
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        // Meetings stay on the bar even when the island shows dictation (notch island v1).
-        switch meetings.choice(dictationIdle: state == .idle, hideState: dictation.hideState) {
-        case .meeting(let meeting):
-            model = FloatingBarReducer.meeting(model, meeting, reduceMotion: reduceMotion)
-            present(model)
-            return
-        case .notice(let notice):
-            model = FloatingBarReducer.step(
-                model,
-                FloatingBarInput(
-                    kind: .failed(.meeting(notice)), levelDBFS: FloatingBarMotion.stoppedLevelDBFS,
-                    reduceMotion: reduceMotion, at: Date()))
-            present(model)
-            return
-        case .hidden:
-            model = FloatingBarReducer.step(
-                model, FloatingBarInput(kind: .idle, levelDBFS: 0, reduceMotion: reduceMotion, at: Date()))
-            present(model)
-            return
-        case .dictation:
-            break
-        }
-        if yieldsToIsland {
-            present(FloatingBarModel.hidden)
-            return
-        }
-        if Self.quiet(state) { presentPending() } else { ownNotice = nil }
-        let kind: FloatingBarInput.Kind =
-            if let ownNotice { .failed(ownNotice.notice) } else {
-                FloatingBarStateMap.inputKind(state, saved: keepsDictations())
+        switch state {
+        case .inserted:
+            break  // Ready is the final frame of the same capture.
+        default:
+            let session = FloatingBarStateMap.sessionID(state)
+            if captureSession != session {
+                captureSession = session
+                captureDisplay = nil
             }
-        let input = FloatingBarInput(kind: kind, levelDBFS: dictation.level, reduceMotion: reduceMotion, at: Date())
+        }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if presentation != .screenUnavailable {
+            // Meetings keep the bar even when the island shows dictation, and a user hide does not hide a live
+            // meeting (DESIGN.md Hidden); presenting hides both (the choice reads the hide state).
+            switch meetings.choice(dictationIdle: state == .idle, hideState: dictation.hideState) {
+            case .meeting(let meeting):
+                cancelWritingChecks()
+                hourTask?.cancel()
+                hourTask = nil
+                model = FloatingBarReducer.meeting(model, meeting, reduceMotion: reduceMotion)
+                present(model)
+                return
+            case .notice(let notice):
+                cancelWritingChecks()
+                model = FloatingBarReducer.step(
+                    model,
+                    FloatingBarInput(
+                        kind: .meetingNotice(notice), levelDBFS: FloatingBarMotion.stoppedLevelDBFS,
+                        reduceMotion: reduceMotion, at: Date()))
+                present(model)
+                return
+            case .hidden:
+                hideImmediately()
+                return
+            case .dictation:
+                break
+            }
+        }
+        if presentation == .screenUnavailable || presentation == .presenting || presentation == .yieldsToIsland {
+            hideImmediately()
+            return
+        }
+        var input = FloatingBarStateMap.input(
+            state, presentation: presentation, notice: notice?.notice,
+            levelDBFS: dictation.level,
+            reduceMotion: reduceMotion,
+            at: Date())
+        if case .finalizing = input.kind { input.gettingReady = gettingReady() }
+        if input.markOnly, input.kind == .idle {
+            hideImmediately()
+            return
+        }
         if let snapshot = listeningSnapshot(before: input) {
             model = FloatingBarReducer.step(model, snapshot)
         }
+        let noteBefore = model.writingNote
         model = FloatingBarReducer.step(model, input)
-        if case .finalizing = state {
+        if let note = model.writingNote, noteBefore == nil { notices.announce(note.text) }
+        if case .finalizing = input.kind {
             scheduleWritingCheck()
+            if input.gettingReady { scheduleGettingReadyCheck() }
         } else {
-            writingTask?.cancel()
-            writingTask = nil
+            cancelWritingChecks()
         }
+        scheduleHourCheck()
         let suppressed = hide.note(session: FloatingBarStateMap.sessionID(state))
-        if suppressed {
+        let showHiddenNotice = presentation.isUserHidden && model.notice != nil
+        if suppressed && !showHiddenNotice {
             var hidden = FloatingBarModel.hidden
             hidden.reduceMotion = model.reduceMotion
             present(hidden)
         } else {
             present(model)
+        }
+    }
+
+    private func hideImmediately() {
+        model = .hidden
+        cancelWritingChecks()
+        hourTask?.cancel()
+        hourTask = nil
+        panel?.orderOutImmediately()
+        panel?.update(model: .hidden, level: { FloatingBarMotion.loudnessFloorDBFS }, pause: {}, hide: {}, open: {})
+    }
+
+    /// A listening bar's timer turns h:mm:ss at an hour; one sync then widens the bar (DESIGN.md state table).
+    private func scheduleHourCheck() {
+        hourTask?.cancel()
+        hourTask = nil
+        guard case .listening = model.kind, model.frozenElapsed == nil else { return }
+        let remaining = FloatingBarFrame.hour - model.elapsed(at: Date())
+        guard remaining > 0 else { return }
+        hourTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(remaining + 0.05))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.sync() }
         }
     }
 
@@ -265,19 +297,83 @@ enum FloatingBarStateMap {
         }
     }
 
+    /// A second check once Writing has lasted `gettingReadyDelay`, only while the model is being prepared (D16).
+    private func scheduleGettingReadyCheck() {
+        guard gettingReadyTask == nil else { return }
+        gettingReadyTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FloatingBarMotion.gettingReadyDelay))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.sync() }
+        }
+    }
+
+    private func cancelWritingChecks() {
+        writingTask?.cancel()
+        writingTask = nil
+        gettingReadyTask?.cancel()
+        gettingReadyTask = nil
+    }
+
     private func present(_ model: FloatingBarModel) {
         guard model.kind != .hidden else {
-            panel?.update(model: model, actions: actions)
+            panel?.update(
+                model: model,
+                level: { [weak self] in self?.level ?? FloatingBarMotion.loudnessFloorDBFS },
+                pause: { [weak self] in self?.pauseTapped() },
+                hide: { [weak self] in self?.hideCurrent() },
+                open: {})
             panel?.dismiss(reduceMotion: model.reduceMotion)
             return
         }
-        let panel = self.panel ?? FloatingBarPanel(actions: actions)
+        let panel = self.panel ?? makePanel()
         self.panel = panel
-        panel.update(model: model, actions: actions)
-        panel.place(model: model)
+        let presentationID = notice?.presentationID
+        panel.update(
+            model: model,
+            level: { [weak self] in self?.level ?? FloatingBarMotion.loudnessFloorDBFS },
+            pause: { [weak self] in self?.pauseTapped() },
+            hide: { [weak self] in self?.hideCurrent() },
+            open: { [weak self] in
+                guard let self else { return }
+                if case .meeting = model.kind {
+                    self.meetings.openMeeting()
+                    return
+                }
+                guard case .notice(let notice) = model.kind, let presentationID,
+                    self.presentation.allowsNotice(notice)
+                else { return }
+                self.notices.actOnCard(notice, presentationID: presentationID, surface: .floatingBar)
+            }, pauseShortcut: showsMeeting ? nil : pauseShortcut(),
+            stop: { [weak self] in self?.meetings.stop() },
+            meetingAction: { [weak self] action in self?.meetings.perform(action) })
+        panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
         if !panel.isVisible || panel.isDismissing {
-            panel.present(reduceMotion: model.reduceMotion)
+            panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
+        } else {
+            panel.ignoresMouseEvents = model.markOnly
         }
+        panel.trackNotice(model.notice) { [weak self] hovering, notice in
+            self?.notices.setFloatingHover(hovering, for: notice)
+        }
+    }
+
+    private func refreshPlacement() {
+        guard let panel, panel.isVisible, !panel.isDismissing, model.kind != .hidden else { return }
+        panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
+    }
+
+    private func usableFrame(forNotice: Bool) -> CGRect {
+        let displays = displays()
+        let selectedID = forNotice ? noticeDisplay : captureDisplay
+        if let selectedID, let screen = displays.first(where: { $0.id == selectedID }) {
+            return screen.usableFrame
+        }
+        let pointer = pointer()
+        guard let screen = displays.first(where: { $0.frame.contains(pointer) }) ?? displays.first else {
+            return CGRect(x: 0, y: 80, width: 800, height: 600)
+        }
+        if forNotice { noticeDisplay = screen.id } else { captureDisplay = screen.id }
+        return screen.usableFrame
     }
 
     /// The writing hold freezes `model.fill`. Record the live level on the first finalizing sample,
@@ -291,79 +387,62 @@ enum FloatingBarStateMap {
             at: input.at)
     }
 
-    /// The bar's closures. Each reads the model when called, so Pause, the level and Open follow a meeting or a
-    /// dictation, whichever the bar shows.
-    private var actions: FloatingBarPanel.Actions {
-        FloatingBarPanel.Actions(
-            level: { [weak self] in self?.level ?? FloatingBarMotion.loudnessFloorDBFS },
-            pause: { [weak self] in self?.pauseTapped() },
-            hide: { [weak self] in self?.hideCurrent() },
-            open: { [weak self] in self?.openTapped() },
-            cancel: { [weak self] in self?.cancelNotice() },
-            stop: { [weak self] in self?.meetings.stop() },
-            noticeAction: { [weak self] action in self?.meetings.perform(action) })
-    }
-
-    private var showsMeeting: Bool {
-        if case .meeting = model.kind { true } else { false }
-    }
-
-    private var level: Double { showsMeeting ? meetings.level : dictation.level }
-
-    private func pauseTapped() {
-        if showsMeeting { meetings.togglePause() } else { dictation.togglePause() }
-    }
-
-    private func openTapped() {
-        if showsMeeting { meetings.openMeeting() } else { openFromNotice() }
-    }
-
-    /// The notice's action: a learning notice's Undo or a confirmation's Add, otherwise Open, the main window on
-    /// Dictations with its dictation selected.
-    private func openFromNotice() {
-        guard case .notice(let notice) = model.kind else { return }
-        if let own = ownNotice, own.notice == notice, let action = own.action {
-            ownNotice = nil
-            action()
-            sync()
-            return
-        }
-        let id = FloatingBarStateMap.openID(
-            for: notice, lastSession: dictation.lastTranscript?.sessionID, recoveredID: ownNotice?.id)
-        ownNotice = nil
-        openDictations(id)
-        sync()
-    }
-
-    /// A confirmation's Cancel: the notice closes and nothing is stored.
-    private func cancelNotice() {
-        ownNotice = nil
-        sync()
-    }
-
     private func hideCurrent() {
         hide.hide(session: FloatingBarStateMap.sessionID(dictation.state))
         var hidden = FloatingBarModel.hidden
         hidden.reduceMotion = model.reduceMotion
         present(hidden)
     }
+
+    private func makePanel() -> FloatingBarPanel {
+        FloatingBarPanel(
+            level: { [weak self] in self?.level ?? FloatingBarMotion.loudnessFloorDBFS },
+            pause: { [weak self] in self?.pauseTapped() },
+            hide: { [weak self] in self?.hideCurrent() },
+            open: {})
+    }
+
+    private var showsMeeting: Bool {
+        if case .meeting = model.kind { true } else { false }
+    }
+
+    /// The level, Pause and the body follow a meeting or a dictation, whichever the bar shows.
+    private var level: Double { showsMeeting ? meetings.level : dictation.level }
+
+    private func pauseTapped() {
+        if showsMeeting { meetings.togglePause() } else { dictation.togglePause() }
+    }
 }
 
 /// The non-activating panel. Clicks on its buttons work; it does not take key focus from the app being dictated into.
 @MainActor final class FloatingBarPanel: NSPanel {
-    /// What the bar's level, buttons and body do.
-    struct Actions {
-        var level: @MainActor () -> Double
-        var pause: () -> Void
-        var hide: () -> Void
-        var open: () -> Void
-        var cancel: () -> Void
-        var stop: () -> Void
-        var noticeAction: (MeetingNoticeAction) -> Void
+    struct Display {
+        var id: UInt32
+        var frame: CGRect
+        var usableFrame: CGRect
+
+        @MainActor static func live() -> [Self] {
+            var screens = NSScreen.screens
+            if let main = NSScreen.main, let index = screens.firstIndex(of: main) {
+                screens.insert(screens.remove(at: index), at: 0)
+            }
+            return screens.compactMap { screen in
+                guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+                else { return nil }
+                var usable = screen.visibleFrame
+                let top = screen.frame.maxY - screen.safeAreaInsets.top
+                usable.size.height = min(usable.height, top - usable.minY)
+                return .init(id: id.uint32Value, frame: screen.frame, usableFrame: usable)
+            }
+        }
     }
 
     private let hosting: FirstMouseHostingView<FloatingBarView>
-    private var placedSize: CGSize = .zero
+    #if DEBUG
+        /// The exact callback passed to the hosted button, for testing retained actions.
+        private(set) var noticeAction: (() -> Void)?
+    #endif
+    private var placedFrame: CGRect?
     /// Bumped by present and dismiss. The fade completion orders out only when it is still current.
     private var presentation = 0
     fileprivate var isDismissing = false
@@ -372,8 +451,13 @@ enum FloatingBarStateMap {
     private var fadeStartedAt: CFTimeInterval = 0
     private var fadeDuration: CFTimeInterval = 0
 
-    init(actions: Actions) {
-        hosting = FirstMouseHostingView(rootView: Self.view(.hidden, actions))
+    init(
+        level: @escaping @MainActor () -> Double, pause: @escaping () -> Void, hide: @escaping () -> Void,
+        open: @escaping () -> Void
+    ) {
+        hosting = FirstMouseHostingView(
+            rootView: FloatingBarView(
+                model: .hidden, level: level, pause: pause, hide: hide, open: open, hostMaterial: true))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 120, height: 68),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -388,6 +472,8 @@ enum FloatingBarStateMap {
         animationBehavior = .none
         acceptsMouseMovedEvents = true
         sharingType = .none
+        // Halo stays inactive while you dictate into another app, so the controls' tags need this to show.
+        allowsToolTipsWhenApplicationIsInactive = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         contentView = Self.container(hosting: hosting, size: contentRect(forFrameRect: frame).size)
     }
@@ -425,29 +511,31 @@ enum FloatingBarStateMap {
         return mask
     }
 
-    func update(model: FloatingBarModel, actions: Actions) {
-        hosting.rootView = Self.view(model, actions)
+    func update(
+        model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
+        hide: @escaping () -> Void, open: @escaping () -> Void, pauseShortcut: String? = nil,
+        stop: @escaping () -> Void = {}, meetingAction: @escaping (MeetingNoticeAction) -> Void = { _ in }
+    ) {
+        #if DEBUG
+            noticeAction = model.notice?.action == nil ? nil : open
+        #endif
+        hosting.rootView = FloatingBarView(
+            model: model, level: level, pause: pause, hide: hide, open: open, stop: stop,
+            noticeAction: meetingAction, hostMaterial: true, pauseShortcut: pauseShortcut)
     }
 
-    private static func view(_ model: FloatingBarModel, _ actions: Actions) -> FloatingBarView {
-        FloatingBarView(
-            model: model, level: actions.level, pause: actions.pause, hide: actions.hide, open: actions.open,
-            cancel: actions.cancel, stop: actions.stop, noticeAction: actions.noticeAction, hostMaterial: true)
-    }
-
-    /// Puts the visible bar at the bottom center of the pointer's screen, the first time and whenever the
-    /// state's size changes. A later loudness change does not move it.
-    func place(model: FloatingBarModel) {
-        let size = model.size
-        guard size != placedSize || !isVisible else { return }
-        placedSize = size
-        let bar = FloatingBarFrame.frame(usable: usableFrame(), size: size, avoiding: nil)
+    /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.
+    func place(model: FloatingBarModel, usableFrame: CGRect) {
+        let bar = FloatingBarFrame.frame(usable: usableFrame, size: model.size(at: Date()), avoiding: nil)
         let frame = FloatingBarFrame.panelFrame(around: bar)
+        guard frame != placedFrame || !isVisible else { return }
+        placedFrame = frame
         setFrame(frame, display: true)
     }
 
-    func present(reduceMotion: Bool) {
+    func present(reduceMotion: Bool, interactive: Bool) {
         let fromHidden = !isVisible
+        ignoresMouseEvents = !interactive
         isDismissing = false
         presentation += 1
         let frame = self.frame
@@ -468,11 +556,12 @@ enum FloatingBarStateMap {
     }
 
     func dismiss(reduceMotion: Bool) {
+        trackNotice(nil)
         guard isVisible else { return }
         isDismissing = true
         presentation += 1
         let token = presentation
-        placedSize = .zero
+        placedFrame = nil
         let duration = reduceMotion ? FloatingBarMotion.reduceMotion : HaloTokens.Motion.land
         animateAlpha(
             to: 0, duration: duration,
@@ -483,6 +572,18 @@ enum FloatingBarStateMap {
                     self.orderOut(nil)
                 }
             })
+    }
+
+    func orderOutImmediately() {
+        trackNotice(nil)
+        presentation += 1
+        isDismissing = false
+        ignoresMouseEvents = true
+        orderOut(nil)
+    }
+
+    fileprivate func trackNotice(_ notice: HaloNotice?, onHover: ((Bool, HaloNotice) -> Void)? = nil) {
+        hosting.trackNotice(notice, onHover: onHover)
     }
 
     /// The visible alpha, including a fade that has not finished. The window's model value is already the target.
@@ -518,30 +619,95 @@ enum FloatingBarStateMap {
             completion?()
         }
     }
-
-    private func usableFrame() -> CGRect {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-        guard let screen else { return CGRect(x: 0, y: 80, width: 800, height: 600) }
-        var usable = screen.visibleFrame
-        let topLimit = screen.frame.maxY - screen.safeAreaInsets.top
-        if usable.maxY > topLimit {
-            let cut = usable.maxY - topLimit
-            usable.size.height -= cut
-        }
-        return usable
-    }
 }
 
 /// The panel never becomes key on its own, so Pause and Hide take the first click.
 /// The shadow margin is not part of the bar: a click there goes to the app underneath.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    private var noticeTracker: NoticeHoverTracker?
+    private var noticeArea: NSTrackingArea?
+    private var notice: HaloNotice?
+    private var onNoticeHover: ((Bool, HaloNotice) -> Void)?
+
+    private var barBounds: CGRect {
+        bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
+    }
+
+    func trackNotice(_ notice: HaloNotice?, onHover: ((Bool, HaloNotice) -> Void)?) {
+        if self.notice?.key != notice?.key {
+            noticeTracker?.setHovering(false)
+            if let noticeArea { removeTrackingArea(noticeArea) }
+            noticeArea = nil
+            noticeTracker = notice.map { _ in
+                NoticeHoverTracker { [weak self] tracker, hovering in
+                    guard let self, tracker === self.noticeTracker, let notice = self.notice else { return }
+                    self.onNoticeHover?(hovering, notice)
+                }
+            }
+        }
+        self.notice = notice
+        onNoticeHover = onHover
+        updateNoticeArea()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        updateNoticeArea()
+    }
+
+    private func updateNoticeArea() {
+        let rect = barBounds
+        if let noticeArea, let noticeTracker, noticeArea.owner === noticeTracker, noticeArea.rect == rect { return }
+        if let noticeArea { removeTrackingArea(noticeArea) }
+        noticeArea = nil
+        guard let noticeTracker, !rect.isEmpty else { return }
+        let area = NSTrackingArea(
+            rect: rect, options: [.activeAlways, .mouseEnteredAndExited], owner: noticeTracker,
+            userInfo: ["floatingNotice": true])
+        addTrackingArea(area)
+        noticeArea = area
+        if noticeTracker.hovering, let window,
+            !rect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        {
+            noticeTracker.setHovering(false)
+        }
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        let bar = bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
-        guard bar.contains(local) else { return nil }
+        guard barBounds.contains(local) else { return nil }
         return super.hitTest(point)
+    }
+}
+
+/// A queued exit or enter for a retired card cannot affect the next one.
+private final class NoticeHoverTracker: NSResponder {
+    private let change: (NoticeHoverTracker, Bool) -> Void
+    private(set) var hovering = false
+
+    init(change: @escaping (NoticeHoverTracker, Bool) -> Void) {
+        self.change = change
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+
+    func setHovering(_ hovering: Bool) {
+        guard self.hovering != hovering else { return }
+        self.hovering = hovering
+        change(self, hovering)
+    }
+}
+
+extension FloatingBarController: NoticeBarSink {
+    func setNotice(_ notice: NoticeQueue.Shown?) {
+        if self.notice?.notice.key != notice?.notice.key { noticeDisplay = nil }
+        self.notice = notice
+        sync()
     }
 }

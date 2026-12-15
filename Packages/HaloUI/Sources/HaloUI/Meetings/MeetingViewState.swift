@@ -280,8 +280,7 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let meLabel = "Me"
     public static let inTheRoomLabel = "In the room"
     public static let othersLabelDefault = "Others"
-    public static let othersHint =
-        "Everyone you heard through your Mac. Halo keeps the audio so voices can be told apart later."
+    public static let othersHint = "Everyone you heard through your Mac."
     public static let renameCallAudio = "Rename Call Audio…"
     public static let renameHint = "Best for one-to-one calls"
     public static let renameTitle = "Rename Call Audio"
@@ -516,4 +515,3 @@ public struct MeetingViewState: Equatable, Sendable {
         // ICU puts a narrow no-break space before the day period; Martian Mono reads a plain space.
         return date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
     }
-}
