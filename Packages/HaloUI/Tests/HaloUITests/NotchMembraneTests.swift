@@ -264,6 +264,14 @@ import Testing
         #expect(rect.minX == 0)
         #expect(edge.frame.contains(rect))
     }
+
+    /// Task 1.2: the lowest alpha that tracked every move is one 8-bit step, never zero (a `.clear` window loses
+    /// most events), and it stays at or below the sensor's alpha.
+    @Test func approachAlphaIsOneEightBitStep() {
+        #expect(IslandPanelSpec.approachAlpha > 0)
+        #expect((IslandPanelSpec.approachAlpha * 255).rounded() == 1)
+        #expect(IslandPanelSpec.approachAlpha <= IslandPanelSpec.sensorAlpha)
+    }
 }
 
 /// add-notch-membrane M5: D10's sweep test as a shared filter.
