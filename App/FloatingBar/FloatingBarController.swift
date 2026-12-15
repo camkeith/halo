@@ -202,6 +202,8 @@ enum FloatingBarStateMap {
             }
         }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        meetings.setNoticeVisible(
+            state == .idle && presentation != .screenUnavailable && dictation.hideState != .hiddenWhilePresenting)
         if presentation != .screenUnavailable {
             // Meetings keep the bar even when the island shows dictation, and a user hide does not hide a live
             // meeting (DESIGN.md Hidden); presenting hides both (the choice reads the hide state).

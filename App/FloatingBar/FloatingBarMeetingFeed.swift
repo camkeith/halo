@@ -40,6 +40,8 @@ enum FloatingBarMeetingChoice: Equatable {
     /// Called when anything the bar shows for meetings changed.
     var onChange: (@MainActor () -> Void)?
     private(set) var notice: MeetingNotice?
+    /// Notices waiting for the bar, oldest first (#192).
+    private(set) var queued: [MeetingNotice] = []
     private(set) var coordinator: MeetingCoordinator?
     private let clock: any Clock<Duration>
     private var noticeTask: Task<Void, Never>?
@@ -66,10 +68,49 @@ enum FloatingBarMeetingChoice: Equatable {
     /// The louder track's smoothed level, read by the hourglass on its display link.
     var level: Double { coordinator?.level ?? FloatingBarMotion.stoppedLevelDBFS }
 
-    /// Shows `notice` for its duration; a newer notice replaces it.
+    /// Shows `notice` for its duration. A notice on the bar keeps its full time and a new one waits behind it, so
+    /// the consent reminder is read before the presenting hint (#192). A newer notice of the same kind replaces the
+    /// shown or waiting one. An urgent notice (a stop, a silent or lost track: VoiceOver's high priority) shows at
+    /// once and puts the one it interrupts back at the front.
     func show(_ notice: MeetingNotice) {
+        queued.removeAll { Self.sameKind($0, notice) }
+        guard let current = self.notice, applies(current), !Self.sameKind(current, notice) else {
+            return present(notice)
+        }
+        if Self.isUrgent(notice), !Self.isUrgent(current) {
+            queued.insert(current, at: 0)
+            present(notice)
+        } else {
+            queued.append(notice)
+        }
+    }
+
+    private func present(_ notice: MeetingNotice) {
         self.notice = notice
+        startTimer()
+        onChange?()
+    }
+
+    /// The bar controller says on every sync whether a meeting notice can be seen: not while a dictation holds
+    /// the bar or while presenting. A hidden notice's time stops, and it gets its full time again once it can be
+    /// seen, so a dictation cannot run the consent reminder out unseen (#192).
+    func setNoticeVisible(_ visible: Bool) {
+        guard visible != noticeVisible else { return }
+        noticeVisible = visible
+        if visible {
+            startTimer()
+        } else {
+            noticeTask?.cancel()
+            noticeTask = nil
+        }
+    }
+
+    private var noticeVisible = true
+
+    private func startTimer() {
         noticeTask?.cancel()
+        noticeTask = nil
+        guard noticeVisible, let notice else { return }
         let clock = clock
         noticeTask = Task { [weak self] in
             do {
@@ -80,7 +121,6 @@ enum FloatingBarMeetingChoice: Equatable {
             guard let self, self.notice == notice else { return }
             self.dismissNotice()
         }
-        onChange?()
     }
 
     /// A notice button: the notice goes, and the coordinator acts.
@@ -119,7 +159,44 @@ enum FloatingBarMeetingChoice: Equatable {
         noticeTask = nil
         guard notice != nil else { return }
         notice = nil
+        if let next = nextQueued() { return present(next) }
         onChange?()
+    }
+
+    /// The oldest waiting notice that still applies: an offer only while its call lasts and no meeting is open,
+    /// and a stop notice only while no meeting is open.
+    private func nextQueued() -> MeetingNotice? {
+        queued.removeAll { !applies($0) }
+        return queued.isEmpty ? nil : queued.removeFirst()
+    }
+
+    private func applies(_ notice: MeetingNotice) -> Bool {
+        guard let coordinator else { return true }
+        let open: Bool =
+            switch coordinator.activity {
+            case .recording, .paused: true
+            case .idle, .processing: false
+            }
+        switch notice {
+        case .offer: return coordinator.offer != nil && !open
+        case .stopped: return !open
+        default: return true
+        }
+    }
+
+    static func isUrgent(_ notice: MeetingNotice) -> Bool {
+        MeetingAnnouncer.announcement(for: notice).1 == .high
+    }
+
+    static func sameKind(_ lhs: MeetingNotice, _ rhs: MeetingNotice) -> Bool {
+        switch (lhs, rhs) {
+        case (.offer, .offer), (.stopped, .stopped), (.othersSilent, .othersSilent),
+            (.othersUnavailable, .othersUnavailable), (.consentReminder, .consentReminder),
+            (.recovered, .recovered), (.diskLow, .diskLow), (.diskTooLow, .diskTooLow),
+            (.microphoneUnavailable, .microphoneUnavailable), (.presentingHint, .presentingHint):
+            true
+        default: false
+        }
     }
 
     private func observe() {

@@ -220,6 +220,60 @@ import Testing
         #expect(await eventually { otherFeed.notice == nil })
     }
 
+    // MARK: Notices wait their turn (#192)
+
+    @Test func theConsentReminderKeepsItsTimeAndThePresentingHintWaits() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, clock) = Self.feed(rig)
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        await rig.coordinator.toggle()
+        #expect(rig.coordinator.currentMeetingID != nil)
+        #expect(await eventually { feed.notice == .consentReminder })
+        #expect(feed.queued == [.presentingHint(chord: nil)])
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(5))
+        #expect(feed.notice == .consentReminder)
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { feed.notice == .presentingHint(chord: nil) })
+        #expect(feed.queued.isEmpty)
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func anUrgentNoticeInterruptsAndTheReminderComesBackWithItsFullTime() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, clock) = Self.feed(rig)
+        feed.show(.consentReminder)
+        feed.show(.othersSilent)
+        #expect(feed.notice == .othersSilent)
+        #expect(feed.queued == [.consentReminder])
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(8))
+        #expect(await eventually { feed.notice == .consentReminder })
+        // A second reminder replaces the shown one instead of queueing behind it.
+        feed.show(.consentReminder)
+        #expect(feed.queued.isEmpty)
+    }
+
+    @Test func aDictationStopsTheNoticeTimeAndItGetsItsFullTimeAfter() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, clock) = Self.feed(rig)
+        feed.show(.consentReminder)
+        #expect(await eventually { clock.sleepers == 1 })
+        feed.setNoticeVisible(false)
+        clock.advance(by: .seconds(30))
+        #expect(feed.notice == .consentReminder)
+        feed.setNoticeVisible(true)
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(5))
+        #expect(feed.notice == .consentReminder)
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { feed.notice == nil })
+    }
+
     @Test func copyMessageOnTheReminderFillsThePasteboard() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }
