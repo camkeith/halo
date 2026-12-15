@@ -759,22 +759,28 @@ final class LibraryWindowModel {
     }
 
     /// Empty Trash: every trashed note and chat through `LocalStore.emptyTrash` (add-ask D58). The chats it erased
-    /// close and leave Quick Ask and the toasts, as Keep chats' do.
+    /// close and leave Quick Ask and the toasts, as Keep chats' do, even when a check after their purge fails.
     func emptyTrash() {
         guard state.allowsEmptyTrash, let store else { return }
         Task {
+            let erased = ErasedChats()
             do {
-                let chats = try await store.emptyTrash()
-                if !chats.isEmpty {
-                    await chatsExpired(chats)
-                    return
-                }
+                try await store.emptyTrash { erased.ids = $0 }
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
-            await reload()
+            if erased.ids.isEmpty {
+                await reload()
+            } else {
+                await chatsExpired(erased.ids)
+            }
         }
+    }
+
+    /// The chats an Empty Trash purge committed, kept across a later failure.
+    @MainActor private final class ErasedChats {
+        var ids: [String] = []
     }
 
     private func restoreTrashRows(_ rowIDs: [String]) {

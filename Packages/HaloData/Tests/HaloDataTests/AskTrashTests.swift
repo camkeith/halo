@@ -288,6 +288,43 @@ import Testing
         await store.close()
     }
 
+    /// With a note in Trash too, the note's checked truncate still throws after the purge commits, but the erased
+    /// chats are reported before it and their files wait for the sweep (add-ask D54, D58).
+    @Test @MainActor func emptyTrashWithNotesReportsErasedChatsWhenCheckpointFails() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: true,
+            beforeAskDeleteCheckpoint: { throw StoreError.checkpointIncomplete })
+        try await store.open()
+        let draft = askDraft("erased contents")
+        let chat = try await askChat(store, text: "Erase me", drafts: [(draft, "Erase.txt")])
+        try await store.trashConversation(id: chat.id, at: askEpoch)
+        let note = try await store.insertNote(title: "Trashed note", body: "note body", createdAt: askEpoch)
+        try await store.trashNote(id: note, at: askEpoch)
+        let filesBefore = attachmentFiles(fixture)
+        try #require(filesBefore.count == 1)
+
+        let reported = ReportedChats()
+        await #expect(throws: StoreError.checkpointIncomplete) {
+            try await store.emptyTrash { reported.ids = $0 }
+        }
+        #expect(reported.ids == [chat.id])
+        #expect(try await store.conversation(id: chat.id) == nil)
+        #expect(try await store.noteBody(id: note) == nil)
+        #expect(attachmentFiles(fixture) == filesBefore)
+        #expect(await store.askDeleteCleanupPending)
+
+        try await store.runRetention(at: askEpoch)
+        #expect(attachmentFiles(fixture).isEmpty)
+        #expect(!(await store.askDeleteCleanupPending))
+        await store.close()
+    }
+
+    @MainActor final class ReportedChats {
+        var ids: [String] = []
+    }
+
     @Test func renameIsJournaledAndReindexed() async throws {
         try await withAskStore { store, _ in
             let chat = try await askChat(store, text: "first title")

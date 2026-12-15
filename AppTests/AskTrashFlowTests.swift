@@ -420,6 +420,44 @@ import Vision
         #expect(try await store.trashRows().isEmpty)
     }
 
+    /// When the check after the purge fails with a note in Trash, the window still lets go of the erased chat: its
+    /// view closes and its toast retires, and the refusal is still reported (add-ask D58).
+    @Test func emptyTrashForgetsErasedChatsWhenTheCheckAfterThePurgeFails() async throws {
+        let support = FileManager.default.temporaryDirectory.appending(
+            path: "halo-empty-trash-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let store = LocalStore(
+            root: StoreLocation.root(applicationSupport: support, bundleIdentifier: "io.github.camkeith.halo.dev"),
+            keys: MemoryKeyStore(), migrationTarget: nil, includesAsk: true,
+            beforeAskDeleteCheckpoint: { throw StoreError.checkpointIncomplete })
+        try await store.open()
+        let now = Date.now
+        let noteID = try await store.insertNote(title: "Trashed note", body: "notebody", createdAt: now)
+        try await store.trashNote(id: noteID, at: now)
+        let thread = AskThread.start(text: "Trashed chat", lookIn: AskScope(shipped: [.dictations]), at: now)
+        let chatID = try await store.createConversation(
+            firstVersion: try #require(thread.selectedPath().first), attachments: [], at: now)
+        try await store.trashConversation(id: chatID, at: now)
+        let library = await model(store)
+        let notices = AskNotices(visibility: { .init() }, openChat: { _, _ in false })
+        library.askNotices = notices
+        notices.completed(chatID: chatID, title: "Trashed chat")
+        try #require(notices.unread.contains(chatID))
+        library.state.open(.item(.chat, chatID))
+        try #require(library.state.path.last == .item(.chat, chatID))
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        library.host.postOutcome = { outcomes.append($0) }
+        let erased = library.chatsErased
+
+        library.makeActions().emptyTrash()
+        try await waitUntil { library.chatsErased == erased + 1 }
+        #expect(try await store.conversation(id: chatID) == nil)
+        #expect(!library.state.path.contains(.item(.chat, chatID)))
+        #expect(!notices.unread.contains(chatID))
+        #expect(outcomes.count == 1)
+        await store.close()
+    }
+
     @Test func trashConfirmationKeepsAChatRestoredByAnotherStore() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

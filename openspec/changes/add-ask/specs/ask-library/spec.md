@@ -80,6 +80,10 @@ Empty Trash SHALL be offered whenever Trash holds anything, chats included, and 
 - **WHEN** the Trash holds three chats and the owner chooses Empty Trash…
 - **THEN** the confirmation reads "Erase 3 chats now?" (with a note too, "Erase 3 chats and 1 note now?"), and confirming deletes those chats with everything they own and removes attachment content no other chat references
 
+#### Scenario: A check after the erase fails
+- **WHEN** the Trash holds a chat and a note, the chat is open, and the check that follows the erase fails
+- **THEN** Halo says the change was not made, yet the erased chat closes and leaves Quick Ask and its notices, and its unshared attachment content is removed by the next cleanup pass
+
 ### Requirement: Chat retention
 Settings › Ask › Keep chats SHALL default to Forever, with 1 year, 90 days and 30 days. Chats whose last activity is older than the window SHALL be deleted without passing through Trash. Shortening the window SHALL first say how many chats it would delete and ask.
 

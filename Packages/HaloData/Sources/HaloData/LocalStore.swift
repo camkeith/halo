@@ -416,10 +416,12 @@ public actor LocalStore {
     }
 
     /// Purges every trashed note and chat now, then checks one full WAL truncate, then removes the attachment files no
-    /// chat references any more. Not undoable. With only chats in Trash, a cleanup failure after the purge commits is
-    /// deferred to the sweep, as for Delete Immediately. Returns the purged chat ids, so windows can let go of them.
+    /// chat references any more. Not undoable. A cleanup failure after the chat purge commits defers the chats' files
+    /// to the sweep, as for Delete Immediately; with notes in Trash a failed truncate still throws. Returns the purged
+    /// chat ids, so windows can let go of them. `onChatsPurged` gets them as soon as that purge commits, before
+    /// anything after it can throw.
     @discardableResult
-    public func emptyTrash() async throws -> [String] {
+    public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
         try await exclusive {
             let ids = try await self.read { db in
                 try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
@@ -435,14 +437,20 @@ public actor LocalStore {
                         db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL")
                     return (chats, try AskStore.purge(db, conversationIDs: chats))
                 }
+                if !chats.isEmpty { await onChatsPurged?(chats) }
             }
-            if ids.isEmpty {
-                // Only chats were purged: like Delete Immediately, a cleanup failure after the commit is deferred.
-                await self.finishCommittedAskPurge(paths)
-            } else {
-                try await self.requireFullTruncate()
-                try self.removePurgedAskAttachments(paths)
+            if !ids.isEmpty {
+                // The notes keep their checked truncate. The chats are erased already, so their files wait for the sweep.
+                do {
+                    if !chats.isEmpty { try self.beforeAskDeleteCheckpoint() }
+                    try await self.requireFullTruncate()
+                } catch {
+                    if !paths.isEmpty { self.askDeleteCleanupPending = true }
+                    throw error
+                }
             }
+            // Like Delete Immediately, a cleanup failure after the commit is deferred, not reported as a refusal.
+            await self.finishCommittedAskPurge(paths)
             return chats
         }
     }
