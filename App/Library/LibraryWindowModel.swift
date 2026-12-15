@@ -496,7 +496,7 @@ final class LibraryWindowModel {
         let search = self.search
         searchTask = Task { [weak self] in
             do {
-                let results = try await search(query, Set(kinds.map(Self.scope)), range, calendar)
+                let results = try await search(query, Set(kinds.compactMap(Self.scope)), range, calendar)
                 guard let self, !results.isCancelled, generation == self.searchGeneration else { return }
                 self.state.search = SearchResultsState(
                     query: text, groups: results.groups.map(Self.group), problems: results.problems,
