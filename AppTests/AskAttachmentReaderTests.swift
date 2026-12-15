@@ -5,6 +5,7 @@ import HaloData
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
+import Vision
 
 @testable import Halo
 
@@ -39,7 +40,14 @@ import UniformTypeIdentifiers
         #expect(drafts[0].extractedText?.contains("Second PDF page") == true)
         #expect(drafts[1].extractedText == rtfText.string)
         #expect(drafts[1].lineCount == 2)
-        #expect(drafts[2].extractedText?.localizedCaseInsensitiveContains("LIGHTHOUSE") == true)
+        let recognized = drafts[2].extractedText
+        if recognized == nil, let reason = await textRecognitionUnavailable(try makeImage()) {
+            withKnownIssue(Comment(rawValue: reason)) {
+                #expect(recognized?.localizedCaseInsensitiveContains("LIGHTHOUSE") == true)
+            }
+        } else {
+            #expect(recognized?.localizedCaseInsensitiveContains("LIGHTHOUSE") == true)
+        }
         #expect(drafts[3].extractedText == "# Heading\nSecond line")
         #expect(drafts[4].extractedText == "let fixture = true")
         #expect(drafts[5].extractedText == nil)
@@ -90,6 +98,23 @@ import UniformTypeIdentifiers
         #expect(batch.files.last?.extractedTextWasTruncated == false)
         let besideEight = await AskAttachmentReader.read(Array(files.prefix(5)), existing: 8)
         #expect(besideEight.files.count == 2)
+    }
+
+    /// Nil when Vision recognizes text on this Mac; otherwise why it cannot (issue #209). The probe runs the reader's
+    /// request directly, so it excuses only a Mac where no code could read the image: on a virtual Mac without the
+    /// Neural Engine (the Xcode 27 canary runner) the recognizer fails to load with `CRImageReaderError`.
+    private func textRecognitionUnavailable(_ data: Data) async -> String? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return nil }
+        var request = RecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        do {
+            _ = try await request.perform(on: image)
+            return nil
+        } catch {
+            return "Vision text recognition cannot load on this Mac: \(error)"
+        }
     }
 
     private func input(_ name: String, in fixture: TemporaryStore, data: Data) throws -> URL {
