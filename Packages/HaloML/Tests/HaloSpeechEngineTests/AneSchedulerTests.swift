@@ -392,15 +392,17 @@ import Testing
         // Each job reads its base priority, which a waiter's escalation never changes, so a `.low` caller still
         // tells `.utility` from `.background`. A `.background` caller is not used: under heavy load macOS may not
         // schedule it within `eventually`'s 5 s.
-        Task.detached(priority: .low) {
+        let liveRun = Task.detached(priority: .low) {
             let observed = try await scheduler.run(.meetingLive, engine: .ultra) { Task.basePriority }
             live.withLock { $0 = observed }
         }
-        Task.detached(priority: .low) {
+        let repassRun = Task.detached(priority: .low) {
             let observed = try await scheduler.run(.meetingRepass, engine: .ultra) { Task.basePriority }
             repass.withLock { $0 = observed }
         }
         await eventually("both ran") { live.withLock { $0 } != nil && repass.withLock { $0 } != nil }
+        try await liveRun.value
+        try await repassRun.value
         #expect(live.withLock { $0 } == .utility)
         #expect(repass.withLock { $0 } == .utility)
     }
