@@ -262,11 +262,17 @@ import Testing
         #expect(notice.actions == [.resume])
         let record = try #require(try await rig.meeting(id))
         #expect(record.autoStopReason == "callEnded")
-        #expect(
-            rig.announcements.contains {
-                $0.text == "Recording stopped: the call ended. Resume is available for 2 minutes."
-                    && $0.priority == .high
-            })
+        // A toast, not the bar (#116): it lasts until Resume's deadline and the notice center announces it once,
+        // at high priority (a warning role).
+        #expect(rig.barNotices == [.offer(appName: "Zoom")])
+        let toast = try #require(rig.toasts.last)
+        #expect(toast.key == MeetingToasts.stopKey)
+        #expect(toast.title == "Recording stopped: the call ended.")
+        #expect(toast.role == .warning)
+        #expect(toast.life == MeetingCoordinator.resumeSeconds)
+        #expect(toast.primary?.title == "Resume")
+        #expect(toast.secondary == nil)
+        #expect(!rig.announcements.contains { $0.text.hasPrefix("Recording stopped") })
         _ = await rig.until { rig.coordinator.postPass.isIdle }
     }
 
@@ -285,8 +291,10 @@ import Testing
         // Nothing is discarded automatically; Delete is the owner's.
         let record = try #require(try await rig.meeting(id))
         #expect(record.trashedAt == nil)
-        await rig.coordinator.perform(.delete)
+        #expect(await rig.choose(.delete))
         #expect(try await rig.meeting(id)?.trashedAt != nil)
+        // The library gets the change set for its Undo.
+        #expect(rig.trashed.map(\.id) == [id])
         _ = await rig.until { rig.coordinator.postPass.isIdle }
     }
 
@@ -363,7 +371,7 @@ import Testing
         let stopped = try #require(try await rig.meeting(id))
         let duration = try #require(stopped.durationMs)
         rig.advanceDate(60)
-        await rig.coordinator.perform(.resume)
+        #expect(await rig.choose(.resume))
         #expect(rig.coordinator.currentMeetingID == id)
         #expect(rig.coordinator.activity == .recording(id))
         #expect(
@@ -382,8 +390,10 @@ import Testing
         rig.coordinator.callActivityChanged(.idle)
         await rig.tick(12)
         rig.advanceDate(121)
-        await rig.coordinator.perform(.resume)
+        #expect(!(await rig.choose(.resume)))
         #expect(rig.coordinator.currentMeetingID == nil)
+        // The refused Resume withdraws its expired toast.
+        #expect(await rig.until { rig.liveToasts[MeetingToasts.stopKey] == nil })
         _ = await rig.until { rig.coordinator.postPass.isIdle }
         #expect(try await rig.meeting(id)?.state == .done)
     }
@@ -413,7 +423,7 @@ import Testing
         let original = Task.immediate { await pass.finished(id) }
         rig.micFails = true
         rig.advanceDate(1)
-        await rig.coordinator.resume()
+        #expect(await rig.choose(.resume))
         #expect(rig.coordinator.currentMeetingID == nil)
         let replacement = Task.immediate { await pass.finished(id) }
         let sameReplacement = Task.immediate { await pass.finished(id) }
@@ -599,7 +609,7 @@ import Testing
         rig.speech.releaseRepass()
         _ = await rig.until { rig.coordinator.postPass.isIdle }
         rig.advanceDate(60)
-        await rig.coordinator.perform(.resume)
+        #expect(await rig.choose(.resume))
         #expect(rig.coordinator.currentMeetingID == id)
         await stopAndSettle(rig, id)
     }
@@ -649,7 +659,7 @@ import Testing
         await rig.tick(1, dateStep: 15 * 60)
         try #require(rig.notices.last == .stopped(.silence, nobodySpoke: true))
         try #require(await rig.until { rig.speech.heldRepasses == 1 })
-        await rig.coordinator.perform(.delete)
+        #expect(await rig.choose(.delete))
         rig.speech.releaseRepass()
         #expect(await rig.until { rig.coordinator.postPass.isIdle })
         #expect(try await rig.meeting(id)?.state == .processing)
@@ -686,6 +696,143 @@ import Testing
         undo.undo()
         #expect(await rig.state(id, is: .done))
         #expect(try await rig.meeting(id)?.trashedAt == nil)
+    }
+
+    // MARK: Stop toasts keep their own stop (#116)
+
+    /// A stop toast's Resume and Delete belong to the stop that posted them: after Resume and a second stop of the
+    /// same meeting, the first toast's buttons do nothing, and the second toast's act on the second stop.
+    @Test func aReplacedStopToastCannotActOnTheNextStop() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        await rig.coordinator.stop(reason: .silence)
+        let first = try #require(rig.liveToasts[MeetingToasts.stopKey])
+        #expect(await rig.choose(.resume))
+        #expect(rig.coordinator.currentMeetingID == id)
+        await rig.coordinator.stop(reason: .silence)
+        let second = try #require(rig.liveToasts[MeetingToasts.stopKey])
+        #expect(second != first)
+
+        #expect(!(await rig.choose(.resume, onToastAt: first)))
+        #expect(!(await rig.choose(.delete, onToastAt: first)))
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(try await rig.meeting(id)?.trashedAt == nil)
+        #expect(rig.liveToasts[MeetingToasts.stopKey] == second)
+
+        #expect(await rig.choose(.delete))
+        #expect(try await rig.meeting(id)?.trashedAt != nil)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    /// A new meeting retires the last stop's toast; its kept buttons cannot resume or delete anything.
+    @Test func aStopToastCannotActOnceANewerMeetingRecords() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = try await startManual(rig)
+        await rig.coordinator.stop(reason: .silence)
+        let stale = try #require(rig.liveToasts[MeetingToasts.stopKey])
+        let second = try await startManual(rig)
+        #expect(rig.liveToasts[MeetingToasts.stopKey] == nil)
+        #expect(rig.retired.contains(MeetingToasts.stopKey))
+
+        #expect(!(await rig.choose(.resume, onToastAt: stale)))
+        #expect(!(await rig.choose(.delete, onToastAt: stale)))
+        #expect(rig.coordinator.currentMeetingID == second)
+        #expect(try await rig.meeting(first)?.trashedAt == nil)
+        #expect(try await rig.meeting(second)?.trashedAt == nil)
+        await stopAndSettle(rig, second)
+    }
+
+    /// The meeting page's Resume continues only its own meeting's stop, never a later meeting's.
+    @Test func thePageResumesOnlyItsOwnStop() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = try await startManual(rig)
+        await stopAndSettle(rig, first)
+        let second = try await startManual(rig)
+        await rig.coordinator.stop(reason: .silence)
+        await rig.coordinator.resume(meetingID: first)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        await rig.coordinator.resume(meetingID: second)
+        #expect(rig.coordinator.currentMeetingID == second)
+        await stopAndSettle(rig, second)
+    }
+
+    /// Open on a stop or recovery toast opens the meeting it was posted for, even after a newer meeting started.
+    @Test func openStaysOnItsOwnMeeting() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = try await startManual(rig)
+        await rig.coordinator.stop(reason: .diskFull)
+        let open = try #require(rig.liveToasts[MeetingToasts.stopKey])
+        let second = try await startManual(rig)
+        #expect(await rig.choose(.open, onToastAt: open))
+        #expect(rig.opened == [first])
+        #expect(rig.coordinator.currentMeetingID == second)
+        await stopAndSettle(rig, second)
+    }
+
+    /// Resume is withdrawn at the coordinator's deadline, on its timer, whatever the toast's own countdown does
+    /// while it is hovered or queued.
+    @Test func theResumeOfferExpiresAtItsDeadline() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        await rig.coordinator.stop(reason: .callEnded)
+        let toast = try #require(rig.liveToasts[MeetingToasts.stopKey])
+        // The stopped recording's tick loop and the offer's expiry.
+        try #require(await eventually { rig.clock.sleepers >= 2 })
+        rig.advanceDate(MeetingCoordinator.resumeSeconds - 1)
+        rig.clock.advance(by: .seconds(MeetingCoordinator.resumeSeconds - 1))
+        #expect(rig.liveToasts[MeetingToasts.stopKey] == toast)
+        rig.advanceDate(1)
+        rig.clock.advance(by: .seconds(1))
+        #expect(await rig.until { rig.liveToasts[MeetingToasts.stopKey] == nil })
+        #expect(rig.coordinator.resumeDeadline(for: id) == nil)
+        #expect(!(await rig.choose(.resume, onToastAt: toast)))
+        #expect(rig.coordinator.currentMeetingID == nil)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    /// A Resume offer that ran out while the Mac slept is withdrawn at wake, though no clock timer fired.
+    @Test func theResumeOfferExpiresAcrossWake() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        await rig.coordinator.stop(reason: .callEnded)
+        let toast = try #require(rig.liveToasts[MeetingToasts.stopKey])
+        rig.sleep.sleep()
+        #expect(await rig.until { rig.sleep.acknowledgements == 1 })
+        rig.advanceDate(10 * 60)
+        rig.sleep.wake()
+        #expect(await rig.until { rig.liveToasts[MeetingToasts.stopKey] == nil })
+        #expect(rig.coordinator.resumeDeadline(for: id) == nil)
+        #expect(!(await rig.choose(.resume, onToastAt: toast)))
+        #expect(rig.coordinator.currentMeetingID == nil)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    /// Delete on a silent stop's toast goes through the library's Trash with Undo, even when the main window had
+    /// no undo manager yet.
+    @Test func deleteOnTheStopToastUsesTheLibrarysTrashAndUndo() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let library = await library(rig)
+        rig.coordinator.onTrashedMeeting = { library.meetingDeleted(id: $0, changeSet: $1) }
+        let id = try await startManual(rig)
+        await rig.coordinator.stop(reason: .silence)
+        #expect(await rig.choose(.delete))
+        #expect(try await rig.meeting(id)?.trashedAt != nil)
+        await library.reload()
+        #expect(library.state.trash.map(\.id) == [id])
+
+        let undo = UndoManager()
+        library.undoManager = { undo }
+        try #require(undo.undoActionName == "Delete Meeting")
+        undo.undo()
+        #expect(await rig.until { (try? await rig.meeting(id))?.trashedAt == nil })
+        #expect(await rig.state(id, is: .done))
     }
 
     @Test func aSaveCutOffBySleepIsRecoveredAtWake() async throws {
@@ -757,7 +904,7 @@ import Testing
         #expect(
             rig.coordinator.resumeDeadline(for: id)
                 == rig.date.value.addingTimeInterval(MeetingCoordinator.resumeSeconds))
-        await rig.coordinator.perform(.resume)
+        #expect(await rig.choose(.resume))
         let resumed = try #require(try await rig.meeting(id))
         let gap = try #require(resumed.spans.first { $0.reason == .paused })
         #expect(gap.endMs - gap.startMs == 600_000)
@@ -805,7 +952,7 @@ import Testing
         let stoppedDuration = try #require(try await rig.meeting(id)?.durationMs)
         store.failResume()
         rig.advanceDate(1)
-        await rig.coordinator.resume()
+        #expect(await rig.choose(.resume))
         #expect(rig.coordinator.currentMeetingID == nil)
         #expect(rig.mics.count == 1)
         let stopped = try #require(try await rig.meeting(id))
@@ -830,7 +977,7 @@ import Testing
         let stopped = try #require(rig.notices.last)
         #expect(stopped.message == "Recording stopped: your Mac is almost out of space.")
         #expect(stopped.actions == [.open])
-        await rig.coordinator.perform(.open)
+        #expect(await rig.choose(.open))
         #expect(rig.opened == [id])
         _ = await rig.until { rig.coordinator.postPass.isIdle }
     }
@@ -855,7 +1002,7 @@ import Testing
         #expect(rig.notices.contains(.consentReminder))
         #expect(MeetingNotice.consentReminder.message == "Let everyone know you're recording.")
         #expect(MeetingNotice.consentReminder.actions == [.copyMessage])
-        await rig.coordinator.perform(.copyMessage)
+        #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
         #expect(rig.pasteboard.string(forType: .string) == "I'm recording this call on my Mac for my notes.")
         await stopAndSettle(rig, id)
     }
@@ -877,6 +1024,10 @@ import Testing
         #expect(rig.notices.contains(.presentingHint(chord: nil)))
         #expect(MeetingNotice.presentingHint(chord: nil).message == "Presenting? Hide this bar from the Halo menu.")
         #expect(MeetingNotice.presentingHint(chord: "⌥⌘H").message == "Presenting? ⌥⌘H hides this bar.")
+        // As a toast it names what the chord hides: all of Halo, not "this bar".
+        #expect(rig.toasts.contains { $0.title == "Presenting? Choose Hide While Presenting in Halo's menu." })
+        #expect(
+            MeetingToasts.title(.presentingHint(chord: "⌥⌘H")) == "Presenting? ⌥⌘H hides Halo while you share.")
         await stopAndSettle(rig, first)
         rig.coordinator.callActivityChanged(.idle)
         let second = try await startCall(rig)
@@ -1203,7 +1354,11 @@ import Testing
         #expect(rig.coordinator.activity == .idle)
         #expect(rig.notices.last == .microphoneUnavailable)
         #expect(MeetingNotice.microphoneUnavailable.message == "Microphone unavailable.")
-        #expect(rig.announcements.contains { $0.text == "Microphone unavailable." && $0.priority == .high })
+        // A toast the notice center announces at high priority, never also the bar or the meeting announcer.
+        #expect(rig.barNotices.isEmpty)
+        #expect(rig.toasts.last?.title == "Microphone unavailable.")
+        #expect(rig.toasts.last?.role == .warning)
+        #expect(!rig.announcements.contains { $0.text == "Microphone unavailable." })
         #expect(try await rig.temporary.store.meetingIDs(in: MeetingState.allCases).isEmpty)
         #expect(rig.power.calls.isEmpty)
     }

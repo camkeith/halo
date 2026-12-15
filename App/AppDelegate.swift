@@ -624,6 +624,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
             onChanged: { [weak self] in Task { await self?.libraryModel.reload() } })
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
+        // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
+        coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }
+        coordinator.onRetireToast = { [weak self] key in self?.notices?.retireToast(key: key) }
+        coordinator.onTrashedMeeting = { [weak self] id, changeSet in
+            guard let self else { return }
+            libraryModel.meetingDeleted(id: id, changeSet: changeSet)
+            Task { await self.libraryModel.reload() }
+        }
         coordinator.onFirstUse = { [weak self] in self?.showMeetingSetup(.firstUse) }
         coordinator.onOpenSettings = { [weak self] in self?.showSettings(tab: "Meetings") }
         meetingRetention.store = store

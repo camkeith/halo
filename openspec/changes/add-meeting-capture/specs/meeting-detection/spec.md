@@ -74,14 +74,29 @@ A recording meeting SHALL stop and save automatically when the candidate process
 - **THEN** the meeting keeps recording
 
 ### Requirement: Resume after an automatic stop
-After an automatic stop, Resume SHALL be available for 2 minutes and SHALL continue the same meeting with recordings at the next `start_offset_ms` and a `paused` span over the stopped time.
+After an automatic stop, Resume SHALL be available for 2 minutes (for sleep, from the wake) and SHALL continue the same meeting with recordings at the next `start_offset_ms` and a `paused` span over the stopped time.
 
 #### Scenario: Resume within two minutes
 - **WHEN** the owner clicks Resume 60 s after an auto-stop
 - **THEN** the same meeting records again, a `paused` span covers the 60 s from the previous duration, and its new recordings start after it (at the previous duration plus 60 s)
 
+### Requirement: Stop toast actions keep their stop
+Each automatic stop SHALL have its own identity. The stop toast's Resume and Delete, and the meeting page's Resume, SHALL act only on their own stop and meeting. Resume and Delete SHALL be withdrawn with the toast at the coordinator's deadline, even while the toast is hovered or queued or the Mac slept. Delete SHALL move the meeting to Trash through the change journal with the library's Undo.
+
+#### Scenario: A stale stop toast
+- **WHEN** the owner resumes a stopped meeting, it stops again, and the first stop's Resume or Delete is chosen, or a newer meeting records and a kept button of the earlier stop is chosen
+- **THEN** nothing is resumed or deleted, and the newer stop's own toast still acts on the newer stop
+
+#### Scenario: Resume expires across wake
+- **WHEN** the Mac sleeps with no meeting recording and wakes after the Resume deadline
+- **THEN** the stop toast is withdrawn at wake and its Resume does nothing
+
+#### Scenario: Delete with Undo
+- **WHEN** the owner chooses Delete on a silent stop's toast before the main window exists, then opens it and chooses Undo
+- **THEN** the meeting goes to Trash, comes back with Undo, and gets its final transcript
+
 ### Requirement: Stop notice text
-After an automatic stop the bar SHALL show the reason's notice: "Recording stopped: the call ended.", "Recording stopped: the calendar event ended.", "Recording stopped: 15 minutes without speech.", "Recording stopped: no one spoke." (silence with no speech flag in the whole meeting, with Resume and Delete), "Recording stopped: your Mac went to sleep." (after wake), or "Recording stopped: your Mac is almost out of space." (with Open, no Resume).
+After an automatic stop a toast SHALL show the reason's notice: "Recording stopped: the call ended.", "Recording stopped: the calendar event ended.", "Recording stopped: 15 minutes without speech.", "Recording stopped: no one spoke." (silence with no speech flag in the whole meeting, with Resume and Delete), "Recording stopped: your Mac went to sleep." (after wake), or "Recording stopped: your Mac is almost out of space." (with Open, no Resume).
 
 #### Scenario: Call ended text
 - **WHEN** a meeting stops with reason `callEnded`
@@ -108,7 +123,7 @@ After an automatic stop the bar SHALL show the reason's notice: "Recording stopp
 - **THEN** the notice reads "Recording stopped: your Mac is almost out of space." with Open and no Resume
 
 ### Requirement: Save failure stop
-When a track's encrypted journal cannot open or take a second while a meeting records, the meeting SHALL stop with reason `saveFailed`, keep what was written, and the bar SHALL show "Recording stopped: Halo couldn't save the audio." with Open and no Resume.
+When a track's encrypted journal cannot open or take a second while a meeting records, the meeting SHALL stop with reason `saveFailed`, keep what was written, and a toast SHALL show "Recording stopped: Halo couldn't save the audio." with Open and no Resume.
 
 #### Scenario: Journal failure
 - **WHEN** a track's encrypted journal cannot open or take a second while a meeting records
@@ -159,7 +174,7 @@ After the first use the window SHALL NOT appear at a meeting start again, its ro
 
 #### Scenario: Second meeting
 - **WHEN** a second meeting starts
-- **THEN** no window appears and the bar shows the consent reminder if that setting is on
+- **THEN** no window appears and a toast shows the consent reminder if that setting is on
 
 #### Scenario: Set up ahead of time
 - **WHEN** the owner chooses Set Up Meetings… in Settings › Meetings
@@ -195,7 +210,7 @@ While the probe reads zeros the row SHALL read waiting, and after 10 s it SHALL 
 - **THEN** the row reads "Allowed" and the Others track starts
 
 ### Requirement: Consent reminder
-When Remind me to tell people I'm recording is on (default on), each meeting start after the first SHALL show the bar notice with the gold recording dot and "Recording" at its leading edge, then "Let everyone know you're recording.", with Copy Message, for 6 s, while recording has already started. Copy Message SHALL put "I'm recording this call on my Mac for my notes." on the clipboard.
+When Remind me to tell people I'm recording is on (default on), each meeting start after the first SHALL show a toast "Let everyone know you're recording." with Copy Message for 6 s, while recording has already started and the bar and the status item already show the recording. Copy Message SHALL put "I'm recording this call on my Mac for my notes." on the clipboard.
 
 #### Scenario: Reminder off
 - **WHEN** the setting is off and a meeting starts
@@ -206,7 +221,7 @@ When Remind me to tell people I'm recording is on (default on), each meeting sta
 - **THEN** the test pasteboard holds "I'm recording this call on my Mac for my notes."
 
 ### Requirement: Presenting hint
-The first time Halo records a call while share detection is manual, the bar SHALL show once "Presenting? <chord> hides this bar." naming the Hide while presenting chord, or "Presenting? Hide this bar from the Halo menu." when no chord is set.
+The first time Halo records a call while share detection is manual, a toast SHALL show once "Presenting? <chord> hides Halo while you share." naming the Hide while presenting chord, or "Presenting? Choose Hide While Presenting in Halo's menu." when no chord is set.
 
 #### Scenario: Shown once
 - **WHEN** a second call is recorded

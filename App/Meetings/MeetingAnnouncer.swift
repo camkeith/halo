@@ -2,7 +2,8 @@ import AppKit
 import HaloUI
 
 /// VoiceOver announcements for meetings (add-meeting-capture D15). The bar is a non-activating panel, so every
-/// meeting state change and notice is announced; live captions never are (the meeting view's "Read latest caption"
+/// meeting state change and the call offer are announced here; every other notice is a toast that the notice center
+/// announces once, at the priority `announcement(for:)` gives (#116); live captions never are (the meeting view's "Read latest caption"
 /// rotor action reads them on demand). `post` is the seam: live it posts `announcementRequested`, tests record.
 struct MeetingAnnouncer {
     enum Priority: Sendable, Equatable {

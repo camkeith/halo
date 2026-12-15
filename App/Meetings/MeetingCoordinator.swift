@@ -52,12 +52,16 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     /// A stopped meeting that Resume can continue for 2 minutes after `availableAt` (D12). The gap stored on
-    /// Resume runs from `stoppedAt`, which for a sleep stop is the sleep, not the wake.
+    /// Resume runs from `stoppedAt`, which for a sleep stop is the sleep, not the wake. Each automatic stop has its
+    /// own `stopID`, so a toast's Resume and Delete act only on the stop that posted them (#116).
     private struct Resumable {
+        let stopID = UUID()
         var id: String
         var stoppedAt: Date
         var availableAt: Date
         var durationMs: Int
+
+        var deadline: Date { availableAt.addingTimeInterval(MeetingCoordinator.resumeSeconds) }
     }
 
     /// The sleep stop and wake recovery share this recording's finalization state.
@@ -133,8 +137,14 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Ticks handled, so tests can wait for one.
     private(set) var ticks = 0
 
-    /// Shows a notice on the bar.
+    /// Shows a notice on the bar: only the call offer (#116).
     @ObservationIgnored var onNotice: (@MainActor (MeetingNotice) -> Void)?
+    /// Posts every other notice as a toast (`NoticeCenter.postToast`); false when no presenter took it.
+    @ObservationIgnored var onToast: (@MainActor (MeetingNotice, NoticeCenter.FeatureToast) -> Bool)?
+    /// Withdraws a toast by its key (`NoticeCenter.retireToast`).
+    @ObservationIgnored var onRetireToast: (@MainActor (String) -> Void)?
+    /// A toast's Delete moved the meeting to Trash: the library registers Undo for the change set (TRASH FIRST).
+    @ObservationIgnored var onTrashedMeeting: (@MainActor (String, String) -> Void)?
     /// Opens the first-use window (D14); its Continue calls `consentContinued()`.
     @ObservationIgnored var onFirstUse: (@MainActor () -> Void)?
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
@@ -149,7 +159,12 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored private var stopping = false
     @ObservationIgnored private var pendingStart: MeetingStartSource?
     @ObservationIgnored private var resumable: Resumable?
-    @ObservationIgnored private var noticeMeetingID: String?
+    /// The stop whose toast is up, so only that toast is retired; nil once it closed or was retired.
+    @ObservationIgnored private var postedStop: UUID?
+    /// Withdraws the Resume offer at its deadline, even while its toast is hovered or queued.
+    @ObservationIgnored private var stopExpiry: Task<Void, Never>?
+    /// The work the last toast button started (Resume, Delete, Open), so tests can wait for it.
+    @ObservationIgnored private(set) var toastWork: Task<Void, Never>?
     @ObservationIgnored private var latestActivity = CallActivity.idle
     @ObservationIgnored private var offered: Set<pid_t> = []
     @ObservationIgnored private var suppressed: Set<pid_t> = []
@@ -273,10 +288,10 @@ enum MeetingStartSource: Sendable, Equatable {
         }
     }
 
-    /// Resumes a paused meeting, or continues one stopped automatically in the last 2 minutes.
+    /// Resumes the paused meeting (the bar, the status menu and the dial). A stopped meeting resumes only through its
+    /// own stop's toast or its page (`resume(meetingID:)`).
     func resume() async {
-        guard let live else { return await resumeStopped() }
-        guard live.paused else { return }
+        guard let live, live.paused else { return }
         do {
             try live.recorder.resume()
         } catch {
@@ -338,12 +353,15 @@ enum MeetingStartSource: Sendable, Equatable {
         if reason != .owner {
             HaloLog.app.notice("meeting autostop reason=\(reason.rawValue, privacy: .public)")
             // Resume would hit the same full disk or failing journal.
-            resumable =
+            let next =
                 reason == .diskFull || reason == .saveFailed
                 ? nil : Resumable(id: id, stoppedAt: now, availableAt: now, durationMs: end)
-            noticeMeetingID = id
             // The sleep notice waits for the wake.
-            if reason != .sleep { notify(.stopped(reason, nobodySpoke: !live.anySpeech)) }
+            if reason != .sleep {
+                publishStop(.stopped(reason, nobodySpoke: !live.anySpeech), meetingID: id, resumable: next)
+            } else {
+                resumable = next
+            }
         }
         postPass.enqueue(id)
     }
@@ -391,10 +409,21 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Until when Resume can continue meeting `id` after an automatic stop (D12), or nil when it cannot.
     func resumeDeadline(for id: String) -> Date? {
         guard live == nil, let resumable, resumable.id == id else { return nil }
-        return resumable.availableAt.addingTimeInterval(Self.resumeSeconds)
+        return resumable.deadline
     }
 
-    /// A button on a notice this coordinator posted.
+    /// The meeting page's Resume: its own paused meeting, or its own automatic stop within 2 minutes, never another
+    /// meeting's.
+    func resume(meetingID id: String) async {
+        if let live {
+            guard live.id == id else { return }
+            return await resume()
+        }
+        guard let stopped = resumable, stopped.id == id, claimResume(stopped) else { return }
+        await resumeStopped(stopped)
+    }
+
+    /// A button on the bar's call offer. Every other notice is a toast whose buttons carry their own meeting or stop.
     func perform(_ action: MeetingNoticeAction) async {
         switch action {
         case .record:
@@ -403,27 +432,17 @@ enum MeetingStartSource: Sendable, Equatable {
         case .notNow:
             if let offer { suppressed.insert(offer.pid) }
             offer = nil
-        case .resume:
-            await resume()
-        case .delete:
-            guard let id = resumable?.id ?? noticeMeetingID else { return }
-            resumable = nil
-            // A refused trash keeps the meeting and its final pass.
-            guard (try? await dependencies.store.trashMeeting(id: id, at: dependencies.now())) != nil else { return }
-            postPass.cancel(id)
-        case .open:
-            if let id = noticeMeetingID ?? currentMeetingID { onOpenMeeting?(id) }
-        case .openSettings:
-            onOpenSettings?()
-        case .copyMessage:
-            _ = dependencies.pasteboard.writePlain(MeetingNotice.consentMessage, markers: false)
+        case .resume, .delete, .open, .openSettings, .copyMessage:
+            break  // Toast actions (#116).
         }
     }
 
-    /// Launch recovery's notice (D6): "Recovered 1 meeting." with Open, which selects `newestID`.
+    /// Launch recovery's toast (D6): "Recovered 1 meeting." with Open, which opens `newestID`.
     func showRecovered(count: Int, newestID: String) {
-        noticeMeetingID = newestID
-        notify(.recovered(count: count))
+        notify(.recovered(count: count)) { [weak self] action in
+            guard action == .open, let self else { return false }
+            return self.open(newestID)
+        }
     }
 
     // MARK: Inputs
@@ -539,15 +558,10 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// Continues a meeting stopped automatically in the last 2 minutes: new recordings after the stopped time,
     /// which is stored as a `paused` span (D12).
-    private func resumeStopped() async {
-        let now = dependencies.now()
-        guard let stopped = resumable, now.timeIntervalSince(stopped.availableAt) <= Self.resumeSeconds,
-            !starting, !stopping
-        else { return }
-        // Before the first await, so a start cannot begin while the stopped meeting reopens.
-        starting = true
+    /// `claimResume(stopped)` must have succeeded.
+    private func resumeStopped(_ stopped: Resumable) async {
         defer { starting = false }
-        resumable = nil
+        let now = dependencies.now()
         let store = dependencies.store
         guard let record = try? await store.meeting(id: stopped.id), record.trashedAt == nil else { return }
         let gap = max(0, Int((now.timeIntervalSince(stopped.stoppedAt) * 1_000).rounded()))
@@ -606,6 +620,9 @@ enum MeetingStartSource: Sendable, Equatable {
             self.handle(event, of: live)
         }
         self.live = live
+        // A recording runs again: the last stop's toast and Resume go, as the bar's stop notice did.
+        resumable = nil
+        retireStop()
         dependencies.power.create()
         elapsedMilliseconds = offsetMs
         activity = .recording(id)
@@ -792,9 +809,143 @@ enum MeetingStartSource: Sendable, Equatable {
         notify(.offer(appName: candidate.name))
     }
 
-    private func notify(_ notice: MeetingNotice) {
-        onNotice?(notice)
-        dependencies.announcer.announce(notice)
+    /// Shows `notice` on exactly one surface (#116): the call offer on the bar with its announcement, every other
+    /// notice as a toast, which the notice center announces once. `perform` runs the toast's buttons; by default the
+    /// ones that need no meeting (Open Settings, Copy Message). Internal so tests can route every notice.
+    func notify(
+        _ notice: MeetingNotice, life: TimeInterval? = nil,
+        perform: (@MainActor (MeetingNoticeAction) -> Bool)? = nil
+    ) {
+        let perform = perform ?? { [weak self] action in self?.standardAction(action) ?? false }
+        guard let toast = MeetingToasts.toast(for: notice, life: life, perform: perform) else {
+            onNotice?(notice)
+            dependencies.announcer.announce(notice)
+            return
+        }
+        _ = onToast?(notice, toast)
+    }
+
+    private func standardAction(_ action: MeetingNoticeAction) -> Bool {
+        switch action {
+        case .openSettings:
+            onOpenSettings?()
+            return true
+        case .copyMessage:
+            return dependencies.pasteboard.copyPlain(MeetingNotice.consentMessage)
+        case .record, .notNow, .resume, .delete, .open:
+            return false
+        }
+    }
+
+    // MARK: Stop toasts (#116)
+
+    /// Posts an automatic stop's toast. Its Resume and Delete belong to `next` (nil for a stop without Resume), and
+    /// its Open to `meetingID`; a newer stop replaces it, and it goes at the Resume deadline.
+    private func publishStop(_ notice: MeetingNotice, meetingID: String, resumable next: Resumable?) {
+        retireStop()
+        resumable = next
+        let stopID = next?.stopID ?? UUID()
+        let life = next.map { max(1, $0.deadline.timeIntervalSince(dependencies.now())) }
+        postedStop = stopID
+        notify(notice, life: life) { [weak self] action in
+            guard let self else { return false }
+            switch action {
+            case .resume: return next.map(self.resumeFromToast) ?? false
+            case .delete: return next.map(self.deleteFromToast) ?? false
+            case .open: return self.open(meetingID)
+            default: return false
+            }
+        }
+        guard let next else { return }
+        let clock = dependencies.clock
+        let remaining = next.deadline.timeIntervalSince(dependencies.now())
+        stopExpiry = Task { [weak self] in
+            do {
+                try await clock.sleep(for: .milliseconds(Int(max(0, remaining) * 1_000)))
+            } catch {
+                return
+            }
+            self?.expire(next)
+        }
+    }
+
+    /// Retires the posted stop toast, if it is still `stopID`'s (any stop's when nil), and its expiry.
+    private func retireStop(_ stopID: UUID? = nil) {
+        guard let posted = postedStop, stopID == nil || posted == stopID else { return }
+        postedStop = nil
+        stopExpiry?.cancel()
+        stopExpiry = nil
+        onRetireToast?(MeetingToasts.stopKey)
+    }
+
+    /// The Resume offer passed its deadline: Resume and Delete go with the toast.
+    private func expire(_ stopped: Resumable) {
+        guard resumable?.stopID == stopped.stopID else { return }
+        resumable = nil
+        retireStop(stopped.stopID)
+    }
+
+    /// Whether `stopped` can still act: it is the current stop, before its deadline, with no recording running,
+    /// starting or saving. A stop past its deadline is withdrawn after the refusal returns, so the center still holds
+    /// the toast it retires.
+    private func isCurrent(_ stopped: Resumable) -> Bool {
+        guard live == nil, !starting, !stopping, resumable?.stopID == stopped.stopID else { return false }
+        guard dependencies.now() <= stopped.deadline else {
+            Task { [weak self] in self?.expire(stopped) }
+            return false
+        }
+        return true
+    }
+
+    /// Claims Resume before any await, so a second click or a start cannot race it.
+    private func claimResume(_ stopped: Resumable) -> Bool {
+        guard isCurrent(stopped) else { return false }
+        starting = true
+        resumable = nil
+        retireStop(stopped.stopID)
+        return true
+    }
+
+    private func resumeFromToast(_ stopped: Resumable) -> Bool {
+        guard claimResume(stopped) else { return false }
+        toastWork = Task { await resumeStopped(stopped) }
+        return true
+    }
+
+    /// Delete on a stop's toast: that meeting goes to Trash through the journal, and the library offers Undo.
+    private func deleteFromToast(_ stopped: Resumable) -> Bool {
+        guard isCurrent(stopped) else { return false }
+        resumable = nil
+        retireStop(stopped.stopID)
+        let id = stopped.id
+        let store = dependencies.store
+        let now = dependencies.now()
+        toastWork = Task {
+            let changeSet: String
+            do {
+                changeSet = try await store.trashMeeting(id: id, at: now)
+            } catch {
+                // A refused trash keeps the meeting and its final pass.
+                HaloLog.app.notice("meeting journal failed reason=trash")
+                return
+            }
+            postPass.cancel(id)
+            onTrashedMeeting?(id, changeSet)
+        }
+        return true
+    }
+
+    /// Open on a stop or recovery toast: meeting `id`, unless it is gone or in Trash. A library that cannot be read
+    /// still opens the page, which shows its own state.
+    private func open(_ id: String) -> Bool {
+        let store = dependencies.store
+        toastWork = Task {
+            do {
+                guard let record = try await store.meeting(id: id), record.trashedAt == nil else { return }
+            } catch {}
+            onOpenMeeting?(id)
+        }
+        return true
     }
 
     // MARK: Sleep
@@ -818,6 +969,8 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     private func systemDidWake() async {
+        // A Resume offer that ran out while the Mac slept goes now, whatever the clock's timer does.
+        if let resumable, dependencies.now() > resumable.deadline { expire(resumable) }
         guard let slept else { return }
         self.slept = nil
         let id = slept.recording.id
@@ -850,10 +1003,10 @@ enum MeetingStartSource: Sendable, Equatable {
             record.state != .recording, record.state != .paused,
             recovered || record.autoStopReason == MeetingStopReason.sleep.rawValue
         else { return }
-        resumable = Resumable(
-            id: id, stoppedAt: min(slept.stoppedAt, now), availableAt: now, durationMs: record.durationMs ?? 0)
-        noticeMeetingID = id
-        notify(.stopped(.sleep, nobodySpoke: false))
+        publishStop(
+            .stopped(.sleep, nobodySpoke: false), meetingID: id,
+            resumable: Resumable(
+                id: id, stoppedAt: min(slept.stoppedAt, now), availableAt: now, durationMs: record.durationMs ?? 0))
     }
 }
 
