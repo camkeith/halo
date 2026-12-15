@@ -51,6 +51,26 @@ import Testing
         #expect(await eventually { !child.isVisible && window.isKeyWindow })
     }
 
+    /// Quick Ask and the attachment preview make nonactivating panels key; AppKit then resigns active without an
+    /// event, and every later suite lost its key window.
+    @Test func aKeyNonactivatingPanelLeavesTheHostActive() async throws {
+        final class Panel: NSPanel {
+            override var canBecomeKey: Bool { true }
+        }
+        let panel = Panel(
+            contentRect: NSRect(x: 240, y: 240, width: 200, height: 120),
+            styleMask: [.nonactivatingPanel, .titled, .utilityWindow], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.makeKeyAndOrderFront(nil)
+        try #require(await eventually { panel.isKeyWindow })
+        panel.close()
+        try #require(await eventually { NSApp.isActive })
+        let window = fixture()
+        defer { window.close() }
+        #expect(window.isKeyWindow && NSApp.keyWindow === window)
+    }
+
     private func fixture() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 200, y: 200, width: 320, height: 200), styleMask: [.titled], backing: .buffered,
