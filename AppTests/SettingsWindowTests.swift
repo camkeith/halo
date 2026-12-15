@@ -50,19 +50,23 @@ import Testing
             labels == [
                 "General", "Dictation", "Dictionary", "Snippets", "Ask", "Models", "Privacy", "Advanced", "About",
             ])
-        let pane = try #require(tabs.tabViewItems[selected].viewController?.view)
-        let deadline = ContinuousClock.now + .seconds(4)
-        var copy = mountedCopy(in: pane)
-        while !copy.contains("Chats use 2 MB on this Mac") && ContinuousClock.now < deadline {
+        // What VoiceOver reads: on macOS 27 the pickers' values reach an accessibility client but not an in-process
+        // walk of the pane's views (issue #209).
+        let client = AccessibilityClientWindow(window)
+        let deadline = ContinuousClock.now + .seconds(10)
+        var copy = client.texts().joined(separator: "\n")
+        while !copy.contains("Chats use 2 MB on this Mac"), window.isOnActiveSpace, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
-            copy = mountedCopy(in: pane)
+            copy = client.texts().joined(separator: "\n")
         }
         // The rows mounted in the first screen of the form; the footer and Delete All Chats… below it are covered by
         // `webSearchFooterSaysItLeavesTheMac` and the `ask-settings-*` snapshots.
-        for value in ["15 minutes", "Forever", "Chats use 2 MB on this Mac", "SearXNG"] {
-            #expect(copy.contains(value), "missing \(value)")
+        withOffSpaceKnownIssue(window) {
+            for value in ["15 minutes", "Forever", "Chats use 2 MB on this Mac", "SearXNG"] {
+                #expect(copy.contains(value), "missing \(value)")
+            }
+            #expect(copy.contains("https://search.fixture.invalid"))
         }
-        #expect(copy.contains("https://search.fixture.invalid"))
         #expect(AskSettingsHost.storageLine(312_000_000) == "Chats use 312 MB on this Mac")
     }
 
@@ -113,22 +117,6 @@ import Testing
         #expect(AskWebProviderSettingsSection.footer(.none).hasPrefix("Off."))
         #expect(AskWebProviderSettingsSection.footer(.exa).hasPrefix("Leaves this Mac"))
         #expect(AskWebProviderSettingsSection.footer(.searxng).contains("SearXNG"))
-    }
-
-    private func mountedCopy(in root: NSView) -> String {
-        root.layoutSubtreeIfNeeded()
-        var pending: [Any] = [root]
-        var visited = Set<ObjectIdentifier>()
-        var strings: [String] = []
-        while let next = pending.popLast() {
-            guard let element = next as? any NSAccessibilityProtocol,
-                visited.insert(ObjectIdentifier(element)).inserted
-            else { continue }
-            strings += [element.accessibilityLabel(), element.accessibilityValue() as? String].compactMap { $0 }
-            pending.append(contentsOf: element.accessibilityChildren() ?? [])
-            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
-        }
-        return strings.joined(separator: "\n")
     }
 
     private actor NoGeneration: AskStreamingService {

@@ -41,6 +41,7 @@ import Observation
     let readAloud: ReadAloud
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
+    @ObservationIgnored private var sharedChatRead: SharedChatRead?
     private(set) var copyPresentationID: UUID? = UUID()
     private var history = AskHistory(chatID: nil)
     @ObservationIgnored let composerField = AskComposerFieldHandle()
@@ -75,7 +76,15 @@ import Observation
         didSet { if hasWebSearch { webDraftRevision = UUID() } }
     }
     private(set) var isAttaching = false
-    private(set) var isSending = false
+    private(set) var isSending = false {
+        didSet {
+            guard !isSending else { return }
+            let waiting = sendWaiters
+            sendWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
+    }
+    @ObservationIgnored private var sendWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var notice: String?
     private(set) var recent: [AskConversationRow] = []
     private(set) var activity: [String: AskRunner.Activity] = [:]
@@ -515,10 +524,13 @@ import Observation
     }
 
     func attachFiles(in window: NSWindow) async {
-        guard !isAttaching, !isSending else { return }
+        guard !isAttaching else { return }
         isAttaching = true
         defer { isAttaching = false }
         let urls = await chooseFiles(window)
+        // A send still finishing has already taken its files and clears the draft's list when it saves. Files chosen
+        // meanwhile wait for it and go with the next message, instead of being dropped (issue #209).
+        while isSending { await withCheckedContinuation { sendWaiters.append($0) } }
         await readDraftFiles(urls)
     }
 
@@ -723,20 +735,63 @@ import Observation
             facts: facts, recentDictationIDs: recentDictationIDs, now: now, calendar: calendar)) ?? []
     }
 
+    /// The read of the shown chat, shared by every host that shows the same chat and version. On macOS 27 an outgoing
+    /// navigation stack appears beside the incoming one, so two hosts start a watch for the same chat at once and the
+    /// outgoing one stops first; the read ends only when its last host stops (issue #209).
+    @MainActor private final class SharedChatRead {
+        let id: String
+        let versionID: String?
+        let read: UUID
+        var hosts = 1
+        var finished = false
+        var task: Task<Void, Never>?
+
+        init(id: String, versionID: String?, read: UUID) {
+            self.id = id
+            self.versionID = versionID
+            self.read = read
+        }
+    }
+
     func watchChat(_ id: String, revealing versionID: String? = nil) async {
         // A replaced SwiftUI task can first run after its successor has claimed the chat.
         guard !Task.isCancelled else { return }
-        if versionID != nil { retireWeb() } else { retainWeb(in: id) }
-        let read = UUID()
-        chatRead = read
-        edit = nil
-        isRevealingSearch = versionID != nil
-        if transcript(in: id, revealing: versionID) == nil { transcript = nil }
-        preview = nil
-        sessionWebReplies = [:]
-        queuedMessage = nil
-        refusedFollowUp = nil
-        removedQueue = nil
+        let shared: SharedChatRead
+        if let current = sharedChatRead, current.id == id, current.versionID == versionID, current.read == chatRead,
+            !current.finished
+        {
+            current.hosts += 1
+            shared = current
+        } else {
+            if versionID != nil { retireWeb() } else { retainWeb(in: id) }
+            let read = UUID()
+            chatRead = read
+            edit = nil
+            isRevealingSearch = versionID != nil
+            if transcript(in: id, revealing: versionID) == nil { transcript = nil }
+            preview = nil
+            sessionWebReplies = [:]
+            queuedMessage = nil
+            refusedFollowUp = nil
+            removedQueue = nil
+            shared = SharedChatRead(id: id, versionID: versionID, read: read)
+            sharedChatRead = shared
+            shared.task = Task {
+                await readChat(id, revealing: versionID, read: read)
+                shared.finished = true
+            }
+        }
+        // This host holds its share until its own task is cancelled.
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+        shared.hosts -= 1
+        guard shared.hosts == 0 else { return }
+        // A host that starts while this read winds down starts its own.
+        if sharedChatRead === shared { sharedChatRead = nil }
+        shared.task?.cancel()
+        await shared.task?.value
+    }
+
+    private func readChat(_ id: String, revealing versionID: String?, read: UUID) async {
         defer {
             if chatRead == read {
                 edit = nil
