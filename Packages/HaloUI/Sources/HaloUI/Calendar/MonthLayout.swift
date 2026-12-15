@@ -166,10 +166,14 @@ public struct MonthLayout<Key: Hashable & Sendable>: Equatable, Sendable {
             orderedKeys: entries.map { items[$0.index].key }, hiddenCount: pills.count - shown)
     }
 
-    /// A title over at most two lines, wrapped and cut at word boundaries (D28).
+    /// A title over at most two lines, wrapped and cut at word boundaries (D28). A word wider than the line is cut
+    /// once, with an ellipsis, and is not continued on the next line.
     static func twoLines(_ title: String, width: CGFloat, measure: some EventBlockTextMeasuring) -> [String] {
         let wrapped = EventBlockText.wrap(title, width: width, role: .title, measure: measure)
-        guard wrapped.count > 2 else { return wrapped.map { String(title[$0]) } }
+        func fitted(_ range: Range<String.Index>) -> String {
+            EventBlockText.fitting(range, in: title, width: width, role: .title, measure: measure)
+        }
+        guard wrapped.count > 2 else { return wrapped.map(fitted) }
         let rest = title[wrapped[1].lowerBound...]
         let word = rest.prefix { !$0.isWhitespace } + EventBlockText.ellipsis
         if measure.width(of: String(word), role: .title) > width, title[..<rest.startIndex].last?.isWhitespace == true {
@@ -177,7 +181,7 @@ public struct MonthLayout<Key: Hashable & Sendable>: Equatable, Sendable {
             return [EventBlockText.cut(title[...], width: width, role: .title, measure: measure)]
         }
         return [
-            String(title[wrapped[0]]),
+            fitted(wrapped[0]),
             EventBlockText.cut(rest, width: width, role: .title, measure: measure),
         ]
     }

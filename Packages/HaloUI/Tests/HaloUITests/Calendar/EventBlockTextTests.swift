@@ -149,6 +149,60 @@ import Testing
         #expect(long.lines.first?.text == "Supercali\u{2026}")
     }
 
+    /// Issue #210: at the 60 pt minimum, a word wider than the block is cut once. The next word keeps its own line.
+    @Test func aWideFirstWordIsCutOnceAndTheNextWordStaysWhole() {
+        // 8 pt per character. A 60 pt block has 49 pt of text, so "Roadmap" (56 pt) and "Interview" (72 pt) do not fit.
+        let wide = CalendarTestSupport.FixedMeasure(characterWidth: 8)
+        let roadmap = EventBlockText(
+            content: content("Roadmap sync"), size: CGSize(width: 60, height: 48), measure: wide)
+        #expect(roadmap.isTitleCut)
+        #expect(roadmap.lines.filter { $0.kind == .title }.map(\.text) == ["Roadm\u{2026}", "sync"])
+        let interview = EventBlockText(
+            content: content("Interview loop"), size: CGSize(width: 60, height: 48), measure: wide)
+        #expect(interview.lines.filter { $0.kind == .title }.map(\.text) == ["Inter\u{2026}", "loop"])
+        // One line drops the second word rather than continuing the first word onto it.
+        let oneLine = EventBlockText(
+            content: content("Roadmap sync"), size: CGSize(width: 60, height: 22), measure: wide)
+        #expect(oneLine.lines.filter { $0.kind == .title }.map(\.text) == ["Roadm\u{2026}"])
+        // The same titles at the real minimum width, in the block's fonts, never break a word across lines.
+        for title in ["Roadmap sync", "Interview loop"] {
+            let text = EventBlockText(
+                content: content(title), size: CGSize(width: 60, height: 48), measure: fonts)
+            expectWordsStayWhole(text.lines.filter { $0.kind == .title }.map(\.text), title: title)
+            checkInvariants(text, CGSize(width: 60, height: 48), fonts)
+        }
+    }
+
+    /// Each title line is whole words of `title`, or a cut of one word with an ellipsis. The next line never
+    /// continues that cut word.
+    private func expectWordsStayWhole(_ lines: [String], title: String) {
+        var rest = title[...]
+        for (offset, line) in lines.enumerated() {
+            let cut = line.hasSuffix("\u{2026}")
+            let body = cut ? String(line.dropLast()) : line
+            guard rest.hasPrefix(body) else {
+                #expect(Bool(false), "\(line) is not a prefix of \(rest)")
+                return
+            }
+            let after = rest.index(rest.startIndex, offsetBy: body.count)
+            if !cut {
+                #expect(after == rest.endIndex || rest[after].isWhitespace, "\(line) breaks a word of \(title)")
+                rest = rest[after...].drop(while: \.isWhitespace)
+            } else if after < rest.endIndex, !rest[after].isWhitespace {
+                let wordEnd = rest[after...].firstIndex(where: \.isWhitespace) ?? rest.endIndex
+                let remainder = rest[after..<wordEnd]
+                rest = rest[wordEnd...].drop(while: \.isWhitespace)
+                if offset + 1 < lines.count {
+                    let next = lines[offset + 1]
+                    #expect(!next.hasPrefix(remainder), "\(next) continues \(remainder)")
+                }
+            } else {
+                rest = rest[after...].drop(while: \.isWhitespace)
+                #expect(offset == lines.count - 1)
+            }
+        }
+    }
+
     @Test func tooltipAndVoiceOverHoldEverything() {
         let text = EventBlockText(
             content: EventBlockContent(

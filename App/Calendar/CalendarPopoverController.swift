@@ -1365,11 +1365,22 @@ struct CalendarTimedEventInteraction: ViewModifier {
     let select: (CalendarObjectKey?) -> Void
     let popovers: CalendarPopoverCoordinator
     var beforeOpen: () -> Void = {}
+    /// True while the day strip moves: the block keeps no hover fill (issue #218).
+    var stripMoving = false
+    /// Pointer enter and exit. The tracking view passes clicks through to this modifier's gesture.
+    var hover: ((Bool) -> Void)? = nil
     @State private var anchor = CalendarAnchor()
 
     func body(content: Content) -> some View {
         let target = CalendarObjectKey.event(event.key)
         content
+            .overlay {
+                if let hover {
+                    CalendarEventPointerView(
+                        anchor: anchor, key: event.key, isMoving: stripMoving, passthrough: true,
+                        claimsAnchor: false, hover: hover, activate: { _ in })
+                }
+            }
             .overlay {
                 CalendarContextMenuAnchor(
                     anchor: anchor, identifier: "calendar-event-context-\(event.key.itemID)",

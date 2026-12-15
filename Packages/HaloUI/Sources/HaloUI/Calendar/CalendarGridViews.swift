@@ -218,13 +218,15 @@ public struct CalendarListRowView: View {
     let isSelected: Bool
     let isFocused: Bool
     let increaseContrast: Bool
+    /// The grid's pointer hover, when the row does not track the pointer itself. Nil uses the row's own hover.
+    let pointerHover: Bool?
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var hovered = false
 
     public init(
         title: String, time: String, swatch: CalendarSwatch, size: CGSize, isSelected: Bool, isFocused: Bool,
-        increaseContrast: Bool
+        increaseContrast: Bool, pointerHover: Bool? = nil
     ) {
         self.title = title
         self.time = time
@@ -233,13 +235,15 @@ public struct CalendarListRowView: View {
         self.isSelected = isSelected
         self.isFocused = isFocused
         self.increaseContrast = increaseContrast
+        self.pointerHover = pointerHover
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.sm, style: .continuous)
+        let hovering = pointerHover ?? hovered
         let fill: Color =
             isSelected
-            ? HaloTokens.Color.selection.color : (hovered ? HaloTokens.Color.sidebarSelection.color : .clear)
+            ? HaloTokens.Color.selection.color : (hovering ? HaloTokens.Color.sidebarSelection.color : .clear)
         let stripe: CGFloat = increaseContrast ? 4 : 3
         let text = CalendarListRowText(title: title, time: time, width: size.width, stripe: stripe)
         HStack(spacing: CalendarListRowText.spacing) {
@@ -273,6 +277,7 @@ public struct CalendarListRowView: View {
         .contentShape(Rectangle())
         .help("\(time) \(title)")
         .onHover { hovering in
+            guard pointerHover == nil else { return }
             withAnimation(.easeOut(duration: hovering ? 0.12 : 0.16)) { hovered = hovering }
         }
     }

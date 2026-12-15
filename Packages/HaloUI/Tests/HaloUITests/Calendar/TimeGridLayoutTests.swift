@@ -166,7 +166,8 @@ import Testing
         let grid = layout(items, days: days)
         let titles = ["holiday": "Pearl Harbor Remembrance Day", "trip": "Trip", "offsite": "Off"]
         let measure = CalendarTestSupport.FixedMeasure()
-        // 58 pt bars leave 47 pt of text, seven 6 pt characters: "Pearl Harbor Remembrance Day" needs five lines.
+        // 58 pt bars leave 47 pt of text, seven 6 pt characters. "Remembrance" is wider than a line, so the title
+        // still needs more than three lines and the row stays capped.
         let rows = AllDayRowHeights(
             grid.allDay, barWidth: { CGFloat($0.columnCount) * 60 - 2 }, title: { titles[$0] }, baseHeight: 22,
             measure: measure)
@@ -267,6 +268,19 @@ import Testing
         #expect(more.minutes == 840...960)
         #expect(more.frame.width + 2 >= 60 && day.blocks[0].frame.width + 2 >= 60)
         #expect(more.frame.minX > day.blocks[0].frame.maxX)
+    }
+
+    /// Issue #200: the default Week column is about 110 pt (the ideal window, sidebar and gutter leave that, and the
+    /// layout's day width is 8 pt less). Two overlapping events keep their titles instead of one bare "+2 more".
+    @Test(arguments: [102.0, 110])
+    func twoOverlappingEventsAtTheDefaultWeekWidthKeepTheirTitles(width: CGFloat) throws {
+        let grid = layout(
+            [item("design", at(7, 13, 30), at(7, 14, 30)), item("call", at(7, 14, 24), at(7, 14, 54))], width: width)
+        let day = grid.days[0]
+        let named = Set(day.blocks.map(\.key) + day.more.flatMap(\.rows))
+        #expect(named == ["design", "call"])
+        #expect(day.more.allSatisfy { $0.label == nil })
+        #expect(day.more.flatMap(\.overflow).isEmpty)
     }
 
     /// Issue #201: a Week column that fits one 60 pt column used to fold two overlapping events into one bare "+2

@@ -544,7 +544,8 @@ public final class HaloTextView: NSTextView {
         // focused, or Day and Week are not showing), the editor still answers them (add-notes-editor D5, D11).
         if event.type == .keyDown, commandOnly, window?.firstResponder === self {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "+", "=" where readingStyle?.canGrow == true:
+            case "+",
+                "=" where readingStyle?.canGrow == true:
                 makeTextLarger(nil)
                 return true
             case "-" where readingStyle?.canShrink == true:

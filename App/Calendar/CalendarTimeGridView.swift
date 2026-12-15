@@ -130,7 +130,7 @@ struct CalendarHoursView: View {
             ForEach(Array(context.grid.days.enumerated()), id: \.element) { index, day in
                 let column = strip.window.column(of: day)
                 CalendarDayColumnView(
-                    context: context, dayIndex: index, titleSize: titleSize, width: strip.columnWidth,
+                    context: context, strip: strip, dayIndex: index, titleSize: titleSize, width: strip.columnWidth,
                     height: layout.dayHeight, nowLine: nowLine
                 )
                 .offset(x: strip.x(ofColumn: column))
@@ -146,6 +146,7 @@ struct CalendarDayColumnView: View {
     @Environment(\.calendarBlockTransaction) private var observeBlockTransaction
     @Environment(\.calendarBlockLayout) private var observeBlockLayout
     let context: CalendarGridContext
+    var strip: CalendarStripState? = nil
     let dayIndex: Int
     let titleSize: CGFloat
     let width: CGFloat
@@ -153,6 +154,8 @@ struct CalendarDayColumnView: View {
     var nowLine: NowLine? = nil
     @State private var previousDay: TimedDay?
     @State private var departures: [Departure] = []
+    /// The timed block or list row under the pointer. Cleared while the strip moves (issue #218).
+    @State private var hoveredKey: OccurrenceKey?
 
     private struct TimedBlock: Equatable {
         let event: CalendarOccurrence
@@ -175,6 +178,7 @@ struct CalendarDayColumnView: View {
         let grid = context.grid
         let day = grid.layout.days[dayIndex]
         let calendar = grid.calendar
+        let stripMoving = strip?.isMoving ?? false
         let canDrawEvents = context.model.service.access == .fullAccess
         let hiddenCalendars = context.model.service.hiddenCalendarIDs
         let blocks =
@@ -213,16 +217,18 @@ struct CalendarDayColumnView: View {
                 }
             }
             ForEach(blocks, id: \.event.key) { block in
-                timedBlock(block.event, frame: block.frame, calendar: calendar)
+                timedBlock(block.event, frame: block.frame, calendar: calendar, stripMoving: stripMoving)
             }
             ForEach(day.more, id: \.hidden) { more in
                 CalendarClusterListBlock(
                     more: more, day: day.date, context: context, canDrawEvents: canDrawEvents,
+                    stripMoving: stripMoving, hoveredKey: hoveredKey,
                     nowMark: nowLine.flatMap { line in
                         line.column != dayIndex
                             ? nil
                             : (line.mark.lowerBound - more.frame.minY)...(line.mark.upperBound - more.frame.minY)
-                    }
+                    },
+                    hover: { key, inside in setHover(key, inside: inside) }
                 )
                 .offset(x: more.frame.minX, y: more.frame.minY)
             }
@@ -236,6 +242,19 @@ struct CalendarDayColumnView: View {
         .accessibilityLabel(calendar.dateText(day.date, .dateTime.weekday(.wide).month(.wide).day()))
         .onChange(of: timedDay, initial: true) {
             updateDepartures(for: timedDay, canDrawEvents: canDrawEvents, hiddenCalendars: hiddenCalendars)
+        }
+        .onChange(of: stripMoving) { _, moving in
+            if moving { hoveredKey = nil }
+        }
+    }
+
+    /// Soft hover fill while the pointer is inside and the strip is still. Movement clears it (issue #218).
+    private func setHover(_ key: OccurrenceKey, inside: Bool) {
+        let show = inside && strip?.isMoving != true
+        guard show || hoveredKey == key else { return }
+        let duration = show ? 0.12 : 0.16
+        withAnimation(context.reduceMotion ? nil : .easeOut(duration: duration)) {
+            hoveredKey = show ? key : nil
         }
     }
 
@@ -282,18 +301,23 @@ struct CalendarDayColumnView: View {
                     }))
     }
 
-    private func timedBlock(_ event: CalendarOccurrence, frame: CGRect, calendar: Calendar) -> some View {
+    private func timedBlock(_ event: CalendarOccurrence, frame: CGRect, calendar: Calendar, stripMoving: Bool)
+        -> some View
+    {
         let motion = context.blockMotion[event.key]
         let move = motion?.change == .move ? motion : nil
         let fade = move?.fadesOnly == true ? move?.animation : nil
         let slide = move?.fadesOnly == false ? move?.animation : nil
         let arrives = previousDay.map { $0.generation != context.motionGeneration } == true && motion?.change == .arrive
-        return blockFace(event, size: frame.size, calendar: calendar)
+        return blockFace(
+            event, size: frame.size, calendar: calendar, hovered: !stripMoving && hoveredKey == event.key
+        )
             .contentShape(Rectangle())
             .modifier(
                 CalendarTimedEventInteraction(
                     model: context.model, event: event, calendar: calendar, select: context.select,
-                    popovers: context.popovers, beforeOpen: context.beforeOpenEvent)
+                    popovers: context.popovers, beforeOpen: context.beforeOpenEvent, stripMoving: stripMoving,
+                    hover: { inside in setHover(event.key, inside: inside) })
             )
             .offset(x: frame.minX, y: frame.minY)
             .modifier(
@@ -313,13 +337,15 @@ struct CalendarDayColumnView: View {
             .onChange(of: frame, initial: true) { observeBlockLayout?(event.key, frame) }
     }
 
-    private func blockFace(_ event: CalendarOccurrence, size: CGSize, calendar: Calendar) -> some View {
+    private func blockFace(_ event: CalendarOccurrence, size: CGSize, calendar: Calendar, hovered: Bool = false)
+        -> some View
+    {
         let showingDetail = context.model.openPopover == .event(event.key)
         return EventBlockView(
             content: CalendarBlockContent.content(event, calendar: calendar),
             state: CalendarBlockContent.state(
                 event, now: context.now, selected: context.selection == .event(event.key) || showingDetail,
-                focused: context.isFocused || showingDetail),
+                focused: context.isFocused || showingDetail, hovered: hovered),
             swatch: CalendarBlockContent.swatch(event.color), size: size,
             titleSize: titleSize, increaseContrast: context.increaseContrast)
     }
@@ -576,7 +602,10 @@ private struct CalendarClusterListBlock: View {
     let day: Date
     let context: CalendarGridContext
     let canDrawEvents: Bool
+    var stripMoving = false
+    var hoveredKey: OccurrenceKey? = nil
     let nowMark: ClosedRange<CGFloat>?
+    var hover: (OccurrenceKey, Bool) -> Void = { _, _ in }
 
     var body: some View {
         let calendar = context.grid.calendar
@@ -609,7 +638,8 @@ private struct CalendarClusterListBlock: View {
         return CalendarListRowView(
             title: content.title, time: content.startTime, swatch: CalendarBlockContent.swatch(event.color),
             size: size, isSelected: context.selection == .event(event.key) || showingDetail,
-            isFocused: context.isFocused || showingDetail, increaseContrast: context.increaseContrast
+            isFocused: context.isFocused || showingDetail, increaseContrast: context.increaseContrast,
+            pointerHover: !stripMoving && hoveredKey == event.key
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(content.title), \(content.timeRange)")
@@ -617,7 +647,8 @@ private struct CalendarClusterListBlock: View {
         .modifier(
             CalendarTimedEventInteraction(
                 model: context.model, event: event, calendar: calendar, select: context.select,
-                popovers: context.popovers, beforeOpen: context.beforeOpenEvent))
+                popovers: context.popovers, beforeOpen: context.beforeOpenEvent, stripMoving: stripMoving,
+                hover: { inside in hover(event.key, inside) }))
     }
 }
 
@@ -871,27 +902,38 @@ struct CalendarEventPointerView: NSViewRepresentable {
     let anchor: CalendarAnchor
     let key: OccurrenceKey
     var isMoving = false
+    /// Clicks pass through to the SwiftUI control. The view still tracks the pointer for the hover fill.
+    var passthrough = false
+    /// When false, the context-menu anchor keeps the popover's positioning view.
+    var claimsAnchor = true
     let hover: (Bool) -> Void
     let activate: (Int) -> Void
 
     func makeNSView(context: Context) -> HitView { HitView() }
 
     func updateNSView(_ view: HitView, context: Context) {
-        anchor.view = view
+        if claimsAnchor { anchor.view = view }
         if view.key != key || isMoving { view.pressed = false }
         view.key = key
         view.isMoving = isMoving
+        view.passthrough = passthrough
         view.hover = hover
         view.activate = activate
+        if passthrough { view.setAccessibilityElement(false) }
     }
 
     final class HitView: NSView {
         var key: OccurrenceKey?
         var pressed = false
         var isMoving = false
+        var passthrough = false
         var hover: ((Bool) -> Void)?
         var activate: ((Int) -> Void)?
         private var tracking: NSTrackingArea?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            passthrough ? nil : super.hitTest(point)
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()

@@ -134,8 +134,9 @@ public struct EventBlockContent: Equatable, Sendable {
 /// A block's content laid out for its size (D28): the title wraps first over as many lines as the block allows; the
 /// time is atomic (the whole range, else the start, else nothing) and takes its own line in a tall block; the caption
 /// and location follow when lines are left; glyphs go after a text line when they fit, else on their own line, else
-/// they are dropped, and never over text; a title is cut only when no line is left, at a word, with an ellipsis. The
-/// tooltip and VoiceOver label always hold everything.
+/// they are dropped, and never over text; a title is cut only when no line is left, at a word, with an ellipsis. A
+/// word wider than the line is cut once on that line and is not continued on the next (issue #210). The tooltip and
+/// VoiceOver label always hold everything.
 public struct EventBlockText: Equatable, Sendable {
     public enum LineKind: Sendable, Equatable { case title, time, caption, location }
 
@@ -194,8 +195,14 @@ public struct EventBlockText: Equatable, Sendable {
         let titleLimit = max(1, Int((height / titleHeight).rounded(.down)))
         var timeShown = TimeShown.none
         var locationShown = false
+        var titleCut = wrapped.count > titleLimit
+        func fittedTitle(_ range: Range<String.Index>) -> String {
+            let line = Self.fitting(range, in: content.title, width: width, role: .title, measure: measure)
+            if line != String(content.title[range]) { titleCut = true }
+            return line
+        }
         if wrapped.count <= titleLimit {
-            for range in wrapped { add(.title, String(content.title[range]), height: titleHeight) }
+            for range in wrapped { add(.title, fittedTitle(range), height: titleHeight) }
             if room(timeHeight), let time = fitting([content.timeRange, content.startTime], within: width) {
                 add(.time, time, height: timeHeight)
                 timeShown = time == content.timeRange ? .range : .start
@@ -220,14 +227,14 @@ public struct EventBlockText: Equatable, Sendable {
                     let text =
                         isLast
                         ? Self.cut(location[range.lowerBound...], width: width, role: .location, measure: measure)
-                        : String(location[range])
+                        : Self.fitting(range, in: location, width: width, role: .location, measure: measure)
                     add(.location, text, height: locationHeight)
                 }
                 locationShown = true
             }
         } else {
             for range in wrapped.prefix(titleLimit - 1) {
-                add(.title, String(content.title[range]), height: titleHeight)
+                add(.title, fittedTitle(range), height: titleHeight)
             }
             let rest = content.title[wrapped[titleLimit - 1].lowerBound...]
             add(.title, Self.cut(rest, width: width, role: .title, measure: measure), height: titleHeight)
@@ -264,7 +271,7 @@ public struct EventBlockText: Equatable, Sendable {
 
         self.lines = lines
         glyphs = placements
-        isTitleCut = wrapped.count > titleLimit
+        isTitleCut = titleCut
         self.timeShown = timeShown
         let meanings = content.glyphs.map(\.meaning)
         let parts =
@@ -275,7 +282,8 @@ public struct EventBlockText: Equatable, Sendable {
     }
 
     /// Wraps `text` at word boundaries into lines no wider than `width`, as ranges of `text` without their spaces. A
-    /// single word wider than a line breaks between characters, as the system does.
+    /// word wider than a line stays whole on its own line so the caller can cut it once; it is never broken across
+    /// lines (issue #210).
     static func wrap(_ text: String, width: CGFloat, role: EventBlockTextRole, measure: some EventBlockTextMeasuring)
         -> [Range<String.Index>]
     {
@@ -289,29 +297,34 @@ public struct EventBlockText: Equatable, Sendable {
             }
             var wordEnd = index
             while wordEnd < text.endIndex, !text[wordEnd].isWhitespace { wordEnd = text.index(after: wordEnd) }
-            if let line = current, measure.width(of: String(text[line.lowerBound..<wordEnd]), role: role) <= width {
+            let word = index..<wordEnd
+            if measure.width(of: String(text[word]), role: role) > width {
+                if let line = current { lines.append(line) }
+                lines.append(word)
+                current = nil
+            } else if let line = current,
+                measure.width(of: String(text[line.lowerBound..<wordEnd]), role: role) <= width
+            {
                 current = line.lowerBound..<wordEnd
             } else {
                 if let line = current { lines.append(line) }
-                var start = index
-                // Break a word wider than the line between characters.
-                while measure.width(of: String(text[start..<wordEnd]), role: role) > width {
-                    var end = text.index(after: start)
-                    while end < wordEnd,
-                        measure.width(of: String(text[start..<text.index(after: end)]), role: role) <= width
-                    {
-                        end = text.index(after: end)
-                    }
-                    lines.append(start..<end)
-                    start = end
-                    if start == wordEnd { break }
-                }
-                current = start < wordEnd ? start..<wordEnd : nil
+                current = word
             }
             index = wordEnd
         }
         if let line = current { lines.append(line) }
         return lines
+    }
+
+    /// `range` drawn in `width`: the text when it fits, otherwise cut once at a word, or inside the first word with
+    /// an ellipsis when that word alone is wider than the line.
+    static func fitting(
+        _ range: Range<String.Index>, in text: String, width: CGFloat, role: EventBlockTextRole,
+        measure: some EventBlockTextMeasuring
+    ) -> String {
+        let raw = String(text[range])
+        guard measure.width(of: raw, role: role) > width else { return raw }
+        return cut(text[range], width: width, role: role, measure: measure)
     }
 
     /// The words of `text` that fit in one line with an ellipsis, cut at a word; a first word that cannot fit is cut
