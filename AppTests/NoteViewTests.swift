@@ -59,7 +59,8 @@ import Testing
         field.insertNewline(nil)
 
         try await waitUntil { try await rig.store.noteRecord(id: id)?.title == "Q1 plan" }
-        #expect(host.storedTitle == "Q1 plan")
+        // The store commit is visible before `rename(to:)` resumes on the main actor and sets the stored title.
+        try await waitUntil { host.storedTitle == "Q1 plan" }
         #expect(rig.controller.window.title == "Notes")
     }
 
