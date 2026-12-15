@@ -16,10 +16,14 @@ import Testing
     private let v6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private let v6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
+    private let v8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
     /// `migrationIdentifiers()` reads them in the order they were applied: the v1 train's registration order.
     private let identifiers = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
-        "v6-meeting-capture", "v7-notes-editor",
+        "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
+    ]
+    private let timingColumns = [
+        "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
     ]
     private let askTables = [
         "ask_conversation", "ask_turn", "ask_version", "ask_reply", "ask_source", "ask_blob",
@@ -422,6 +426,77 @@ import Testing
         #expect(kinds == ["attachment", "entity", "ghost", "note"])
     }
 
+    @Test func v8TextMatchesThePin() throws {
+        let url = repoRoot().appending(
+            path: "Packages/HaloData/Sources/HaloData/Migrations/v8-speech-timing.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == v8Digest)
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(text.hasPrefix("-- speech timing\n"))
+    }
+
+    @Test func aV5DictationMigratesWithNullTiming() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let id = try await insertLegacyDictation(into: old, rawText: "before timing")
+        try await old.withWrite { db in
+            try db.execute(
+                sql: "UPDATE dictation SET engine = 'parakeetUltra', audio_ms = 4200 WHERE id = ?", arguments: [id])
+        }
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        let applied = try await store.migrationIdentifiers()
+        #expect(applied == identifiers)
+        #expect(applied.last == "v8-speech-timing")
+        let columns = timingColumns
+        let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
+            let row = try #require(
+                try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT raw_text, engine, audio_ms, \(columns.joined(separator: ", "))
+                        FROM dictation WHERE id = ?
+                        """,
+                    arguments: [id]))
+            let audio: Int? = row["audio_ms"]
+            let kept: [String?] = [row["raw_text"], row["engine"], audio.map(String.init)]
+            return (kept, columns.map { row[$0] as Int? })
+        }
+        #expect(kept == ["before timing", "parakeetUltra", "4200"])
+        #expect(timing == Array(repeating: nil, count: columns.count))
+    }
+
+    @Test func aRenamedTimingMigrationReopens() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let first = fixture.store()
+        try await first.open()
+        try await first.withWrite { db in
+            try db.execute(
+                sql: """
+                    UPDATE grdb_migrations SET identifier = 'v6-old-speech-timing'
+                    WHERE identifier = 'v8-speech-timing'
+                    """)
+        }
+        await first.close()
+        let second = fixture.store()
+        try await second.open()
+        let applied = try await second.migrationIdentifiers()
+        #expect(applied.contains("v8-speech-timing"))
+        #expect(applied.contains("v6-old-speech-timing"))
+        let names = try await second.withDatabase { db in
+            try db.columns(in: "dictation").map(\.name)
+        }
+        for column in timingColumns {
+            #expect(names.filter { $0 == column }.count == 1)
+        }
+    }
+
     @Test func v6TextMatchesThePin() throws {
         let url = repoRoot().appending(
             path: "Packages/HaloData/Sources/HaloData/Migrations/v6-retry-previous.sql")
@@ -758,6 +833,26 @@ import Testing
         }
         #expect(counts == [0, 0, 0, 0, bodies.count])
         await store.close()
+    }
+
+    /// Seed an older schema without referencing columns added by later migrations.
+    private func insertLegacyDictation(
+        into store: LocalStore, rawText: String, cleanedText: String? = nil, bundleID: String? = nil
+    ) async throws -> String {
+        let id = LocalStore.newID()
+        let createdAt = Date()
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    id, StoreTime.string(from: createdAt), StoreTime.expires(after: createdAt), bundleID, rawText,
+                    cleanedText,
+                ])
+        }
+        return id
     }
 
     /// Builds the database the way a v2 build left it: v1, notes, then v2 with its baseline versions.

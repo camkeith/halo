@@ -261,7 +261,8 @@ struct DictationRetryCleanup {
 
     /// The store fields for a pass's words, through `DictationPersonalization` with `vocabulary` (add-personalization
     /// D23): the snapped raw text, the text Halo would insert (cleaned with `cleanup`, else as snapped), the cleanup
-    /// model and its milliseconds, and the replacement log. A pass that cleans to nothing keeps its raw words.
+    /// model and its milliseconds, the replacement log, and the pass's speech time and word count (add-speech-timing
+    /// D5, D7). A pass that cleans to nothing keeps its raw words.
     static func fields(
         _ transcript: Transcript, bundleID: String?, cleanup: DictationRetryCleanup?,
         vocabulary: RetryVocabulary = RetryVocabulary()
@@ -291,6 +292,8 @@ struct DictationRetryCleanup {
             cleanupModel: history?.cleanupModel, cleanupMilliseconds: history?.cleanupMilliseconds,
             engine: transcript.engine.rawValue, language: transcript.language.rawValue, audioMilliseconds: nil,
             decodeMilliseconds: transcript.decodeMilliseconds,
-            replacements: DictationHistory.stored(personalized.replacements))
+            replacements: DictationHistory.stored(personalized.replacements),
+            speechMilliseconds: transcript.speechMilliseconds,
+            wordCount: SpeakingWords.count(transcript.text, language: transcript.language))
     }
 }

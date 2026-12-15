@@ -82,32 +82,41 @@ actor DictationSession: TranscriptionSession {
         }
     }
 
-    func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?) {
+    /// Speech time (add-speech-timing D2, D3) comes from the batch pass inside the decode's job, rescored or not,
+    /// or from the sliding window's updates.
+    func finish() async throws -> (
+        text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
+    ) {
         if let failure { throw failure }
         if let sliding {
             let result = try await scheduler.run(jobKind, engine: engine) { try await sliding.finish() }
-            return (result.text, .slidingWindow, slidingOutcome(result.boostReplacements))
+            return (
+                result.text, .slidingWindow, slidingOutcome(result.boostReplacements), result.speechMilliseconds
+            )
         }
-        guard !buffer.isEmpty else { return ("", .batch, nil) }
+        guard !buffer.isEmpty else { return ("", .batch, nil, nil) }
         let (runner, samples, language, jobKind) = (runner, buffer, language, jobKind)
         // The deadline starts now and runs while the decode does; the job takes the result after the decode.
         let waiter = boost.map { pending in
             Task(priority: .userInitiated) { [boostDeadline] in await pending.wait(deadline: boostDeadline) }
         }
-        let (text, outcome) = try await scheduler.run(jobKind, engine: engine) {
-            () async throws -> (String, BoostOutcome?) in
+        let (text, outcome, speechMilliseconds) = try await scheduler.run(jobKind, engine: engine) {
+            () async throws -> (String, BoostOutcome?, Int?) in
             let pass = try await runner.transcribe(samples, language: language)
+            // Rescoring replaces words; it does not move audio, so the pass's timing serves both branches.
+            let speechMilliseconds = pass.speechMilliseconds
             switch await waiter?.value {
             case nil, .notRequested?, .ready(nil)?:
-                return (pass.text, nil)
+                return (pass.text, nil, speechMilliseconds)
             case .building?:
-                return (pass.text, .skipped(.late))
+                return (pass.text, .skipped(.late), speechMilliseconds)
             case .ready(let session?)?:
                 // Rescoring shares the decode's job, so nothing else lands on the ANE between them.
-                return await Self.rescore(pass, samples: samples, with: session)
+                let (text, outcome) = await Self.rescore(pass, samples: samples, with: session)
+                return (text, outcome, speechMilliseconds)
             }
         }
-        return (text, .batch, outcome)
+        return (text, .batch, outcome, speechMilliseconds)
     }
 
     func cancel() async {

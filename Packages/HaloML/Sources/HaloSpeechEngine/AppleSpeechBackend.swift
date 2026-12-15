@@ -122,9 +122,12 @@ actor AppleSpeechSession: WordTimedSession {
         }
     }
 
-    func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?) {
+    /// No speech time: Apple's word ranges absorb pauses, so the 1 s bridge cannot apply (add-speech-timing D4).
+    func finish() async throws -> (
+        text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
+    ) {
         let segments = try await finalSegments()
-        return (Self.text(of: segments), .batch, nil)
+        return (Self.text(of: segments), .batch, nil, nil)
     }
 
     /// The timed finish: words capped to their last 1.2 s (`AppleWordTiming`). Apple's model runs out of process and

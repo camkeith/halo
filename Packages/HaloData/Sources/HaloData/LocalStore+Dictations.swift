@@ -50,14 +50,16 @@ extension LocalStore {
 
     /// Inserts the dictation (`recording`) and its recording row in one durable commit and opens the staging file.
     /// A nil `expiresAt` keeps the dictation forever. A nil `audioExpiresAt` keeps the audio with the dictation.
+    /// The row keeps `timeZone`'s offset at `createdAt` (`tz_offset_min`); no later write changes it.
     public func beginDictationJournal(
         id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
-        expiresAt: Date?, audioExpiresAt: Date?
+        expiresAt: Date?, audioExpiresAt: Date?, timeZone: TimeZone = .current
     ) async throws {
         try await exclusive {
             try await self.beginJournalNow(
                 id: Self.key(id), createdAt: createdAt, language: language, mode: mode, appName: appName,
-                bundleID: bundleID, expiresAt: expiresAt, audioExpiresAt: audioExpiresAt)
+                bundleID: bundleID, expiresAt: expiresAt, audioExpiresAt: audioExpiresAt,
+                timeZoneOffsetMinutes: timeZone.secondsFromGMT(for: createdAt) / 60)
         }
     }
 
@@ -325,7 +327,7 @@ extension LocalStore {
                         UPDATE dictation SET
                           raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
                           engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
-                          decode_ms = ?, state = 'done', corrected_text = NULL,
+                          decode_ms = ?, speech_ms = ?, word_count = ?, state = 'done', corrected_text = NULL,
                           outcome = CASE WHEN recovered = 1 THEN 'recovered' ELSE outcome END
                         WHERE id = ? AND state = 'untranscribed'
                         """,
@@ -358,9 +360,10 @@ extension LocalStore {
                           previous_cleanup_model = cleanup_model, previous_cleanup_ms = cleanup_ms,
                           previous_ai_edit_undone = ai_edit_undone, previous_corrected_text = corrected_text,
                           previous_engine = engine, previous_decode_ms = decode_ms,
+                          previous_speech_ms = speech_ms, previous_word_count = word_count,
                           raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
                           engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
-                          decode_ms = ?, corrected_text = NULL
+                          decode_ms = ?, speech_ms = ?, word_count = ?, corrected_text = NULL
                         WHERE id = ? AND state = 'done'
                         """,
                     arguments: Self.textArguments(fields) + [id])
@@ -391,7 +394,9 @@ extension LocalStore {
                           ai_edit_undone = previous_ai_edit_undone, previous_ai_edit_undone = ai_edit_undone,
                           corrected_text = previous_corrected_text, previous_corrected_text = corrected_text,
                           engine = previous_engine, previous_engine = engine,
-                          decode_ms = previous_decode_ms, previous_decode_ms = decode_ms
+                          decode_ms = previous_decode_ms, previous_decode_ms = decode_ms,
+                          speech_ms = previous_speech_ms, previous_speech_ms = speech_ms,
+                          word_count = previous_word_count, previous_word_count = word_count
                         WHERE id = ? AND previous_text IS NOT NULL
                         """,
                     arguments: [id])
@@ -596,7 +601,7 @@ extension LocalStore {
 
     private func beginJournalNow(
         id: String, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
-        expiresAt: Date?, audioExpiresAt: Date?
+        expiresAt: Date?, audioExpiresAt: Date?, timeZoneOffsetMinutes: Int
     ) async throws {
         guard let audioKey else { throw StoreError.notOpen }
         guard openJournals[id] == nil else { throw StoreError.invalidJournal }
@@ -625,10 +630,11 @@ extension LocalStore {
                 try db.execute(
                     sql: """
                         INSERT INTO dictation (
-                          id, created_at, expires_at, bundle_id, raw_text, cleaned_text, state, language, mode, app_name
-                        ) VALUES (?, ?, ?, ?, '', NULL, 'recording', ?, ?, ?)
+                          id, created_at, expires_at, bundle_id, raw_text, cleaned_text, state, language, mode, app_name,
+                          tz_offset_min
+                        ) VALUES (?, ?, ?, ?, '', NULL, 'recording', ?, ?, ?, ?)
                         """,
-                    arguments: [id, stamp, expires, bundleID, language, mode, appName])
+                    arguments: [id, stamp, expires, bundleID, language, mode, appName, timeZoneOffsetMinutes])
                 try db.execute(
                     sql: """
                         INSERT INTO recording (
@@ -725,7 +731,7 @@ extension LocalStore {
                     UPDATE dictation SET
                       raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
                       engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms), decode_ms = ?,
-                      state = 'done'
+                      speech_ms = ?, word_count = ?, state = 'done'
                     WHERE id = ?
                     """,
                 arguments: arguments)
@@ -1057,11 +1063,12 @@ extension LocalStore {
         samples * 1000 / SpeechAudioFormat.sampleRate
     }
 
-    /// raw, cleaned, cleanup model, cleanup ms, engine, language, audio ms, decode ms.
+    /// raw, cleaned, cleanup model, cleanup ms, engine, language, audio ms, decode ms, speech ms, word count.
     private static func textArguments(_ fields: DictationTextFields) -> StatementArguments {
         [
             fields.rawText, fields.cleanedText ?? fields.rawText, fields.cleanupModel, fields.cleanupMilliseconds,
             fields.engine, fields.language, fields.audioMilliseconds, fields.decodeMilliseconds,
+            fields.speechMilliseconds, fields.wordCount,
         ]
     }
 
@@ -1092,7 +1099,9 @@ extension LocalStore {
             previousDecodeMilliseconds: row["previous_decode_ms"], recordingID: recording?.id,
             audioExpiresAt: audioExpires, hasAudio: frames > 0,
             audioUnreadable: recording != nil && frames == 0 && state != .recording,
-            correctedText: row["corrected_text"], replacements: replacements)
+            correctedText: row["corrected_text"], replacements: replacements,
+            speechMilliseconds: row["speech_ms"], wordCount: row["word_count"],
+            timeZoneOffsetMinutes: row["tz_offset_min"])
     }
 }
 

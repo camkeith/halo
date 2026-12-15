@@ -136,6 +136,8 @@ final class FakeRunner: ParakeetRunner {
     let timings: @Sendable ([Float]) -> [TokenTiming]
     /// When set, each batch pass waits for one permit before it returns.
     let permits: Permits?
+    /// What each sliding session reports as its speech time.
+    let slidingSpeechMilliseconds: Int?
 
     let words: @Sendable (_ call: Int, _ samples: [Float]) throws -> [TimedWord]
 
@@ -147,7 +149,7 @@ final class FakeRunner: ParakeetRunner {
         timings: @escaping @Sendable ([Float]) -> [TokenTiming] = { _ in
             [TokenTiming(token: "fake", tokenId: 1, startTime: 0, endTime: 0.1, confidence: 1)]
         },
-        permits: Permits? = nil
+        permits: Permits? = nil, slidingSpeechMilliseconds: Int? = nil
     ) {
         self.transcribeGate = transcribeGate
         self.prewarmGate = prewarmGate
@@ -155,7 +157,13 @@ final class FakeRunner: ParakeetRunner {
         self.slidingReplacements = slidingReplacements
         self.timings = timings
         self.permits = permits
+        self.slidingSpeechMilliseconds = slidingSpeechMilliseconds
         self.words = words
+    }
+
+    /// Batch timings with one 0.1 s token at each onset, in seconds (add-speech-timing).
+    static func onsets(_ starts: [Double]) -> @Sendable ([Float]) -> [TokenTiming] {
+        { _ in starts.map { TokenTiming(token: "fake", tokenId: 1, startTime: $0, endTime: $0 + 0.1, confidence: 1) } }
     }
 
     func transcribeWords(_ samples: [Float], language: DictationLanguage) async throws -> [TimedWord] {
@@ -189,7 +197,8 @@ final class FakeRunner: ParakeetRunner {
         -> any SlidingSession
     {
         let session = FakeSlidingSession(
-            language: language, appends: appends, boost: boost, replacements: slidingReplacements)
+            language: language, appends: appends, boost: boost, replacements: slidingReplacements,
+            speechMilliseconds: slidingSpeechMilliseconds)
         calls.withLock { $0.slidingSessions.append(session) }
         return session
     }
@@ -229,7 +238,8 @@ final class AppendTracker: Sendable {
 }
 
 /// Records every sample in order, its language, its boost session, cancellation and the priority of `append` and
-/// `finish()`. A boosted session reports `replacements` from its windows.
+/// `finish()`. A boosted session reports `replacements` from its windows; every session reports
+/// `speechMilliseconds`.
 final class FakeSlidingSession: SlidingSession {
     struct Calls {
         var samples: [Float] = []
@@ -241,17 +251,19 @@ final class FakeSlidingSession: SlidingSession {
     let language: DictationLanguage
     let boost: (any BoostSession)?
     let calls = Mutex(Calls())
+    let speechMilliseconds: Int?
     private let appends: AppendTracker
     private let replacements: [BoostReplacement]
 
     init(
         language: DictationLanguage, appends: AppendTracker = AppendTracker(), boost: (any BoostSession)? = nil,
-        replacements: [BoostReplacement] = []
+        replacements: [BoostReplacement] = [], speechMilliseconds: Int? = nil
     ) {
         self.language = language
         self.appends = appends
         self.boost = boost
         self.replacements = replacements
+        self.speechMilliseconds = speechMilliseconds
     }
 
     func append(_ samples: [Float]) async throws {
@@ -265,13 +277,15 @@ final class FakeSlidingSession: SlidingSession {
         }
     }
 
-    func finish() async throws -> (text: String, boostReplacements: [BoostReplacement]?) {
+    func finish() async throws -> (
+        text: String, boostReplacements: [BoostReplacement]?, speechMilliseconds: Int?
+    ) {
         let priority = Task.currentPriority
         let text = calls.withLock {
             $0.finishPriority = priority
             return "sliding \($0.samples.count)"
         }
-        return (text, boost == nil ? nil : replacements)
+        return (text, boost == nil ? nil : replacements, speechMilliseconds)
     }
 
     func cancel() async {
@@ -317,9 +331,11 @@ final class FakeAppleSession: TranscriptionSession {
         calls.withLock { $0.samples += samples }
     }
 
-    func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?) {
+    func finish() async throws -> (
+        text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
+    ) {
         calls.withLock { $0.finished = true }
-        return ("apple text", .batch, nil)
+        return ("apple text", .batch, nil, nil)
     }
 
     func cancel() async {

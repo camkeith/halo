@@ -144,6 +144,8 @@ public actor LocalStore {
     private static let migrationMeetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private static let migrationV6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
     private static let migrationV6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
+    /// `v8-speech-timing.sql` (add-speech-timing D8), registered after the meeting migration in the lead's order.
+    private static let migrationV8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -970,15 +972,16 @@ public actor LocalStore {
         rawText: String, cleanedText: String?, bundleID: String?, createdAt: Date
     ) async throws -> String {
         let id = Self.newID()
+        let timeZoneOffsetMinutes = TimeZone.current.secondsFromGMT(for: createdAt) / 60
         try await write { db in
             try db.execute(
                 sql: """
-                    INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text, tz_offset_min)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     id, StoreTime.string(from: createdAt), StoreTime.expires(after: createdAt), bundleID, rawText,
-                    cleanedText,
+                    cleanedText, timeZoneOffsetMinutes,
                 ]
             )
         }
@@ -1767,6 +1770,7 @@ public actor LocalStore {
         let notes = try migrationSQL(name: Self.notesMigration)
         let v6 = try migrationSQL(name: "v6-retry-previous")
         let meetings = try migrationSQL(name: Self.meetingMigration)
+        let v8 = try migrationSQL(name: "v8-speech-timing")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1775,11 +1779,14 @@ public actor LocalStore {
         let notesDigest = SHA256.hash(data: Data(notes.utf8)).map { String(format: "%02x", $0) }.joined()
         let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
+        let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
             v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest,
-            meetingDigest == Self.migrationMeetingDigest, notesDigest == Self.migrationNotesDigest
+            meetingDigest == Self.migrationMeetingDigest,
+            notesDigest == Self.migrationNotesDigest,
+            v8Digest == Self.migrationV8Digest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1840,6 +1847,13 @@ public actor LocalStore {
             let digest = SHA256.hash(data: Data(definitions.joined(separator: "\0").utf8))
                 .map { String(format: "%02x", $0) }.joined()
             guard digest == Self.notesFormerSchemaDigest else { throw StoreError.cipherMismatch }
+        }
+        // Runs only once per library, so a library migrated under an earlier name of this migration
+        // reopens after the lead renumbers it (SQLite has no ADD COLUMN IF NOT EXISTS).
+        migrator.registerMigration("v8-speech-timing") { db in
+            if try !db.columns(in: "dictation").contains(where: { $0.name == "speech_ms" }) {
+                try db.execute(sql: v8)
+            }
         }
         return migrator
     }

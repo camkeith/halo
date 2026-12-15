@@ -320,7 +320,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             switch await finished.consumer.value {
             case .success((let engine, let session)):
                 do {
-                    let (text, mode, boost) = try await session.finish()
+                    let (text, mode, boost, speechMilliseconds) = try await session.finish()
                     if let line = Self.boostLine(boost) {
                         HaloLog.speech.notice("\(line, privacy: .public)")
                     }
@@ -328,7 +328,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                         text: text, engine: engine, language: finished.language, mode: mode,
                         audioMilliseconds: finished.samples * 1_000 / SpeechAudioFormat.sampleRate,
                         decodeMilliseconds: Self.milliseconds(since: received),
-                        boostReplacements: Self.boostReplacements(boost))
+                        boostReplacements: Self.boostReplacements(boost), speechMilliseconds: speechMilliseconds)
                     HaloLog.speech.notice(
                         "session end engine=\(engine.rawValue, privacy: .public) mode=\(mode.rawValue, privacy: .public) audioMs=\(transcript.audioMilliseconds, privacy: .public) decodeMs=\(transcript.decodeMilliseconds, privacy: .public)"
                     )

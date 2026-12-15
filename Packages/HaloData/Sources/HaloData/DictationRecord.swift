@@ -103,6 +103,11 @@ public struct DictationRecord: Equatable, Sendable {
     public var correctedText: String?
     /// What personalization changed, in ordinal order, undone ones included.
     public var replacements: [StoredReplacement]
+    /// Speech time and counted words of the current transcript (nil when not reported or stored before timing).
+    public var speechMilliseconds: Int?
+    public var wordCount: Int?
+    /// Minutes east of UTC at the dictation's start, frozen when the row was created.
+    public var timeZoneOffsetMinutes: Int?
 
     public var shownText: String {
         DictationShownText.select(
@@ -115,7 +120,8 @@ public struct DictationRecord: Equatable, Sendable {
         audioMilliseconds: Int?, decodeMilliseconds: Int?, outcome: DictationOutcomeCode?, cleanupModel: String?,
         cleanupMilliseconds: Int?, aiEditUndone: Bool, recovered: Bool, previousText: String?,
         previousEngine: String?, previousDecodeMilliseconds: Int?, recordingID: String?, audioExpiresAt: Date?,
-        hasAudio: Bool, audioUnreadable: Bool, correctedText: String? = nil, replacements: [StoredReplacement] = []
+        hasAudio: Bool, audioUnreadable: Bool, correctedText: String? = nil, replacements: [StoredReplacement] = [],
+        speechMilliseconds: Int? = nil, wordCount: Int? = nil, timeZoneOffsetMinutes: Int? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -144,6 +150,9 @@ public struct DictationRecord: Equatable, Sendable {
         self.audioUnreadable = audioUnreadable
         self.correctedText = correctedText
         self.replacements = replacements
+        self.speechMilliseconds = speechMilliseconds
+        self.wordCount = wordCount
+        self.timeZoneOffsetMinutes = timeZoneOffsetMinutes
     }
 }
 
@@ -188,11 +197,14 @@ public struct DictationTextFields: Equatable, Sendable {
     public var decodeMilliseconds: Int?
     /// The replacement log stored with this text, replacing any earlier one.
     public var replacements: [StoredReplacement]
+    /// The transcript's speech time (nil when the engine reports none) and its `SpeakingWords` count.
+    public var speechMilliseconds: Int?
+    public var wordCount: Int?
 
     public init(
         rawText: String, cleanedText: String? = nil, cleanupModel: String? = nil, cleanupMilliseconds: Int? = nil,
         engine: String?, language: String?, audioMilliseconds: Int?, decodeMilliseconds: Int?,
-        replacements: [StoredReplacement] = []
+        replacements: [StoredReplacement] = [], speechMilliseconds: Int? = nil, wordCount: Int? = nil
     ) {
         self.rawText = rawText
         self.cleanedText = cleanedText
@@ -203,6 +215,8 @@ public struct DictationTextFields: Equatable, Sendable {
         self.audioMilliseconds = audioMilliseconds
         self.decodeMilliseconds = decodeMilliseconds
         self.replacements = replacements
+        self.speechMilliseconds = speechMilliseconds
+        self.wordCount = wordCount
     }
 }
 
