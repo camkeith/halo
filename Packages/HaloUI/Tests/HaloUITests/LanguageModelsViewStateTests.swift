@@ -189,8 +189,21 @@ import Testing
         #expect(state.catalogRows.map(\.canDownload) == [true, true, false])
     }
 
-    @Test func theCaptionNamesNoFeature() {
-        #expect(S.caption == "Language models run on this Mac. No feature in this version of Halo sends them text.")
+    /// Offline (Settings › Privacy) keeps the offer but nothing can download: the section says why (add-ask D30).
+    @Test func offlineSaysWhyAndOffersNoDownload() {
+        var input = I(offerEnabled: true, memory: .budget(9_000_000_000), models: three(), pickID: small)
+        input.modelDownloadsOffline = true
+        let state = S.make(input)
+        #expect(state.downloadNotice == ModelDownloadCopy.offlineLine)
+        #expect(state.pickRow?.downloadEnabled == false)
+        #expect(!state.showsLeavesMac)
+        #expect(
+            S.make(I(offerEnabled: true, memory: .budget(9_000_000_000), models: three(), pickID: small)).downloadNotice
+                == nil)
+    }
+
+    @Test func theCaptionNamesTheConsumer() {
+        #expect(S.caption == "Language models run on this Mac. Ask uses them to answer from your library.")
     }
 
     // MARK: Speed

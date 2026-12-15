@@ -119,8 +119,8 @@ import Testing
         window.sendEvent(key.event(in: window))
         #expect(model.state.alert == nil)
 
-        let index = try #require(model.state.trashRows.firstIndex { $0.id == note })
         let rowID = LibraryWindowState.rowID(.note, note)
+        let index = try #require(model.state.trashRows.firstIndex { $0.id == rowID })
         table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         try await waitUntil { model.state.selection == [rowID] }
         for modifier in [NSEvent.ModifierFlags.command, .shift, .option, .control] {
@@ -166,13 +166,15 @@ import Testing
 
 /// A key as the window receives it.
 enum Key {
-    case down, returnKey, escape, delete, deleteForward, commandDelete
+    case up, down, returnKey, commandReturn, escape, delete, deleteForward, commandDelete
 
     @MainActor func event(in window: NSWindow, adding extraModifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         let (characters, code, modifiers): (String, UInt16, NSEvent.ModifierFlags) =
             switch self {
+            case .up: ("\u{F700}", 126, [.numericPad, .function])
             case .down: ("\u{F701}", 125, [.numericPad, .function])
             case .returnKey: ("\r", 36, [])
+            case .commandReturn: ("\r", 36, .command)
             case .escape: ("\u{1B}", 53, [])
             case .delete: ("\u{7F}", 51, [])
             case .deleteForward: ("\u{F728}", 117, .function)

@@ -3,6 +3,7 @@
     import HaloCore
     import HaloUI
     import ScreenCaptureKit
+    import SwiftUI
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
     /// server composites it, through ScreenCaptureKit's no-consent path for the app's own windows, then exits
@@ -13,7 +14,7 @@
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         typealias Entry = (name: String, make: @MainActor () -> NSWindow)
 
-        static let windows: [Entry] = fixed + notch
+        static let windows: [Entry] = fixed + notch + AskFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
         private static let notch = NotchFixtures.names.map { name -> Entry in
@@ -21,7 +22,29 @@
         }
 
         private static let fixed: [Entry] = [
+            (
+                "ask-quit-alert",
+                {
+                    let alert = AskQuit.makeAlert()
+                    alert.layout()
+                    return alert.window
+                }
+            ),
+            (
+                "ask-quit-save-failed",
+                {
+                    let alert = AskQuit.makeSaveFailedAlert()
+                    alert.layout()
+                    return alert.window
+                }
+            ),
             ("main-window", { MainWindowController.makeWindow() }),
+            ("ask-model-check-failed", { askModelCheckFailedWindow() }),
+            ("ask-not-enough-memory", { askMemoryRefusalWindow() }),
+            ("ask-citation-play", { askCitationPlayWindow() }),
+            ("ask-all-chats", { askAllChatsWindow() }),
+            ("ask-landing", { askLandingWindow(chats: true) }),
+            ("ask-landing-first-chat", { askLandingWindow(chats: false) }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
@@ -174,6 +197,13 @@
             // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
             ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
+            ("ask-settings-defaults", { S.askDefaultsWindow() }),
+            ("ask-settings-models", { S.askModelsWindow() }),
+            ("ask-settings-web-searxng", { S.askWebWindow(.searxng) }),
+            ("ask-settings-web-exa", { S.askWebWindow(.exa) }),
+            ("ask-settings-keep-question", { S.askRetentionWindow() }),
+            ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
+            ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
@@ -182,6 +212,7 @@
             ("settings-models-llm-downloading-lower", { S.modelsWindow(language: LM.downloading, scrollTo: 300) }),
             ("settings-models-llm-checks", { S.modelsWindow(language: LM.checks) }),
             ("settings-models-llm-none", { S.modelsWindow(language: LM.none) }),
+            ("settings-models-ask-get-model", { S.askGetModelWindow() }),
             // Scrolled to Best for this Mac, below the two installed rows.
             ("settings-models-llm-16gb", { S.modelsWindow(language: LM.sixteen, scrollTo: 440) }),
             ("settings-models-llm-8gb", { S.modelsWindow(language: LM.eightGB) }),
@@ -368,6 +399,12 @@
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
+            ("notification-toast-ask-failed", { askToastWindow(.failed) }),
+            ("notification-toast-ask-chats-trashed", { askChatsTrashedToastWindow() }),
+            ("island-ask-working-ring", { AskFixtures.ringWindow(count: 2, writing: true) }),
+            ("island-ask-waiting-ring", { AskFixtures.ringWindow(count: 1, writing: false) }),
+            ("island-ask-working-ring-reduce-motion", { AskFixtures.ringWindow(count: 3, writing: false) }),
             ("notification-toast-model-damaged", { featureToastWindow(damagedToast(offline: false)) }),
             ("notification-toast-model-damaged-offline", { featureToastWindow(damagedToast(offline: true)) }),
             (
@@ -419,6 +456,24 @@
             return window
         }
 
+        /// Ask's out-of-sight reply toast (add-ask D25): fixed words and Open, never the chat's title.
+        private static func askToastWindow(_ outcome: AskNotices.Outcome) -> NSWindow {
+            askToastWindow(outcome.title, action: "Open", hint: "Opens the chat.")
+        }
+
+        private static func askChatsTrashedToastWindow() -> NSWindow {
+            askToastWindow("12 chats moved to Trash", action: "Undo", hint: "Puts the chats back.")
+        }
+
+        private static func askToastWindow(_ message: String, action: String, hint: String) -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let toast = NotificationToast(
+                message: message, actionTitle: action, actionHint: hint, onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
+
         /// Parakeet Ultra failed its SHA-256 at launch, with and without Offline (add-model-self-test D17).
         private static func damagedToast(offline: Bool) -> NoticeCenter.FeatureToast? {
             DamagedModels.toast(for: [ModelRegistry.parakeetUltra.id], offline: offline)
@@ -433,6 +488,127 @@
             let host = WindowNotificationToast()
             precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
             return window
+        }
+
+        private static func askModelCheckFailedWindow() -> NSWindow {
+            askFailureWindow(AskViewInputs.modelCheckFailure(modelID: HardwareModelTiers.qwen9B, recovery: .openModels))
+        }
+
+        private static func askMemoryRefusalWindow() -> NSWindow {
+            askFailureWindow(
+                AskViewInputs.memoryFailure(
+                    modelID: HardwareModelTiers.qwen9B,
+                    refusal: .init(neededBytes: 12_000_000_000, freeBytes: 4_000_000_000), recovery: .tryAgain))
+        }
+
+        private static func askFailureWindow(_ result: AskReplyResult) -> NSWindow {
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+
+            let reply = AskReplyInput(
+                versionID: "fixture", completed: [], open: nil, sources: [], result: result,
+                workLine: "Looked in your dictations · 1 passage in 1 dictation", evidence: [],
+                time: "2:02 PM", timeTooltip: "",
+                spokenText: "Halo", spokenValue: result.notice?.message ?? "", last: true, readAloudAvailable: false,
+                retryAvailable: false, copyAvailable: false)
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        ScrollView {
+                            AskReplyView(
+                                reply: reply, appearance: .init(), recover: { _ in }, perform: { _ in },
+                                selectVersion: { _ in }, citation: { _, _ in }
+                            ).padding(24)
+                        }.background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+                })
+        }
+
+        private static func askCitationPlayWindow() -> NSWindow {
+            let source = AskSourceInput(
+                id: 1, sourceID: "orchard", title: "Orchard plan", symbol: "waveform", time: "2:02 PM")
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 150), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.title = "Halo"
+            window.contentView = NSHostingView(
+                rootView: AskCitationPopover(
+                    input: .available(
+                        source: source, words: .init(cited: "The orchard plan was approved."), recordingDuration: "0:14"
+                    ),
+                    play: {}, openInHalo: {}, dismiss: {}
+                ).background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+            return window
+        }
+
+        /// The Ask section's landing: greeting, starters, the composer and Recent (or the first-chat state).
+        private static func askLandingWindow(chats: Bool) -> NSWindow {
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+            let recent =
+                chats
+                ? [
+                    "What did I dictate about the orchard?", "Summarize the greenhouse plan",
+                    "What changed in the planting schedule?",
+                ].enumerated().map { index, title in
+                    AskChatRowInput(
+                        id: String(index), title: title, updatedAt: now.addingTimeInterval(Double(-index) * 5_400))
+                } : []
+            let landing = AskLandingState(
+                kinds: [.dictations], hasLibraryItems: true, dictationKey: "Fn",
+                starters: chats ? ["Summarize yesterday's dictations", "What did I dictate this morning?"] : [],
+                chats: recent)
+            let composer = AskComposerState(
+                placeholder: "Ask anything", shortPlaceholder: "Ask anything",
+                lookIn: .init(
+                    label: "Everything", symbol: "square.stack", narrowed: false, menu: LookInMenuInput(sections: [])),
+                model: .init(label: "Qwen3.5 9B", family: "Qwen3.5", tooltip: "Model (⇧⌘M)", items: []),
+                micTooltip: "Dictate (hold Fn)",
+                web: .init(
+                    enabled: false, expanded: false, review: nil, canReview: false, invalidQuery: false,
+                    needsSetup: true))
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        AskLandingView(
+                            state: landing, appearance: .init(), now: now, fillStarter: { _ in }, openChat: { _ in },
+                            showAll: chats ? {} : nil
+                        ) {
+                            AskComposerView(
+                                text: .constant(""), state: composer, actions: AskComposerActions(),
+                                isLongPaste: { _ in false })
+                        })
+                })
+        }
+
+        private static func askAllChatsWindow() -> NSWindow {
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+            state.open(.askChatList)
+            let titles = [
+                "What did I dictate about the orchard?", "Summarize the greenhouse plan",
+                "What changed in the planting schedule?", "Find my notes about pruning",
+                "When did we discuss the irrigation plan?", "What did I say about the harvest?",
+            ]
+            let chats = titles.enumerated().map { index, title in
+                AskChatRowInput(
+                    id: String(index), title: title, updatedAt: now.addingTimeInterval(Double(-index) * 3600))
+            }
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        AskChatListView(chats: chats, now: now, open: { _ in }, moveToTrash: { _ in })
+                            .toolbar {
+                                ToolbarItem(placement: .navigation) { Button("Back", systemImage: "chevron.left") {} }
+                            })
+                })
         }
 
         private static func legal(_ name: String) -> String {
@@ -631,6 +807,10 @@
                     window.appearance = NSAppearance(named: appearance)
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
                     // places the window on a Space that is not showing and the capture fails.
+                    // AppKit asserts when canJoinAllSpaces meets moveToActiveSpace (Quick Ask's panel), and that
+                    // exception, caught by the run loop inside this task, left the process crashing at a later
+                    // main-actor isolation check.
+                    window.collectionBehavior.remove(.moveToActiveSpace)
                     window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
                     window.center()
                     window.makeKeyAndOrderFront(nil)

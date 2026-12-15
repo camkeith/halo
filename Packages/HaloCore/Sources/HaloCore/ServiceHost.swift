@@ -4,14 +4,17 @@ import Foundation
 public enum ServiceHost {
     /// For a service that exports a larger protocol than the ping (add-speech-service D1): `makeResponder`
     /// receives the service's `PingResponder` and returns the object exported on every connection.
+    /// `makeRemoteInterface` is the interface of the object a client exports to receive one-way events (the
+    /// language model's stream sink, add-ask D4); nil leaves the connection without one, as before.
     public static func run(
         kind: ServiceKind,
         peerSigning: PeerSigningPolicy.Configuration,
         interface: @escaping @Sendable () -> NSXPCInterface,
+        makeRemoteInterface: (@Sendable () -> NSXPCInterface)? = nil,
         makeResponder: (PingResponder) -> any HaloServiceXPC & Sendable
     ) -> Never {
         run(
-            kind: kind, peerSigning: peerSigning, interface: interface,
+            kind: kind, peerSigning: peerSigning, interface: interface, makeRemoteInterface: makeRemoteInterface,
             makeResponderFactory: { ping in
                 let responder = makeResponder(ping)
                 return { responder }
@@ -23,6 +26,7 @@ public enum ServiceHost {
         kind: ServiceKind,
         peerSigning: PeerSigningPolicy.Configuration,
         interface: @escaping @Sendable () -> NSXPCInterface,
+        makeRemoteInterface: (@Sendable () -> NSXPCInterface)? = nil,
         makeResponderFactory: (PingResponder) -> ServiceListenerDelegate.ResponderFactory
     ) -> Never {
         let info = Bundle.main.infoDictionary
@@ -40,7 +44,8 @@ public enum ServiceHost {
         // A local, not a global: the function never returns, so it lives as long as the process.
         let factory = makeResponderFactory(PingResponder(kind: kind, version: version, build: build))
         let delegate = ServiceListenerDelegate(
-            makeResponder: factory, peerSigning: peerSigning, makeInterface: interface)
+            makeResponder: factory, peerSigning: peerSigning, makeInterface: interface,
+            makeRemoteInterface: makeRemoteInterface)
         let listener = NSXPCListener.service()
         listener.delegate = delegate  // weak
         // The optimizer may otherwise end the local's lifetime before resume(), which never returns.
@@ -57,32 +62,44 @@ public final class ServiceListenerDelegate: NSObject, NSXPCListenerDelegate, Sen
     private let peerSigning: PeerSigningPolicy.Configuration
     // A factory, not an interface: neither `NSXPCInterface` nor the ObjC `Protocol` is `Sendable`.
     private let makeInterface: @Sendable () -> NSXPCInterface
+    private let makeRemoteInterface: (@Sendable () -> NSXPCInterface)?
 
     #if !HALO_DISTRIBUTION
         public convenience init(
             responder: any HaloServiceXPC & Sendable,
             peerSigning: PeerSigningPolicy? = nil,
-            makeInterface: @escaping @Sendable () -> NSXPCInterface = { NSXPCInterface(with: HaloServiceXPC.self) }
+            makeInterface: @escaping @Sendable () -> NSXPCInterface = { NSXPCInterface(with: HaloServiceXPC.self) },
+            makeRemoteInterface: (@Sendable () -> NSXPCInterface)? = nil
         ) {
-            self.init(makeResponder: { responder }, peerSigning: peerSigning, makeInterface: makeInterface)
+            self.init(
+                makeResponder: { responder }, peerSigning: peerSigning, makeInterface: makeInterface,
+                makeRemoteInterface: makeRemoteInterface)
         }
 
         public convenience init(
             makeResponder: @escaping ResponderFactory,
-            makeInterface: @escaping @Sendable () -> NSXPCInterface
+            makeInterface: @escaping @Sendable () -> NSXPCInterface,
+            makeRemoteInterface: (@Sendable () -> NSXPCInterface)? = nil
         ) {
-            self.init(makeResponder: makeResponder, peerSigning: nil, makeInterface: makeInterface)
+            self.init(
+                makeResponder: makeResponder, peerSigning: nil, makeInterface: makeInterface,
+                makeRemoteInterface: makeRemoteInterface)
         }
     #endif
 
+    /// `makeRemoteInterface` sets each accepted connection's `remoteObjectInterface` before `activate()`, so the
+    /// responder can send one-way events to the object the client exported (add-ask D4). Without it the
+    /// connection has no remote interface, as before.
     public init(
         makeResponder: @escaping ResponderFactory,
         peerSigning: PeerSigningPolicy.Configuration,
-        makeInterface: @escaping @Sendable () -> NSXPCInterface
+        makeInterface: @escaping @Sendable () -> NSXPCInterface,
+        makeRemoteInterface: (@Sendable () -> NSXPCInterface)? = nil
     ) {
         self.makeResponder = makeResponder
         self.peerSigning = peerSigning
         self.makeInterface = makeInterface
+        self.makeRemoteInterface = makeRemoteInterface
     }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
@@ -97,6 +114,9 @@ public final class ServiceListenerDelegate: NSObject, NSXPCListenerDelegate, Sen
         let responder = makeResponder()
         connection.exportedInterface = makeInterface()
         connection.exportedObject = responder
+        if let makeRemoteInterface {
+            connection.remoteObjectInterface = makeRemoteInterface()
+        }
         if let observer = responder as? any ServiceConnectionObserver {
             connection.invalidationHandler = { observer.connectionEnded() }
         }

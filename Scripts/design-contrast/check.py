@@ -797,7 +797,49 @@ COMPONENT_USES = {
     },
     "transcript-timestamp": {"textColor": ("text", "ink-3", "surface")},
     "transcript-speaker": {"textColor": ("text", "ink-2", "surface")},
-    "chat-composer": {"backgroundColor": ("text-fill", "surface"), "borderColor": ("nontext", "border", "surface")},
+    # Ask (add-ask D41): fills carry every shape, with no edge at rest. Ask's Increase Contrast edges read `border`,
+    # drawn at its HC value. The hover fill is `sidebar-selection` at 60 percent, checked at full strength.
+    "chat-composer": {
+        "backgroundColor": ("text-fill", "selection"), "placeholderColor": ("text", "ink-2"),
+        "increaseContrastBorderColor": ("nontext", "border", "ground", "surface"),
+    },
+    "composer-control": {"textColor": ("text", "ink-2", "selection")},
+    "composer-control-hover": {
+        "backgroundColor": ("text-fill", "sidebar-selection"), "textColor": ("text", "ink"),
+    },
+    "composer-control-pressed": {
+        "backgroundColor": ("text-fill", "sidebar-selection"), "textColor": ("text", "ink"),
+    },
+    "composer-control-disabled": {"textColor": ("text", "ink-3", "selection")},
+    "composer-send": {"backgroundColor": ("text-fill", "graphite"), "textColor": ("text", "on-graphite")},
+    "composer-send-hover": {"backgroundColor": ("text-fill", "graphite-hover")},
+    "composer-send-pressed": {"backgroundColor": ("text-fill", "graphite-pressed")},
+    "composer-send-disabled": {"backgroundColor": ("text-fill", "sunken"), "textColor": ("text", "ink-3")},
+    "composer-mic-live": {
+        "backgroundColor": ("nontext", "sunken"),
+        "fillTop": ("nontext", "mark-light", "sunken"), "fillBottom": ("nontext", "mark-shadow", "sunken"),
+    },
+    "composer-notice": {"textColor": ("text", "ink", "selection")},
+    "quick-ask-panel": {"backgroundColor": ("text-fill", "surface")},
+    "chat-bubble": {
+        "backgroundColor": ("text-fill", "sunken"), "textColor": ("text", "ink"),
+        "increaseContrastBorderColor": ("nontext", "border", "sunken"),
+    },
+    "chat-bubble-focused": {
+        "backgroundColor": ("text-fill", "sidebar-selection"), "textColor": ("text", "ink"),
+    },
+    "message-meta": {
+        "textColor": ("text", "ink-3", "ground", "surface"), "hallmarkColor": ("text", "gold-ink", "ground", "surface"),
+    },
+    "preview-card": {
+        "backgroundColor": ("text-fill", "surface"), "increaseContrastBorderColor": ("nontext", "border", "surface"),
+    },
+    "preview-card-hover": {"backgroundColor": ("text-fill", "sunken")},
+    "cite-card": {
+        "backgroundColor": ("text-fill", "surface"),
+        "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
+    },
+    "island-ask-ring": {"color": ("nontext", "ink-2", "island-hull"), "countColor": ("text", "ink-2", "island-hull")},
     "graph-node": {"backgroundColor": ("nontext", "surface"), "borderColor": ("nontext", "ink-3", "ground", "strata-band-b")},
     "graph-node-selected": {
         "backgroundColor": ("nontext", "surface"), "borderColor": ("nontext", "ink", "ground", "strata-band-b"),
@@ -816,6 +858,8 @@ INHERITED_TEXT = {
     "button-primary-hover": "button-primary",
     "button-primary-pressed": "button-primary",
     "button-secondary-hover": "button-secondary",
+    "composer-send-hover": "composer-send",
+    "composer-send-pressed": "composer-send",
 }
 STRATA_TEXT = ("ink", "ink-2", "ink-3")
 # Fills whose foregrounds are not in the component itself (D3; O3 and composer defaults in design.md).
@@ -825,6 +869,10 @@ FILL_TEXT = {
     "floating-bar": RESTRICTED_TEXT["bar-tint"],
     "floating-bar-notice": RESTRICTED_TEXT["bar-tint"],
     "chat-composer": ("ink", "ink-2", "ink-3"),
+    "quick-ask-panel": ("ink", "ink-2", "ink-3"),
+    "preview-card": ("ink", "ink-2", "ink-3"),
+    "preview-card-hover": ("ink", "ink-2", "ink-3"),
+    "cite-card": ("ink", "ink-3", "gold-ink"),
 }
 COVERAGE_ALIASES = {"strata-band-a": "ground"}
 
@@ -881,7 +929,9 @@ class CoverageAudit:
     def component_pair(self, role, fg, bg, path):
         bg = COVERAGE_ALIASES.get(bg, bg)
         floor = 4.5 if role == "text" else 3
-        key = CoverageKey(role, fg, bg, "ordinary", floor)
+        # The island hull is dark in both appearances, so its pairs are measured fixed-dark.
+        policy = "fixed-dark" if bg == "island-hull" else "ordinary"
+        key = CoverageKey(role, fg, bg, policy, floor)
         self.policy(key, path)
         self.require(key, path)
 

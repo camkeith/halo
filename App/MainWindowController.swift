@@ -15,18 +15,29 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
+    private let ask: AskSession?
+    private let present: (NSWindow) -> Void
+    private var confirmingChatDeletion = false
+    var askComposerField: AskComposerFieldHandle? { ask?.composerField }
+    var askNotices: AskNotices? { ask?.notices }
     /// Shown and not closed since. A closed window keeps its navigation path, so the path alone does not say it.
     private var isOpen = false
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
-    init(model: LibraryWindowModel, dictations: DictationsModel? = nil) {
+    init(
+        model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil,
+        present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) }
+    ) {
         self.model = model
         self.dictations = dictations
+        self.ask = ask
+        self.present = present
         if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
+        if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(),
-                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations)))
+                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations, ask: ask), ask: ask))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
@@ -55,7 +66,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func show() {
         isOpen = true
         dictations?.detailShown(shownDetail)
-        window.makeKeyAndOrderFront(nil)
+        ask?.beginCopyPresentation()
+        present(window)
     }
 
     /// Shows Dictations, with `id`'s detail pushed when given (the status item, the bar, the island and toasts). The
@@ -82,6 +94,74 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard let raw = sender.representedObject as? String, let section = LibrarySection(rawValue: raw) else { return }
         showAndPerform(.section(section))
     }
+
+    @objc func askAboutThis(_ sender: Any?) {
+        guard canAskAboutThis, let ask else { return }
+        let section = model.state.section
+        if section != .ask {
+            ask.presetScope(for: section.rawValue)
+            model.state.select(.section(.ask))
+        }
+        model.state.overlay = nil
+        model.state.lens.query = ""
+        ask.requestComposerFocus()
+    }
+
+    private var canAskAboutThis: Bool {
+        ask != nil && model.state.registry.shipped.contains(.ask)
+    }
+
+    /// The palette's last row, "Ask Halo "{query}"" (add-ask D16): a new chat on the landing with the words in the
+    /// composer and the field focused; Return sends them, so nothing is asked without the owner seeing it.
+    func askHalo(_ text: String) {
+        guard canAskAboutThis, let ask else { return }
+        if canNewAskChat { AskOwnerView.startNewChat(session: ask, library: model) }
+        model.state.select(.section(.ask))
+        model.state.lens.query = ""
+        ask.updateDraft(text)
+        ask.requestComposerFocus()
+    }
+
+    @objc func newAskChat(_ sender: Any?) {
+        guard canNewAskChat, let ask else { return }
+        AskOwnerView.startNewChat(session: ask, library: model)
+    }
+
+    var canNewAskChat: Bool {
+        canAskAboutThis && ask?.canMoveDraft == true && window.attachedSheet == nil
+    }
+
+    private var copyAnswerAction: (() -> Void)? {
+        guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil,
+            case .item(.chat, let id)? = model.state.path.last, let ask
+        else { return nil }
+        return ask.copyAnswerAction(
+            in: window, field: ask.composerField, chatID: id, revealing: model.state.askSearchVersionID)
+    }
+
+    @objc func copyAskAnswer(_ sender: Any?) { copyAnswerAction?() }
+
+    /// ⌘. in the main window: the composer's Stop, for the reply writing in the open chat.
+    var stopReplyAction: (() -> Void)? {
+        guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil, window.attachedSheet == nil,
+            case .item(.chat, let id)? = model.state.path.last, let ask,
+            let versionID = ask.stoppableVersion(in: id)
+        else { return nil }
+        return { Task { await ask.stopReply(in: id, versionID: versionID) } }
+    }
+
+    /// ⇧⌘A in the main window: the composer's `+`, on the landing or in an open chat.
+    var attachFilesAction: (() -> Void)? {
+        guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil, window.attachedSheet == nil,
+            model.state.path.last != .askChatList, let ask, ask.canMoveDraft
+        else { return nil }
+        let window = window
+        return { Task { await ask.attachFiles(in: window) } }
+    }
+
+    @objc func stopAskReply(_ sender: Any?) { stopReplyAction?() }
+
+    @objc func attachAskFiles(_ sender: Any?) { attachFilesAction?() }
 
     @objc func showLibraryMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
@@ -110,6 +190,27 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     @objc func moveLibraryItemsToTrash(_ sender: Any?) {
         showAndPerform(.moveToTrash)
+    }
+
+    @objc func deleteChatImmediately(_ sender: Any?) {
+        guard let id = chatForImmediateDeletion else { return }
+        confirmingChatDeletion = true
+        Task {
+            defer { confirmingChatDeletion = false }
+            guard let title = await model.titleForChatDeletion(id), window.isVisible,
+                window.attachedSheet == nil, model.state.trashableChatIDs == [id]
+            else { return }
+            model.state.alert = .deleteChat(id: id, title: title)
+        }
+    }
+
+    private var chatForImmediateDeletion: String? {
+        let ids = model.state.trashableChatIDs
+        guard ask != nil, model.state.registry.shipped.contains(.ask), ids.count == 1,
+            model.state.overlay == nil, model.state.alert == nil, window.attachedSheet == nil, !confirmingChatDeletion,
+            !(window.firstResponder is NSText)
+        else { return nil }
+        return ids.first
     }
 
     /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
@@ -170,6 +271,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
+        if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
+        if menuItem.action == #selector(copyAskAnswer(_:)) { return copyAnswerAction != nil }
+        if menuItem.action == #selector(stopAskReply(_:)) { return stopReplyAction != nil }
+        if menuItem.action == #selector(attachAskFiles(_:)) { return attachFilesAction != nil }
+        if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         if let action = menuItem.action, Self.playbackActions.contains(action) {
             guard NSApp.keyWindow === window else { return false }
@@ -182,9 +289,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Playback stops when the window closes (add-dictation-history D8), and so does the Timeline's minute clock.
     func windowWillClose(_ notification: Notification) {
+        ask?.endCopyPresentation()
         isOpen = false
         dictations?.stopPlayback()
+        ask?.retireWebPresentation()
         model.setWindowVisible(false)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        ask?.notices?.refreshVisibility()
     }
 
     /// The Timeline's clock moves each minute only while the window is visible (improve-timeline D13).
@@ -272,9 +385,20 @@ private struct MainWindowHost: View {
     @Bindable var model: LibraryWindowModel
     let actions: LibraryActions
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
+    let ask: AskSession?
 
     var body: some View {
         MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
+            .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
+            .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                ask?.notices?.refreshVisibility()
+            }
+            .task {
+                await ask?.watchActivity { count in
+                    if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
+                }
+            }
     }
 }
 

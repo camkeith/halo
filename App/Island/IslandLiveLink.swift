@@ -123,6 +123,8 @@ struct IslandFullScreenState {
         var hasRetryAudio: @MainActor (UUID) async -> Bool = { _ in false }
         /// Consulted only for a settled no-field dictation.
         var hasCommittedTranscript: @MainActor (UUID) async -> Bool = { _ in false }
+        /// Quick Ask's dial control while Ask is available (add-ask); nil leaves its slot empty.
+        var quickAsk: @MainActor () -> DialInputs.QuickAsk? = { nil }
         /// The speech model is being prepared again after a macOS update (add-model-self-test D16).
         var gettingReady: @MainActor () -> Bool = { false }
         var silenceClock: any InsertionClock = SystemInsertionClock()
@@ -284,6 +286,8 @@ struct IslandFullScreenState {
         failureNoticeTask?.cancel()
         failureNoticeTask = nil
         let controller = sources.controller
+        // A dictation into Halo's own Ask composer draws in the composer, never on the notch (add-ask D13).
+        guard controller.presenter == .system else { return }
         let microphoneReady = sources.microphoneAllowed()
         surface = currentSurface()
         host.hotkey(
@@ -394,7 +398,7 @@ struct IslandFullScreenState {
         }
         if case .inserted = controller.state { host.lastLatency = latencySeconds() }
         var snapshot = IslandHost.Snapshot()
-        snapshot.state = controller.state
+        snapshot.state = controller.presenter == .system ? controller.state : .idle
         snapshot.hide = controller.hideState
         snapshot.surface = surface
         snapshot.metrics = availableMetrics
@@ -417,6 +421,7 @@ struct IslandFullScreenState {
         snapshot.frontmostApp = Self.frontmostAppName()
         let microphone = settings.microphoneName ?? InputDevice.current()?.name
         snapshot.microphone = microphone
+        snapshot.quickAsk = sources.quickAsk()
         snapshot.chords = DialInputs.Chords(
             dictationKey: settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)?
                 .displayName,

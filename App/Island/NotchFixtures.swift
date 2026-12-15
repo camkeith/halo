@@ -55,7 +55,7 @@
             "dial-figure-p2", "dial-figure-unseen-p1", "dial-pinned-focus", "dial-presenting-hint", "dial-undone",
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
             "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware", "capture-ready-cue",
-            "dial-cue",
+            "dial-cue", "dial-quick-ask",
         ]
 
         /// The `-cue` states hold the toast cue's held frame over their base state (add-app-notification-toasts D9).
@@ -206,6 +206,11 @@
             case "dial-caption":
                 return dial(inputs(last: pasteable, frontmost: "Safari"), metrics: metrics, hovered: .paste)
             case "dial-short": return dial(inputs(), metrics: metrics)
+            case "dial-quick-ask":
+                // Ask's Quick Ask control in slot 6 at rest (add-ask D22), with its registered chord.
+                var ask = inputs(last: pasteable)
+                ask.quickAsk = DialInputs.QuickAsk(chord: "⌃⌘K")
+                return dial(ask, metrics: metrics, hovered: .quickAsk)
             case "dial-password": return dial(inputs(last: last(.passwordField)), metrics: metrics)
             case "dial-outcome-d1":
                 return dial(

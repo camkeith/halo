@@ -94,8 +94,10 @@ import Testing
         #expect(window.map(\.label) == bound.map(\.meaning))
         let search = window.first { $0.label == "Search Library" }
         #expect(labels(search) == [["shift", "command", "F"]])
-        let excluded: Set = ["Paste Last Transcript", "Ask", "Quit Halo"]
+        let excluded: Set = ["Paste Last Transcript", "Quit Halo"]
         #expect(!window.contains { excluded.contains($0.label) })
+        // Ask ships (add-ask), so its sidebar digit is a bound window row.
+        #expect(labels(window.first { $0.label == "Ask" }) == [["command", "2"]])
     }
 
     @Test func menuSubtitles() {

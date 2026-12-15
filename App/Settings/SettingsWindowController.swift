@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
@@ -68,6 +69,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
         var copyReport: @MainActor () -> Void
@@ -200,7 +202,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window forward and, when `tab` names a pane, selects it.
-    func show(tab label: String?) {
+    func show(tab label: String?, selectingModel: ModelSpec.ID? = nil) {
+        live.selectedLanguageModel = selectingModel
         let window = window ?? makeLiveWindow()
         if let label, let tabs = window.contentViewController as? NSTabViewController,
             let index = tabs.tabViewItems.firstIndex(where: { $0.label == label })
@@ -210,6 +213,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
+
+    var selectedLanguageModel: ModelSpec.ID? { live.selectedLanguageModel }
 
     /// Help › Acknowledgements: About, scrolled to its Acknowledgements section.
     func showAcknowledgements() {
@@ -259,6 +264,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         dictionary.discardImport()
         snippets.discardImport()
         isKey = false
+        live.selectedLanguageModel = nil
         updateMeter()
         speechTask?.cancel()
         speechTask = nil
@@ -267,7 +273,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: Window
 
     private func makeLiveWindow() -> NSWindow {
-        let panes = [
+        var panes = [
             Tab(
                 label: "General", symbol: "gearshape",
                 view: AnyView(
@@ -288,6 +294,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     AdvancedHost(live: live, sources: sources, copyReport: { [weak self] in self?.copyReport() }))),
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources, live: live))),
         ]
+        if let ask = sources.ask {
+            let host = AskSettingsHost(sources: ask, undoManager: undoManager)
+            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(host)), at: 4)
+        }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
         self.window = window
@@ -582,6 +592,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var environment = InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    var selectedLanguageModel: ModelSpec.ID?
     /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
     var acknowledgementsRequest = 0
     /// Advanced's Copy Report just copied the report.
@@ -685,9 +696,12 @@ private struct ModelsHost: View {
                 checkAgain: { sources.selfTests?.checkAgain($0) },
                 useFallback: { sources.selfTests?.useFallback(for: $0) }),
             languageModels: sources.languageModels.map {
-                LanguageModelFacts.live($0, resources: sources.coordinator).input
+                var input = LanguageModelFacts.live($0, resources: sources.coordinator).input
+                input.modelDownloadsOffline = sources.network?.isOffline ?? false
+                return input
             },
-            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator)
+            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator),
+            selectedLanguageModel: live.selectedLanguageModel
         )
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
@@ -695,8 +709,153 @@ private struct ModelsHost: View {
     }
 }
 
+struct AskSettingsHost: View {
+    struct Sources {
+        let settings: AskSettings
+        let store: LocalStore
+        let modelChoices: @MainActor () -> [AskSettingsView.ModelChoice]
+        let model: Binding<String?>
+        let getModel: @MainActor () -> Void
+        let shortcut: @MainActor () -> QuickAskShortcut?
+        let lookup: @MainActor () -> ShortcutLookup
+        /// Delete All Chats…, through Ask's runner so replies still writing stop first.
+        let deleteAll: @MainActor (_ erase: Bool, UndoManager) async throws -> Void
+        /// Keep chats deleted these chats, so the main window and Quick Ask let go of them.
+        let chatsExpired: @MainActor ([String]) async -> Void
+        var webSearch: AskWebProviderSettings? = nil
+        var now: @MainActor () -> Date = { Date() }
+    }
+
+    let sources: Sources
+    /// The Settings window's undo manager.
+    let undoManager: UndoManager
+    @State private var storage: String?
+    @State private var question: AskSettingsView.RetentionQuestion?
+    @State private var notice: String?
+
+    static func storageLine(_ bytes: Int64) -> String {
+        "Chats use \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this Mac"
+    }
+
+    /// The Model picker: "Same as main model" or "Automatic" first, a saved choice that can no longer answer (kept
+    /// visible and disabled), then every model that qualifies for Ask.
+    static func modelChoices(for coordinator: LanguageModelCoordinator) -> [AskSettingsView.ModelChoice] {
+        let qualified = coordinator.qualifiedAskModels
+        let saved = coordinator.askModelOverride
+        guard !qualified.isEmpty || saved != nil else { return [] }
+        let main = qualified.first { $0.id == coordinator.mainModelID }
+        let title =
+            main.map { "Same as main model (\($0.name))" }
+            ?? qualified.first.map { "Automatic (\($0.name))" } ?? "Automatic"
+        var choices: [AskSettingsView.ModelChoice] = [.init(id: nil, title: title)]
+        if let saved, !qualified.contains(where: { $0.id == saved.id }) {
+            let fallback = (main ?? qualified.first).map { " (using \($0.name))" } ?? ""
+            choices.append(.init(id: saved.id, title: "\(saved.name) unavailable\(fallback)", isAvailable: false))
+        }
+        choices += qualified.map { .init(id: $0.id, title: $0.name) }
+        return choices
+    }
+
+    private var webSearchSection: AnyView? {
+        sources.webSearch.map { AnyView(AskWebProviderSettingsSection(settings: $0)) }
+    }
+
+    /// Ask from any app: the Quick Ask chord's checkbox and recorder, with the refused sentence when macOS did not
+    /// accept the chord (add-ask D12).
+    @ViewBuilder private func shortcutRows(_ shortcut: QuickAskShortcut) -> some View {
+        Toggle(
+            "Ask from any app",
+            isOn: Binding(
+                get: { shortcut.state.seen && shortcut.state.checked },
+                set: { shortcut.rowSeen(checked: $0) }))
+        LabeledContent("Quick Ask shortcut") {
+            InAppShortcuts.recorder(.quickAsk) { shortcut.apply() }
+        }
+        if shortcut.quickAskChordRefused {
+            Text(Self.refusedLine(sources.lookup().menuKey(.quickAsk).map(AppDelegate.chordDisplay)))
+                .font(.footnote)
+        }
+    }
+
+    /// The sentence under the recorder when macOS did not accept the chord (add-ask D12).
+    static func refusedLine(_ chord: String?) -> String {
+        "macOS didn't accept \(chord ?? "that shortcut"). Record another shortcut."
+    }
+
+    private var keepChats: Binding<AskSettingsView.KeepChats> {
+        let settings = sources.settings
+        return Binding(
+            get: { settings.keepChats },
+            set: { choice in
+                // A longer window (or Forever) deletes nothing, so it applies at once; a shorter one asks first
+                // when it would delete chats now.
+                guard let days = choice.days, (settings.keepChats.days ?? .max) > days else {
+                    settings.keepChats = choice
+                    return
+                }
+                Task {
+                    let count = (try? await sources.store.askRetentionPreview(keepDays: days, at: sources.now())) ?? 0
+                    if count == 0 {
+                        settings.keepChats = choice
+                    } else {
+                        question = .init(choice: choice, count: count)
+                    }
+                }
+            })
+    }
+
+    private func answerRetention(_ confirmed: Bool) {
+        guard let pending = question else { return }
+        question = nil
+        guard confirmed else { return }
+        sources.settings.keepChats = pending.choice
+        Task {
+            let expired = (try? await sources.store.expireChats(keepDays: pending.choice.days, at: sources.now())) ?? []
+            await sources.chatsExpired(expired)
+            await refreshStorage()
+        }
+    }
+
+    private func deleteAll(erase: Bool) {
+        Task {
+            do {
+                try await sources.deleteAll(erase, undoManager)
+                notice = nil
+            } catch {
+                notice = "Couldn’t delete your chats. Try again."
+            }
+            await refreshStorage()
+        }
+    }
+
+    private func refreshStorage() async {
+        do {
+            let bytes = try await sources.store.askStorageBytes()
+            guard !Task.isCancelled else { return }
+            storage = Self.storageLine(bytes)
+        } catch {
+            guard !Task.isCancelled else { return }
+            storage = "Chat storage is unavailable."
+        }
+    }
+
+    var body: some View {
+        @Bindable var settings = sources.settings
+        let shortcut = sources.shortcut().map { AnyView(shortcutRows($0)) }
+        AskSettingsView(
+            modelChoices: sources.modelChoices(), model: sources.model, idleTimeout: $settings.idleTimeout,
+            keepChats: keepChats, retentionQuestion: question, storage: notice ?? storage, shortcut: shortcut,
+            webSearchSection: webSearchSection, getModel: sources.getModel,
+            answerRetention: { answerRetention($0) }, deleteAll: { deleteAll(erase: $0) }
+        )
+        .task { await refreshStorage() }
+    }
+}
+
 struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
+
+    private var askWebAvailable: Bool { sources.ask?.webSearch != nil }
 
     var offline: Binding<Bool>? {
         guard let network = sources.network else { return nil }
@@ -741,7 +900,7 @@ struct PrivacyHost: View {
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
                 deleteAllDictations: { Task { await history.deleteAll() } }),
-            offline: offline)
+            offline: offline, askWebAvailable: askWebAvailable)
     }
 }
 

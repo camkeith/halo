@@ -1,5 +1,6 @@
 #if DEBUG
     import Foundation
+    import HaloCore
     import Synchronization
 
     /// A background condition for `make g0` (add-dictation-cleanup design.md D13). `steps()` returns the durations in
@@ -107,6 +108,52 @@
         static func milliseconds(_ duration: Duration) -> Double {
             let parts = duration.components
             return Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15
+        }
+    }
+
+    /// A language model load condition of `LLMDebugTrigger` as a G0 load (add-ask task 13.7): `ask-two-streams` runs
+    /// two interactive streaming requests at once on the tier default (else the first installed language model)
+    /// through this instance's `HaloLLM.xpc`, from `start()` until `stop()`. It records no steps; the dictation
+    /// trials carry the gate.
+    final class LLMConditionLoad: G0Load {
+        static let askTwoStreams = "ask-two-streams"
+
+        let name: String
+        private var task: Task<Void, Never>?
+
+        init(condition: String) {
+            name = condition
+        }
+
+        func start() async {
+            let client = LLMServiceClient.embedded()
+            guard let spec = Self.installedModel() else {
+                HaloLog.llm.notice("llm load condition=\(self.name, privacy: .public) failed: no installed model")
+                return
+            }
+            task = Task {
+                guard (try? await client.activate(ActivateRequest(spec: spec, loadNow: true))) != nil else { return }
+                await LLMDebugTrigger.askTwoStreams(client: client)
+            }
+        }
+
+        func stop() async {
+            task?.cancel()
+            await task?.value
+            task = nil
+        }
+
+        func steps() -> [Double] { [] }
+
+        /// The tier default when its install directory exists, else the first installed language model. The
+        /// service checks the verified stamp before it loads.
+        static func installedModel(root: URL = ModelStoreLocation.defaultRoot()) -> ModelSpec? {
+            let installed = ModelRegistry.languageModels.filter {
+                FileManager.default.fileExists(atPath: ModelStoreLocation.installDirectory(for: $0, root: root).path)
+            }
+            let tierDefault = HardwareModelTiers.recommend(memoryBytes: ProcessInfo.processInfo.physicalMemory)
+                .assistantModelID
+            return installed.first { $0.id == tierDefault } ?? installed.first
         }
     }
 #endif

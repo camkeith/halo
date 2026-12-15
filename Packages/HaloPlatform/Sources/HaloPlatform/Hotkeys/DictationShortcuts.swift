@@ -8,6 +8,8 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
     /// Adds the selected word to the dictionary (add-personalization D13).
     case teachHalo
+    /// Shows Quick Ask from any app (add-ask D12). Registered by `QuickAskShortcut`, never by `install`.
+    case quickAsk
 
     case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
 
@@ -19,6 +21,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
         case .teachHalo: "Teach Halo the selected word"
+        case .quickAsk: "Quick Ask"
         case .showHaloControls: "Show Halo Controls"
         case .hideWhilePresenting: "Hide While Presenting"
         case .undoAIEdit: "Undo AI Edit"
@@ -47,6 +50,8 @@ public struct ShortcutHandlers {
     public func handle(_ action: ShortcutAction) {
         switch action {
         case .toggleDictation, .pauseDictation, .pasteLastTranscript, .copyLastTranscript, .teachHalo: dictation(action)
+        // Registered and handled by `QuickAskShortcut` (add-ask D12), never through `install()`.
+        case .quickAsk: break
         case .showHaloControls: showHaloControls()
         case .hideWhilePresenting: hideWhilePresenting()
         case .undoAIEdit: undoAIEdit()
@@ -162,15 +167,30 @@ public final class LiveShortcuts {
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
 
-    /// Every recorded shortcut except the session-only pause chord.
-    private static let alwaysOn = ShortcutAction.allCases.filter { $0 != .pauseDictation }
+    /// The Quick Ask chord's registration (add-ask D12): its handler is installed only by `QuickAskShortcut`.
+    public var quickAskRegistration: QuickAskRegistration {
+        QuickAskRegistration(
+            register: { onPress in
+                KeyboardShortcuts.removeHandler(for: .quickAsk)
+                KeyboardShortcuts.onKeyDown(for: .quickAsk) { onPress() }
+            },
+            unregister: { KeyboardShortcuts.removeHandler(for: .quickAsk) },
+            hasShortcut: { KeyboardShortcuts.getShortcut(for: .quickAsk) != nil },
+            isEnabled: { KeyboardShortcuts.isEnabled(for: .quickAsk) })
+    }
+
+    /// Every recorded shortcut except the session-only pause chord and Quick Ask, which `QuickAskShortcut`
+    /// registers only after the user agreed to it (add-ask D12).
+    private static let alwaysOn = ShortcutAction.allCases.filter { $0 != .pauseDictation && $0 != .quickAsk }
 
     /// Disables (`true`) or re-enables (`false`) the always-on shortcuts while the onboarding
     /// Shortcuts step shows (D4). Pause stays disabled either way, as `install()`
     /// leaves it. KeyboardShortcuts keeps disabled names in memory only, so a quit or crash
     /// never leaves a shortcut off.
     public func suspend(_ on: Bool) {
-        let names = Self.alwaysOn.map(\.name)
+        // Quick Ask too, so its probe never reads Halo's own registration as another app's; enabling it again
+        // registers it only while `QuickAskShortcut` holds a handler.
+        let names = (Self.alwaysOn + [.quickAsk]).map(\.name)
         if on {
             KeyboardShortcuts.disable(names)
         } else {
@@ -283,6 +303,7 @@ extension ShortcutAction {
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
         case .teachHalo: .teachHalo
+        case .quickAsk: .quickAsk
         case .showHaloControls: .showHaloControls
         case .hideWhilePresenting: .hideWhilePresenting
         case .undoAIEdit: .undoAIEdit
@@ -300,6 +321,8 @@ extension ShortcutAction {
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
         case .copyLastTranscript: .init(.c, modifiers: [.control, .command])
+        // Stored as the name's initial so the dictation recorder refuses it; registered only once seen (add-ask D12).
+        case .quickAsk: .init(.k, modifiers: [.control, .command])
         // The first candidate of improve-notch-island D20 that Halo's tables do not refuse (task 11.1):
         // Control-Shift-Command-N for Show Halo Controls, Control-Shift-Command-H for Hide While Presenting.
         case .showHaloControls: .init(.n, modifiers: [.control, .shift, .command])
@@ -318,6 +341,7 @@ extension KeyboardShortcuts.Name {
     fileprivate static let copyLastTranscript = Self(
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
     fileprivate static let teachHalo = Self("teachHalo")
+    fileprivate static let quickAsk = Self("quickAsk", initial: ShortcutAction.quickAsk.defaultShortcut)
     fileprivate static let showHaloControls = Self(
         "showHaloControls", initial: ShortcutAction.showHaloControls.defaultShortcut)
     fileprivate static let hideWhilePresenting = Self(

@@ -1,0 +1,178 @@
+import Foundation
+import HaloCore
+import Testing
+
+@testable import Halo
+
+@Suite struct AskRetrieverTests {
+    private let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+    private let now = Date(timeIntervalSince1970: 1_798_194_600)  // December 25, 2026, morning UTC
+    private let dictations = AskScope(shipped: [.dictations])
+
+    @Test func searchesStemsAndReturnsEvidenceWithItsSource() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let words = "I promised Dev the deck."
+        let id = try await fixture.store.insertDictation(
+            rawText: words, cleanedText: nil, bundleID: nil, createdAt: now)
+        let result = try await AskRetriever(store: fixture.store).retrieve(
+            "what did I promise Dev", scope: dictations, now: now, calendar: calendar)
+        #expect(result.evidenceLine == "Looked in your dictations · 1 passage in 1 dictation")
+        #expect(result.sources.map(\.itemID) == [id])
+        #expect(result.sources.map(\.number) == [1])
+        #expect(result.passages.map(\.text) == [words])
+    }
+
+    @Test func dateOnlyUsesYesterdayNewestFirstAndEveryStarterHasAPassage() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let today = calendar.startOfDay(for: now)
+        let yesterday = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        for (date, text) in [
+            (yesterday.addingTimeInterval(-1), "Older dictation."),
+            (yesterday, "Earlier dictation."),
+            (today.addingTimeInterval(-1), "Later dictation."),
+            (today, "We discussed capybaras."),
+        ] {
+            try await fixture.store.insertDictation(rawText: text, cleanedText: nil, bundleID: nil, createdAt: date)
+        }
+        let retriever = AskRetriever(store: fixture.store)
+        let starters = AskStarters.starters(
+            .init(yesterdayDictations: 2, thisMorningDictations: 1, recentTerm: "capybaras"))
+        #expect(starters.count == 3)
+        for question in starters {
+            let result = try await retriever.retrieve(question, scope: dictations, now: now, calendar: calendar)
+            #expect(!result.passages.isEmpty)
+            if question == "Summarize yesterday's dictations" {
+                #expect(result.passages.map(\.text) == ["Later dictation.", "Earlier dictation."])
+            }
+        }
+    }
+
+    @Test func chatEvidenceUsesOtherOwnersMessagesNotHaloReplies() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let scope = AskScope(shipped: [.chats])
+        for (text, answer, date) in [
+            ("puffin owner alpha", "puffin answer sentinel", now),
+            ("puffin current chat", "puffin private answer", now),
+            ("puffin outside the range", "puffin old answer", now.addingTimeInterval(-86_400)),
+            ("Unrelated", "puffin answer only", now),
+        ] {
+            let chat = AskThread.start(text: text, lookIn: scope, at: date)
+            let version = try #require(chat.selectedPath().first)
+            try await fixture.store.createConversation(id: chat.id, firstVersion: version, attachments: [], at: date)
+            let reply = try await fixture.store.beginReply(versionID: version.id, at: date)
+            try await fixture.store.finishReply(
+                id: reply, state: .done, text: answer, modelID: nil, durationMs: nil, sources: [], at: date)
+        }
+        let recent = try await fixture.store.recentConversations(limit: 10)
+        let current = try #require(recent.first { $0.title == "puffin current chat" })
+        let result = try await AskRetriever(store: fixture.store).retrieve(
+            "puffin today", scope: scope, excluding: current.id, now: now, calendar: calendar)
+        #expect(result.passages.map(\.text) == ["puffin owner alpha"])
+        #expect(result.sources.map(\.kind) == ["chat"])
+    }
+
+    @Test func dateOnlyChatEvidenceUsesOtherLiveChatsByMessageTime() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let scope = AskScope(shipped: [.chats])
+        let today = calendar.startOfDay(for: now)
+        let yesterday = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        var ids: [String: String] = [:]
+        for (text, sentAt) in [
+            ("Earlier owner words.", yesterday),
+            ("Later owner words.", today.addingTimeInterval(-1)),
+            ("Current chat words.", yesterday),
+            ("Trashed chat words.", yesterday),
+            ("Older chat with a fresh answer.", yesterday.addingTimeInterval(-1)),
+            ("Today's chat words.", today),
+        ] {
+            let chat = AskThread.start(text: text, lookIn: scope, at: sentAt)
+            let version = try #require(chat.selectedPath().first)
+            try await store.createConversation(id: chat.id, firstVersion: version, attachments: [], at: sentAt)
+            let reply = try await store.beginReply(versionID: version.id, at: today)
+            try await store.finishReply(
+                id: reply, state: .done, text: "Halo reply sentinel.", modelID: nil, durationMs: nil,
+                sources: [], at: today)
+            ids[text] = chat.id
+        }
+        try await store.trashConversation(id: try #require(ids["Trashed chat words."]), at: today)
+        let current = try #require(ids["Current chat words."])
+        let result = try await AskRetriever(store: store).retrieve(
+            "Summarize yesterday's chats", scope: scope, excluding: current,
+            now: now, calendar: calendar)
+
+        #expect(result.passages.map(\.text) == ["Later owner words.", "Earlier owner words."])
+        #expect(result.sources.map(\.itemID) == [ids["Later owner words."], ids["Earlier owner words."]])
+        #expect(result.sources.map(\.itemDate) == [today.addingTimeInterval(-1), yesterday])
+        #expect(result.evidence.items == 2)
+    }
+
+    @Test func aFolderScopeFollowsItsNestedPath() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        try await store.createFolder(name: "Work", parentID: nil, at: now)
+        let roots = try await store.folders()
+        let work = try #require(roots.first { $0.name == "Work" })
+        try await store.createFolder(name: "Research", parentID: work.id, at: now)
+        try await store.createFolder(name: "Research", parentID: nil, at: now)
+        let folders = try await store.folders()
+        let wanted = try #require(folders.first { $0.parentID == work.id })
+        let other = try #require(folders.first { $0.name == wanted.name && $0.parentID == nil })
+        let wantedID = try await store.insertNote(title: "Inside", body: "Puffin research.", createdAt: now)
+        let otherID = try await store.insertNote(title: "Outside", body: "Puffin research.", createdAt: now)
+        _ = try await store.fileNotes(ids: [wantedID], folderID: wanted.id, at: now)
+        _ = try await store.fileNotes(ids: [otherID], folderID: other.id, at: now)
+        var scope = AskScope(shipped: [.notes, .dictations])
+        scope.choose(item: .init(id: wanted.id, name: wanted.name))
+        let result = try await AskRetriever(store: store).retrieve(
+            "puffin", scope: scope, now: now, calendar: calendar)
+        #expect(result.sources.map(\.itemID) == [wantedID])
+    }
+
+    @Test func attachmentChunksShareOneBudgetAndPreferMatches() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let result = try await AskRetriever(store: fixture.store).retrieve(
+            "puffin", scope: dictations,
+            attachments: [
+                .init(name: "First", text: "Unrelated text."),
+                .init(name: "Second", ownWriting: true, text: "Puffin text."),
+            ], attachmentBudget: 15, now: now, calendar: calendar)
+        #expect(result.attachments == [.init(name: "Second", ownWriting: true, text: "Puffin text.")])
+        #expect(result.evidence.passages == 0)
+    }
+}
+
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_PERF_TESTS"] == "1"))
+struct AskRetrieverPerformanceTests {
+    @Test func retrievalP95IsUnder150Milliseconds() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let now = Date.now
+        let scope = AskScope(shipped: [.dictations])
+        for index in 0..<10_000 {
+            try await fixture.store.insertDictation(
+                rawText: "We promised project\(index % 50) a deck and an updated schedule.", cleanedText: nil,
+                bundleID: nil, createdAt: now.addingTimeInterval(Double(-index)))
+        }
+        let retriever = AskRetriever(store: fixture.store)
+        var samples: [Duration] = []
+        for index in 0..<50 {
+            let start = ContinuousClock.now
+            let result = try await retriever.retrieve(
+                "What about project\(index)?", scope: scope, now: now, calendar: .current)
+            samples.append(ContinuousClock.now - start)
+            #expect(!result.passages.isEmpty)
+        }
+        #expect(samples.sorted()[47] < .milliseconds(150))
+    }
+}

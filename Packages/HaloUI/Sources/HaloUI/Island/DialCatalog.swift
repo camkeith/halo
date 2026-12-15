@@ -8,10 +8,13 @@ public enum DialControlID: String, Sendable, CaseIterable {
     /// A More and status menu item, never a slot (D13).
     case undoAIEdit
     case dictations, recent, microphone, more, close, noticeAction, statusFigure
+    /// Quick Ask (add-ask): at rest only, while Ask is available.
+    case quickAsk
 }
 
 /// What a control does when chosen. There is no do-nothing case: an id that cannot act is left out of its slot.
 public enum DialAction: Sendable, Equatable {
+    case openQuickAsk
     case startDictation
     case insertNow
     case togglePause
@@ -150,6 +153,13 @@ public struct DialInputs: Sendable, Equatable {
         }
     }
 
+    /// Quick Ask's chord while it is registered (add-ask D12); nil inputs leave the slot empty.
+    public struct QuickAsk: Sendable, Equatable {
+        public var chord: String?
+        public init(chord: String?) { self.chord = chord }
+    }
+
+    public var quickAsk: QuickAsk?
     public var layout: Layout
     public var lastDictation: LastDictationInput?
     public var historyOn: Bool
@@ -175,8 +185,9 @@ public struct DialInputs: Sendable, Equatable {
         layout: Layout = .rest, lastDictation: LastDictationInput? = nil, historyOn: Bool = true,
         showRecent: Bool = false, shelfRowCount: Int = 0, hubOpen: Bool = false, speech: Speech = .ready,
         holdToTalk: Bool = true, frontmostApp: String? = nil, microphone: String? = nil,
-        copyConfirmed: Bool = false, chords: Chords = Chords(), now: TimeInterval = 0
+        copyConfirmed: Bool = false, chords: Chords = Chords(), now: TimeInterval = 0, quickAsk: QuickAsk? = nil
     ) {
+        self.quickAsk = quickAsk
         self.layout = layout
         self.lastDictation = lastDictation
         self.historyOn = historyOn
@@ -230,6 +241,10 @@ public enum DialCatalog {
             }
             row[4] = inputs.recentAvailable ? recent(inputs) : dictations(inputs)
             row[5] = microphone(inputs, capturing: false)
+            if let ask = inputs.quickAsk {
+                row[6] = DialSlot(
+                    id: .quickAsk, symbol: "bubble.left", label: "Quick Ask", chord: ask.chord, action: .openQuickAsk)
+            }
             row[7] = more
         case .capturing(let pushToTalk, let paused):
             if !pushToTalk {
@@ -302,6 +317,7 @@ public enum DialCatalog {
         case .undoAIEdit: aiEditUndone ? "Redo AI Edit" : "Undo AI Edit"
         case .dictations: "Open Dictations"
         case .microphone: "Microphone"
+        case .quickAsk: "Ask Halo…"
         case .more, .close, .noticeAction, .statusFigure, .recent: nil
         }
     }

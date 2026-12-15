@@ -38,6 +38,8 @@ import HaloUI
         var shortcuts: @MainActor () -> ShortcutLookup = { .fixed() }
     }
 
+    /// Shows Quick Ask; set by the App while Ask is available (add-ask).
+    var openQuickAsk: (() -> Void)?
     weak var host: IslandHost?
     private let deps: Dependencies
     /// The last transcript's AI edit state, from the last Undo or Redo of it (D13).
@@ -56,6 +58,9 @@ import HaloUI
     @discardableResult func perform(_ action: DialAction) -> Bool {
         let actions = deps.actions
         switch action {
+        case .openQuickAsk:
+            guard let openQuickAsk else { return false }
+            openQuickAsk()
         case .startDictation: actions.start()
         case .insertNow: actions.insertNow()
         case .togglePause: actions.togglePause()

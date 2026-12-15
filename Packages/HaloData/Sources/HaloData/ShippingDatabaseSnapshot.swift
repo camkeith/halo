@@ -133,15 +133,18 @@ enum ShippingDatabaseSnapshot {
             db,
             sql: """
                 SELECT type, name, tbl_name, sql FROM sqlite_schema
-                WHERE (type = 'table' AND name IN ('dictation_fts', 'meeting_fts', 'note_fts'))
-                   OR (type = 'trigger' AND tbl_name IN ('dictation', 'meeting', 'note'))
+                WHERE (type = 'table' AND name IN ('dictation_fts', 'meeting_fts', 'note_fts', 'ask_fts'))
+                   OR (type = 'trigger' AND tbl_name IN (
+                     'dictation', 'meeting', 'note', 'ask_conversation', 'ask_version', 'ask_reply'))
                 ORDER BY type, name
                 """
         )
     }
 
     private static func verifySearchIndexes(_ db: Database) throws {
-        for table in ["dictation_fts", "meeting_fts", "note_fts"] {
+        // A library from before `v6-ask` has no chat index.
+        let ask = try db.tableExists("ask_fts") ? ["ask_fts"] : []
+        for table in ["dictation_fts", "meeting_fts", "note_fts"] + ask {
             let secureDelete = try Int.fetchOne(db, sql: "SELECT v FROM \(table)_config WHERE k = 'secure-delete'")
             guard secureDelete == 1 else { throw StoreError.cipherMismatch }
             // FTS5 checks both the index structure and the external content when rank is 1.

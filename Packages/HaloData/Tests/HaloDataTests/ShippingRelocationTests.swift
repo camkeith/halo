@@ -2015,6 +2015,7 @@ import Testing
             INSERT INTO dictation_fts(dictation_fts, rank) VALUES('secure-delete', 0)
             """
         )
+        try await expectSearchIndexRefusal("INSERT INTO ask_fts(ask_fts, rank) VALUES('secure-delete', 0)")
     }
 
     @Test func refusesSearchIndexMissingItsContentRow() async throws {
@@ -2028,6 +2029,7 @@ import Testing
 
     @Test func refusesSearchIndexMissingSyncTrigger() async throws {
         try await expectSearchIndexRefusal("DROP TRIGGER note_fts_update")
+        try await expectSearchIndexRefusal("DROP TRIGGER ask_fts_version_delete")
     }
 
     @Test func refusesSearchIndexWithDifferentContentBinding() async throws {
@@ -2044,7 +2046,8 @@ import Testing
 
     @Test func refusesFutureMigration() async throws {
         try await expectRefusal([
-            "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v99-future",
+            "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
+            "v99-future",
         ])
     }
 

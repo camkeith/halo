@@ -170,6 +170,7 @@ enum FloatingBarStateMap {
     private func observe() {
         withObservationTracking {
             _ = dictation.state
+            _ = dictation.presenter
             sync()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
@@ -177,7 +178,8 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
-        let state = dictation.state
+        // A dictation into Halo's own Ask composer draws in the composer's capsule, never on the bar (add-ask D13).
+        let state = dictation.presenter == .system ? dictation.state : .idle
         switch state {
         case .inserted:
             break  // Ready is the final frame of the same capture.

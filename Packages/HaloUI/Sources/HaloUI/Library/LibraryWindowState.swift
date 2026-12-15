@@ -3,6 +3,7 @@ import Foundation
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
+    case askChatList
 }
 
 /// What the App may supply a view for (D3): an item, or a section's collection root. HaloUI never imports another
@@ -82,15 +83,17 @@ public struct HomeHeader: Equatable, Sendable {
     }
 }
 
-/// A trashed note as the Trash view lists it (mirrors `HaloData.TrashRow`).
-public struct LibraryTrashItem: Equatable, Sendable, Identifiable {
+/// A trashed item as the Trash view lists it (mirrors `HaloData.TrashRow`).
+public struct LibraryTrashItem: Equatable, Sendable {
     public var id: String
+    public var kind: ItemKind
     public var title: String
     public var trashedAt: Date
     public var eraseAt: Date
 
-    public init(id: String, title: String, trashedAt: Date, eraseAt: Date) {
+    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, kind: ItemKind = .note) {
         self.id = id
+        self.kind = kind
         self.title = title
         self.trashedAt = trashedAt
         self.eraseAt = eraseAt
@@ -112,8 +115,10 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
-    case deleteNow(id: String)
+    case deleteNow(id: String, kind: ItemKind = .note)
     case emptyTrash
+    /// Delete Immediately…: the open chat, without Trash.
+    case deleteChat(id: String, title: String)
     public var id: Self { self }
 }
 
@@ -131,6 +136,11 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    case newChat
+    case quickAsk
+    case stopAllReplies
+    /// Open Ask with these words in the composer.
+    case ask(String)
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
@@ -140,6 +150,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var registry: LibrarySectionRegistry { didSet { refreshTimelineRail() } }
     public var snapshot: LibrarySnapshot { didSet { refreshTimelineRail() } }
     public var trash: [LibraryTrashItem]
+    /// Number of Ask chats writing or waiting, supplied by the Ask owner.
+    public var askWorkingCount = 0
     public var load: LibraryLoadState
     /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
     public var outOfSpace = false
@@ -164,6 +176,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         }
     }
     public var path: [LibraryRoute]
+    /// The matched version when the top chat was opened from a search result. This is not a saved version selection.
+    public private(set) var askSearchVersionID: String?
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
     public var selection: Set<String>
     public var listSort: ListSort
@@ -185,6 +199,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var copied: Set<String>
     public var hasLastTranscript: Bool
     public var copyLastTranscriptHint: String?
+    /// The registered Quick Ask chord, for the palette's Quick Ask row (nil while not registered).
+    public var quickAskHint: String?
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar { didSet { refreshTimelineRail() } }
@@ -329,10 +345,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     public mutating func select(_ destination: LibraryDestination) {
         guard destination != self.destination else {
             path = []
+            askSearchVersionID = nil
             return
         }
         self.destination = destination
         path = []
+        askSearchVersionID = nil
         selection = []
         overlay = nil
     }
@@ -343,6 +361,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     public mutating func back() {
         guard !path.isEmpty else { return }
         path.removeLast()
+        askSearchVersionID = nil
     }
 
     /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
@@ -357,11 +376,18 @@ public struct LibraryWindowState: Equatable, Sendable {
             timelineTopID = top
         }
         path.append(route)
+        askSearchVersionID = nil
     }
 
-    /// Keep search results and eligible Home collections mounted underneath the detail.
+    /// Ask owns chat routes. Other search results and eligible Home collections stay mounted under the detail.
     mutating func openRow(_ route: LibraryRoute) {
         guard path.isEmpty else { return }
+        if showsSearchResults, case .item(.chat, let id) = route {
+            let versionID = search?.groups.first { $0.kind == .chat }?.rows.first { $0.itemID == id }?.versionID
+            open(route)
+            askSearchVersionID = versionID
+            return
+        }
         let keepsHome =
             if case .item(.dictation, _) = route { destination == .section(.home) && mode != .calendar } else { false }
         if isSearching || keepsHome {
@@ -391,6 +417,14 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
+
+    /// Home searches chats too when no specific kind is selected, without listing them on its Timeline.
+    public var searchKinds: Set<ItemKind> {
+        if section == .home, kinds.option(in: .home, registry: registry) == .all {
+            return registry.visibleKinds
+        }
+        return currentKinds
+    }
 
     public var content: CollectionContent {
         if case .tag = destination {
@@ -491,8 +525,26 @@ public struct LibraryWindowState: Equatable, Sendable {
             .map {
                 TrashRowState(
                     id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt, now: now,
-                    calendar: calendar)
+                    calendar: calendar, kind: $0.kind)
             }
+    }
+
+    /// Empty Trash erases every trashed note and chat (add-ask D58), so it is offered whenever Trash holds anything.
+    public var allowsEmptyTrash: Bool { !trash.isEmpty }
+
+    /// Trash counted by kind in sidebar order: "3 chats", "1 note and 2 chats", "2 chats, 1 note and 4 dictations".
+    var trashCount: String {
+        let parts = ItemKind.allCases.compactMap { kind -> String? in
+            let count = trash.filter { $0.kind == kind }.count
+            return count > 0 ? kind.count(count) : nil
+        }
+        guard let last = parts.last else { return "0 items" }
+        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    func restorableTrashRows(in selection: Set<String>) -> [TrashRowState] {
+        let rows = trashRows.filter { selection.contains($0.id) }
+        return rows.count == 1 || rows.allSatisfy { $0.kind == .note } ? rows : []
     }
 
     /// Home's header, on Home's unfiltered Timeline when it lists dictations; nil elsewhere, and while the Lens
@@ -527,7 +579,11 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
         guard count > 0 else { return "" }
-        if case .section(.trash) = destination { return ItemKind.note.count(count) }
+        if case .section(.trash) = destination {
+            let kinds = Set(trash.map(\.kind))
+            if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
+            return "\(count) \(count == 1 ? "item" : "items")"
+        }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
     }
@@ -546,7 +602,14 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The detail root draws the results: a query is active and the library could be read. A library that could not
     /// open shows why, with Try Again, even while a query is typed (D20).
-    public var showsSearchResults: Bool { isSearching && load != .unavailable }
+    public var showsSearchResults: Bool {
+        isSearching && load != .unavailable && !showsOwnedChat
+    }
+
+    var showsOwnedChat: Bool {
+        guard section == .ask, ownedSections.contains(.ask), case .item(.chat, _)? = path.last else { return false }
+        return true
+    }
 
     // MARK: Items and selection
 
@@ -577,6 +640,18 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var selectedNoteIDs: [String] {
         orderedSelection.compactMap { route in
             guard case .item(.note, let id) = route else { return nil }
+            return id
+        }
+    }
+
+    /// The open chat takes precedence over a selection in the collection underneath it.
+    public var trashableChatIDs: [String] {
+        if let route = path.last {
+            if case .item(.chat, let id) = route { return [id] }
+            return []
+        }
+        return orderedSelection.compactMap { route in
+            guard case .item(.chat, let id) = route else { return nil }
             return id
         }
     }
@@ -637,7 +712,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         PaletteContext(
             registry: registry, section: section, mode: mode, availableModes: availableModes,
             hasLastTranscript: hasLastTranscript,
-            copyLastTranscriptHint: copyLastTranscriptHint, canScrollToNow: timelineShowsNow)
+            copyLastTranscriptHint: copyLastTranscriptHint, askWorking: askWorkingCount > 0,
+            quickAskHint: quickAskHint, canScrollToNow: timelineShowsNow)
     }
 
     /// Runs an overlay row's target. Window changes apply here; the App's part is returned. An item target pushes
@@ -659,6 +735,9 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
+            case .newChat: return .newChat
+            case .quickAsk: return .quickAsk
+            case .stopAllReplies: return .stopAllReplies
             }
         case .item(let kind, let id):
             open(.item(kind, id))
@@ -669,6 +748,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         case .search(let text):
             path = []
             lens.query = text
+        case .ask(let text):
+            return .ask(text)
         }
         return nil
     }
@@ -690,15 +771,32 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
                 confirm: "Remove", isDestructive: false)
-        case .deleteNow(let id):
-            let title = trash.first { $0.id == id }?.title ?? ""
+        case .deleteNow(let id, let kind):
+            let title = trash.first { $0.id == id && $0.kind == kind }?.title ?? ""
+            let message =
+                kind == .chat
+                ? "This deletes the chat, its messages, replies and unshared attachments. This can't be undone."
+                : "This can't be undone."
             return LibraryAlertCopy(
-                title: "Delete '\(title)' now?", message: "This can't be undone.", confirm: "Delete Now",
+                title: "Delete '\(title)' now?", message: message, confirm: "Delete Now",
                 isDestructive: true)
         case .emptyTrash:
+            let chats = trash.filter { $0.kind == .chat }.count
+            let lost =
+                switch chats {
+                case 0: ""
+                case 1: "This deletes the chat, its messages, replies and unshared attachments. "
+                default: "This deletes the chats, their messages, replies and unshared attachments. "
+                }
             return LibraryAlertCopy(
-                title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
+                title: "Erase \(trashCount) now?", message: lost + "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
+        case .deleteChat(_, let title):
+            return LibraryAlertCopy(
+                title: "Delete “\(title)” immediately?",
+                message: "All messages, versions, replies, and attachments in this chat will be removed. "
+                    + "This cannot be undone.",
+                confirm: "Delete Immediately", isDestructive: true)
         }
     }
 }

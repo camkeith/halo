@@ -68,19 +68,21 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     }
 
     /// The one item kind a section lists, or nil for Home (every visible kind) and sections without items here.
-    /// Folders, tags and Trash hold notes only in this change (D11).
+    /// Folders and tags organize notes; Trash can hold more than one kind.
     public var itemKind: ItemKind? {
         switch self {
-        case .notes, .folders, .tags, .trash: .note
+        case .ask: .chat
+        case .notes, .folders, .tags: .note
         case .meetings: .meeting
         case .dictations: .dictation
-        case .home, .ask, .people, .graph, .actionItems, .inbox, .sources: nil
+        case .home, .trash, .people, .graph, .actionItems, .inbox, .sources: nil
         }
     }
 }
 
 /// A kind of library item. The raw values are the store's.
 public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
+    case chat
     case note
     case meeting
     case dictation
@@ -97,7 +99,7 @@ public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
     /// "1 dictation", "3 dictations".
     public func count(_ count: Int) -> String { "\(count) \(count == 1 ? singular : plural)" }
 
-    /// Sidebar order: notes, meetings, dictations.
+    /// Sidebar order.
     public static func < (lhs: ItemKind, rhs: ItemKind) -> Bool {
         allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
     }
@@ -105,6 +107,7 @@ public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
     /// The section that makes this kind visible.
     public var section: LibrarySection {
         switch self {
+        case .chat: .ask
         case .note: .notes
         case .meeting: .meetings
         case .dictation: .dictations
@@ -122,10 +125,10 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home and Dictations. `add-notes-editor` adds Notes, Folders, Tags and Trash.
-    public static let shipping = LibrarySectionRegistry(shipped: [.home, .dictations])
+    /// This build: Home, Ask and Dictations. `add-notes-editor` adds Notes, Folders and Tags.
+    public static let shipping = LibrarySectionRegistry(shipped: [.home, .ask, .dictations])
 
-    /// Item kinds whose section is shipped. Home, search, the palette and the switcher show only these.
+    /// Item kinds whose section is shipped.
     public var visibleKinds: Set<ItemKind> {
         Set(ItemKind.allCases.filter { shipped.contains($0.section) })
     }
@@ -135,13 +138,21 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
     public var visibleSections: [LibrarySection] {
         LibrarySection.allCases.filter { section in
             guard shipped.contains(section) else { return false }
-            return section != .home || !visibleKinds.isEmpty
+            return section != .home || !kinds(in: .home).isEmpty
         }
     }
 
     /// Visible sections of one sidebar group, in order.
     public func visibleSections(in group: LibrarySection.Group) -> [LibrarySection] {
         visibleSections.filter { $0.group == group }
+    }
+
+    /// The live sidebar shows Trash only when there is something in it.
+    public func visibleSections(in group: LibrarySection.Group, trashCount: Int) -> [LibrarySection] {
+        guard group == .library else { return visibleSections(in: group) }
+        var sections = visibleSections(in: group).filter { $0 != .trash }
+        if trashCount > 0 { sections.append(.trash) }
+        return sections
     }
 
     /// Command-1 to Command-9 go to the visible primary sections by position. Library rows and Sources have none.
@@ -157,9 +168,9 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         return primary[digit - 1]
     }
 
-    /// The kinds a section can list in this build. Home lists every visible kind.
+    /// The kinds a section can list in this build. Chats stay off Home's collection (add-ask proposal).
     public func kinds(in section: LibrarySection) -> Set<ItemKind> {
-        if section == .home { return visibleKinds }
+        if section == .home { return visibleKinds.subtracting([.chat]) }
         guard let kind = section.itemKind, visibleKinds.contains(kind) else { return [] }
         return [kind]
     }
@@ -168,14 +179,16 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
     /// Notes.
     public var showsNoteActions: Bool { shipped.contains(.notes) }
 
+    public var showsMoveToTrash: Bool { showsNoteActions || shipped.contains(.ask) }
+
     /// The Lens tag control exists only with Tags and at least one tag.
     public func showsTagLens(hasTags: Bool) -> Bool { shipped.contains(.tags) && hasTags }
 
     /// Home's kinds menu exists only when two or more kinds are visible.
-    public var showsKindsMenu: Bool { visibleKinds.count >= 2 }
+    public var showsKindsMenu: Bool { kinds(in: .home).count >= 2 }
 
     /// Search Everything is offered only when Home covers more visible kinds than `section`.
     public func widerScopeAddsKinds(from section: LibrarySection) -> Bool {
-        visibleKinds.count > kinds(in: section).count
+        section != .home && !visibleKinds.subtracting(kinds(in: section)).isEmpty
     }
 }

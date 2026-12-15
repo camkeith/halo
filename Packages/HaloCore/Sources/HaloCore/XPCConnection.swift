@@ -20,12 +20,16 @@ enum XPCConnection {
     }
 
     /// Creates and activates a connection to the embedded service, or to a development test endpoint.
-    /// XPC calls the handlers on its own queue, so they are `@Sendable` and never actor-isolated.
+    /// XPC calls the handlers on its own queue, so they are `@Sendable` and never actor-isolated. A client that
+    /// receives one-way messages from the service (the language model's stream sink, add-ask D4) passes the object
+    /// and its interface; both are set before `activate()`.
     static func open(
         kind: ServiceKind,
         destination: Destination,
         peerSigning: PeerSigningPolicy.Configuration,
         interface: NSXPCInterface,
+        exportedInterface: NSXPCInterface? = nil,
+        exportedObject: AnyObject? = nil,
         interruptionHandler: @escaping @Sendable (UUID) -> Void,
         invalidated: @escaping @Sendable (UUID) -> Void
     ) -> Transport {
@@ -47,6 +51,10 @@ enum XPCConnection {
             }
         #endif
         connection.remoteObjectInterface = interface
+        if let exportedInterface, let exportedObject {
+            connection.exportedInterface = exportedInterface
+            connection.exportedObject = exportedObject
+        }
         // Queued callbacks can outlive the connection object and its address can be reused.
         let id = UUID()
         connection.interruptionHandler = { @Sendable in interruptionHandler(id) }

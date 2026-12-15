@@ -164,6 +164,7 @@ import struct SwiftUI.Binding
             LibraryTrashItem(
                 id: "x", title: "Q1 planning", trashedAt: now, eraseAt: now.addingTimeInterval(86_400 * 30))
         ]
+        #expect(state.trashRows.map(\.id) == [LibraryWindowState.rowID(.note, "x")])
         let folder = state.copy(for: .deleteFolder(id: "f1"))
         #expect(folder.title == "Delete the folder 'Clients'?")
         #expect(folder.message == "Its notes move to 'Work'.")
@@ -172,6 +173,67 @@ import struct SwiftUI.Binding
         #expect(state.copy(for: .deleteNow(id: "x")).title == "Delete 'Q1 planning' now?")
         #expect(state.copy(for: .deleteNow(id: "x")).isDestructive)
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
+    }
+
+    @Test func sameIDTrashRowsKeepTheirKindForSelectionAndCopy() {
+        var state = state(.shipping)
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "same", title: "Note title", trashedAt: now, eraseAt: erase),
+            LibraryTrashItem(id: "same", title: "Chat title", trashedAt: now, eraseAt: erase, kind: .chat),
+        ]
+        #expect(Set(state.trashRows.map(\.id)) == ["note:same", "chat:same"])
+        #expect(state.restorableTrashRows(in: ["chat:same"]).map(\.title) == ["Chat title"])
+        #expect(state.trashRows.first { $0.kind == .chat }?.accessibilityLabel.hasPrefix("Chat title, Chat,") == true)
+        #expect(state.restorableTrashRows(in: ["chat:same", "note:same"]).isEmpty)
+        let copy = state.copy(for: .deleteNow(id: "same", kind: .chat))
+        #expect(copy.title == "Delete 'Chat title' now?")
+        #expect(copy.message?.contains("attachments") == true)
+        #expect(state.allowsEmptyTrash)
+    }
+
+    /// Empty Trash is offered in the shipping build with chats in Trash, and counts by kind (add-ask D58).
+    @Test func emptyTrashCountsChatsAndNotesByKind() {
+        var state = state(.shipping)
+        #expect(!state.allowsEmptyTrash)
+        let erase = now.addingTimeInterval(86_400 * 30)
+        let chats = (1...3).map {
+            LibraryTrashItem(id: "c\($0)", title: "Chat \($0)", trashedAt: now, eraseAt: erase, kind: .chat)
+        }
+        state.trash = chats
+        state.select(.section(.trash))
+        #expect(state.destination == .section(.trash))
+        #expect(state.allowsEmptyTrash)
+        var copy = state.copy(for: .emptyTrash)
+        #expect(copy.title == "Erase 3 chats now?")
+        #expect(
+            copy.message
+                == "This deletes the chats, their messages, replies and unshared attachments. This can't be undone.")
+        #expect(copy.confirm == "Empty Trash" && copy.isDestructive)
+        #expect(state.subtitle == "3 chats")
+
+        state.trash = [chats[0]]
+        #expect(state.copy(for: .emptyTrash).title == "Erase 1 chat now?")
+        #expect(
+            state.copy(for: .emptyTrash).message
+                == "This deletes the chat, its messages, replies and unshared attachments. This can't be undone.")
+
+        state.trash = chats + [LibraryTrashItem(id: "n1", title: "Note", trashedAt: now, eraseAt: erase)]
+        copy = state.copy(for: .emptyTrash)
+        #expect(copy.title == "Erase 3 chats and 1 note now?")
+        #expect(copy.message?.hasSuffix("This can't be undone.") == true)
+        #expect(state.subtitle == "4 items")
+
+        state.trash.append(
+            LibraryTrashItem(id: "d1", title: "Dictation", trashedAt: now, eraseAt: erase, kind: .dictation))
+        #expect(state.copy(for: .emptyTrash).title == "Erase 3 chats, 1 note and 1 dictation now?")
+
+        state.trash = [LibraryTrashItem(id: "n1", title: "Note", trashedAt: now, eraseAt: erase)]
+        #expect(
+            state.copy(for: .emptyTrash)
+                == LibraryAlertCopy(
+                    title: "Erase 1 note now?", message: "This can't be undone.", confirm: "Empty Trash",
+                    isDestructive: true))
     }
 
     @Test func footer() {
@@ -297,6 +359,28 @@ import struct SwiftUI.Binding
         #expect(state.path.isEmpty)
         #expect(state.lens.query == "demo")
         #expect(state.selection == ["dictation:d1"])
+    }
+
+    @Test func openingAChatSearchRowKeepsTheMatchedVersionUntilBack() {
+        var state = state(.shipping)
+        state.ownedSections = [.ask]
+        state.lens.query = "demo"
+        let hit = SearchHitValue(id: "c1", kind: .chat, title: "Chat", createdAt: now, excerpt: nil, versionID: "v1")
+        state.search = SearchResultsState(
+            query: "demo", groups: [SearchGroupValue(kind: .chat, hits: [hit], total: 1)], problems: [],
+            section: .home, registry: state.registry, kinds: [.chat], range: nil, calendar: calendar, now: now)
+
+        let route = LibraryRoute.item(.chat, "c1")
+        state.openRow(route)
+        state.openRow(.item(.chat, "c2"))
+        #expect(state.destination == .section(.ask))
+        #expect(state.path == [route])
+        #expect(state.askSearchVersionID == "v1")
+
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.askSearchVersionID == nil)
+        #expect(state.showsSearchResults)
     }
 
     /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root

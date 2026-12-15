@@ -188,6 +188,8 @@ rounded:
   md: 6px
   lg: 8px
   xl: 12px
+  bubble: 20px
+  composer: 24px
 spacing:
   xxs: 2px
   xs: 4px
@@ -200,6 +202,13 @@ spacing:
   4xl: 48px
   5xl: 64px
   6xl: 80px
+elevation:
+  composer: "0 8px 32px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06)"
+layout:
+  composerMaxLines: 10
+  quickAskMaxLines: 6
+  quickAskWidth: 640px
+  bubbleMaxWidth: 560px
 components:
   button-primary:
     backgroundColor: "{colors.graphite}"
@@ -332,9 +341,98 @@ components:
     textColor: "{colors.ink-2}"
     width: 96px
   chat-composer:
+    backgroundColor: "{colors.selection}"
+    increaseContrastBorderColor: "{colors.border}"
+    placeholderColor: "{colors.ink-2}"
+    rounded: "{rounded.composer}"
+    inset: 8px
+    height: 80px
+  composer-control:
+    textColor: "{colors.ink-2}"
+    shape: capsule
+    height: 32px
+  composer-control-hover:
+    backgroundColor: "{colors.sidebar-selection}"
+    backgroundOpacity: 0.6
+    textColor: "{colors.ink}"
+  composer-control-pressed:
+    backgroundColor: "{colors.sidebar-selection}"
+    textColor: "{colors.ink}"
+  composer-control-disabled:
+    textColor: "{colors.ink-3}"
+  composer-send:
+    backgroundColor: "{colors.graphite}"
+    textColor: "{colors.on-graphite}"
+    shape: circle
+    size: 32px
+  composer-send-hover:
+    backgroundColor: "{colors.graphite-hover}"
+  composer-send-pressed:
+    backgroundColor: "{colors.graphite-pressed}"
+  composer-send-disabled:
+    backgroundColor: "{colors.sunken}"
+    textColor: "{colors.ink-3}"
+  composer-mic-live:
+    backgroundColor: "{colors.sunken}"
+    fillTop: "{colors.mark-light}"
+    fillBottom: "{colors.mark-shadow}"
+    shape: capsule
+    width: 48px
+    height: 32px
+    markSize: 18px
+  composer-notice:
+    textColor: "{colors.ink}"
+    padding: 8px
+  quick-ask-panel:
     backgroundColor: "{colors.surface}"
-    borderColor: "{colors.border}"
+    rounded: "{rounded.composer}"
+    width: 640px
+    minWidth: 320px
+    headerHeight: 48px
+    bottomFraction: 0.28
+    minBottomInset: 160px
+    maxHeight: 720px
+    topMargin: 12px
+  chat-bubble:
+    backgroundColor: "{colors.sunken}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.bubble}"
+    paddingY: 8px
+    paddingX: 16px
+    maxWidth: 560px
+    maxWidthFraction: 0.85
+    increaseContrastBorderColor: "{colors.border}"
+  chat-bubble-focused:
+    backgroundColor: "{colors.sidebar-selection}"
+    textColor: "{colors.ink}"
+  message-meta:
+    textColor: "{colors.ink-3}"
+    hallmarkColor: "{colors.gold-ink}"
+    heightSent: 24px
+    heightReply: 32px
+  preview-card:
+    backgroundColor: "{colors.surface}"
+    increaseContrastBorderColor: "{colors.border}"
     rounded: "{rounded.xl}"
+    height: 64px
+    width: 216px
+    imageWidth: 64px
+    thumbnailSize: 48px
+  preview-card-hover:
+    backgroundColor: "{colors.sunken}"
+  cite-card:
+    backgroundColor: "{colors.surface}"
+    numberColor: "{colors.gold-ink}"
+    timeColor: "{colors.ink-3}"
+    rounded: "{rounded.xl}"
+    height: 64px
+    width: 216px
+  island-ask-ring:
+    color: "{colors.ink-2}"
+    countColor: "{colors.ink-2}"
+    size: 12px
+    lineWidth: 1px
+    turnDuration: 2.4s
   graph-node:
     backgroundColor: "{colors.surface}"
     borderColor: "{colors.ink-3}"
@@ -491,7 +589,7 @@ These sizes are fixed on the Mac. Halo's own text scaling is ReadingStyle.
 - Toolbar: at a collection root, the section is the title and `.navigationSubtitle` counts what the collection shows; on a pushed item, the item is the title and the subtitle carries its metadata ("Today · 42 min · 4 people"). The title leads; nothing sits before it but the sidebar toggle and Back. Trailing groups split by `ToolbarSpacer(.fixed)`: the view-mode picker with the section's own modes only (from Timeline, List, Calendar, Board, Graph; Option-Cmd 1 to 5; Timeline is the default where it applies, otherwise List), hidden when the section has one mode, then Record and Share (once meetings ship), then Search (the library search field, Cmd-Shift-F) and Inspector (on a pushed item view that has one). At most one prominent item.
 - Command palette (Cmd-K) and quick switcher (Cmd-O): one overlay in the detail column, top-centered `paletteTopInset` (64) below the top with width `paletteWidth` (560), xl radius 12, an opaque `surface` fill (its list scrolls, and glass never goes on scrolling content) and the popover shadow (0 8 24 at 14 percent). A search field in SF Pro 15 over 32pt compact rows: ink titles, ink-2 secondary text, shortcut hints in Martian Mono 11 ink-2 on the trailing edge. In: a 2pt rise plus a fade over quick (140 ms); out: a fade; Reduce Motion: a 120 ms fade both ways. Up and Down move, Return runs, Esc, a click outside or a section change closes it, and focus returns to where it was.
 - Calendar header (Week and Month, `improve-timeline`): on the leading edge the previous chevron, Today and the next chevron as one fixed-width group, then the period title ("December 2026", "November 29 to December 5"), so the buttons never move as the title's width changes and the title reads as the result of the buttons beside it (the Google Calendar, Notion Calendar and Fantastical order). On the trailing edge the Week and Month segmented control at the small control size, visibly subordinate to the toolbar's Timeline, List and Calendar picker, with room for Day and Year later. Accessibility order follows the visual order; Cmd-Left and Cmd-Right stay reserved for time views, and the palette's Previous Period, Next Period and Today keep working.
-- Reading measure is capped at 680pt and **leading-aligned to the title**, never centered, so the text edge does not jump when the inspector opens. Spare width falls to the trailing side. Paragraph gap 12, section gap 32.
+- Reading measure is capped at 680pt and **leading-aligned to the title**, never centered, so the text edge does not jump when the inspector opens. Spare width falls to the trailing side. Paragraph gap 12, section gap 32. The one exception is Ask: its reading column, landing and docked composer are centered in the detail column (the chat convention, so your bubbles never sit at the far edge of a wide window).
 - Density is Mac-standard, like Mail and Xcode: two-line list rows 48pt, compact rows 32pt, system `Table` row height.
 - The transcript is a stenographic record: a 64pt timestamp gutter, a 96pt speaker gutter used only when the speaker changes, then text. Below 560pt of detail width the gutters collapse to an inline "Speaker 12:04" line above each turn. Gutters scale with ReadingStyle.
 
@@ -508,7 +606,7 @@ These sizes are fixed on the Mac. Halo's own text scaling is ReadingStyle.
 **Liquid Glass is for things that float.** If it scrolls, it is opaque stone. Glass appears only on:
 - the sidebar, toolbar and inspector, drawn by the system with zero custom code;
 - the floating bar (`GlassEffectContainer` around one shape with `.glassEffect(.regular.tint(barTint.opacity(0.92)).interactive(), in: shape)`), controls morphing with `glassEffectID`;
-- the Ask composer floating over a scrolling transcript, and transient canvas controls on the graph (zoom, filter, layout) as `.buttonStyle(.glass)` in one container per cluster.
+- transient canvas controls on the graph (zoom, filter, layout) as `.buttonStyle(.glass)` in one container per cluster.
 
 Glass never appears on transcripts, summaries, notes, list rows, tables, sheets, onboarding bodies or the website. No `.clear` glass anywhere. Nothing is a frosted card.
 
@@ -516,7 +614,7 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 
 **Reduce Transparency.** System glass becomes opaque by itself. The bar becomes a solid bar-tint plate with a 1pt rule stroke, same shape, same layout. A non-key `NSPanel` may render the inactive, foggier glass; spike it in week one, and if it does, use `NSVisualEffectView(material: .hudWindow, blendingMode: .behindWindow, state: .active)` behind the same SwiftUI content with the stone tint layered on top. Test both paths over a white document, a black terminal, a mid-grey photo and full-screen video, with Reduce Transparency and Increase Contrast each on and off.
 
-**Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
+**Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. The Ask composer casts none: its fill alone separates it from the page. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
 
 **Scroll edges.** Keep `.scrollEdgeEffectStyle(.automatic, for: .top)` on reading views; force `.hard` under pinned table headers. Do not stack custom blurs under the toolbar.
 
@@ -529,7 +627,9 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 - sm 4: inline tokens (tags, assignee chips, cited-span highlight).
 - md 6: buttons (rectangular, never pills), inputs, checkboxes, segmented controls.
 - lg 8: content blocks (quotes, code, model cards), the bar's inner well and buttons.
-- xl 12: the floating bar, its notice cards, popovers, the Ask composer, the onboarding plate.
+- xl 12: the floating bar, its notice cards, popovers, Ask's preview and source cards, the onboarding plate.
+- bubble 20: your messages in Ask.
+- composer 24: the Ask composer and the Quick Ask panel. Its controls are 32pt capsules and Send is a 32pt circle at an 8pt inset, concentric by the rule below (24 - 8 = 16, half of 32).
 - Windows: system. Never hard-code a window radius; use `ConcentricRectangle()` and `.containerShape(...)`.
 
 **Concentric rule.** A nested shape's radius is the outer radius minus the inset, never below 4: inner = max(outer - inset, 4). The bar is the reference case: 12 outer, 4 inset, 8 inner well and buttons. A popover (12) with controls inset 6 gives 6 (md). When the inset is 12 or more, the child uses its own role radius.
@@ -594,6 +694,8 @@ The leading wing uses the bar's Warming, Listening, Paused, Writing and Ready ma
 
 Settings › Dictation › Notch offers Automatic, Notch and Floating bar under Show Halo in. Automatic uses runtime `NSScreen` geometry when the pointer is on an eligible notched built-in display. The `systemIslandModels` deny list uses the floating bar even when Notch is selected. The rows that act only on the island (Open the notch, Trackpad feedback, latency, last and recent dictations) hide while Floating bar is chosen. On a Mac that cannot show the island, Show Halo in hides too and the section, titled Presenting, keeps only Hide While Presenting. Presenting uses the manual mode described above; it never depends on detecting a screen share.
 
+**Ask on the island.** While the island rests and a chat has been writing or waiting for 30 s, the closed island shows a trailing wing with the Ask ring (`island-ask-ring`): a 12pt ink-2 hairline ring around the Martian Mono count of chats working. The state is the motion: while any chat writes, one short arc travels the ring at one turn per 2.4 s, linear; while every chat waits, the arc stops. No pulse, glow or shimmer, and never gold (it is neither listening nor provenance). Reduce Motion shows the still ring with its count. Dictation takes the wing back at once. VoiceOver reads "Writing in 2 chats"; a click opens the chat list in Halo. An answer that finishes while its chat is out of sight shows "Answer ready in {title}" with Open, on the island and on the bar alike, and the dial's rest controls gain Quick Ask.
+
 ### Menu bar item
 
 Template image of the mark, monochrome, adapting to the menu bar. While capturing it gains a small dot; while Hide While Presenting is on it carries an `eye.slash` badge. It is never gold in the menu bar. The menu mirrors the notch's dictation tools, including Insert Now or Cancel Dictation while applicable, and offers Show Halo Controls and Hide While Presenting. Teach Halo the Selected Word remains available from the menu. Recording meetings arrive with meeting capture.
@@ -638,7 +740,7 @@ Owner request, 2026-12-13 (add-transcript-player D10 to D12). One row between a 
 
 ### Agent chat (Ask)
 
-A record, not bubbles: "You" and "Halo" in the speaker gutter. Your messages are SF Pro; Halo's answers are New York with citation anchors into meetings and notes and one hallmark per answer. Tool calls render as a compact mono row: server, tool, arguments summary, duration, and a place marker. Local tools say "on this Mac". Any MCP server with network access shows a solid, un-debossed **"leaves this Mac"** cartouche in the warning color with the triangle glyph and the destination host ("leaves this Mac: api.linear.app"), and asks before running (Run once, Always for this server, Cancel). The composer is a 12-radius floating glass field (Cmd-J), with model and scope chips.
+Your messages are right-aligned bubbles (`chat-bubble`: `sunken`, radius 20, padding 8 by 16, SF Pro 14/20 ink, at most min(85 percent, 560pt) wide; Increase Contrast adds a 1pt border-hc edge), with their attachments as preview cards directly above the bubble. Halo's replies are left-aligned New York 15/24 ink with no bubble and no label; a citation is a raised source numeral in Martian Mono 11 gold-ink right after the cited words, never bracketed, and the cited items follow the reply as source cards (`cite-card`) numbered to match. Every message carries its time in Martian Mono 11 ink-3 (`message-meta`: the sent time under yours, the finished time under Halo's, in the Mac's own hour cycle). One hallmark per answer, inline after the reply's time ("on this Mac · {model}" with the 14pt mark): in full on the last reply, the mark alone on older ones. Actions under the last reply are always visible; under older messages they fade in on hover or focus by opacity only (`hoverIn` 110 ms, `hoverOut` 160 ms) and keep their space while hidden, and each one is also in the context menu and the VoiceOver actions. Rows insert with opacity only: a new message fades in at its final position, nothing slides into place, and nothing already on screen fades again. Attachments and source cards share one card (`preview-card`, 64pt tall, 216 wide or a 64pt square image, xl radius, no edge). The composer (`chat-composer`) is a two-row card docked at the bottom of the thread: the field on top, one control row under it (`+`, Look in, the web globe, the model's name, a flexible gap, the microphone and Send), 80pt tall at one line and up to `composerMaxLines` 10. Nothing in the composer or the thread has an outline, border or divider at rest: the composer is one opaque `selection` container, its controls are bare glyphs and plain text, and hover, press and keyboard focus each show a soft fill (`composer-control-hover`, `composer-control-pressed`, `chat-bubble-focused`) instead of a ring, with the pointing hand over a button. Only Increase Contrast (border-hc, 1pt, 2pt focused) and files dragged over the composer (2pt graphite) draw an edge. Quick Ask (`quick-ask-panel`) is the same composer in a non-activating panel, 640 wide, that grows upward from a fixed bottom edge up to 6 field lines and 720pt. Transcripts keep "No chat bubbles": a transcript is a record of what was said, a chat is a conversation. When tools arrive (`add-agent`), tool calls render as a compact mono row: server, tool, arguments summary, duration, and a place marker. Local tools say "on this Mac". Any MCP server with network access shows a solid, un-debossed **"leaves this Mac"** cartouche in the warning color with the triangle glyph and the destination host ("leaves this Mac: api.linear.app"), and asks before running (Run once, Always for this server, Cancel).
 
 ### Context graph: Strata
 
@@ -654,7 +756,7 @@ The window that exists uses the standard Settings scene with a grouped Form. Pan
 
 **Language model rows (Models).** The This Mac line carries the language model budget ("Halo can use 38.1 GB for language models"; on 8 GB, how much memory to free). The Language models section uses the speech rows' anatomy: the model id in Martian Mono 12, role and residency words in a fixed state column, the status sentence (most limiting first), size, short revision and the verified SHA-256 hallmark, and inline buttons in the speech rows' slots (Verify Now, Show in Finder, Remove...; Pause, Resume and Cancel while downloading, with progress in graphite on the row). **Use as Main Model...** is the only switch control and opens a popover that says what the switch costs. **Best for this Mac** names the best tested main model for this Mac with lab evidence words ("Ask 9/11 lab · notes 0.83 lab") and the speed marked "here" or "est.", up to two alternatives, a See All sheet and the lab run date. The download offer (the no-model Download row, Best for this Mac and Use as Main Model...) is gated until the first feature sends text to a model. The whole pane has one "leaves this Mac" cartouche wording: "Downloads leave this Mac: huggingface.co and its download network."
 
-`add-personalization` adds two panes after Dictation, **Dictionary** (`character.book.closed`) and **Snippets** (`text.badge.plus`), so the toolbar has eight tabs (General, Dictation, Dictionary, Snippets, Models, Privacy, Advanced, About; Always-on gets its pane only when its feature ships) and the window is 720 points wide (`settingsWindow.width`), with no tab in an overflow chevron. The window is titled with the selected pane's name ("Dictation", "About"), so VoiceOver and the Window menu can name it. These two panes are not grouped forms: each is a **header** (one line saying what the pane does, search, the filter or Add and Import…, and for Dictionary a menu with Clear Learned Words… and Delete All Words…), a **table** that is the pane's only scroll view and fills the window under the toolbar with `ground` and no band, its rows aligned to the header's 24 pt inset, and a **footer** (Dictionary: the word boosting line with its one button, whose Download says it leaves this Mac; Snippets: the terminal footnote). Their empty states follow Empty states below, inside the table area under the header. The snippet editor and the import, clear and delete confirmations are sheets and alerts attached to the Settings window. Dictation gains a **Learning** section (Learn from my corrections, Use names on screen, each with a footnote that says what Halo reads) and the Teach Halo shortcut row; Privacy's On this Mac list says what personalization keeps and reads; Models lists the word boosting model; About carries its attribution. Every edit in Dictionary and Snippets is undoable with Edit › Undo, named for the edit ("Undo Add Word"). Replacements Halo made are marked in the Dictations detail with a 1 pt dotted underline in `ink-3`, never gold: a neutral mark reads as "Halo changed this", not as a citation.
+`add-personalization` adds two panes after Dictation, **Dictionary** (`character.book.closed`) and **Snippets** (`text.badge.plus`), so the toolbar has nine tabs with `add-ask`'s Ask (General, Dictation, Dictionary, Snippets, Ask, Models, Privacy, Advanced, About; Always-on gets its pane only when its feature ships) and the window is 720 points wide (`settingsWindow.width`), with no tab in an overflow chevron. The window is titled with the selected pane's name ("Dictation", "About"), so VoiceOver and the Window menu can name it. These two panes are not grouped forms: each is a **header** (one line saying what the pane does, search, the filter or Add and Import…, and for Dictionary a menu with Clear Learned Words… and Delete All Words…), a **table** that is the pane's only scroll view and fills the window under the toolbar with `ground` and no band, its rows aligned to the header's 24 pt inset, and a **footer** (Dictionary: the word boosting line with its one button, whose Download says it leaves this Mac; Snippets: the terminal footnote). Their empty states follow Empty states below, inside the table area under the header. The snippet editor and the import, clear and delete confirmations are sheets and alerts attached to the Settings window. Dictation gains a **Learning** section (Learn from my corrections, Use names on screen, each with a footnote that says what Halo reads) and the Teach Halo shortcut row; Privacy's On this Mac list says what personalization keeps and reads; Models lists the word boosting model; About carries its attribution. Every edit in Dictionary and Snippets is undoable with Edit › Undo, named for the edit ("Undo Add Word"). Replacements Halo made are marked in the Dictations detail with a 1 pt dotted underline in `ink-3`, never gold: a neutral mark reads as "Halo changed this", not as a citation.
 
 Dictation › Notch holds the hover or click preference, trackpad feedback and recent dictations. General › Notices holds the attention and background notice switches, notice duration and the Listening cue. Automatic share detection is out of scope for this change.
 
@@ -676,7 +778,7 @@ Titlebar-only window, 760 by 520. Left plate (280pt, Lydite stone with grain) ho
 
 ### Controls
 
-- Buttons: primary (graphite fill, white label), secondary (surface fill, border, ink label), destructive (surface fill, border, error label), plain (ink label only). States: hover (primary graphite-hover; secondary and destructive sunken), pressed (primary graphite-pressed; secondary and destructive control-pressed, where error measures 4.69 light and 5.01 dark), focus-visible (2pt graphite ring at 2pt offset), disabled (sunken fill, ink-3 label). Every state's label color is listed in `tokens.json` `button` and tested in CI. Height 28 (22 small, 36 large on Persuade). Never gold, never a gradient, never a pill.
+- Buttons: primary (graphite fill, white label), secondary (surface fill, border, ink label), destructive (surface fill, border, error label), plain (ink label only). States: hover (primary graphite-hover; secondary and destructive sunken), pressed (primary graphite-pressed; secondary and destructive control-pressed, where error measures 4.69 light and 5.01 dark), focus-visible (2pt graphite ring at 2pt offset; Ask's composer and thread use a soft fill instead), disabled (sunken fill, ink-3 label). Every state's label color is listed in `tokens.json` `button` and tested in CI. Height 28 (22 small, 36 large on Persuade). Never gold, never a gradient, never a pill. The one exception is inside the Ask composer, where controls are 32pt capsules and Send is a circle, concentric with the card; everywhere else buttons stay md 6.
 - Inputs: surface fill, border stroke (3:1 or better), ink text, ink-3 placeholder; focus draws the graphite ring; error swaps the stroke to error and adds a one-line message with the error glyph under the field.
 - Toggles and checkboxes: system controls tinted by graphite.
 - Key caps: Martian Mono words, not modifier symbols. Use `right option` and `right command` for the side-specific keys, and one cap followed by `×2` for a double-tap. A cap at rest uses `sunken` fill, a `border` stroke and `ink` text; a pressed cap uses graphite with `on-graphite` text. Never gold.
@@ -727,7 +829,7 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 
 - **Approach:** intentional and exact. Motion explains state and never decorates; nothing idles (the resting bar, sidebar and empty states never move on their own).
 - **Easing:** enter ease-out (0.2, 0, 0, 1), exit ease-out, move ease-in-out (0.4, 0, 0.2, 1). Springs use no bounce: settle = response 0.24, damping 0.9; morph = duration 0.28, bounce 0; snap = `.snappy(duration: 0.22)`. The notch retargets all four shape parameters from their current position and velocity, without staggering axes: `detent` 0.16 s for Aware and hover acknowledgement, `morph` 0.28 s for compact changes, `unfold` 0.32 s for expansion, and `retract` 0.22 s for collapse.
-- **Durations:** stamp 90 ms (a hallmark lands: scale 1.04 to 1.0 and the deboss appears), quick 140 ms (state label changes; bar show and hide as a 2pt rise plus fade), land 180 ms (bar hides after insertion), draw-on 220 ms (mark draws on at hotkey press), snap 220 ms (selection, disclosure, segmented), turn 280 ms (the onboarding hourglass turn, below). The notch uses `wind` 120 ms for shape cross-fades, `lead` 60 ms for the first expanded content group, and `contentOut` 100 ms to fade that content out. The Ready half turn is 240 ms. The audio path is pre-armed.
+- **Durations:** stamp 90 ms (a hallmark lands: scale 1.04 to 1.0 and the deboss appears), quick 140 ms (state label changes; bar show and hide as a 2pt rise plus fade), land 180 ms (bar hides after insertion), draw-on 220 ms (mark draws on at hotkey press), snap 220 ms (selection, disclosure, segmented), turn 280 ms (the onboarding hourglass turn, below). The notch uses `wind` 120 ms for shape cross-fades, `lead` 60 ms for the first expanded content group, and `contentOut` 100 ms to fade that content out. Hover: `hoverIn` 110 ms and `hoverOut` 160 ms, ease-out, opacity or fill only (Ask's message actions, composer controls and cards). The Ready half turn is 240 ms. The audio path is pre-armed.
 - **Live:** while listening, the thick ribbon fills from the bottom with the smoothed level (15 ms attack, 120 ms release) on a display link, under a liquid top edge that laps only while the level changes and settles flat within 300 ms. Writing, after 150 ms, loops one gold streak around the figure-eight in about 1.4 s with no glow, and only for as long as processing actually runs. Ready fills the lower lobe and turns 180 degrees in 240 ms, once.
 - **Notch Ready:** the lower lobe fills and the mark makes the same 240 ms half turn as the bar. If latency is enabled, the optional ink-2 figure stamps in and stays readable through `hold` (240 ms); `land` (180 ms) returns the wings to the housing. The latency figure is never gold.
 - **The one authored moment: "Your voice draws the mark."** On first run the onboarding plate shows the still glossy ribbon, which turns 180 degrees in 280 ms (the hourglass turning over, the "Time's Up" origin of the logo) and then waits. One instruction: hold the key and say your name. As you speak the ribbon draws itself in gold with your voice; when you let go, gold settles into the lower chamber, your name appears typed in the field beside it, and a hallmark stamps in underneath with the true numbers ("on this Mac · Parakeet · 0.38 s"). The onboarding plate's 180 degree turn appears only on first run, onboarding and app launch, never on a hotkey press, where it would add latency. The bar's half turn on ready runs as the text lands and delays nothing. Every later dictation repeats the moment in miniature in the bar.
@@ -820,9 +922,11 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 | 2026-12-07 | Settings gains the Dictionary and Snippets panes (header, one table as the only scroll view, footer), the Learning section and Teach Halo shortcut in Dictation, and a 720 point window so nine tabs fit; replacements are marked with a neutral ink-3 dotted underline | `add-personalization` D16 and D10. A grouped form cannot hold a sortable list with inline edits, and a second scroll view would draw a band under the toolbar; gold stays for listening and provenance |
 | 2026-12-07 | Model check state on the onboarding ledger and in Settings › Models (`add-model-self-test`): a queued check shows the 2 pt `sunken` track still, with no segment and no timer; a running check keeps the row's previous look for 300 ms, then draws a solid graphite segment a quarter of the track wide that travels left to right in 1.2 s with ease-in-out and starts over, and from 3 s the Martian Mono elapsed timer (`0:07`); a pass reads `ready · 0.07 s` in Martian Mono, ink-2, and the SHA-256 hallmark arrives with the `stamp` motion; Reduce Motion draws no segment (the track stays still, the timer remains) and the hallmark fades in over 120 ms; no gold | A Core ML compile reports no progress, so motion says "working" and the timer says "for how long" without a percentage the check cannot know; a solid travelling bar is not a glow, shimmer or pulse, and the 300 ms delay keeps a fast check from flickering. Gold stays on the hallmark, which is provenance (add-model-self-test design.md D8). Unattended; the owner can override |
 | 2026-12-07 | `onboarding-live-mark`: one live mark (`LiveMarkView`) for the floating bar and the onboarding plate, shown on the plate while the Microphone step or Try it listens. The onboarding meter is the live mark plus one status row ("Too quiet. Move closer or speak up.", "Sounds good.", "Too loud. Move back a little."), not a tick ruler, and Too loud holds the step. Settings keeps its ruler. The notch island keeps its own renderer until owner decision 20, so onboarding matches the bar, not the island, on notched Macs | Owner request 2026-12-07: onboarding uses the same live hourglass motion as the floating bar, with state shown by the mark rather than by bars. A plate-sized mark does not fit Settings' control row, and an 18pt one is too small to read a level from. Moving the island now would change shipped notch behaviour before the owner unifies the two lobe orders |
+| 2026-12-08 | Agent chat amendment (`add-ask`, composer spec C1 to C14 and owner revision R2): the composer is a two-row card docked at the bottom of the thread, and Quick Ask grows upward from a fixed bottom edge; one geometry (radius `composer` 24, 32pt capsule controls at an 8pt inset, Send a 32pt circle, 80pt at one line); your messages are right-aligned `sunken` bubbles (radius `bubble` 20, at most 560pt) and Halo's replies are left-aligned New York 15/24 with no label; every message shows its time; the hallmark is inline after the reply's time; citations are raised source numerals with matching source cards; attachments are preview cards; hover actions fade by opacity only (`hoverIn` 110, `hoverOut` 160) and rows insert with opacity only; the Ask column is centered (composer spec D13), every other section stays leading-aligned; the island shows working chats as the `island-ask-ring`. `add-ask` design D2 records where this build differs from the spec: a model chip with no mode word, no Tools checklist until `add-agent`, and Edit may add and remove attachments for the new version while the earlier version keeps its own. Transcripts keep "No chat bubbles" | Owner, 2026-12-07, on the first mock: "shouldn't the input bar be below instead of on top? also make sure there are no weird flashes of the size of the chatbox when I resize it or add files", "ai responses should be on the left and user messages should be on the right in a bubble", "it should have times for when a message was sent and when a response finished for each one right"; then "build it" after approving revision 2, and "if i edit a message it should let me adjust the attachments". A centered column keeps bubbles near the middle of a wide window; a transcript is a verbatim record, so it stays bubble-free. The live microphone capsule is 48 by 32 (1.5 times as wide as tall, 15pt horizontal and 7pt vertical padding around the 18pt mark), so it meets the mark pill rule |
 | 2026-12-13 | Writing may add one quiet line after 1 s when the speech model recompiles after a macOS update: "Getting ready after the macOS update" in the label style, ink-2, beside the unchanged Writing motion; the bar widens to the 320 pt notice width at bar height with its existing size motion; no gold beyond the mark's own Writing streak, nothing new animates, VoiceOver hears it once. The notch keeps the Writing motion and puts the words in the dial and the VoiceOver value. A damaged model's notice and a failed check's notice are toasts (the repair toast carries the download size and host on its second line, Repair and Not Now) | Says why the one slow dictation after a macOS update is slow, only while it is (magic audit T23), and never downloads a damaged model without the user's Repair, naming its size and host first (T25); `add-model-self-test` D16, D17 |
 | 2026-12-13 | `make lint` runs the Touchstone contrast check (`Scripts/design-contrast/check.py`, `add-design-contrast-check`). `island-hull` gains its front-matter entries (black in both). Floating-bar labels and notices use only `ink` and `ink-2` on `bar-tint` (`allowedText`), checked at 4.5:1 on the opaque tint; the 92 percent glass proxy over white, black and mid-gray is advisory and glass stays a device check. The chat composer's foregrounds on `surface` are `ink`, `ink-2` and `ink-3` (placeholder). Graph outlines, the idle glyph in the well, the leaves-the-Mac and input error borders and the focused-row glyph gained declared 3:1 pairs | Every declared pair already met its floor; the gaps were a hull with no front-matter counterpart and component uses with no declared pair. `ink-3` over the glass proxy falls to 3.87:1 on white in dark, so it stays off the bar (lead default for the open O3 decision; the owner can override) |
 | 2026-12-13 | Transcript player (`add-transcript-player`, owner request): the "no waveform" rule is narrowed to live states; a recorded-audio contour (never bars, never gold, ink-3 unplayed and ink played) is allowed in the transcript player only, with an elapsed-time ruler, played words in ink and unplayed in ink-2, a `sunken` current-word fill, and eight speeds from 0.5× to 3× | The owner asked for "a waveform ... and some nice timeline animation under it with words that appear darker" while audio plays. The old rule was about the live meter, which still shows no waveform; gold stays listening and provenance only. 5× was dropped because standard players stop at 2× or 3× and speech is not intelligible beyond 3× |
 | 2026-12-14 | Settings has eight tabs: the Always-on pane is removed until `add-always-on` ships, and the window is titled with the selected pane | CLAUDE.md section 8 allows no pane for a feature that is not built (QA DIAG-7); a titled window lets VoiceOver and the Window menu name it (QA DIAG-13). |
 | 2026-12-14 | Clock times follow the Mac (owner rule CLOCK TIMES, QA round 1): the library ledger, calendar, Dictations and hallmark times use the locale's own `jmm` pattern and Diagnostics' "Checked at" uses `jmmss`, so a 12-hour Mac reads "6:41 AM" and "Checked at 2:02:31 PM" and an en_GB Mac "06:41" and "14:02:31". This replaces the 2026-12-07 two-digit hour; lint guard 15 (`clockTimes`) rejects hard-coded "HH:mm"-style patterns and two-digit or 24-hour hour fields in App and HaloUI | Owner rule: never a hard-coded pattern, never a padded 12-hour hour. On a 12-hour Mac times in a column differ in width by one digit; the time gutter keeps its fixed width, so titles stay in one column |
+| 2026-12-14 | Ask has no outlines (`add-ask` D41): the composer is one opaque `selection` container with bare glyphs (attach, Look in, web globe, microphone, filled Send) and the model's name as text; bubbles, replies, source and attachment cards have no edge; hover, press and keyboard focus are soft `sidebar-selection` fills, never a ring; Increase Contrast keeps its edges. Settings has nine tabs, Ask before Models | Owner rules CLEAN COMPOSER and CLEAN CHAT, 2026-12-13: "NOTHING has an outline at rest", with a soft hover fill on every control. This replaces the 2026-12-08 hairlines and the glass composer |
 | 2026-12-14 | `update-live-mark-surface`: the Listening fill's top edge is a liquid surface on the bar, the onboarding plate and the notch. Its height follows the rate of change of the smoothed fill over 30 ms (flat at or below 1.4 ribbon heights per second, full at 4.0, 30 ms rise, 45 ms fall), at most 1.25 pt at 18 pt scaled with the ribbon, 1.5 sine cycles across the box drifting at 0.3 box widths per second only while it moves, flat in every still and under Reduce Motion. The fill's upper edge is the only liquid edge; nothing waves downward. The website demo follows in `update-website-live-mark-surface` | The owner asked for a water-like surface instead of a straight edge. Tying the wave to the change, not the level, gives "speech laps, silence settles" without idle motion, which the motion approach forbids. The rate is measured over 30 ms because the level arrives once per audio cycle: comparing single frames made plain room noise ripple |

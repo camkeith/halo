@@ -83,6 +83,14 @@ jobs:
       - run: make smoke
       - run: make notices-check
       - run: ${HALO_SLOT:+"$HALO_SLOT" test} make test
+      - name: Record App test results
+        shell: bash
+        run: |
+          summary=$(xcrun xcresulttool get test-results summary --path build/Test.xcresult)
+          jq '{result, passedTests, failedTests, skippedTests}' <<< "$summary"
+          jq -e '.result == "Passed" and .failedTests == 0' <<< "$summary"
+          xcrun xcresulttool get test-results tests --path build/Test.xcresult \
+            | jq -r '.. | objects | select(.nodeType? == "Test Suite") | [.name, .result] | @tsv'
       - name: Save package cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && runner.environment == 'github-hosted'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

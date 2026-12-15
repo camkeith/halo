@@ -113,6 +113,7 @@ struct NotchEnvironment: Equatable {
         var frontmostApp: String?
         var microphone: String?
         var chords = DialInputs.Chords()
+        var quickAsk: DialInputs.QuickAsk?
         /// The last dictation's hallmark: "on this Mac · <engine> · <seconds>", the cleanup model in its help.
         var hallmark: NotchContentState.Hallmark?
         var expectsToKeepDictations = false
@@ -171,6 +172,8 @@ struct NotchEnvironment: Equatable {
     /// The pointer reached the sensor: the live link refreshes the full-screen fact for click-only (never on the
     /// hotkey path).
     var onReachedSensor: (@MainActor () -> Void)?
+    /// Runs after each render, so Ask's working ring (add-ask D22) follows the closed notch.
+    var onRender: (@MainActor () -> Void)?
 
     private(set) var snapshot = Snapshot()
     private var deps: Dependencies
@@ -1157,6 +1160,7 @@ struct NotchEnvironment: Equatable {
             syncCopyExpiry()
             scheduleHover(at: now)
             syncToastCue()
+            onRender?()
         }
         if hover.phase == .hub {
             let inputs = dialInputs(now: deps.date().timeIntervalSinceReferenceDate)
@@ -1856,7 +1860,7 @@ struct NotchEnvironment: Equatable {
             microphone: snapshot.microphone,
             copyConfirmed: copyConfirmation.map { $0.session == snapshot.lastTranscript?.sessionID && $0.isUnexpired() }
                 ?? false,
-            chords: snapshot.chords, now: now)
+            chords: snapshot.chords, now: now, quickAsk: snapshot.quickAsk)
     }
 
     /// The last dictation as the dial reads it now (D14), for More's rows.
