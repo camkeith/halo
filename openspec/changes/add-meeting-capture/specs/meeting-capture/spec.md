@@ -185,7 +185,7 @@ The migration SHALL add the tables `meeting_span` and `transcript_segment`, the 
 - **THEN** `search(.meeting, <its title>)` and `libraryRows(.meeting)` no longer return it
 
 ### Requirement: Retention of meeting audio
-Each track's audio SHALL expire after its own window (owner decision 2026-12-07): the Me track after Keep my meeting audio (default 30 days) and the Others track after Keep call audio (default 7 days); each offers Until transcribed, 7 days, 30 days, 90 days and Forever. Transcript text is kept. The retention sweep SHALL never shred a recording that is still journaling or whose final pass has not finished.
+Each track's audio SHALL expire after its own window (owner decision 2026-12-07): the Me track after Keep my meeting audio (default 30 days) and the Others track after Keep call audio (default 7 days); each offers Until transcribed, 7 days, 30 days, 90 days and Forever. Transcript text is kept. The retention sweep SHALL never shred a recording that is still journaling, or one whose final pass has not finished while its meeting is outside Trash. A meeting in Trash SHALL follow its windows whatever its state, because no final pass writes to it. A meeting whose final pass failed SHALL keep its audio until its window has passed and at least 7 days have passed since it ended, so the pass can be tried again, and its page SHALL name the day the audio goes (#193). Delete All Meeting Audio SHALL erase the audio of every meeting except those recording, paused, or waiting for their final pass outside Trash.
 
 #### Scenario: Default windows
 - **WHEN** retention runs 8 days after a finished meeting with the default settings
@@ -198,6 +198,16 @@ Each track's audio SHALL expire after its own window (owner decision 2026-12-07)
 #### Scenario: Not yet transcribed
 - **WHEN** retention runs past the window for an `interrupted` meeting whose final pass has not run
 - **THEN** its audio is kept
+
+#### Scenario: Failed final pass
+- **WHEN** a meeting's final pass failed, its 1 day window has passed, and it ended 3 days ago
+- **THEN** its audio is kept, and its page says "Transcription stopped at 12:04. Halo keeps the audio until <the day 7 days after it ended>, so you can try again."
+- **WHEN** retention runs more than 7 days after it ended
+- **THEN** its audio is shredded and its transcript remains
+
+#### Scenario: Waiting in Trash
+- **WHEN** a meeting still `processing` is moved to Trash and its window passes
+- **THEN** retention shreds its audio, and Delete All Meeting Audio would have too
 
 ### Requirement: Trash first, with the audio kept until purge
 Deleting a meeting SHALL move it to Trash through the change journal (`trashed_at` set, hidden from search and lists) and SHALL keep every recording of that meeting encrypted and playable. Restoring SHALL return the meeting, its transcript and the audio its window still keeps. A meeting's audio SHALL be crypto-shredded only by Empty Trash, Delete now, the 30-day Trash purge, or its audio window, which SHALL also apply in Trash.

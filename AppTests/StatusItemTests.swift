@@ -520,6 +520,30 @@ import Testing
         #expect(paused.contains("Stop Recording Meeting"))
     }
 
+    /// #195: the menu bar item keeps a recording indicator of its own, the meeting's timer beside the mark, from
+    /// start to stop: through a dictation (which takes the capture dot and the label's lead) and while presenting.
+    @Test func theMeetingTimerStaysBesideTheMarkThroughADictationAndPresenting() {
+        let recording = Meeting(activity: .recording("m1"), elapsedMilliseconds: 724_400)
+        let listening = Dictation(state: .listening(.handsFree, sessionID: Self.session), engine: .ultra)
+        let during = Content.make(listening, meeting: recording)
+        #expect(during.meetingTimer == "0:12:04")
+        #expect(during.imageName == Content.listeningImage)
+        #expect(during.accessibilityLabel == "Halo, listening, recording a meeting")
+        let paused = Content.make(
+            Dictation(engine: .ultra), meeting: Meeting(activity: .paused("m1"), elapsedMilliseconds: 724_400))
+        #expect(paused.meetingTimer == "0:12:04")
+        #expect(Content.make(listening, meeting: Meeting()).meetingTimer == nil)
+        #expect(Content.make(Dictation(), meeting: Meeting(activity: .processing("m1"))).meetingTimer == nil)
+
+        let status = Self.statusController()
+        status.update(dictation: listening, meeting: recording)
+        status.setPresentingBadge(true)
+        #expect(status.buttonTitle == "0:12:04")
+        status.update(dictation: Dictation(engine: .ultra), meeting: Meeting())
+        #expect(status.buttonTitle == "")
+        #expect(StatusItemController.buttonTitle(hasImage: false, meetingTimer: "0:00:05") == "Halo 0:00:05")
+    }
+
     @Test func meetingItemsSendTheirActions() {
         var sent: [String] = []
         let menu = StatusItemController.Menu()

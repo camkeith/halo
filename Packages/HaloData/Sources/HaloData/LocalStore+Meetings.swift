@@ -405,11 +405,33 @@ extension LocalStore {
 
     // MARK: Retention
 
+    /// How long a meeting whose final pass failed keeps audio past its window, counted from when it ended, so the
+    /// owner can try the pass again (#193). The meeting page names the day the audio goes.
+    public static let failedMeetingAudioGrace: TimeInterval = 7 * 86_400
+
+    /// The meetings whose passed audio windows retention acts on, with one argument, the sweep instant (#193):
+    /// finished meetings; failed ones once `failedMeetingAudioGrace` has passed since they ended; and every meeting
+    /// in Trash that is not journaling, because no final pass writes to a meeting in Trash.
+    static let sweepableMeetingsSQL = """
+        SELECT id FROM meeting WHERE state = 'done'
+          OR (state = 'failed' AND strftime(
+            '%Y-%m-%dT%H:%M:%SZ', COALESCE(ended_at, created_at), '+\(Int(failedMeetingAudioGrace)) seconds') <= ?)
+          OR (trashed_at IS NOT NULL AND state NOT IN ('recording', 'paused'))
+        """
+
+    /// When retention erases the audio of a meeting whose final pass failed: its earliest audio window, but not
+    /// before `failedMeetingAudioGrace` after it ended. Nil when its audio is kept forever or is gone.
+    public static func failedMeetingAudioDeletion(_ record: MeetingRecord) -> Date? {
+        let windows = record.recordings.filter { $0.frameCount > 0 }.compactMap(\.audioExpiresAt)
+        guard let window = windows.min() else { return nil }
+        return max(window, (record.endedAt ?? record.createdAt).addingTimeInterval(failedMeetingAudioGrace))
+    }
+
     /// Recomputes the meeting recordings' audio window from their `created_at`, then sweeps: one track's when `track`
     /// is given (Keep my audio and Keep call audio are separate windows, owner decision 2026-12-07), every track's
     /// when nil. `audioSeconds` nil keeps audio forever; `untilTranscribed` expires it now, so it goes once the final
-    /// pass is done. The sweep never removes audio of a meeting that is not `done` (journaling, waiting for or
-    /// failing its final pass).
+    /// pass is done. The sweep removes audio only of the meetings `sweepableMeetingsSQL` names: never of a meeting
+    /// journaling or waiting for its final pass outside Trash, and of a failed one only after its grace.
     public func applyMeetingRetention(
         track: MeetingTrack? = nil, audioSeconds: TimeInterval?, untilTranscribed: Bool, at instant: Date
     ) async throws {
@@ -436,11 +458,12 @@ extension LocalStore {
         }
     }
 
-    /// How many finished meetings, in Trash or not, have audio of `track` (every track when nil) recorded at or
-    /// before `date`: the meetings a shorter window erases now (D17; the sweep covers Trash). Nil `date` counts every
-    /// such meeting with that audio (Until transcribed).
+    /// How many meetings the sweep may act on (finished, failed past their grace, or in Trash) have audio of `track`
+    /// (every track when nil) recorded at or before `date`: the meetings a shorter window erases now (D17). Nil
+    /// `date` counts every such meeting with that audio (Until transcribed).
     public func meetingAudioCount(track: MeetingTrack? = nil, createdBefore date: Date?) async throws -> Int {
         let stamp = date.map { StoreTime.string(from: $0) }
+        let now = StoreTime.string(from: Date())
         let only = track?.rawValue
         return try await exclusive {
             try await self.read { db in
@@ -449,20 +472,22 @@ extension LocalStore {
                     sql: """
                         SELECT COUNT(DISTINCT m.id) FROM meeting m
                         JOIN recording r ON r.subject_kind = 'meeting' AND r.subject_id = m.id
-                        WHERE m.state = 'done' AND (? IS NULL OR r.created_at <= ?)
-                          AND (? IS NULL OR r.track = ?)
+                        WHERE m.id IN (\(Self.sweepableMeetingsSQL)) AND r.frame_count > 0
+                          AND (? IS NULL OR r.created_at <= ?) AND (? IS NULL OR r.track = ?)
                         """,
-                    arguments: [stamp, stamp, only, only]) ?? 0
+                    arguments: [now, stamp, stamp, only, only]) ?? 0
             }
         }
     }
 
     /// Delete All Meeting Audio (D17): crypto-shreds the audio of every meeting that is not recording and not waiting
-    /// for its final pass, in the existing delete order. Titles and transcripts stay.
+    /// for its final pass, in the existing delete order. A meeting in Trash is never waiting: no pass writes to it
+    /// (#193). Titles and transcripts stay.
     public func deleteAllMeetingAudio() async throws {
         let filter = """
             subject_kind = 'meeting' AND subject_id NOT IN (
-              SELECT id FROM meeting WHERE state IN ('recording', 'paused', 'processing', 'interrupted'))
+              SELECT id FROM meeting WHERE state IN ('recording', 'paused')
+                OR (trashed_at IS NULL AND state IN ('processing', 'interrupted')))
             """
         try await exclusive {
             try await self.shred(pathsSQL: "SELECT relative_path FROM recording WHERE \(filter)", arguments: []) { db in

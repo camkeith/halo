@@ -169,6 +169,16 @@ import Testing
         let failed = MeetingViewState.make(input(phase: .failed(stoppedMilliseconds: 1_122_000)))
         #expect(failed.notes.map(\.text) == ["Transcription stopped at 18:42. Audio is safe."])
         #expect(failed.notes.first?.action == .retry)
+        // #193: retention erases a failed meeting's audio after its grace, and the note names the day.
+        let expiring = MeetingViewState.make(
+            input(phase: .failed(stoppedMilliseconds: 1_122_000)) {
+                $0.audioDeletedOn = Self.start.addingTimeInterval(7 * 86_400)
+            })
+        #expect(
+            expiring.notes.map(\.text) == [
+                "Transcription stopped at 18:42. Halo keeps the audio until December 14, 2026, so you can try again."
+            ])
+        #expect(expiring.notes.first?.action == .retry)
     }
 
     @Test func emptyRecordingSaysNothingSaidYet() {

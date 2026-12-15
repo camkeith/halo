@@ -122,6 +122,8 @@ public struct MeetingViewInput: Equatable, Sendable {
     public var echo: MeetingEchoState?
     /// The meeting still has audio, so the final pass can run again.
     public var audioKept: Bool
+    /// When retention erases a failed meeting's audio (#193); nil keeps it, or the meeting has not failed.
+    public var audioDeletedOn: Date?
     /// Resume is still offered after an automatic stop (2 minutes).
     public var canResume: Bool
     public var timeZone: TimeZone
@@ -135,7 +137,8 @@ public struct MeetingViewInput: Equatable, Sendable {
         inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
         segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [], finalEngine: String? = nil,
         finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
-        canResume: Bool = false, timeZone: TimeZone = .current, locale: Locale = .autoupdatingCurrent
+        audioDeletedOn: Date? = nil, canResume: Bool = false, timeZone: TimeZone = .current,
+        locale: Locale = .autoupdatingCurrent
     ) {
         self.id = id
         self.title = title
@@ -157,6 +160,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.finalMilliseconds = finalMilliseconds
         self.echo = echo
         self.audioKept = audioKept
+        self.audioDeletedOn = audioDeletedOn
         self.canResume = canResume
         self.timeZone = timeZone
         self.locale = locale
@@ -323,6 +327,19 @@ public struct MeetingViewState: Equatable, Sendable {
         "Transcription stopped at \(time). Audio is safe."
     }
 
+    /// A failed pass whose audio retention erases on `day` (#193).
+    public static func stopped(at time: String, keptUntil day: String) -> String {
+        "Transcription stopped at \(time). Halo keeps the audio until \(day), so you can try again."
+    }
+
+    /// "December 21, 2026" in the Mac's date order.
+    static func day(_ date: Date, timeZone: TimeZone, locale: Locale) -> String {
+        var style = Date.FormatStyle(date: .long, time: .omitted)
+        style.timeZone = timeZone
+        style.locale = locale
+        return date.formatted(style)
+    }
+
     public static func redo(in language: String?) -> String {
         language.map { "Redo Final Transcript in \($0)" } ?? "Redo Final Transcript"
     }
@@ -474,9 +491,13 @@ public struct MeetingViewState: Equatable, Sendable {
         if case .failed(let stoppedMilliseconds) = input.phase {
             notes.append(
                 MeetingNote(
-                    text: input.audioKept
-                        ? stopped(at: time(stoppedMilliseconds))
-                        : "Transcription stopped at \(time(stoppedMilliseconds)).", status: .attention,
+                    text: !input.audioKept
+                        ? "Transcription stopped at \(time(stoppedMilliseconds))."
+                        : input.audioDeletedOn.map {
+                            stopped(
+                                at: time(stoppedMilliseconds),
+                                keptUntil: day($0, timeZone: input.timeZone, locale: input.locale))
+                        } ?? stopped(at: time(stoppedMilliseconds)), status: .attention,
                     action: input.audioKept ? .retry : nil))
         }
         return notes

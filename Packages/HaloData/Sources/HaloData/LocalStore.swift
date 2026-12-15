@@ -1447,10 +1447,10 @@ public actor LocalStore {
             let meetingAudio = """
                 FROM recording
                 WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                  AND frame_count > 0 AND subject_id IN (SELECT id FROM meeting WHERE state = 'done')
+                  AND frame_count > 0 AND subject_id IN (\(Self.sweepableMeetingsSQL))
                 """
-            paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp])
-            try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp])
+            paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp, stamp])
+            try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp, stamp])
             let trashedNotes = try String.fetchAll(
                 db,
                 sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",

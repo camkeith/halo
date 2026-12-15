@@ -297,14 +297,14 @@ import Testing
     }
 
     /// Spec "Not yet transcribed": an `interrupted` meeting keeps its audio past the window, and so does a
-    /// `processing` or `failed` one.
+    /// `processing` one. A `failed` one keeps it only through its grace (#193, `MeetingAudioWindowTests`).
     @Test func meetingAudioWaitsForTheFinalPass() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.open()
         var ids: [String] = []
-        for state in [MeetingState.interrupted, .processing, .failed] {
+        for state in [MeetingState.interrupted, .processing] {
             ids.append(try await finishedMeeting(store, at: Self.created, state: state))
         }
         try await store.applyMeetingRetention(

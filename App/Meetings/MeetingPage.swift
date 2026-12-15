@@ -274,8 +274,9 @@ extension LocalStore: MeetingPageStore {}
             },
             gaps: record.spans.compactMap(Self.gap),
             finalEngine: record.finalEngine.flatMap(SpeechEngineID.init(rawValue:))?.displayName,
-            finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio, canResume: canResume,
-            timeZone: context.timeZone)
+            finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio,
+            audioDeletedOn: record.state == .failed ? LocalStore.failedMeetingAudioDeletion(record) : nil,
+            canResume: canResume, timeZone: context.timeZone)
     }
 
     private func option(_ language: DictationLanguage) -> MeetingLanguageOption {

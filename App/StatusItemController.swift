@@ -75,6 +75,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var recoveredID: String?
         /// "Recording 0:12:04" or "Paused 0:12:04" while a meeting is open; nil hides the line.
         var meetingHeader: String?
+        /// The meeting's timer beside the mark while a meeting is open (#195): the item's own recording indicator,
+        /// which a dictation, a notice or Hide While Presenting never replaces. Dictation alone shows no text.
+        var meetingTimer: String?
         /// Meetings can start: the library is open, so the coordinator exists.
         var meetingsAvailable = false
         /// A meeting records or is paused: the record item stops it, and Pause and Open Meeting show.
@@ -92,6 +95,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 content.meetingsAvailable = true
                 content.applyMeeting(meeting)
             }
+            let meetingLabel = content.accessibilityLabel
             switch dictation.state {
             case .listening(let mode, _):
                 content.imageName = listeningImage
@@ -114,6 +118,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if let engine = dictation.engine {
                 content.engineLine = "\(engine.displayName) · On this Mac"
             }
+            // A dictation's label leads; the open meeting stays named after it ("Halo, listening, recording a
+            // meeting").
+            if content.meetingOpen, content.accessibilityLabel != meetingLabel {
+                content.accessibilityLabel += meetingLabel.replacingOccurrences(of: "Halo", with: "")
+            }
             return content
         }
 
@@ -123,12 +132,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             switch meeting.activity {
             case .recording:
                 meetingHeader = "Recording \(timer)"
+                meetingTimer = timer
                 meetingOpen = true
                 meetingPauseTitle = "Pause Meeting"
                 imageName = Self.listeningImage
                 accessibilityLabel = "Halo, recording a meeting"
             case .paused:
                 meetingHeader = "Paused \(timer)"
+                meetingTimer = timer
                 meetingOpen = true
                 meetingPauseTitle = "Resume Meeting"
                 accessibilityLabel = "Halo, meeting paused"
@@ -705,23 +716,37 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         button.setAccessibilityLabel(
             presenting ? "\(content.accessibilityLabel), hidden while presenting" : content.accessibilityLabel)
         let name = presenting ? content.imageName + Self.presentingSuffix : content.imageName
-        guard name != imageName else { return }
-        imageName = name
-        // No explicit size: the 1x and 2x files at 72 dpi make an 18 pt image.
-        if let base = Bundle.main.image(forResource: content.imageName) {
-            let image = presenting ? Self.presentingBadge(base) : base
-            image.isTemplate = true
-            button.image = image
-            button.title = ""
-            statusItem.length = NSStatusItem.squareLength
-        } else {
-            HaloLog.ui.error(
-                "menu bar image \(self.content.imageName, privacy: .public) is missing; showing a text title")
-            statusItem.length = NSStatusItem.variableLength
-            button.image = nil
-            button.title = "Halo"
+        if name != imageName {
+            imageName = name
+            // No explicit size: the 1x and 2x files at 72 dpi make an 18 pt image.
+            if let base = Bundle.main.image(forResource: content.imageName) {
+                let image = presenting ? Self.presentingBadge(base) : base
+                image.isTemplate = true
+                button.image = image
+            } else {
+                HaloLog.ui.error(
+                    "menu bar image \(self.content.imageName, privacy: .public) is missing; showing a text title")
+                button.image = nil
+            }
         }
+        let title = Self.buttonTitle(hasImage: button.image != nil, meetingTimer: content.meetingTimer)
+        if button.title != title {
+            button.imagePosition = .imageLeading
+            button.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
+        }
+        statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
     }
+
+    /// The text beside the mark: the open meeting's timer, which stays through a dictation and while presenting
+    /// (#195), or "Halo" when the image is missing.
+    static func buttonTitle(hasImage: Bool, meetingTimer: String?) -> String {
+        [hasImage ? nil : "Halo", meetingTimer].compactMap(\.self).joined(separator: " ")
+    }
+
+    /// What the button shows now, for tests.
+    var buttonTitle: String { statusItem.button?.title ?? "" }
 
     static let presentingSuffix = "+presenting"
 
