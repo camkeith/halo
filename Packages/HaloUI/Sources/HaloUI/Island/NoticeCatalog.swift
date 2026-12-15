@@ -50,6 +50,8 @@ public enum NoticeCatalog {
             case invalidFolder = "Another folder in the same place already has that name, or the folder is gone."
             case invalidTag = "Tags use letters, digits, _ and -, with / between levels."
             case failed = "Halo couldn't save the change to your library."
+            /// A note's edits could not be saved (add-notes-editor D7).
+            case notesNotSaved = "Halo couldn't save your edits. Reopen the note to retry."
         }
 
         public enum UndoFailure: Sendable { case erased, expired, failed }

@@ -85,7 +85,9 @@ import Testing
 
     @Test func noteKindOnlyWithNotes() {
         #expect(
-            Set(LibrarySectionRegistry.shipping.visibleKinds.map(\.rawValue)) == ["note", "meeting", "dictation", "chat"])
+            Set(LibrarySectionRegistry.shipping.visibleKinds.map(\.rawValue)) == [
+                "note", "meeting", "dictation", "chat",
+            ])
         #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.note, .meeting, .dictation])
         #expect(LibrarySectionRegistry.shipping.kinds(in: .notes) == [.note])
         let dictationsOnly = LibraryTestSupport.dictationsOnly

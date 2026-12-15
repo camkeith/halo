@@ -483,8 +483,14 @@ import Testing
         let now = Date()
         let dictation = try await old.insertDictation(
             rawText: "owner library marker", cleanedText: nil, bundleID: nil, createdAt: now)
-        let note = try await old.insertNote(title: "Trashed", body: "Synthetic note", createdAt: now)
-        try await old.trashNote(id: note, at: now)
+        // The store's note API writes the v7-notes-editor columns, so a library before them gets its row in SQL.
+        let note = "note-trashed"
+        let stamp = StoreTime.string(from: now)
+        try await old.withWrite { db in
+            try db.execute(
+                sql: "INSERT INTO note (id, created_at, title, body, trashed_at) VALUES (?, ?, ?, ?, ?)",
+                arguments: [note, stamp, "Trashed", "Synthetic note", stamp])
+        }
         await old.close()
 
         let store = LocalStore(root: fixture.root, keys: fixture.keys)
@@ -516,7 +522,12 @@ import Testing
         #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
         let dictation = try await old.insertDictation(
             rawText: "before ask", cleanedText: "Before ask.", bundleID: nil, createdAt: Date())
-        let note = try await old.insertNote(title: "Kept", body: "note before ask", createdAt: Date())
+        let note = "note-kept"
+        try await old.withWrite { db in
+            try db.execute(
+                sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
+                arguments: [note, StoreTime.string(from: Date()), "Kept", "note before ask"])
+        }
         await old.close()
         let store = fixture.store()
         try await store.open()

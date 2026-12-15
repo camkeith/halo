@@ -882,7 +882,7 @@ final class LibraryWindowModel {
     func attachNotes(_ context: NoteViewContext) {
         let coordinator = context.coordinator
         notes = coordinator
-        coordinator.undoNotice = { [weak self] notice in self?.state.alert = notice }
+        coordinator.undoNotice = { [weak self] notice in self?.host.postOutcome(notice) }
         host.newNote = { [weak context] folderID in
             guard let context else { return }
             Task { await context.newNote(folderID: folderID) }
@@ -911,7 +911,7 @@ final class LibraryWindowModel {
                 try await operation(notes)
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                state.alert = .changeNotMade(Self.refusal(error))
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
             await reload()
         }

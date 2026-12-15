@@ -434,6 +434,8 @@ public actor LocalStore {
             guard let paths else { return false }
             try await self.requireFullTruncate()
             for path in paths { try self.removeRelative(path) }
+            // A purged note's attachment files go at once (add-notes-editor D12); Ask's files are never candidates.
+            if kind == .note { try await self.sweepAttachmentFiles() }
             return true
         }
     }

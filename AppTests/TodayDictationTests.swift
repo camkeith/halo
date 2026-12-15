@@ -30,16 +30,16 @@ import Testing
 
         let destinations = today.destinations()
         #expect(destinations == [.dictations, .today])
-        let notice = FloatingBarNotice.noTextField(savedTo: destinations)
-        #expect(notice.message == "No text field. Saved to Dictations and Today.")
+        let notice = NoticeCatalog.noField(savedTo: destinations)
+        #expect(notice.detail == "Saved to Dictations and Today.")
         await today.settled(Self.noField, text: "call the bank", at: rig.instant)
 
         #expect(try await todayBody(rig)?.hasSuffix("- 2:02 PM call the bank\n") == true)
         #expect(today.destinations() == [.dictations, .today])
         // Open shows the Today note.
-        #expect(FloatingBarStateMap.opensToday(notice))
+        #expect(notice.action?.effect == .openToday)
         #expect(today.todayNoteID == (try await rig.store.dailyNoteID(for: "2026-12-07")))
-        #expect(!FloatingBarStateMap.opensToday(.noTextField(savedTo: .dictations)))
+        #expect(NoticeCatalog.noField(savedTo: .dictations).action?.effect == .openLastDictation)
     }
 
     /// The time follows the Mac's hour cycle (CLOCK TIMES): "2:02 PM" for en_US above, "14:02" for a 24-hour locale.
@@ -58,7 +58,7 @@ import Testing
         let today = today(rig)
 
         #expect(today.destinations() == [.dictations])
-        #expect(FloatingBarNotice.noTextField(savedTo: today.destinations()).message.contains("Today") == false)
+        #expect(NoticeCatalog.noField(savedTo: today.destinations()).detail?.contains("Today") == false)
         await today.settled(Self.noField, text: "call the bank", at: rig.instant)
         #expect(try await todayBody(rig) == nil)
     }
@@ -71,8 +71,7 @@ import Testing
 
         #expect(!rig.settings.dictationToToday)
         #expect(today.destinations() == [])
-        #expect(
-            FloatingBarNotice.noTextField(savedTo: today.destinations()).message == "No text field. Copied instead.")
+        #expect(NoticeCatalog.noField(savedTo: today.destinations()) == NoticeCatalog.d3())
         await today.settled(Self.noField, text: "call the bank", at: rig.instant)
         #expect(try await todayBody(rig) == nil)
 
@@ -106,9 +105,7 @@ import Testing
 
         #expect(redrawn == 1)
         #expect(today.destinations() == [.dictations])
-        #expect(
-            FloatingBarNotice.noTextField(savedTo: today.destinations()).message
-                == "No text field. Saved to Dictations.")
+        #expect(NoticeCatalog.noField(savedTo: today.destinations()) == NoticeCatalog.d2())
         // The next dictation names Today again.
         today.dictationStarted()
         #expect(today.destinations() == [.dictations, .today])

@@ -212,12 +212,16 @@ import UniformTypeIdentifiers
         return .failure(.type)
     }
 
-    /// `Pasted image 20261207140200.png`.
+    /// `Pasted image 20261207140200.png`: Obsidian's file name stamp, a fixed machine format in local time with ASCII
+    /// digits, not a clock time shown to the owner, so it is built from calendar fields rather than a formatter.
     static func pastedName(at time: Date, fileExtension: String) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMddHHmmss"
-        return "Pasted image \(formatter.string(from: time)).\(fileExtension)"
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: time)
+        let fields = [c.year, c.month, c.day, c.hour, c.minute, c.second].map { $0 ?? 0 }
+        let stamp = String(
+            format: "%04d%02d%02d%02d%02d%02d", fields[0], fields[1], fields[2], fields[3], fields[4], fields[5])
+        return "Pasted image \(stamp).\(fileExtension)"
     }
 
     /// The MIME type Halo keeps for a file extension, or nil for a type it does not keep.

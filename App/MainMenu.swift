@@ -50,9 +50,13 @@ enum MainMenu {
         let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
         let formatMenu = notes ? [Self.formatMenu()] : []
         let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
-        let menus =
-            [appMenu(checksForUpdates: checksForUpdates)] + fileMenu + [editMenu(notes: notes)] + formatMenu
-            + [viewMenu(registry: registry)] + askMenus + [controlsMenu(), windowMenu, helpMenu]
+        var menus: [NSMenu] = [appMenu(checksForUpdates: checksForUpdates)]
+        menus += fileMenu
+        menus.append(editMenu(notes: notes))
+        menus += formatMenu
+        menus.append(viewMenu(registry: registry))
+        menus += askMenus
+        menus += [controlsMenu(), windowMenu, helpMenu]
         for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu

@@ -497,6 +497,7 @@ public enum NoteInspectorCopy {
     public static let restoreVersion = "Restore This Version"
     public static let openAsOf = "Open As Of\u{2026}"
     public static let removeFromHistory = "Remove from History\u{2026}"
+    public static let removeFromHistoryTitle = "Remove from History"
     public static let remove = "Remove"
     public static let done = "Done"
     public static let cancel = "Cancel"
@@ -507,7 +508,7 @@ public enum NoteInspectorCopy {
     public static func removeConfirmation(count: Int, title: String) -> String {
         let versions = count == 1 ? "1 earlier version" : "\(count) earlier versions"
         return
-            "Remove \(versions) of '\(title)'? The current text stays. Images and PDFs that only these versions use are deleted too. This can't be undone."
+            "Remove \(versions) of '\(title)'? The current text stays. Images and PDFs that only these versions use are deleted too. The note's earlier titles stay in its history until you erase the note. This can't be undone."
     }
 
     // Save Version (D14)

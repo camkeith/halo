@@ -21,8 +21,9 @@ import HaloUI
     /// A note's text, title or links changed in the store (the library list, the inspector).
     var notesChanged: @MainActor () -> Void = {}
     /// An Undo or Redo that could not revert all of its change: a note in it was erased, the change is too old, or
-    /// part of it changed again since. The library window says so (add-library-views D12).
-    var undoNotice: @MainActor (LibraryAlert) -> Void = { _ in }
+    /// part of it changed again since, or a save that failed. The library window posts it as a toast
+    /// (add-library-views D12, add-app-notification-toasts).
+    var undoNotice: @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in }
 
     private let clock: any Clock<Duration>
     private var sessions: [String: NoteSession] = [:]
@@ -110,7 +111,7 @@ import HaloUI
     }
 
     func showSaveFailure() {
-        undoNotice(.changeNotMade("Halo couldn't save your edits. Reopen the note to retry."))
+        undoNotice(.changeNotMade(.notesNotSaved))
     }
 
     // MARK: Creation (D7, D16)
@@ -592,19 +593,31 @@ import HaloUI
     private func revert(
         name: String, notes: [String], _ pending: @escaping @MainActor () async throws -> [String]
     ) {
-        let task = Task { () async throws -> (recorded: [String], notice: LibraryAlert?) in
+        let operation: NoticeCatalog.LibraryOutcome.Revert = undoManager()?.isRedoing == true ? .redo : .undo
+        let task = Task { () async throws -> (recorded: [String], notice: NoticeCatalog.LibraryOutcome?) in
             let sets = try await pending()
             return try await self.held(notes) {
                 var recorded: [String] = []
-                var notice: LibraryAlert?
+                var failure: NoticeCatalog.LibraryOutcome.UndoFailure?
                 var kept = false
                 for id in sets.reversed() {
                     let result = try await self.store.undoChangeSet(id: id, at: self.now())
                     if let next = result.recordedChangeSetID { recorded.append(next) }
-                    if let reason = result.unavailableReason { notice = .undoUnavailable(reason) }
+                    switch result.state {
+                    case .tombstone: failure = .erased
+                    case .expired: failure = .expired
+                    case .available, .undone: break
+                    }
                     if !result.keptFields.isEmpty { kept = true }
                 }
-                if notice == nil, kept { notice = .undoKeptLaterChange }
+                let notice: NoticeCatalog.LibraryOutcome? =
+                    if let failure {
+                        .revertUnavailable(operation, failure, partial: !recorded.isEmpty)
+                    } else if kept {
+                        .keptLaterChange(operation)
+                    } else {
+                        nil
+                    }
                 return (recorded, notice)
             }
         }
@@ -616,6 +629,7 @@ import HaloUI
                 if let notice = outcome.notice { undoNotice(notice) }
             } catch {
                 if let redo { undoManager()?.removeAllActions(withTarget: redo) }
+                undoNotice(.revertUnavailable(operation, .failed, partial: false))
                 HaloLog.notes.notice("notes undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
             notesChanged()

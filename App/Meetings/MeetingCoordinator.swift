@@ -416,7 +416,7 @@ enum MeetingStartSource: Sendable, Equatable {
         case .openSettings:
             onOpenSettings?()
         case .copyMessage:
-            _ = dependencies.pasteboard.writePlain(MeetingNotice.consentMessage, markers: false)
+            _ = dependencies.pasteboard.writePlain(MeetingNotice.consentMessage, markers: false, dictated: false)
         }
     }
 

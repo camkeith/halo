@@ -47,7 +47,7 @@ When a dictation ends with no text field and non-empty text, and Settings › Di
 
 #### Scenario: Saved to both
 - **WHEN** dictation history is on, "Also add to Today" is on, and a 14:02 dictation "call the bank" ends with no text field
-- **THEN** on a Mac with a 12-hour locale today's note ends with `- 2:02 PM call the bank` (`- 14:02 call the bank` with a 24-hour locale), the notice reads "No text field. Saved to Dictations and Today.", and Open shows the Today note
+- **THEN** on a Mac with a 12-hour locale today's note ends with `- 2:02 PM call the bank` (`- 14:02 call the bank` with a 24-hour locale), the notice reads "No text field." with "Saved to Dictations and Today.", and its Open Today shows the Today note
 
 #### Scenario: Setting off
 - **WHEN** "Also add to Today" is off and a dictation ends with no text field
@@ -65,11 +65,11 @@ When a dictation ends with no text field and non-empty text, and Settings › Di
 - **THEN** no note changes and the notice does not mention Today
 
 ### Requirement: No-field notice names the destinations
-The notice SHALL say where the words went, with destinations computed before it is shown, and SHALL be replaced in place by the variant without Today if the append then fails. Open SHALL go to the Today note when the words were saved there.
+The notice (a toast, add-app-notification-toasts) SHALL say where the words went, with destinations computed before it is shown, and SHALL be posted again as the variant without Today if the append then fails. Its action SHALL be Open Today, which goes to the Today note, when the words were saved there.
 
 #### Scenario: Append fails after the notice
 - **WHEN** the library is writable when the notice is shown but the Today append then fails
-- **THEN** the notice is replaced by "No text field. Saved to Dictations." or "No text field. Copied instead."
+- **THEN** the notice is posted again as "No text field." with "Saved to Dictations." or "Copied. Press ⌘V to paste."
 
 #### Scenario: Library locked
 - **WHEN** the library cannot be written and a dictation ends with no text field

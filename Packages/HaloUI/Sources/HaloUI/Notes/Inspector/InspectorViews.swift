@@ -471,12 +471,14 @@ public struct HistoryPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, HaloTokens.Spacing.sm)
         }
-        .confirmationDialog(
-            NoteInspectorCopy.removeConfirmation(count: state.earlierCount, title: state.noteTitle),
-            isPresented: $confirmingRemove, titleVisibility: .visible
-        ) {
-            Button(NoteInspectorCopy.remove, role: .destructive) { actions.removeFromHistory() }
-            Button(NoteInspectorCopy.cancel, role: .cancel) {}
+        .sheet(isPresented: $confirmingRemove) {
+            RemoveHistoryConfirmation(
+                message: NoteInspectorCopy.removeConfirmation(count: state.earlierCount, title: state.noteTitle),
+                cancel: { confirmingRemove = false },
+                confirm: {
+                    confirmingRemove = false
+                    actions.removeFromHistory()
+                })
         }
     }
 
@@ -519,5 +521,27 @@ public struct HistoryPanel: View {
         .contextMenu {
             Button(NoteInspectorCopy.restoreVersion) { actions.restore(row.id) }
         }
+    }
+}
+
+/// Remove from History's confirmation (D14): Halo's destructive sheet, not a system alert, whose destructive label
+/// is too faint in both appearances (lint guard 16, issues #119 and #177). The inspector and the note window use it.
+public struct RemoveHistoryConfirmation: View {
+    let message: String
+    let cancel: @MainActor () -> Void
+    let confirm: @MainActor () -> Void
+
+    public init(
+        message: String, cancel: @escaping @MainActor () -> Void, confirm: @escaping @MainActor () -> Void
+    ) {
+        self.message = message
+        self.cancel = cancel
+        self.confirm = confirm
+    }
+
+    public var body: some View {
+        HaloDestructiveConfirmation(
+            title: NoteInspectorCopy.removeFromHistoryTitle, message: message, confirmTitle: NoteInspectorCopy.remove,
+            cancel: cancel, confirm: confirm)
     }
 }

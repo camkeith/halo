@@ -98,6 +98,31 @@ import Testing
         }
     }
 
+    /// Delete Now and Empty Trash erase a trashed note's attachment files at once, and never an Ask attachment file
+    /// that shares the folder (`<id>.haloatt`, swept only by Ask).
+    @Test(arguments: [false, true])
+    func trashPurgesSweepNoteFilesAndKeepAskFiles(emptyTrash: Bool) async throws {
+        try await withIndexedStore { store, _ in
+            let note = try await store.createNote(title: "N", at: Date())
+            let name = try await store.addAttachment(
+                noteID: note, name: "photo.png", contentType: "image/png", data: Self.pngSignature,
+                taint: .thirdParty, at: Date())
+            try await store.commitNote(id: note, title: "N", body: "![[\(name)]]", author: .owner, at: Date())
+            let askFile = await store.attachmentsURL.appending(path: "\(UUID().uuidString.lowercased()).haloatt")
+            try Data("not a note attachment".utf8).write(to: askFile)
+            #expect(try await attachmentFiles(store).count == 2)
+
+            _ = try await store.trashNote(id: note, at: Date())
+            if emptyTrash {
+                try await store.emptyTrash()
+            } else {
+                #expect(try await store.deleteTrashedItem(id: note, kind: .note))
+            }
+            #expect(try await attachmentFiles(store).map(\.lastPathComponent) == [askFile.lastPathComponent])
+            #expect(try await rowCount(store, "SELECT COUNT(*) FROM attachment") == 0)
+        }
+    }
+
     /// notes-links "Removed image after Remove from History".
     @Test func anImageOnlyRemovedVersionsEmbeddedGoesWithRemoveFromHistory() async throws {
         try await withIndexedStore { store, _ in

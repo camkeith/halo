@@ -301,6 +301,7 @@
             let window = SettingsFixtures.window(dictation, startsAtBottom: true, showsSparkleNotice: true)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 9
             return window
+        }
 
         /// Dictation scrolled to No text field and its "Also add to Today" row (add-notes-editor D17).
         static func dictationTodayWindow() -> NSWindow {

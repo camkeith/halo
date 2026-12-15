@@ -59,14 +59,13 @@ struct NoteItemView: View {
                     host.choosingAsOf = false
                 }
             }
-            .alert(
-                NoteInspectorCopy.removeFromHistory.trimmingCharacters(in: CharacterSet(charactersIn: "\u{2026}")),
-                isPresented: $host.confirmingRemoveHistory
-            ) {
-                Button(NoteInspectorCopy.remove, role: .destructive) { host.removeHistory() }
-                Button(NoteInspectorCopy.cancel, role: .cancel) {}
-            } message: {
-                Text(host.removeHistoryMessage)
+            .sheet(isPresented: $host.confirmingRemoveHistory) {
+                RemoveHistoryConfirmation(
+                    message: host.removeHistoryMessage, cancel: { host.confirmingRemoveHistory = false },
+                    confirm: {
+                        host.confirmingRemoveHistory = false
+                        host.removeHistory()
+                    })
             }
             .task { await host.load() }
             .onDisappear { host.disappeared() }

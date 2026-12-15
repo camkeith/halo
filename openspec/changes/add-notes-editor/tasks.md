@@ -261,3 +261,14 @@ Sections 5 and 6 run before task 7.1 and therefore must not read or write librar
 - [x] 21.9 Hosted CI (`ci.yml` build-test) is green on the pull request head (run 49199740527 on `9daa710d`; a third merge of `develop` at `69d03262` renumbered the notes lint guard to 15 after `benchData` (CI run 49208301039 green on `82543d4d` with `fix-test-stability`), and a fourth at `12488332` adds the live mark; later runs are recorded in the pull request).
 
 Review reconciliation: D7, D9, D10, D12, D14 and D15 and the matching spec scenarios now describe the already-implemented safeguards for failed saves, edits during a pending save, the first unsaved referrer, stale mention ranges, exact history bytes, bounded file reads, native pasteboard images, tracked attachment insertion and redirect headers. Quit behavior was already documented in D7 and `notes-editor`. Documentation verification is separate from the full 20.4 test plan.
+
+## 22. Merge with develop (2026-12-15, design.md M8 to M20)
+
+- [x] 22.1 Merge `develop` (`1e17f058`) into this branch, keeping both sides of every conflict (M8 to M20). Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/w1-notes && git merge-base --is-ancestor 1e17f058 HEAD && ! git grep -n '^<<<<<<< '`.
+- [x] 22.2 `v7-notes-editor` after `v6-retry-previous`, `v6-ask` and `v6-meeting-capture` (M8). Verify: `swift test --package-path Packages/HaloData --filter 'MigrationTests|OpenTests'` passes.
+- [x] 22.3 The note attachment sweep skips Ask's files; Delete Now and Empty Trash sweep at once (M9). Verify: `swift test --package-path Packages/HaloData --filter AttachmentTests` passes.
+- [x] 22.4 Remove from History says earlier titles stay until the note is erased (M10). Verify: `swift test --package-path Packages/HaloUI --filter InspectorViewStateTests` passes and `docs/legal/privacy.md` matches `App/Resources/Legal/privacy.md`.
+- [x] 22.5 The Today variants of the no-field toast and Open Today (M11). Verify: `swift test --package-path Packages/HaloUI --filter NoFieldNoticeTests` and hosted `StatusItemTests`, `TodayDictationTests` pass.
+- [ ] 22.6 `make snapshots ONLY=notes,settings,notification-toast-no-field,library` on the merged tree, read in light and dark (lead-scheduled when the GUI slot cannot hold focus). Verify: `grep -qx 'snapshot done' build/snapshots.log`.
+- [ ] 22.7 Hosted or self-hosted CI `build-test` green on the pushed head.
+

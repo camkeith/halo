@@ -100,7 +100,7 @@ public enum HaloTokens {
         public static let sectionGap: CGFloat = 32
         public static let settingsGuideWidth: CGFloat = 320
         public static let settingsWindowHeight: CGFloat = 620
-        public static let settingsWindowWidth: CGFloat = 800
+        public static let settingsWindowWidth: CGFloat = 880
         public static let sidebarIdeal: CGFloat = 220
         public static let sidebarMax: CGFloat = 280
         public static let sidebarMin: CGFloat = 200

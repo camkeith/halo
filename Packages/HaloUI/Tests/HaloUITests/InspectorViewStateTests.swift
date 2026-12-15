@@ -54,7 +54,7 @@ import Testing
         #expect(NoteInspectorCopy.didNotExist == "This note didn't exist yet.")
         #expect(
             NoteInspectorCopy.removeConfirmation(count: 14, title: "Q1 planning")
-                == "Remove 14 earlier versions of 'Q1 planning'? The current text stays. Images and PDFs that only these versions use are deleted too. This can't be undone."
+                == "Remove 14 earlier versions of 'Q1 planning'? The current text stays. Images and PDFs that only these versions use are deleted too. The note's earlier titles stay in its history until you erase the note. This can't be undone."
         )
         #expect(
             NoteInspectorCopy.removeConfirmation(count: 1, title: "A").hasPrefix("Remove 1 earlier version of 'A'?"))

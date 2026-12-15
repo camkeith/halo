@@ -561,7 +561,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-
     func installAskWebProviderSettings(
         _ settings: AskWebProviderSettings,
         transport: @escaping AskWebSearch.Transport = { request in

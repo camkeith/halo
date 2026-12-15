@@ -384,10 +384,10 @@ import Testing
         var promiseServed: Bool { writer.promiseServed }
         func writePromise(_ text: String) -> PasteboardWriteResult { writer.writePromise(text) }
         func restore(_ snapshot: ClipboardSnapshot) -> Bool { writer.restore(snapshot) }
-        func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
+        func writePlain(_ text: String, markers: Bool, dictated: Bool) -> PasteboardWriteResult {
             attempts += 1
             if rejectsWrites { return .rejected(previous: changeCount, prepared: nil) }
-            return writer.writePlain(text, markers: markers)
+            return writer.writePlain(text, markers: markers, dictated: dictated)
         }
     }
 
