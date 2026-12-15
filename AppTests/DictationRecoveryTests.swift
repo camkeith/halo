@@ -57,7 +57,7 @@ import Testing
         defer { fixture.remove() }
         let (store, ids) = try await interrupted(fixture, count: 1)
         let speech = ScriptedSpeech([.success("send it to Shivon")])
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let glossary = Glossary(entries: [
             GlossaryEntry(
                 canonical: "Siobhan", source: .dictionary, starred: false, lastUsed: nil,
@@ -97,7 +97,7 @@ import Testing
         #expect(await store.lastRecoveryCounts.recovered == 0)
         readiness.ready.withLock { $0 = true }
         let speech = ScriptedSpeech([.success("first words"), .failure(.engineFailed(description: ""))])
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let changes = await history.changes()
         let recovery = makeRecovery(store, speech: speech, history: history)
 
@@ -114,7 +114,7 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let (store, ids) = try await interrupted(fixture, count: 1)
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let changes = await history.changes()
         let recovery = makeRecovery(store, speech: ScriptedSpeech([.success("words")]), history: history)
         let delegate = AppDelegate(networkDefaults: LibraryTestStore.defaults())
@@ -148,7 +148,7 @@ import Testing
         defer { fixture.remove() }
         let (store, ids) = try await interrupted(fixture, count: 2)
         let speech = ScriptedSpeech([.success(" first words "), .success("second words")])
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let changes = await history.changes()
         let recovery = makeRecovery(store, speech: speech, history: history)
         let pasteboard = NSPasteboard.general.changeCount
@@ -196,7 +196,7 @@ import Testing
         defer { fixture.remove() }
         let (store, ids) = try await interrupted(fixture, count: 1)
         readiness.ready.withLock { $0 = true }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let recovery = makeRecovery(
             store, speech: ScriptedSpeech([.success("um first words")]), history: history,
             cleanup: rulesRetryCleanup())
@@ -212,7 +212,7 @@ import Testing
         defer { fixture.remove() }
         let (store, ids) = try await interrupted(fixture, count: 2)
         let speech = ScriptedSpeech([.failure(.engineFailed(description: "")), .success("second words")])
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let changes = await history.changes()
         readiness.ready.withLock { $0 = true }
         let recovery = makeRecovery(store, speech: speech, history: history)
@@ -246,7 +246,7 @@ import Testing
         let speech = ScriptedSpeech([.success("late words")])
         readiness.ready.withLock { $0 = true }
         await makeRecovery(
-            store, speech: speech, history: DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+            store, speech: speech, history: DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         ).run()
         #expect(speech.begins == 0)
         #expect(try await store.dictation(id: ids[0])?.rawText == "user words")
@@ -262,7 +262,7 @@ import Testing
             status: { SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: []) })
         let recovery = DictationRecovery(
             store: store, retry: retry,
-            history: DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {}),
+            history: DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {}),
             settings: temporaryHistorySettings(), clock: clock)
         await recovery.run()
         #expect(speech.begins == 0)
@@ -304,7 +304,7 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let speech = ScriptedSpeech([])
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let changes = await history.changes()
         readiness.ready.withLock { $0 = true }
         let recovery = makeRecovery(fixture.store, speech: speech, history: history)
@@ -318,7 +318,7 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let (store, _) = try await interrupted(fixture, count: 1)
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let changes = await history.changes()
         readiness.ready.withLock { $0 = true }
         await makeRecovery(store, speech: ScriptedSpeech([.success("words")]), history: history).run()

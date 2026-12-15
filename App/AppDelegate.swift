@@ -82,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
-    private var player: DictationPlayer?
+    private var player: TranscriptPlayer?
     private var retry: DictationRetry?
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
@@ -184,9 +184,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let speech = SpeechServiceClient.embedded()
             speechClient = speech
             // History and replay exist before the controller, so its first session is journaled (D3).
-            let player = DictationPlayer()
+            let player = TranscriptPlayer()
             self.player = player
-            let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
+            // A capture pauses playback and holds back a running word timing pass until it settles (add-transcript-player
+            // D6, D8).
+            let history = DictationHistory(
+                settings: historySettings,
+                pausePlayback: { [weak self, weak player] in
+                    if let dictations = self?.dictations { dictations.captureWillStart() } else { player?.pause() }
+                })
             self.history = history
             // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
             // The cleaner reads the self-tests' S1-mini gate and sessions take their route-around (add-model-self-test
@@ -222,11 +228,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             observeSpeechStatus()
             // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
             let signals = wiring.controller.signals()
-            Task {
+            Task { [weak self] in
                 for await signal in signals {
                     switch signal {
                     case .keyDown(let session, _): coordinator.keyDown(session: session)
-                    case .settled(let session, _, _, _, _): coordinator.settled(session: session, at: .now)
+                    case .settled(let session, _, _, _, _):
+                        coordinator.settled(session: session, at: .now)
+                        self?.dictations?.captureDidSettle()
                     }
                 }
             }
@@ -336,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
     private func makeDictations(
-        wiring: DictationWiring, history: DictationHistory, retry: DictationRetry, player: DictationPlayer
+        wiring: DictationWiring, history: DictationHistory, retry: DictationRetry, player: TranscriptPlayer
     ) {
         let controller = wiring.controller
         let settings = wiring.settings
@@ -870,7 +878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
-                            shortcuts: { DictationShortcuts.live.resetToDefaults() })
+                            player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() })
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -893,11 +901,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on and
     /// dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
-    /// settings, and stay (add-personalization D16).
+    /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
+    /// D2).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
-        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, shortcuts: @MainActor () -> Void
+        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, player: TranscriptPlayer?,
+        shortcuts: @MainActor () -> Void
     ) async {
+        player?.resetSpeeds()
         dictation.resetDictation()
         shortcuts()
         cleanup.resetCleanup()

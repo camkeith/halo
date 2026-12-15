@@ -596,6 +596,16 @@ public actor LocalStore {
         }
     }
 
+    /// The recording's samples in one zeroable buffer for the transcript player (add-transcript-player D9). Nothing is
+    /// written to disk; the caller zeroes it when the detail closes.
+    public func readSampleBuffer(recordingID: String) async throws -> DecryptedSamples {
+        try await exclusive {
+            try await self.withRecordingFile(recordingID: recordingID) { url, fileKey in
+                try AudioFile.readSampleBuffer(from: url, fileKey: fileKey)
+            }
+        }
+    }
+
     public func runRetention(at instant: Date) async throws {
         try await exclusive {
             try await self.retainNow(at: instant)
@@ -1133,6 +1143,15 @@ public actor LocalStore {
     }
 
     private func readSamplesNow(recordingID: String) async throws -> [Float] {
+        try await withRecordingFile(recordingID: recordingID) { url, fileKey in
+            try AudioFile.readSamples(from: url, fileKey: fileKey)
+        }
+    }
+
+    /// Runs `body` with the recording's file and its unwrapped file key, whose bytes are reset afterwards.
+    private func withRecordingFile<T>(
+        recordingID: String, _ body: (URL, SymmetricKey) throws -> T
+    ) async throws -> T {
         guard let audioKey else { throw StoreError.notOpen }
         let row = try await read { db -> (path: String, wrapped: Data)? in
             guard
@@ -1147,7 +1166,7 @@ public actor LocalStore {
         guard let row else { throw StoreError.invalidAudio }
         var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
         defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-        return try AudioFile.readSamples(from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey))
+        return try body(try fileURL(row.path), SymmetricKey(data: fileKey))
     }
 
     private func thinNow(at instant: Date, capBytes: Int?) async throws -> StorageReport {

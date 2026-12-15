@@ -65,7 +65,7 @@ import Testing
 
     func makeModel(
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
-        history: DictationHistory? = nil, player: DictationPlayer? = nil,
+        history: DictationHistory? = nil, player: TranscriptPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         postLibraryOutcome: @escaping @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in },
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
@@ -73,13 +73,16 @@ import Testing
         chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" },
         status: @escaping @Sendable () async -> SpeechServiceStatus? = { Self.status },
         checks: [SpeechEngineID: SpeechEngineCheck] = [:],
-        libraryTryAgain: @escaping @MainActor () -> Void = {}
+        libraryTryAgain: @escaping @MainActor () -> Void = {},
+        dwellClock: any Clock<Duration> = ContinuousClock(), showsDetail: Bool = false
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
         let model = DictationsModel(
             retry: DictationRetry(speech: speech, checks: checks, status: status),
-            player: player ?? DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()),
+            player: player
+                ?? TranscriptPlayer(
+                    output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
             history: history,
             pasteboard: PasteboardWriter(
                 pasteboard: copyPasteboard ?? pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
@@ -89,7 +92,7 @@ import Testing
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
                 tryAgain: libraryTryAgain, isCapturing: isCapturing, clock: { Self.clock },
                 postLibraryOutcome: postLibraryOutcome,
-                copyClock: copyClock,
+                copyClock: copyClock, dwellClock: dwellClock,
                 announce: { spoken.lines.append($0) },
                 glossary: { personal?.snapshot.glossary ?? .empty },
                 snippets: { personal?.snapshot.snippets ?? .empty },
@@ -100,7 +103,14 @@ import Testing
                 personalization: { personal?.store }),
             cleanup: cleanup)
         await model.attach(store)
+        if showsDetail { model.detailShown(model.selection) }
         return model
+    }
+
+    /// The main window pushes the detail of `id`: it selects its dictation and is on screen.
+    func openDetail(_ model: DictationsModel, _ id: String) async {
+        model.detailShown(id)
+        await model.select(id: id)
     }
 
     /// The dictionary over the test's library (add-personalization): the store, the main-actor snapshot it publishes
@@ -138,7 +148,9 @@ import Testing
         let calls = Calls()
         let model = DictationsModel(
             retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { Self.status }),
-            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            player: TranscriptPlayer(
+                output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
+            history: nil,
             pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
             settings: temporaryHistorySettings(),
             environment: DictationsModel.Environment(
@@ -670,7 +682,7 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let id = try await untranscribed(fixture.store)
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, history: history)
         model.start()
         #expect(model.state.detail?.transcribe == "Transcribe")
@@ -711,34 +723,43 @@ import Testing
         #expect(fixture.audioFiles().isEmpty)
     }
 
-    /// D8: replay never starts into a live recording, nor after the selection moved while the audio was read.
+    /// D8, D9: the detail reads its recording when it opens; playback never starts into a live recording, and a
+    /// selection change while the audio is read drops that read and unloads.
     @Test func playIsDroppedWhenCapturingOrTheSelectionMoved() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let older = DictationHistory.key(try await dictate(fixture.store, "older words", minutesAgo: 10))
         let newer = DictationHistory.key(try await dictate(fixture.store, "newer words", minutesAgo: 5))
-        let output = DictationPlayerTests.FakeOutput()
-        let player = DictationPlayer(output: output, clock: TestClock())
+        let output = TranscriptPlayerTests.FakeOutput()
+        let player = TranscriptPlayer(output: output, clock: TestClock(), defaults: temporaryDefaults())
         let capturing = CaptureFlag()
         let gated = GatedReads(fixture.store)
         let model = await makeModel(
-            gated, speech: ScriptedSpeech([]).transcriber, player: player, isCapturing: { capturing.on })
+            gated, speech: ScriptedSpeech([]).transcriber, player: player, isCapturing: { capturing.on },
+            showsDetail: true)
         #expect(model.state.selection == newer)
+        #expect(await eventually { player.loadedID == newer })
+        #expect(model.state.detail?.player?.availability == .ready)
         await model.play(id: newer)
-        #expect(player.loadedID == nil)
+        #expect(!output.calls.contains("play"))
 
         capturing.on = false
         await gated.close()
-        let play = Task { await model.play(id: newer) }
+        await openDetail(model, older)
+        #expect(player.loadedID == nil)
+        let play = Task { await model.play(id: older) }
         #expect(await eventually { gated.waiting })
-        await model.select(id: older)
+        await openDetail(model, newer)
         await gated.open()
         await play.value
-        #expect(player.loadedID == nil)
+        #expect(player.loadedID != older)
         #expect(!output.calls.contains("play"))
 
-        await model.play(id: older)
-        #expect(player.loadedID == older)
+        await model.play(id: newer)
+        #expect(player.loadedID == newer)
+        #expect(output.calls.contains("play"))
+        model.stopPlayback()
+        #expect(player.loadedID == nil)
     }
 
     @Test func aRefusedDictationDeleteKeepsTheSelectionAndPostsOneToast() async throws {
@@ -1240,7 +1261,7 @@ final class FailingList: DictationsStore {
 final class GatedReads: DictationsStore {
     let store: LocalStore
     private let gate = RetryGate()
-    private let state = Mutex((closed: false, waiting: false))
+    private let state = Mutex((closed: false, waiting: false, reads: 0, failing: false))
     private let afterDictation: @Sendable (String) async -> Void
 
     init(_ store: LocalStore, afterDictation: @escaping @Sendable (String) async -> Void = { _ in }) {
@@ -1249,6 +1270,11 @@ final class GatedReads: DictationsStore {
     }
 
     var waiting: Bool { state.withLock { $0.waiting } }
+    /// How many times a recording was read and decrypted.
+    var reads: Int { state.withLock { $0.reads } }
+
+    /// Every read fails, as a damaged or missing file does.
+    func fail(_ on: Bool) { state.withLock { $0.failing = on } }
 
     func close() async { state.withLock { $0.closed = true } }
 
@@ -1258,6 +1284,8 @@ final class GatedReads: DictationsStore {
     }
 
     func readSamples(recordingID: String) async throws -> [Float] {
+        state.withLock { $0.reads += 1 }
+        if state.withLock({ $0.failing }) { throw StoreError.invalidAudio }
         if state.withLock({ $0.closed }) {
             state.withLock { $0.waiting = true }
             await gate.wait()

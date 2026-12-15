@@ -20,6 +20,7 @@ Inside the root: `halo.db` (and `-wal`, `-shm`) and `recovery.bin` at mode `0600
 |---|---|---|
 | `StoreLocation` | `StoreLocation.swift` | `root(applicationSupport:bundleIdentifier:)` and `defaultRoot()`; creates nothing |
 | `KeyStore` | `KeyStore.swift` | database key, audio key, and pending recovery secret |
+| `DecryptedSamples` | `DecryptedSamples.swift` | a recording decrypted into one lock-guarded buffer (add-transcript-player D9): `LocalStore.readSampleBuffer(recordingID:)` sums the frame headers, allocates once and decrypts each frame into its slice, zeroing each frame's plaintext; `withSamples(in:_:)` lends a slice, `zero()` is idempotent and refuses later lends, `deinit` zeroes and frees. The tolerant recovery reader also zeroes each frame's plaintext |
 | `MemoryKeyStore` | `KeyStore.swift` | in-memory store used by tests; no `SecItemAdd` |
 | `LoginKeychainStore` | `KeyStore.swift` | login-keychain items. `query(account:bundleIdentifier:)` omits `kSecAttrAccessible` and `kSecUseDataProtectionKeychain` and is not synchronizable. The stored value is `HALOKC01` sealed to the host UUID. Service name is `io.github.camkeith.halo.store.` plus the bundle id |
 | `RecoverySecret` | `RecoverySecret.swift` | 16-byte secret, Base32 text (`aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aa` for 16 zero bytes), `recovery.bin` seal and open. A wrong secret throws `wrongRecoverySecret` and writes nothing |

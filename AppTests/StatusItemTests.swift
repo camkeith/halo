@@ -404,7 +404,7 @@ import Testing
     }
 
     @Test func recoveredDictationsOpensTheNewestRecoveredItem() async {
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let recovery = DictationRecovery(
             store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
             history: history, settings: temporaryHistorySettings())
@@ -431,7 +431,7 @@ import Testing
     }
 
     @Test func deletingRecoveredMenuTargetsSelectsASurvivorUntilNoneRemain() async {
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let recovery = DictationRecovery(
             store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
             history: history, settings: temporaryHistorySettings())
@@ -450,7 +450,7 @@ import Testing
     }
 
     @Test func choosingDictationsInTheSidebarClearsTheFlag() async {
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let recovery = DictationRecovery(
             store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
             history: history, settings: temporaryHistorySettings())

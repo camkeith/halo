@@ -19,6 +19,9 @@
             case noMatches
             /// Personalization (add-personalization D19).
             case replacements, changes, replacementPopover, clipboardMissing, correct, learned, corrected
+            /// The transcript player (add-transcript-player D17).
+            case playerIdle, playerLoading, playerPaused, playerShort, playerLong, playerTriple, playerSpeed
+            case playerChapters, playerSticky, playerUntimed, playerContrast, playerHover, playerJump
         }
 
         /// The window around `sample`; List draws the library's table of the same dictations. `deleting` opens the
@@ -30,9 +33,41 @@
             state.modes[.dictations] = mode
             let shown = Self.state(sample)
             let listDeletes = deleting && state.path.isEmpty ? shown.sections.first?.rows.first?.id : nil
+            var actions = DictationsActions()
+            let source = PlayerFixtureSource.source(for: sample)
+            actions.playbackSource = { source }
+            // Each window is captured before the next is made, so the override holds for this sample only.
+            PlayerMotion.contrastOverride = sample == .playerContrast ? true : nil
             let window = LibraryFixtures.window(
-                state, ownerView: LibraryOwnerViews.fixed(shown, deleting: listDeletes))
+                state, ownerView: LibraryOwnerViews.fixed(shown, actions: actions, deleting: listDeletes))
             switch sample {
+            case .playerSpeed, .playerContrast: openDetail(window) { $0.playerView.speedChip.openPopover() }
+            case .playerHover:
+                openDetail(window) { detail in
+                    // Over the second chapter, so the read-out shows its title and range.
+                    let waveform = detail.playerView.waveform
+                    waveform.showHover(at: CGPoint(x: waveform.bounds.width * 0.48, y: waveform.bounds.midY))
+                }
+            case .playerJump:
+                openDetail(window) { detail in
+                    // A user scroll while playing turns following off and shows Jump to Playing (D12).
+                    guard
+                        let scroll = CGEvent(
+                            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -400, wheel2: 0,
+                            wheel3: 0),
+                        let event = NSEvent(cgEvent: scroll)
+                    else { return }
+                    detail.scrollWheel(with: event)
+                }
+            case .playerSticky:
+                openDetail(window) { detail in
+                    // As a user scroll does: the clip view keeps its x (the inset under the sidebar) and stops at the
+                    // end of the document.
+                    let bounds = detail.contentView.bounds
+                    let end = (detail.documentView?.frame.height ?? 0) - bounds.height
+                    detail.contentView.scroll(to: NSPoint(x: bounds.minX, y: min(bounds.minY + 420, end)))
+                    detail.reflectScrolledClipView(detail.contentView)
+                }
             case .changes: openDetail(window) { $0.changesExpanded = true }
             case .replacementPopover: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .clipboardMissing: openDetail(window) { $0.showReplacement(ordinal: 1) }
@@ -82,7 +117,9 @@
                 window.outOfSpace = true
             case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
-                .learned, .corrected:
+                .learned, .corrected, .playerIdle, .playerLoading, .playerPaused, .playerShort, .playerLong,
+                .playerTriple, .playerSpeed, .playerChapters, .playerSticky, .playerUntimed, .playerContrast,
+                .playerHover, .playerJump:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
             case .empty, .historyOff, .historyOffRecovered, .unavailable, .list, .searchResults, .noMatches: break
             }
@@ -169,7 +206,44 @@
                     input.retryEngines = [option(.ultra), option(.appleSpeech)]
                     input.isPlaying = true
                     input.playbackPosition = 14.2
+                    input.player = player(mail, isPlaying: true, engaged: true)
                 }
+            case .playerIdle: build(selection: mail.id) { $0.player = player(mail) }
+            case .playerLoading:
+                build(selection: mail.id) { input in
+                    input.player = TranscriptPlayerState(id: mail.id, availability: .loading, duration: 38)
+                }
+            case .playerPaused, .playerSpeed:
+                build(selection: mail.id) { $0.player = player(mail, engaged: true, notch: 3) }
+            case .playerShort: build(selection: messages.id) { $0.player = player(messages, engaged: true) }
+            case .playerLong, .playerSticky, .playerJump:
+                personal(
+                    {
+                        var input = longItem
+                        input.player = player(longItem, isPlaying: sample == .playerJump, engaged: true)
+                        return input
+                    }())
+            case .playerTriple:
+                build(selection: mail.id) { $0.player = player(mail, isPlaying: true, engaged: true, notch: 7) }
+            case .playerChapters, .playerHover:
+                build(selection: mail.id) { input in
+                    var state = player(mail, engaged: true)
+                    state.segments = [
+                        PlayerSegment(start: 0, end: 11, title: "The new layout"),
+                        PlayerSegment(start: 11, end: 27, title: "Two small fixes before shipping"),
+                        PlayerSegment(start: 27, end: 38, title: "Numbers on Monday"),
+                    ]
+                    state.marks = [PlayerMark(time: 24, kind: .actionItem), PlayerMark(time: 34, kind: .decision)]
+                    input.player = state
+                }
+            case .playerUntimed:
+                build(selection: mail.id) { input in
+                    var state = player(mail)
+                    state.timed = false
+                    input.player = state
+                }
+            case .playerContrast:
+                build(selection: mail.id) { $0.player = player(mail, engaged: true, notch: 5) }
             case .recovered: build(selection: recoveredItem.id)
             case .untranscribed: build(selection: untranscribed.id)
             case .audioExpired:
@@ -218,6 +292,16 @@
                 outcome: item.outcome, recovered: item.recovered, fineness: item.fineness,
                 canPlay: item.audio == .available, retryEngines: item.retryEngines,
                 aiEditUndone: differs ? item.aiEditUndone : nil, transcribing: item.transcription == .running)
+        }
+
+        /// A ready player for `item`, timed, at the fixture source's position.
+        private static func player(
+            _ item: DictationDetailInput, isPlaying: Bool = false, engaged: Bool = false, notch: Int = 2,
+            duration: Double? = nil
+        ) -> TranscriptPlayerState {
+            TranscriptPlayerState(
+                id: item.id, duration: duration ?? Double(item.audioMilliseconds ?? 0) / 1000, isPlaying: isPlaying,
+                isEngaged: engaged, speedNotch: notch, timed: true)
         }
 
         // MARK: Items
@@ -311,6 +395,35 @@
 
         private static let items = [notes, mail, browser, messages, cleaned, recoveredItem, untranscribed]
 
+        /// A 45 minute dictation long enough to scroll, for the long, sticky and Jump to Playing player states.
+        private static let longItem = item(
+            "fixture-long", day: 3, hour: 9, minute: 15, app: "Notes", seconds: 2_700,
+            text: [
+                "Notes for the planning review. The first thing is the onboarding flow, which still asks for the "
+                    + "microphone before it explains why, and three people in the study stopped right there.",
+                "The second thing is the download step. It shows the size and the time left, which helped, but "
+                    + "nobody understood what the hallmark meant until someone pointed at it.",
+                "For the meetings work, the plan is to land capture first and the replay after it, with the same "
+                    + "player as dictations so the speeds and the keyboard behave the same way in both places.",
+                "On the numbers, the latency is fine on the newer machines and borderline on the base model, so "
+                    + "we should measure again on the base model before we promise anything in the release notes.",
+                "Questions for Thursday: who owns the release notes, whether the beta opens to the wider group, "
+                    + "and what we do about the two bugs from last week if the fixes are not ready in time.",
+                "Action items so far. Send the report today. Book the room for Thursday. Share the agenda with "
+                    + "everyone who joined last week, and ask the design group for the new screens by Wednesday.",
+                "One more thing on the player itself. The speed control should stay where it is, and the words "
+                    + "should keep turning darker as they play, because that is what made the test sessions easy "
+                    + "to follow.",
+                "Before Thursday I also want the numbers from the last two weeks in one place, the crash reports "
+                    + "grouped by build, and a short list of what changed in each build so the review stays short.",
+                "For the design group: the empty states read well, the toasts are still too wordy, and the settings "
+                    + "window should open on the pane that matches what the person was just doing.",
+                "If the beta opens to the wider group, we need the support page ready, the known issues written up "
+                    + "in plain words, and someone watching the feedback channel for the first two days.",
+                "That is everything for now. I will add the decisions after the review and send the summary to "
+                    + "the whole team the same afternoon.",
+            ].joined(separator: "\n"))
+
         // MARK: Personalized items (add-personalization D19)
 
         /// Three kinds of replacement: a dictionary spelling, a name read on screen and a snippet.
@@ -373,6 +486,92 @@
                 "Siobhan Gallagher wants the pgvector numbers before Friday; Okonkwo agreed. "
                 + "https://calendly.com/halo-demo/30-minutes"
             return input
+        }
+    }
+
+    /// A playback source with a synthetic envelope and timeline for the player snapshots (no audio files).
+    @MainActor final class PlayerFixtureSource: TranscriptPlaybackSource {
+        let envelope: WaveformEnvelope
+        let timeline: WordTimeline?
+        let duration: Double
+        var playbackPosition: Double
+
+        init(text: String, duration: Double, position: Double, timed: Bool = true) {
+            self.duration = duration
+            playbackPosition = position
+            envelope = Self.speechEnvelope(seconds: duration)
+            let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
+            let step = max(duration * 1000 / Double(max(tokens.count, 1)), 1)
+            let words = tokens.enumerated().map { index, token in
+                TranscriptWord(
+                    text: token, startMilliseconds: Int(Double(index) * step),
+                    endMilliseconds: Int(Double(index + 1) * step * 0.85))
+            }
+            timeline = timed ? WordTimeline(shownText: text, words: words, language: .en) : nil
+        }
+
+        /// Syllable bursts under a slow phrase contour with pauses, deterministic.
+        static func speechEnvelope(seconds: Double) -> WaveformEnvelope {
+            let count = Int(seconds * Double(WaveformEnvelope.peaksPerSecond))
+            var peaks = [Float](repeating: 0, count: count)
+            var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+            for index in 0..<count {
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                let noise = Double(seed >> 40) / Double(1 << 24)
+                let t = Double(index) / Double(WaveformEnvelope.peaksPerSecond)
+                let phrase = max(0, sin(t * 0.9) * 0.5 + 0.55)
+                let syllable = pow(abs(sin(t * 9.5)), 2)
+                // Thinking pauses of a minute or more in a long dictation, so its reduced contour keeps gaps (D10).
+                let thinking = seconds > 600 && sin(t * 0.011) > 0.8 ? 0.02 : 1
+                let pause = (sin(t * 0.37) > 0.92 ? 0.05 : 1) * thinking
+                peaks[index] = Float(min(1, (0.08 + phrase * syllable * 0.8 + noise * 0.08) * pause))
+            }
+            return WaveformEnvelope(peaks: peaks)
+        }
+
+        func waveformLevels(columns: Int) -> [Double] {
+            envelope.columns(width: Double(columns), pointsPerColumn: 1).map { WaveformEnvelope.level($0) }
+        }
+
+        func rulerTicks(width: Double) -> [PlayerTick] {
+            TimeRuler.ticks(duration: duration, width: width).map {
+                PlayerTick(x: $0.x, isMajor: $0.isMajor, label: $0.label)
+            }
+        }
+
+        func spokenWords(near seconds: Double) -> [String] {
+            timeline?.words(near: Int(seconds * 1000)) ?? []
+        }
+
+        func readingHighlight(at seconds: Double) -> ReadingHighlight? {
+            guard let timeline, timeline.isUsable else { return nil }
+            let milliseconds = Int(seconds * 1000)
+            let current = timeline.current(at: milliseconds)
+            return ReadingHighlight(
+                playedUpperBound: timeline.playedUpperBound(at: milliseconds),
+                current: current.map { timeline.entries[$0].range }, currentMilliseconds: 300)
+        }
+
+        func wordStart(at location: Int) -> Double? { nil }
+        func wordStart(from seconds: Double, forward: Bool) -> Double? { nil }
+
+        private static var sources: [String: PlayerFixtureSource] = [:]
+
+        /// The source for a sample, kept for the run (the view holds it weakly).
+        static func source(for sample: DictationsFixtures.Sample) -> PlayerFixtureSource? {
+            guard let detail = DictationsFixtures.state(sample).detail, let player = detail.player else { return nil }
+            let key = "\(sample)"
+            if let source = sources[key] { return source }
+            let position: Double =
+                switch sample {
+                case .playerIdle, .playerLoading, .playerUntimed: 0
+                case .playerShort: 1.6
+                case .playerLong, .playerSticky, .playerJump: 1_210
+                default: 14.2
+                }
+            let source = PlayerFixtureSource(text: detail.shownText, duration: player.duration, position: position)
+            sources[key] = source
+            return source
         }
     }
 

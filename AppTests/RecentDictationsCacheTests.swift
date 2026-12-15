@@ -339,7 +339,9 @@ import Testing
         var announcements: [String] = []
         let model = DictationsModel(
             retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
-            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            player: TranscriptPlayer(
+                output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
+            history: nil,
             pasteboard: writer, settings: temporaryHistorySettings(),
             environment: .init(announce: { announcements.append($0) }))
         await model.attach(fixture.store)
@@ -522,10 +524,12 @@ import Testing
         cache.onRows = { rig.host.setShelf($0) }
         cache.onLastDeleted = { rig.host.lastDictationDeleted($0) }
         let settings = temporaryHistorySettings()
-        let history = DictationHistory(settings: settings, stopPlayback: {})
+        let history = DictationHistory(settings: settings, pausePlayback: {})
         let model = DictationsModel(
             retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
-            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: history,
+            player: TranscriptPlayer(
+                output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
+            history: history,
             pasteboard: PasteboardWriter(pasteboard: NSPasteboard.withUniqueName(), sourceBundleID: ""),
             settings: settings,
             environment: .init(
