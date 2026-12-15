@@ -36,10 +36,12 @@ public struct TermsAssentSheet: View {
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .tint(HaloTokens.Color.ink.color)
                 .fixedSize(horizontal: false, vertical: true)
-                .environment(\.openURL, OpenURLAction { url in
-                    LegalAssentText.handle(url, openTerms: openTerms, openPrivacy: openPrivacy)
-                    return .handled
-                })
+                .environment(
+                    \.openURL,
+                    OpenURLAction { url in
+                        LegalAssentText.handle(url, openTerms: openTerms, openPrivacy: openPrivacy)
+                        return .handled
+                    })
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Spacer(minLength: HaloTokens.Spacing.md)
                 Button(Self.quitTitle, action: quit)

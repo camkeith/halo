@@ -176,10 +176,12 @@ private struct WelcomeLegalLine: View {
             .tint(HaloTokens.Color.ink.color)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-            .environment(\.openURL, OpenURLAction { url in
-                LegalAssentText.handle(url, openTerms: openTerms, openPrivacy: openPrivacy)
-                return .handled
-            })
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    LegalAssentText.handle(url, openTerms: openTerms, openPrivacy: openPrivacy)
+                    return .handled
+                })
     }
 }
 
