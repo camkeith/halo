@@ -100,14 +100,15 @@ import Testing
                 "NULL", "NULL", "NULL", "NULL", "0", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL",
             ])
         #expect(extra.count == 13)
-        let added = try #require(
-            try await store.withDatabase { db in
+        let (group, fraction) = try await store.withDatabase { db -> (String?, Double) in
+            let added = try #require(
                 try Row.fetchOne(
                     db, sql: "SELECT field_group_id, created_at_fraction FROM dictation WHERE id = ?",
-                    arguments: [id])
-            })
-        let group: String? = added["field_group_id"]
-        let fraction: Double = added["created_at_fraction"]
+                    arguments: [id]))
+            let group: String? = added["field_group_id"]
+            let fraction: Double = added["created_at_fraction"]
+            return (group, fraction)
+        }
         #expect(group == nil)
         #expect(fraction == 0)
         let record = try #require(try await store.meeting(id: meeting))
