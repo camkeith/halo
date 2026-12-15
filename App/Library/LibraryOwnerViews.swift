@@ -28,14 +28,16 @@ enum LibraryOwnerViews {
         }
     }
 
-    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store.
+    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store. `deleting` opens
+    /// the list's Delete confirmation for that dictation.
     static func fixed(
-        _ state: DictationsViewState, actions: DictationsActions = DictationsActions()
+        _ state: DictationsViewState, actions: DictationsActions = DictationsActions(), deleting: String? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in
             switch ref {
             case .section(.dictations):
-                AnyView(DictationListView(state: state, actions: actions, focusSearch: {}))
+                AnyView(
+                    DictationListView(state: state, actions: actions, focusSearch: {}, deleting: deleting))
             case .item(.dictation, let id):
                 AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil, actions: actions))
             default:

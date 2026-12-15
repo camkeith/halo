@@ -118,10 +118,12 @@ public actor LocalStore {
     private static let cacheKiBPerConnection = 131_072
 
     let root: URL
-    private let keys: any KeyStore
+    private let keys: (any KeyStore)?
     let fileManager = FileManager.default
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
+    private let requiresRelocationWriterLease: Bool
+    private var relocationWriterLease: ShippingLibraryLease?
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -148,10 +150,40 @@ public actor LocalStore {
         self.init(root: root, keys: keys, migrationTarget: nil)
     }
 
-    init(root: URL, keys: any KeyStore, migrationTarget: String?) {
+    init(
+        root: URL, keys: (any KeyStore)?, migrationTarget: String?,
+        requiresRelocationWriterLease: Bool = false
+    ) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
+        self.requiresRelocationWriterLease = requiresRelocationWriterLease
+    }
+
+    static func openCommitted(
+        _ library: ShippingActivationReceipt.CommittedLibrary
+    ) async throws -> LocalStore {
+        let store = LocalStore(
+            root: library.databaseURL.deletingLastPathComponent(), keys: nil, migrationTarget: nil,
+            requiresRelocationWriterLease: true)
+        try await store.openCommitted(library)
+        return store
+    }
+
+    private func openCommitted(_ library: ShippingActivationReceipt.CommittedLibrary) async throws {
+        let writer = try library.takeWriter()
+        relocationWriterLease = writer.lease
+        do {
+            try createDirectories()
+            try await openWithKeys(database: writer.pair.database, audio: writer.pair.audio, databaseExists: true)
+        } catch {
+            closeStorage()
+            throw error
+        }
+    }
+
+    isolated deinit {
+        if requiresRelocationWriterLease { closeStorage() }
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
@@ -160,45 +192,73 @@ public actor LocalStore {
     public func open() async throws {
         try await exclusive {
             guard self.pool == nil else { return }
+            guard self.keys != nil else { throw StoreError.notOpen }
             do {
-                try await self.openNow()
+                try await self.openWithWriterLease { try await self.openNow() }
             } catch let error as StoreError {
-                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=\(error.reason, privacy: .public)")
                 throw error
+            } catch let error as POSIXError where self.requiresRelocationWriterLease && error.code == .EWOULDBLOCK {
+                HaloLog.store.notice("store open failed reason=relocationBusy")
+                throw error
             } catch {
-                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=fileSystem")
                 throw StoreError.fileSystem
             }
         }
     }
 
-    private func closeAfterFailedOpen() {
-        for key in Array(openJournals.keys) {
-            closeJournal(key)
+    private func openWithWriterLease(_ load: () async throws -> Void) async throws {
+        if requiresRelocationWriterLease {
+            relocationWriterLease = try ShippingLibraryLease.open(at: root)
         }
-        pool = nil
-        databaseKey = nil
-        audioKey = nil
+        do {
+            try await load()
+        } catch {
+            closeStorage()
+            // Only the directory lock acquisition can report relocation contention.
+            if requiresRelocationWriterLease, (error as? POSIXError)?.code == .EWOULDBLOCK {
+                throw StoreError.fileSystem
+            }
+            throw error
+        }
     }
 
-    public func close() async {
-        await acquire()
+    private func closeStorage() {
         // An open journal stays `recording` on disk; the next open recovers it.
         for key in Array(openJournals.keys) {
             closeJournal(key)
         }
+        if relocationWriterLease != nil {
+            // A pool alias can outlive this actor. Close its connections before unlocking.
+            do {
+                try pool?.close()
+            } catch {
+                HaloLog.store.notice("store close deferred reason=fileSystem")
+            }
+        }
         pool = nil
         databaseKey = nil
         audioKey = nil
+        relocationWriterLease = nil
+    }
+
+    public func close() async {
+        await acquire()
+        closeStorage()
         release()
     }
 
     /// Restores the two keys from `recovery.bin` and opens the same database.
     public func unlock(secret: Data) async throws {
         try await exclusive {
-            try await self.unlockNow(secret: secret)
+            guard self.keys != nil else { throw StoreError.notOpen }
+            if !self.requiresRelocationWriterLease {
+                try await self.unlockNow(secret: secret)
+                return
+            }
+            guard self.pool == nil else { return }
+            try await self.openWithWriterLease { try await self.unlockNow(secret: secret) }
         }
     }
 
@@ -688,6 +748,7 @@ public actor LocalStore {
     }
 
     private func unlockNow(secret: Data) async throws {
+        guard let keys else { throw StoreError.notOpen }
         let envelope: Data
         do {
             envelope = try Data(contentsOf: recoveryURL)
@@ -1103,7 +1164,7 @@ public actor LocalStore {
             return (path, wrapped)
         }
         guard let row else { throw StoreError.invalidAudio }
-        var fileKey = try unwrap(row.wrapped, audioKey: audioKey)
+        var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
         defer { fileKey.resetBytes(in: 0..<fileKey.count) }
         return try body(try fileURL(row.path), SymmetricKey(data: fileKey))
     }
@@ -1206,6 +1267,7 @@ public actor LocalStore {
     }
 
     private func openNow() async throws {
+        guard let keys else { throw StoreError.notOpen }
         try createDirectories()
         let databaseExists = fileManager.fileExists(atPath: databaseURL.path)
         let recoveryExists = fileManager.fileExists(atPath: recoveryURL.path)
@@ -1229,12 +1291,21 @@ public actor LocalStore {
             try await keys.saveAudioKey(keyAudio)
             sealRecovery = true
         }
+        try await openWithKeys(
+            database: keyDB, audio: keyAudio, databaseExists: databaseExists,
+            sealRecoveryWith: sealRecovery ? keys : nil)
+    }
+
+    private func openWithKeys(
+        database keyDB: Data, audio keyAudio: Data, databaseExists: Bool, sealRecoveryWith keys: (any KeyStore)? = nil
+    ) async throws {
         databaseKey = keyDB
         audioKey = keyAudio
         try openPool(key: keyDB, databaseExisted: databaseExists)
         try migrate()
-        if try headerIsPlaintext() {
-            pool = nil
+        // Committed admission checks its pinned header before SQLite takes its file locks.
+        if self.keys != nil, try headerIsPlaintext() {
+            if !requiresRelocationWriterLease { pool = nil }
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
@@ -1243,7 +1314,7 @@ public actor LocalStore {
         try setMode(0o600, at: databaseURL)
         try emptyDirectory(exportsURL)
         try await repairRecordingPaths()
-        if sealRecovery {
+        if let keys {
             var secret = try RecoverySecret.random()
             defer { secret.resetBytes(in: 0..<secret.count) }
             let envelope = try RecoverySecret.seal(databaseKey: keyDB, audioKey: keyAudio, secret: secret)
@@ -1285,8 +1356,18 @@ public actor LocalStore {
         var configuration = Configuration()
         configuration.maximumReaderCount = Self.readerCount
         configuration.busyMode = .immediateError
-        configuration.prepareDatabase { db in
-            try Self.prepare(db, key: key)
+        if requiresRelocationWriterLease {
+            let lease = relocationWriterLease
+            configuration.prepareDatabase { [weak lease] db in
+                // A retained pool can otherwise create a new snapshot after close.
+                guard let lease else { throw StoreError.notOpen }
+                try lease.retainThroughClose(of: db.sqliteConnection)
+                try Self.prepare(db, key: key)
+            }
+        } else {
+            configuration.prepareDatabase { db in
+                try Self.prepare(db, key: key)
+            }
         }
         do {
             pool = try DatabasePool(path: databaseURL.path, configuration: configuration)
@@ -1303,7 +1384,7 @@ public actor LocalStore {
         }
     }
 
-    private static func prepare(_ db: Database, key: Data) throws {
+    static func prepareCipher(_ db: Database, key: Data) throws {
         try db.useRawKey(key)
         let version = try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         let provider = try String.fetchOne(db, sql: "PRAGMA cipher_provider") ?? ""
@@ -1311,6 +1392,10 @@ public actor LocalStore {
         guard version.hasPrefix("4.20.0"), provider == "commoncrypto", hmac == "HMAC_SHA256" else {
             throw StoreError.cipherMismatch
         }
+    }
+
+    private static func prepare(_ db: Database, key: Data) throws {
+        try prepareCipher(db, key: key)
         try db.execute(sql: "PRAGMA secure_delete = ON")
         try db.execute(sql: "PRAGMA temp_store = MEMORY")
         try db.execute(sql: "PRAGMA cache_size = -\(cacheKiBPerConnection)")
@@ -1333,6 +1418,16 @@ public actor LocalStore {
 
     private func migrate() throws {
         guard let pool else { throw StoreError.notOpen }
+        let migrator = try Self.migrationPlan()
+        if let migrationTarget {
+            try migrator.migrate(pool, upTo: migrationTarget)
+        } else {
+            try migrator.migrate(pool)
+        }
+    }
+
+    /// Shared with the release snapshot check so both paths use the same order and verified SQL resources.
+    static func migrationPlan() throws -> DatabaseMigrator {
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
         let v3 = try migrationSQL(name: "v3")
@@ -1372,14 +1467,10 @@ public actor LocalStore {
         migrator.registerMigration("v6-retry-previous") { db in
             try db.execute(sql: v6)
         }
-        if let migrationTarget {
-            try migrator.migrate(pool, upTo: migrationTarget)
-        } else {
-            try migrator.migrate(pool)
-        }
+        return migrator
     }
 
-    private func migrationSQL(name: String) throws -> String {
+    private static func migrationSQL(name: String) throws -> String {
         guard
             let url = Bundle.module.url(forResource: name, withExtension: "sql", subdirectory: "Migrations")
                 ?? Bundle.module.url(forResource: name, withExtension: "sql")
@@ -1543,17 +1634,19 @@ public actor LocalStore {
     /// True when a Class A directory still accepts a new file. A stuck class returns EPERM on create.
     static let canApplyClassAOnDirectory = ClassAProbe.directory
 
-    func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
-        if excludeBackup {
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var mutable = url
-            do {
-                try mutable.setResourceValues(values)
-            } catch {
-                throw StoreError.fileSystem
-            }
+    static func excludeFromBackup(_ url: URL) throws {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = url
+        do {
+            try mutable.setResourceValues(values)
+        } catch {
+            throw StoreError.fileSystem
         }
+    }
+
+    func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
+        if excludeBackup { try Self.excludeFromBackup(url) }
         if complete {
             do {
                 try (url as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
@@ -1632,8 +1725,11 @@ public actor LocalStore {
         guard fileManager.fileExists(atPath: databaseURL.path) else { return false }
         let handle = try FileHandle(forReadingFrom: databaseURL)
         defer { try? handle.close() }
-        let prefix = try handle.read(upToCount: 16) ?? Data()
-        return prefix == Self.sqliteHeader
+        return try Self.headerIsPlaintext(handle)
+    }
+
+    static func headerIsPlaintext(_ database: FileHandle) throws -> Bool {
+        try database.read(upToCount: sqliteHeader.count) == sqliteHeader
     }
 
     func wrap(fileKey: Data, audioKey: Data) throws -> Data {
@@ -1644,7 +1740,7 @@ public actor LocalStore {
         return wrapped
     }
 
-    func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
+    static func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
         guard wrapped.first == 1, wrapped.count > 1 else { throw StoreError.invalidAudio }
         do {
             let box = try AES.GCM.SealedBox(combined: wrapped.dropFirst())

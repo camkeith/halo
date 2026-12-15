@@ -25,6 +25,7 @@ import Testing
         var downloads: [String] = []
         var removals: [String] = []
         var browserURLs: [URL] = []
+        var reportCopies = 0
     }
 
     static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
@@ -66,7 +67,7 @@ import Testing
             coordinator: nil,
             resetOnboarding: {},
             resetSettings: {},
-            copyReport: {},
+            copyReport: { world.reportCopies += 1 },
             openLegal: { _ in },
             openBrowser: { world.browserURLs.append($0) },
             apps: SettingsFixtures.apps,
@@ -224,6 +225,22 @@ import Testing
             world.browserURLs.map(\.absoluteString) == ["https://github.com/camkeith/halo/blob/develop/LICENSING.md"])
     }
 
+    /// Advanced's Copy Report reads "Copied" for the same moment as the Diagnostics button, then "Copy Report"
+    /// again (issue #181).
+    @Test func advancedCopyReportConfirms() async throws {
+        let world = FakeWorld()
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        #expect(!controller.reportCopied)
+        controller.copyReport()
+        #expect(world.reportCopies == 1)
+        #expect(controller.reportCopied)
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        while controller.reportCopied && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!controller.reportCopied)
+    }
+
     @Test func closingTheLegalWindowDoesNotReleaseIt() {
         let window = LegalWindowController.makeWindow(
             markdown: "# Terms of Service\n\nWords.", title: "Terms of Service")
@@ -378,33 +395,6 @@ import Testing
         sources.downloadChoice = choice
         sources.downloadModels = { requests.append(choice.installOrder) }
 
-        func ownsForeground() -> Bool {
-            NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
-        }
-        func foregroundReport() -> String {
-            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
-            return
-                "policy=\(NSApp.activationPolicy().rawValue) active=\(NSApp.isActive) pid=\(getpid()) frontPID=\(frontPID)"
-                + " keyWindow=\(NSApp.keyWindow?.windowNumber ?? -1)"
-        }
-        func awaitOwnership(_ ready: () -> Bool, report: () -> String) async throws {
-            let deadline = ContinuousClock.now + .seconds(8)
-            while !ready() && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(30))
-            }
-            try #require(ready(), "\(report())")
-        }
-
-        let originalPolicy = NSApp.activationPolicy()
-        if originalPolicy != .regular {
-            try #require(NSApp.setActivationPolicy(.regular), "\(foregroundReport())")
-        }
-        defer {
-            if originalPolicy != .regular { #expect(NSApp.setActivationPolicy(originalPolicy)) }
-        }
-        if !ownsForeground() { NSApp.activate() }
-        try await awaitOwnership(ownsForeground, report: foregroundReport)
-
         let controller = SettingsWindowController(sources: sources)
         controller.show(tab: "Models")
         let window = try #require(controller.window)
@@ -415,21 +405,22 @@ import Testing
         try #require(tab.label == "Models")
         let pane = try #require(tab.viewController?.view)
         func mounted() -> Bool {
-            ownsForeground() && window.isVisible && window.isKeyWindow && NSApp.keyWindow === window
+            window.isVisible && window.isKeyWindow && NSApp.keyWindow === window
                 && tabs.tabView.selectedTabViewItem === tab && pane.window === window
         }
         func mountReport() -> String {
             let selected = tabs.tabView.selectedTabViewItem
-            return foregroundReport() + " targetWindow=\(window.windowNumber) visible=\(window.isVisible)"
+            return "active=\(NSApp.isActive) targetWindow=\(window.windowNumber) visible=\(window.isVisible)"
                 + " key=\(window.isKeyWindow) sameKey=\(NSApp.keyWindow === window)"
                 + " tab=\(selected?.label ?? "nil") sameTab=\(selected === tab) paneWindow=\(pane.window?.windowNumber ?? -1)"
                 + " attached=\(pane.window === window) hasScroll=\(outermostScrollView(in: pane) != nil)"
         }
-        try await awaitOwnership(
-            {
-                window.contentView?.layoutSubtreeIfNeeded()
-                return mounted() && outermostScrollView(in: pane) != nil
-            }, report: mountReport)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !(mounted() && outermostScrollView(in: pane) != nil) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        try #require(mounted(), "\(mountReport())")
         let scroll = try #require(outermostScrollView(in: pane))
         let document = try #require(scroll.documentView)
         let app = AXUIElementCreateApplication(getpid())

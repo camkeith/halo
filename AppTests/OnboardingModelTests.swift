@@ -363,6 +363,7 @@ import Testing
             prepare: @escaping @Sendable () async throws -> SpeechServiceStatus = {
                 throw SpeechServiceError.sessionNotFound
             },
+            readStatus: (@Sendable () async throws -> SpeechServiceStatus)? = nil,
             testClock: TestClock? = nil,
             advanceDelay: Duration = .milliseconds(10),
             reportPollInterval: Duration = .milliseconds(10),
@@ -395,7 +396,8 @@ import Testing
             let note = PracticeNote(directory: noteFolder) { world.openedNotes.append($0) }
             model = OnboardingModel(
                 progress: progress, monitor: monitor, effects: recorder.effects, guide: recorder.guide,
-                makeCapture: { capture }, installs: installs, prepare: prepare, transcriber: speech.transcriber,
+                makeCapture: { capture }, installs: installs, prepare: prepare,
+                readStatus: readStatus ?? prepare, transcriber: speech.transcriber,
                 dictation: dictation.dictation(settings: settings), practiceNote: note,
                 defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
@@ -888,6 +890,40 @@ import Testing
         defer { harness.cleanUp() }
         let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
         #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+    }
+
+    /// Like the service, `prepare` marks a failed engine loading again: the poll reads the running load's status
+    /// instead, so a failure shows at the next poll and the load is not restarted. Try Again asks for one new load
+    /// (issue #189).
+    @Test func aFailedEngineLoadIsNotRestartedByThePoll() async {
+        let clock = TestClock()
+        let prepares = Mutex(0)
+        let engine = Mutex(SpeechEngineState.notInstalled)
+        let status: @Sendable () -> SpeechServiceStatus = {
+            SpeechServiceStatus(engines: [.ultra: engine.withLock { $0 }], appleLanguages: [])
+        }
+        let harness = Harness(
+            step: .welcome,
+            readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
+            prepare: {
+                prepares.withLock { $0 += 1 }
+                engine.withLock { $0 = .loading }
+                return status()
+            }, readStatus: { status() }, testClock: clock)
+        defer { harness.cleanUp() }
+        #expect(await eventually { clock.sleepers > 0 })
+        #expect(harness.model.state.ledger.first?.phase == .loading)
+        let asked = prepares.withLock { $0 }
+
+        engine.withLock { $0 = .failed(description: "x") }
+        clock.advance(by: .seconds(1))
+        let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
+        #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+        #expect(prepares.withLock { $0 } == asked)
+
+        harness.model.actions.retryModel(ModelRegistry.parakeetUltra.id)
+        #expect(await eventually { prepares.withLock { $0 } == asked + 1 })
+        #expect(harness.model.state.ledger.first?.phase == .loading)
     }
 
     @Test func engineStillLoadingAfter180SecondsShowsTheEngineRow() async {

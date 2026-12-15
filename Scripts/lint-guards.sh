@@ -39,7 +39,7 @@ report releaseEntitlements "$(grep -nF 'com.apple.security.cs.disable-library-va
     | sed 's|^|App/Halo.entitlements:|')"
 
 # 5. Only HaloML depends on ML packages: no other manifest names them (mlx-swift, mlx-swift-lm,
-#    FluidAudio, swift-transformers, swift-jinja), project.yml declares no remote package, and no Swift
+#    FluidAudio, swift-transformers, swift-jinja), project.yml allows only Distribution's Sparkle URL, and no Swift
 #    file outside Packages/HaloML imports them. The language model modules (MLXLLM, MLXLMCommon,
 #    Tokenizers, Jinja) stay inside HaloLLMEngine and its tests (add-llm-service D2). The vendored
 #    llama.cpp (add-dictation-cleanup D6) is named only by HaloML's manifest and its own, and only
@@ -50,7 +50,13 @@ LLAMA_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|
 report mlConfinement "$(
     grep -HniE 'mlx-swift|ml-explore|FluidAudio|swift-transformers|swift-jinja' Packages/*/Package.swift \
         | grep -v '^Packages/HaloML/Package.swift:'
-    awk '/^[^[:space:]#]/ { p = ($0 ~ /^packages:/) } p && /^[[:space:]]+(url|github):/ { print FILENAME ":" FNR ":" }' project.yml
+    awk '
+        /^[^[:space:]#]/ { p = ($0 ~ /^packages:/) }
+        p && /^  [^[:space:]#]/ { sparkle = ($0 == "  Sparkle:") }
+        p && /^[[:space:]]+(url|github):/ {
+            if (!sparkle || $0 != "    url: https://github.com/sparkle-project/Sparkle") print FILENAME ":" FNR ":"
+        }
+    ' project.yml
     grep -rnE --include='*.swift' --exclude-dir=.build "$ML_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloML/'
     grep -rnE --include='*.swift' --exclude-dir=.build "$LM_IMPORTS" App Services AppTests Packages \
         | grep -vE '^Packages/HaloML/(Sources/HaloLLMEngine|Tests/HaloLLMEngineTests)/'
@@ -160,6 +166,15 @@ report clockTimes "$(
         -e '\.dateFormat[[:space:]]*=[[:space:]]*"' -e 'VerbatimFormatStyle' \
         App Packages/HaloUI/Sources
 )"
+
+# 16. No destructive button in a system dialog (issues #119 and #177): its label measured 2.152:1 in Aqua and 2.833:1 in
+#     Dark Aqua. A destructive confirmation uses HaloUI's HaloDestructiveConfirmation sheet. Each file is matched whole:
+#     the dialog's parenthesized arguments, then its actions closure.
+DIALOGS='\.(?:alert|confirmationDialog)\s*(\((?:[^()]++|(?1))*+\))\s*(\{(?:[^{}]++|(?2))*+\})'
+report destructiveDialogs "$(DIALOGS="$DIALOGS" find App Packages/HaloUI/Sources Packages/HaloPlatform/Sources -name '*.swift' \
+    -exec perl -0777 -ne 'while (/$ENV{DIALOGS}/g) { my ($at, $actions) = ($-[0], $2);
+        print "$ARGV:", 1 + (substr($_, 0, $at) =~ tr/\n//), ":\n" if $actions =~ /\.destructive\b/ }' {} + \
+    | sort -t: -k1,1 -k2,2n)"
 
 # 14. No benchmark audio or Parquet in git, and the vendored leaderboard normalizer stays byte-identical to the
 #     SHA-256 values in its NOTICE.md (add-asr-benchmarks D3, D6).

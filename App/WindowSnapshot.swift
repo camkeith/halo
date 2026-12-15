@@ -59,7 +59,7 @@
             ("library-sheet-rename-folder", { L.renameFolderSheet }),
             ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
             ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
-            ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
+            ("library-alert-empty-trash", { L.window(L.emptyingTrash) }),
             ("library-rail-now", { L.window(L.railNow) }),
             ("library-rail-past", { L.window(L.railPast) }),
             ("library-rail-gap", { L.window(L.railGap) }),
@@ -141,6 +141,8 @@
             ("diagnostics-copied", { F.diagnosticsWindow(F.diagnosticsCopied) }),
             ("diagnostics-hidden-icon", { F.tallDiagnosticsWindow(F.diagnosticsHiddenIcon) }),
             ("settings-general", { S.generalWindow() }),
+            ("settings-general-updates", { S.generalUpdatesWindow(offline: false) }),
+            ("settings-general-updates-offline", { S.generalUpdatesWindow(offline: true) }),
             ("settings-general-notices", { S.generalNoticesWindow() }),
             ("settings-general-notices-hidden-icon", { S.generalNoticesWindow(iconHidden: true) }),
             ("settings-dictation-notch", { S.notchWindow() }),
@@ -180,8 +182,11 @@
             ("settings-models-switch", { LM.switchWindow() }),
             ("settings-models-catalog", { LM.catalogWindow() }),
             ("settings-models-remove", { LM.removeWindow() }),
+            ("settings-models-remove-speech", { S.modelsRemoveSpeechWindow() }),
+            ("settings-models-discard", { LM.discardWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
+            ("settings-advanced-copied", { S.advancedCopiedWindow() }),
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
             ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
@@ -225,7 +230,9 @@
             ("dictations-unavailable", { D.window(.unavailable) }),
             ("dictations-list", { D.window(.list) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
+            ("dictations-list-delete", { D.window(.list, deleting: true) }),
             ("dictations-detail", { D.window(.detail) }),
+            ("dictations-detail-delete", { D.window(.detail, deleting: true) }),
             ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
             ("dictations-fineness-popover", { D.finenessPopoverWindow() }),
             ("dictations-playing", { D.window(.playing) }),
@@ -301,6 +308,19 @@
             ("settings-models-boosting-installed", { S.modelsBoostingWindow(installed: true) }),
             ("settings-models-repair", { S.modelsRepairWindow() }),
             ("settings-about-attribution", { S.aboutBottomWindow() }),
+            (
+                "legal-third-party-notices",
+                { LegalWindowController.makeThirdPartyNoticesWindow(thirdPartyNotices) }
+            ),
+            ("settings-about-sparkle-notice", { S.aboutSparkleNoticeWindow() }),
+            (
+                "legal-sparkle-notice",
+                {
+                    LegalWindowController.makeSparkleNoticeWindow(
+                        "Copyright (c) 2006-2013 Andy Matuschak.\nCopyright (c) 2009-2013 Elgato Systems GmbH.\n\n"
+                            + "[Notice excerpt for this snapshot]")
+                }
+            ),
             ("dictations-replacements", { D.window(.replacements) }),
             ("dictations-changes", { D.window(.changes) }),
             ("dictations-replacement-popover", { D.window(.replacementPopover) }),
@@ -385,6 +405,11 @@
                 let end = terms.range(of: "## AI output can be wrong", range: start.upperBound..<terms.endIndex)
             else { return terms }
             return "# Terms of Service\n\n" + terms[start.lowerBound..<end.lowerBound]
+        }
+
+        private static var thirdPartyNotices: String {
+            Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt")
+                .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "This file isn't in this copy of Halo."
         }
 
         private typealias F = OnboardingFixtures

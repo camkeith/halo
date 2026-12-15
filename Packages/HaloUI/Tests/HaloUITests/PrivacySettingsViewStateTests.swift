@@ -46,6 +46,9 @@ import Testing
         #expect(
             AdvancedSettingsView.finenessLine == "Shows \"96% your words, 4% cleaned up\" under each dictation.")
         #expect(AdvancedSettingsViewState().showFineness)
+        // Copy Report confirms on its own button, as in Diagnostics (issue #181).
+        #expect(AdvancedSettingsViewState().copyReportTitle == "Copy Report")
+        #expect(AdvancedSettingsViewState(reportCopied: true).copyReportTitle == "Copied")
         let copy = [
             S.historyTitle, S.keepTitle, S.audioTitle, S.historyFooter, S.deleteAllTitle, S.deleteAllConfirm,
             S.shortenConfirmTitle, AdvancedSettingsView.finenessTitle, AdvancedSettingsView.finenessLine,

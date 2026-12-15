@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 import Testing
 
@@ -16,6 +17,110 @@ import Testing
         let release = LoginKeychainStore.query(account: "k-audio", bundleIdentifier: "io.github.camkeith.halo")
         #expect(release[kSecAttrService] as? String == "io.github.camkeith.halo.store.io.github.camkeith.halo")
         #expect(query[kSecAttrService] as? String != release[kSecAttrService] as? String)
+    }
+
+    private static let shippingItem = ShippingKeychainReader.Item(
+        accessGroup: "APPTEAM123.example.shipping", service: "example.shipping.store", account: "fixture")
+    private static let itemData = Data(repeating: 0x4a, count: 32)
+
+    private static var shippingAttributes: [CFString: Any] {
+        [
+            kSecAttrAccessGroup: shippingItem.accessGroup,
+            kSecAttrService: shippingItem.service,
+            kSecAttrAccount: shippingItem.account,
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData: itemData,
+        ]
+    }
+
+    @Test(arguments: [false, true])
+    func shippingReaderUsesOneNoninteractiveDataProtectionLookup(echoedQueryAttributes: Bool) throws {
+        let item = Self.shippingItem
+        var lookups = 0
+        let read = try ShippingKeychainReader.read(item) { query in
+            lookups += 1
+            #expect(query.count == 10)
+            #expect((query[kSecClass] as? String) == (kSecClassGenericPassword as String))
+            #expect((query[kSecAttrAccessGroup] as? String) == item.accessGroup)
+            #expect((query[kSecAttrService] as? String) == item.service)
+            #expect((query[kSecAttrAccount] as? String) == item.account)
+            #expect((query[kSecAttrSynchronizable] as? Bool) == false)
+            #expect((query[kSecUseDataProtectionKeychain] as? Bool) == true)
+            #expect((query[kSecUseAuthenticationContext] as? LAContext)?.interactionNotAllowed == true)
+            #expect((query[kSecMatchLimit] as? String) == (kSecMatchLimitOne as String))
+            #expect((query[kSecReturnAttributes] as? Bool) == true)
+            #expect((query[kSecReturnData] as? Bool) == true)
+            var result = Self.shippingAttributes
+            if echoedQueryAttributes {
+                result[kSecClass] = kSecClassGenericPassword
+                result[kSecAttrSynchronizable] = false
+            }
+            return (errSecSuccess, result as CFDictionary)
+        }
+        #expect(lookups == 1)
+        #expect(read == Self.itemData)
+    }
+
+    @Test(
+        arguments: [
+            (errSecItemNotFound, ShippingKeychainReader.Failure.absent),
+            (errSecInteractionNotAllowed, .locked),
+            (errSecMissingEntitlement, .missingEntitlement),
+            (errSecNotAvailable, .failed(errSecNotAvailable)),
+        ])
+    func shippingReaderPreservesFailureReason(status: OSStatus, failure: ShippingKeychainReader.Failure) {
+        var lookups = 0
+        #expect(throws: failure) {
+            try ShippingKeychainReader.read(Self.shippingItem) { _ in
+                lookups += 1
+                return (status, Self.shippingAttributes as CFDictionary)
+            }
+        }
+        #expect(lookups == 1)
+    }
+
+    enum InvalidShippingResult: CaseIterable {
+        case missingResult, bytesOnly, accessGroup, service, account, accessibility, missingAccessibility
+        case itemClass, synchronizable, missingData, emptyData
+    }
+
+    @Test(arguments: InvalidShippingResult.allCases)
+    func shippingReaderRejectsMalformedDataAndAttributes(invalid: InvalidShippingResult) {
+        #expect(throws: ShippingKeychainReader.Failure.malformed) {
+            try ShippingKeychainReader.read(Self.shippingItem) { _ in
+                var result = Self.shippingAttributes
+                switch invalid {
+                case .missingResult: return (errSecSuccess, nil)
+                case .bytesOnly: return (errSecSuccess, Self.itemData as CFData)
+                case .accessGroup: result[kSecAttrAccessGroup] = "OTHERTEAM1.example.shipping"
+                case .service: result[kSecAttrService] = "example.other.store"
+                case .account: result[kSecAttrAccount] = "other"
+                case .accessibility: result[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
+                case .missingAccessibility: result[kSecAttrAccessible] = nil
+                case .itemClass: result[kSecClass] = kSecClassInternetPassword
+                case .synchronizable: result[kSecAttrSynchronizable] = true
+                case .missingData: result[kSecValueData] = nil
+                case .emptyData: result[kSecValueData] = Data()
+                }
+                return (errSecSuccess, result as CFDictionary)
+            }
+        }
+    }
+
+    @Test func shippingReaderRequiresAnExplicitItemIdentity() {
+        let item = Self.shippingItem
+        for missing in [
+            ShippingKeychainReader.Item(accessGroup: "", service: item.service, account: item.account),
+            ShippingKeychainReader.Item(accessGroup: item.accessGroup, service: "", account: item.account),
+            ShippingKeychainReader.Item(accessGroup: item.accessGroup, service: item.service, account: ""),
+        ] {
+            #expect(throws: ShippingKeychainReader.Failure.malformed) {
+                try ShippingKeychainReader.read(missing) { _ in
+                    Issue.record("An incomplete item identity reached the Keychain lookup")
+                    return (errSecSuccess, Self.shippingAttributes as CFDictionary)
+                }
+            }
+        }
     }
 
     @Test func base32OfSixteenZeroBytes() {
