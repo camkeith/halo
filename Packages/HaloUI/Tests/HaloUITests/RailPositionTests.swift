@@ -29,6 +29,8 @@ import Testing
             var offsets: [CGFloat] = []
             await LibraryTimelineView.keepPagingAnchor(rowTop: 100) {
                 offsets.isEmpty ? 500 : 520
+            } measured: {
+                true
             } scrollBy: { delta in
                 offsets.append(delta)
                 if offsets.count == correctionsBeforeCancellation { viewport.cancelPaging() }
@@ -45,9 +47,67 @@ import Testing
         var offsets: [CGFloat] = []
         await LibraryTimelineView.keepPagingAnchor(rowTop: 100) {
             offsets.isEmpty ? 500 : 520
+        } measured: {
+            true
         } scrollBy: {
             offsets.append($0)
         }
         #expect(offsets == [400, 20])
+    }
+
+    /// The rows a correction scrolls into view can be measured on a layout pass long after it (issue #219, the Xcode 27
+    /// canary): the row is not still while they are unmeasured, so their move is corrected however late it comes.
+    @Test func pagingFollowsRowsMeasuredLate() async {
+        var reads = 0
+        var offsets: [CGFloat] = []
+        await LibraryTimelineView.keepPagingAnchor(rowTop: 100) {
+            reads += 1
+            return reads < 40 ? 500 : 548
+        } measured: {
+            reads >= 40
+        } scrollBy: {
+            offsets.append($0)
+        }
+        #expect(offsets == [400, 48])
+    }
+
+    /// A move the correction itself causes (rows measured during the scroll) is followed at once, before the frame
+    /// draws: the loop does not suspend between the scroll and the next read.
+    @Test func pagingFollowsAMoveDuringTheCorrection() async {
+        var offsets: [CGFloat] = []
+        var top: CGFloat = 500
+        var suspended = false
+        var suspendedBeforeSecond: Bool?
+        await LibraryTimelineView.keepPagingAnchor(rowTop: 100) {
+            top
+        } measured: {
+            true
+        } scrollBy: {
+            offsets.append($0)
+            if offsets.count == 1 {
+                top = 548
+                // Runs only if the loop gives up the main actor before its next read.
+                Task { @MainActor in suspended = true }
+            }
+            if offsets.count == 2 { suspendedBeforeSecond = suspended }
+        }
+        #expect(offsets == [400, 48])
+        #expect(suspendedBeforeSecond == false)
+    }
+
+    /// A list that never measures its rows (a window that does not draw) still ends paging, after the patience.
+    @Test func pagingEndsWhenRowsAreNeverMeasured() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var offsets: [CGFloat] = []
+        await LibraryTimelineView.keepPagingAnchor(rowTop: 100) {
+            500
+        } measured: {
+            false
+        } scrollBy: {
+            offsets.append($0)
+        }
+        #expect(offsets == [400])
+        #expect(start.duration(to: clock.now) >= LibraryTimelineView.pagingPatience)
     }
 }

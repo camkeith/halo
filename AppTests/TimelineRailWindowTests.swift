@@ -52,10 +52,10 @@ import Testing
         defer { host.close() }
         host.scrollToTop()
         let top = try #require(host.topmostID, "\(host.report)")
-        try await waitUntil { host.model.state.timelinePageLimit == 2 * TimelineRail.pageSize }
-        try await Task.sleep(for: .milliseconds(400))
+        try await waitUntil { host.model.state.timelinePageLimit == 2 * TimelineRail.pageSize && host.railTable != nil }
+        // Settled: the table holds the new page and the row has held still, so a late move is not missed (#219).
+        let frame = try #require(try await host.settledFrame(of: top), "\(host.report)")
         // K1: the entry that was at the top is still there, within one row height.
-        let frame = try #require(host.frame(of: top), "\(host.report)")
         #expect(abs(frame.minY - host.readable.minY) <= frame.height, "\(top) at \(frame); \(host.report)")
         #expect(host.model.state.timelinePageLimit == 2 * TimelineRail.pageSize)
     }
@@ -434,6 +434,28 @@ import Testing
 
     func frame(of id: String) -> CGRect? {
         entryIDs.firstIndex(of: id).flatMap(frame(ofRow:))
+    }
+
+    /// `id`'s frame once it and the scroll offset have held still for 300 ms: the paging correction has ended and no
+    /// row above it is still being measured. Nil, with an issue, if that does not happen within five seconds.
+    func settledFrame(of id: String) async throws -> CGRect? {
+        let clock = ContinuousClock()
+        var last: (frame: CGRect, offset: CGFloat)?
+        var since = clock.now
+        var settled: CGRect?
+        try await waitUntil {
+            guard let frame = frame(of: id) else { return false }
+            let offset = scrollView.contentView.bounds.minY
+            if let last, abs(last.frame.minY - frame.minY) <= 0.5, abs(last.offset - offset) <= 0.5 {
+                guard since.duration(to: clock.now) >= .milliseconds(300) else { return false }
+                settled = frame
+                return true
+            }
+            last = (frame, offset)
+            since = clock.now
+            return false
+        }
+        return settled
     }
 
     /// The entry whose row holds the top of the readable area.

@@ -247,8 +247,8 @@ struct LibraryTimelineView: View {
     }
 
     /// Moves the offset by as much as the anchor's row moves in the table (the rows added above it, their heights
-    /// settling), until the row has held still for 60 ms. Only that movement is corrected, never an absolute target,
-    /// so a scroll the user makes meanwhile is kept.
+    /// settling), until the row has held still for 60 ms with every row in the clip measured. Only that movement is
+    /// corrected, never an absolute target, so a scroll the user makes meanwhile is kept.
     private func keep(_ anchor: RailViewport.Anchor) async {
         let clip = anchor.scrollView.contentView
         await Self.keepPagingAnchor(rowTop: anchor.rowTop) {
@@ -257,32 +257,55 @@ struct LibraryTimelineView: View {
                 let index = entries.firstIndex(where: { $0.id == anchor.id })
             else { return nil }
             return anchor.table.rect(ofRow: index).minY
+        } measured: {
+            RailViewport.rowsMeasured(in: anchor.table)
         } scrollBy: { delta in
             clip.scroll(to: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + delta))
             anchor.scrollView.reflectScrolledClipView(clip)
         }
     }
 
-    static func keepPagingAnchor(rowTop: CGFloat, measure: () -> CGFloat?, scrollBy: (CGFloat) -> Void) async {
+    /// The paging correction (K1). `measure` is the anchor row's top in the table, nil until the table holds the new
+    /// page; `measured` is whether every row in the clip has its real height. A correction scrolls rows into the clip
+    /// (the band under the toolbar and the Lens bar) whose heights are still estimates; the table measures them during
+    /// the scroll or on a later layout pass, and either moves the anchor again. So the row counts as still only while
+    /// those rows are measured, and a move during the scroll is followed before the frame draws. A wall-clock quiet
+    /// period alone ended too early when that pass came late, and the list kept a one-row jump (issue #219).
+    static func keepPagingAnchor(
+        rowTop: CGFloat, measure: () -> CGFloat?, measured: () -> Bool, scrollBy: (CGFloat) -> Void
+    ) async {
+        let clock = ContinuousClock()
         var rowTop = rowTop
         var steady = 0
-        for _ in 0..<100 where steady < 15 {
+        // Gives up a while after the last move, so a list that never settles (a hidden window) still ends paging.
+        var deadline = clock.now + pagingPatience
+        while steady < 15, clock.now < deadline {
             do {
                 try await Task.sleep(for: .milliseconds(4))
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
-            guard let top = measure() else { continue }
+            guard var top = measure() else { continue }
             guard abs(top - rowTop) > 0.5 else {
-                steady += 1
+                steady = measured() ? steady + 1 : 0
                 continue
             }
             steady = 0
-            scrollBy(top - rowTop)
-            rowTop = top
+            deadline = clock.now + pagingPatience
+            var corrections = 0
+            while abs(top - rowTop) > 0.5, corrections < 4, !Task.isCancelled {
+                scrollBy(top - rowTop)
+                rowTop = top
+                corrections += 1
+                guard let next = measure() else { break }
+                top = next
+            }
         }
     }
+
+    /// How long paging keeps correcting after the anchor last moved while the rows on screen stay unmeasured.
+    static let pagingPatience: Duration = .seconds(2)
 
     /// A rebuild (an arrival, a reload, the clock): while the now line is on screen it stays where it was, the way a
     /// log follows its tail (D2); off screen, nothing moves. The rows the user has now seen do not draw in on the
@@ -460,6 +483,16 @@ private struct RailFilter: Equatable {
         guard rail.entries.indices.contains(row) else { return nil }
         return Anchor(
             scrollView: scrollView, table: table, id: rail.entries[row].id, rowTop: table.rect(ofRow: row).minY)
+    }
+
+    /// Every row in the table's visible rect, the readable area and the band under the top inset, has its row view,
+    /// so its height is measured rather than estimated. The rows a scroll exposes get theirs during the scroll or on
+    /// a later layout pass (K1).
+    static func rowsMeasured(in table: NSTableView) -> Bool {
+        let rows = table.rows(in: table.visibleRect)
+        return (rows.lowerBound..<rows.upperBound).allSatisfy {
+            table.rowView(atRow: $0, makeIfNecessary: false) != nil
+        }
     }
 
     /// The first entry whose row starts below the pinned band: the row the user reads first, which Back restores
