@@ -262,14 +262,14 @@ import Testing
         #expect(notice.actions == [.resume])
         let record = try #require(try await rig.meeting(id))
         #expect(record.autoStopReason == "callEnded")
-        // A toast, not the bar (#116): it lasts until Resume's deadline and the notice center announces it once,
-        // at high priority (a warning role).
+        // A toast, not the bar (#116): it shows for a stop's 8 s, not Resume's 2 minutes, and the notice center
+        // announces it once, at high priority (a warning role).
         #expect(rig.barNotices == [.offer(appName: "Zoom")])
         let toast = try #require(rig.toasts.last)
         #expect(toast.key == MeetingToasts.stopKey)
         #expect(toast.title == "Recording stopped: the call ended.")
         #expect(toast.role == .warning)
-        #expect(toast.life == MeetingCoordinator.resumeSeconds)
+        #expect(toast.life == MeetingToasts.stopLife)
         #expect(toast.primary?.title == "Resume")
         #expect(toast.secondary == nil)
         #expect(!rig.announcements.contains { $0.text.hasPrefix("Recording stopped") })
@@ -793,6 +793,90 @@ import Testing
         #expect(!(await rig.choose(.resume, onToastAt: toast)))
         #expect(rig.coordinator.currentMeetingID == nil)
         _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    /// A stop toast shows as long as a stop's notice, not for the 2 minute Resume window, so a dictation's outcome
+    /// posted while it is up waits seconds behind it, not minutes; the meeting page keeps Resume for the 2 minutes.
+    @Test func aStopToastDoesNotHoldADictationOutcomeBack() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let clock = TestClock()
+        let start = clock.now
+        let center = NoticeCenter(
+            .init(
+                clock: {
+                    let parts = start.duration(to: clock.now).components
+                    return 10 + Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+                },
+                announce: { _ in }, idleSeconds: { 0 }, sleep: { try await clock.sleep(for: $0) },
+                defaults: LibraryTestStore.defaults()))
+        let toast = NoticeCenterTests.FakeToast()
+        center.toast = toast
+        rig.coordinator.onToast = { _, posted in center.postToast(posted) }
+        rig.coordinator.onRetireToast = { center.retireToast(key: $0) }
+        rig.settings.consentReminder = false
+        let id = try await startManual(rig)
+        await rig.coordinator.stop(reason: .callEnded)
+        try #require(toast.shown?.notice.title == "Recording stopped: the call ended.")
+
+        // The owner dictates with no text field while the stop toast is up: the key retracts it, and it comes back
+        // ahead of the dictation's outcome when the dictation ends.
+        center.hotkeyDown()
+        center.dictationEnded(
+            .failed(.copiedInstead(.noTextField, appName: nil)), sessionID: UUID(), context: .init(saved: true))
+        center.apply(NoticeQueue.Conditions())
+        try #require(toast.shown?.notice.title == "Recording stopped: the call ended.")
+
+        clock.advance(by: .seconds(MeetingToasts.stopLife + 1))
+        #expect(await eventually { toast.shown?.notice.row == .d2 })
+        #expect(rig.coordinator.resumeDeadline(for: id) != nil)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    /// Delete Meeting… on the page retires the meeting's stop toast and withdraws its Resume, so a kept Resume or
+    /// Delete does nothing to a meeting in Trash.
+    @Test func deletingTheMeetingFromItsPageRetiresItsStopToast() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        await rig.coordinator.stop(reason: .silence)
+        let toast = try #require(rig.liveToasts[MeetingToasts.stopKey])
+        let library = await library(rig)
+        let page = MeetingPageModel(id: id, context: try #require(library.meetingPages))
+        await page.delete()
+        #expect(try await rig.meeting(id)?.trashedAt != nil)
+
+        #expect(rig.liveToasts[MeetingToasts.stopKey] == nil)
+        #expect(rig.retired.contains(MeetingToasts.stopKey))
+        #expect(rig.coordinator.resumeDeadline(for: id) == nil)
+        #expect(!(await rig.choose(.resume, onToastAt: toast)))
+        #expect(!(await rig.choose(.delete, onToastAt: toast)))
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(rig.trashed.isEmpty)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    /// Delete Meeting… on the page retires the recovery toast whose Open shows that meeting, and leaves one for
+    /// another meeting alone.
+    @Test func deletingTheRecoveredMeetingFromItsPageRetiresItsToast() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let other = try await startManual(rig)
+        await stopAndSettle(rig, other)
+        let id = try await startManual(rig)
+        await stopAndSettle(rig, id)
+        let library = await library(rig)
+
+        rig.coordinator.showRecovered(count: 1, newestID: id)
+        let recovered = try #require(rig.liveToasts[MeetingToasts.recoveredKey])
+        await MeetingPageModel(id: other, context: try #require(library.meetingPages)).delete()
+        #expect(rig.liveToasts[MeetingToasts.recoveredKey] == recovered)
+
+        await MeetingPageModel(id: id, context: try #require(library.meetingPages)).delete()
+        #expect(rig.liveToasts[MeetingToasts.recoveredKey] == nil)
+        #expect(rig.retired.contains(MeetingToasts.recoveredKey))
+        _ = await rig.choose(.open, onToastAt: recovered)
+        #expect(rig.opened.isEmpty)
     }
 
     /// A Resume offer that ran out while the Mac slept is withdrawn at wake, though no clock timer fired.

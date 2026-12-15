@@ -180,6 +180,8 @@ extension LocalStore: MeetingPageStore {}
         }
         // Only a meeting that reached Trash loses its pass; Restore queues it again.
         context.coordinator?.postPass.cancel(id)
+        // Its stop or recovery toast goes too, so their buttons cannot act on a meeting in Trash (#116).
+        context.coordinator?.meetingTrashed(id)
         deleted = true
         stop()
         context.onChanged()

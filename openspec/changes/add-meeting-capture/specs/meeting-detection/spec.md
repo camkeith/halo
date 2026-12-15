@@ -81,7 +81,7 @@ After an automatic stop, Resume SHALL be available for 2 minutes (for sleep, fro
 - **THEN** the same meeting records again, a `paused` span covers the 60 s from the previous duration, and its new recordings start after it (at the previous duration plus 60 s)
 
 ### Requirement: Stop toast actions keep their stop
-Each automatic stop SHALL have its own identity. The stop toast's Resume and Delete, and the meeting page's Resume, SHALL act only on their own stop and meeting. Resume and Delete SHALL be withdrawn with the toast at the coordinator's deadline, even while the toast is hovered or queued or the Mac slept. Delete SHALL move the meeting to Trash through the change journal with the library's Undo.
+Each automatic stop SHALL have its own identity. The stop toast's Resume and Delete, and the meeting page's Resume, SHALL act only on their own stop and meeting. Resume and Delete SHALL be withdrawn with the toast at the coordinator's deadline, even while the toast is hovered or queued or the Mac slept. Delete SHALL move the meeting to Trash through the change journal with the library's Undo. The stop toast SHALL show for 8 s at the Standard setting (the bar's time for a stop), never for the whole Resume window, so it does not hold a later toast back; the meeting page keeps Resume for the 2 minutes. A meeting moved to Trash another way (Delete Meeting… on its page) SHALL retire its stop toast and its recovery toast and withdraw its Resume.
 
 #### Scenario: A stale stop toast
 - **WHEN** the owner resumes a stopped meeting, it stops again, and the first stop's Resume or Delete is chosen, or a newer meeting records and a kept button of the earlier stop is chosen
@@ -90,6 +90,14 @@ Each automatic stop SHALL have its own identity. The stop toast's Resume and Del
 #### Scenario: Resume expires across wake
 - **WHEN** the Mac sleeps with no meeting recording and wakes after the Resume deadline
 - **THEN** the stop toast is withdrawn at wake and its Resume does nothing
+
+#### Scenario: A dictation while the stop toast is up
+- **WHEN** a meeting stops because the call ended and the owner then dictates with no text field
+- **THEN** the dictation's "No text field." toast shows within 8 s of the dictation ending, after the stop toast, and the meeting page still offers Resume
+
+#### Scenario: Deleted from its page
+- **WHEN** the owner chooses Delete Meeting… on the page of a meeting whose stop or recovery toast is up
+- **THEN** that toast is retired, Resume is withdrawn, and a kept Resume, Delete or Open does nothing
 
 #### Scenario: Delete with Undo
 - **WHEN** the owner chooses Delete on a silent stop's toast before the main window exists, then opens it and chooses Undo

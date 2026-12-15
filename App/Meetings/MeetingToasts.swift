@@ -9,6 +9,11 @@ import HaloUI
 enum MeetingToasts {
     /// One key per kind: a newer toast of a kind replaces the older one and retires its actions.
     static let stopKey = "meeting.stop"
+    static let recoveredKey = "meeting.recovered"
+    /// How long a stop's toast stays at the Standard setting: the bar's 8 s for a stop. It never lasts the 2 minute
+    /// Resume window, or every later P1 toast (a dictation's outcome among them) would wait behind it in the one
+    /// toast slot; the coordinator keeps Resume for the 2 minutes, and the meeting's page offers it.
+    static let stopLife: TimeInterval = 8
 
     /// The toast key for `notice`, or nil for the call offer, which stays on the bar.
     static func key(for notice: MeetingNotice) -> String? {
@@ -18,7 +23,7 @@ enum MeetingToasts {
         case .othersSilent: "meeting.othersSilent"
         case .othersUnavailable: "meeting.othersUnavailable"
         case .consentReminder: "meeting.consentReminder"
-        case .recovered: "meeting.recovered"
+        case .recovered: recoveredKey
         case .diskLow: "meeting.diskLow"
         case .diskTooLow: "meeting.diskTooLow"
         case .microphoneUnavailable: "meeting.microphoneUnavailable"
@@ -27,11 +32,9 @@ enum MeetingToasts {
     }
 
     /// The toast for `notice`, or nil for the call offer. `perform` runs the notice's first action as the toast's
-    /// primary button and its second as the secondary; it returns false to refuse and leave the toast. `life`
-    /// overrides the notice's own duration (an automatic stop lasts until its Resume deadline).
+    /// primary button and its second as the secondary; it returns false to refuse and leave the toast.
     static func toast(
-        for notice: MeetingNotice, life: TimeInterval? = nil,
-        perform: @escaping @MainActor (MeetingNoticeAction) -> Bool
+        for notice: MeetingNotice, perform: @escaping @MainActor (MeetingNoticeAction) -> Bool
     ) -> NoticeCenter.FeatureToast? {
         guard let key = key(for: notice) else { return nil }
         let actions = notice.actions.map { action in
@@ -42,7 +45,13 @@ enum MeetingToasts {
         let urgent = MeetingAnnouncer.announcement(for: notice).1 == .high
         return NoticeCenter.FeatureToast(
             key: key, title: title(notice), tier: .p1, role: urgent ? .warning : .info,
-            life: life ?? notice.duration, primary: actions.first, secondary: actions.dropFirst().first)
+            life: life(notice), primary: actions.first, secondary: actions.dropFirst().first)
+    }
+
+    /// Seconds on screen at the Standard setting: a stop's `stopLife`, the bar's duration for the rest.
+    static func life(_ notice: MeetingNotice) -> TimeInterval {
+        if case .stopped = notice { return stopLife }
+        return notice.duration
     }
 
     /// The bar's sentence, except the presenting hint: a toast is not the bar, and the chord hides all of Halo.

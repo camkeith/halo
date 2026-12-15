@@ -161,6 +161,10 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored private var resumable: Resumable?
     /// The stop whose toast is up, so only that toast is retired; nil once it closed or was retired.
     @ObservationIgnored private var postedStop: UUID?
+    /// The meeting the posted stop toast acts on, so a delete elsewhere retires it.
+    @ObservationIgnored private var postedStopMeetingID: String?
+    /// The meeting the recovery toast's Open shows, so a delete elsewhere retires it.
+    @ObservationIgnored private var recoveredMeetingID: String?
     /// Withdraws the Resume offer at its deadline, even while its toast is hovered or queued.
     @ObservationIgnored private var stopExpiry: Task<Void, Never>?
     /// The work the last toast button started (Resume, Delete, Open), so tests can wait for it.
@@ -439,6 +443,7 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// Launch recovery's toast (D6): "Recovered 1 meeting." with Open, which opens `newestID`.
     func showRecovered(count: Int, newestID: String) {
+        recoveredMeetingID = newestID
         notify(.recovered(count: count)) { [weak self] action in
             guard action == .open, let self else { return false }
             return self.open(newestID)
@@ -812,12 +817,9 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Shows `notice` on exactly one surface (#116): the call offer on the bar with its announcement, every other
     /// notice as a toast, which the notice center announces once. `perform` runs the toast's buttons; by default the
     /// ones that need no meeting (Open Settings, Copy Message). Internal so tests can route every notice.
-    func notify(
-        _ notice: MeetingNotice, life: TimeInterval? = nil,
-        perform: (@MainActor (MeetingNoticeAction) -> Bool)? = nil
-    ) {
+    func notify(_ notice: MeetingNotice, perform: (@MainActor (MeetingNoticeAction) -> Bool)? = nil) {
         let perform = perform ?? { [weak self] action in self?.standardAction(action) ?? false }
-        guard let toast = MeetingToasts.toast(for: notice, life: life, perform: perform) else {
+        guard let toast = MeetingToasts.toast(for: notice, perform: perform) else {
             onNotice?(notice)
             dependencies.announcer.announce(notice)
             return
@@ -840,14 +842,15 @@ enum MeetingStartSource: Sendable, Equatable {
     // MARK: Stop toasts (#116)
 
     /// Posts an automatic stop's toast. Its Resume and Delete belong to `next` (nil for a stop without Resume), and
-    /// its Open to `meetingID`; a newer stop replaces it, and it goes at the Resume deadline.
+    /// its Open to `meetingID`; a newer stop replaces it. The toast shows for `MeetingToasts.stopLife` like any other
+    /// notice, so it never holds a later toast back; if it is still up or queued at the Resume deadline, it goes then.
     private func publishStop(_ notice: MeetingNotice, meetingID: String, resumable next: Resumable?) {
         retireStop()
         resumable = next
         let stopID = next?.stopID ?? UUID()
-        let life = next.map { max(1, $0.deadline.timeIntervalSince(dependencies.now())) }
         postedStop = stopID
-        notify(notice, life: life) { [weak self] action in
+        postedStopMeetingID = meetingID
+        notify(notice) { [weak self] action in
             guard let self else { return false }
             switch action {
             case .resume: return next.map(self.resumeFromToast) ?? false
@@ -873,6 +876,7 @@ enum MeetingStartSource: Sendable, Equatable {
     private func retireStop(_ stopID: UUID? = nil) {
         guard let posted = postedStop, stopID == nil || posted == stopID else { return }
         postedStop = nil
+        postedStopMeetingID = nil
         stopExpiry?.cancel()
         stopExpiry = nil
         onRetireToast?(MeetingToasts.stopKey)
@@ -930,9 +934,22 @@ enum MeetingStartSource: Sendable, Equatable {
                 return
             }
             postPass.cancel(id)
+            meetingTrashed(id)
             onTrashedMeeting?(id, changeSet)
         }
         return true
+    }
+
+    /// Meeting `id` went to Trash (Delete Meeting… on its page, or a toast's Delete). Its stop and recovery toasts go,
+    /// with the stop's Resume, so no button acts on a meeting in Trash. Delete Now, Empty Trash and the purge erase
+    /// only meetings already in Trash, so this covers every way a meeting leaves the library.
+    func meetingTrashed(_ id: String) {
+        if resumable?.id == id { resumable = nil }
+        if postedStopMeetingID == id { retireStop() }
+        if recoveredMeetingID == id {
+            recoveredMeetingID = nil
+            onRetireToast?(MeetingToasts.recoveredKey)
+        }
     }
 
     /// Open on a stop or recovery toast: meeting `id`, unless it is gone or in Trash. A library that cannot be read
