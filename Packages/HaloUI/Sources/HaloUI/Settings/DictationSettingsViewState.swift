@@ -233,6 +233,9 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showRecentDictations: Bool
     /// Dictation history keeps dictations: without it there are no recent dictations to show.
     public var historyOn: Bool
+    /// Reduce Motion is on: the notch has no membrane, so the On-hover footnote does not describe one
+    /// (add-notch-membrane M15).
+    public var reduceMotion: Bool
     /// The bound Show Halo Controls and Hide While Presenting chords, "⌃⇧⌘N"; nil when unbound.
     public var showControlsChord: String?
     public var presentingChord: String?
@@ -283,6 +286,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         trackpadFeedback: Bool = true,
         showRecentDictations: Bool = false,
         historyOn: Bool = true,
+        reduceMotion: Bool = false,
         showControlsChord: String? = nil,
         presentingChord: String? = nil,
         cleanup: CleanupRowsState = CleanupRowsState(),
@@ -319,6 +323,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.trackpadFeedback = trackpadFeedback
         self.showRecentDictations = showRecentDictations
         self.historyOn = historyOn
+        self.reduceMotion = reduceMotion
         self.showControlsChord = showControlsChord
         self.presentingChord = presentingChord
         self.cleanup = cleanup
@@ -495,13 +500,15 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         return "Screen sharing can capture \(surface). Presenting? \(presentingChord) hides Halo."
     }
 
-    /// Open the notch's footer: the T1 tip's words, then when the notch always waits for a click.
+    /// Open the notch's footer: the T1 tip's words, what the notch does as the pointer approaches (On hover, only
+    /// with Reduce Motion off, add-notch-membrane M15), then when the notch always waits for a click.
     public var openNotchFootnote: String {
         let verb = openNotch == .click ? "Click" : "Point at"
         let reach = showControlsChord.map { "\(verb) the notch, or press \($0)," } ?? "\(verb) the notch"
         let first = "\(reach) for Paste, Copy and more."
         guard openNotch == .hover else { return first }
-        return first + " Full-screen apps and an auto-hiding menu bar always open on click."
+        let approach = reduceMotion ? "" : " As you approach, the notch leans toward the pointer."
+        return first + approach + " Full-screen apps and an auto-hiding menu bar always open on click."
     }
 
     /// Show recent dictations needs dictation history.

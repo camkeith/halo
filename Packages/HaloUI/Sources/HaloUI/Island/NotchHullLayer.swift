@@ -60,7 +60,7 @@ public final class NotchHullLayer {
 
     /// The silhouette for `shape` in panel coordinates.
     public nonisolated static func path(_ shape: NotchShape, metrics: NotchMetrics, panelSize: CGSize) -> CGPath {
-        let local = SilhouettePath.make(w: shape.w, d: shape.d, e: shape.e, r: shape.r, metrics: metrics)
+        let local = SilhouettePath.make(shape, metrics: metrics)
         var transform = transform(metrics: metrics, panelSize: panelSize)
         return local.copy(using: &transform) ?? local
     }
@@ -77,13 +77,18 @@ public final class NotchHullLayer {
     /// to the target first, then a keyframe animation that ends on that same value is added, so nothing jumps
     /// when it is removed. A nil spring sets the target at once; with `crossFade` (Reduce Motion) the settled
     /// target fades in over `wind` and nothing travels or grows (report 17 §6.2).
+    ///
+    /// With `edgeFollowsSwell` (the membrane under Increase Contrast, add-notch-membrane M11) the lower edge's opacity
+    /// is min(1, s / edgeFull) of the drawn swell, as a keyframe track sampled from the same spring samples as the
+    /// path, so the edge and the bulge always move together; otherwise the edge is fully opaque.
     @discardableResult public func apply(
-        _ target: NotchShape, spring: IslandSpring?, crossFade: Bool = false,
+        _ target: NotchShape, spring: IslandSpring?, crossFade: Bool = false, edgeFollowsSwell: Bool = false,
         at time: TimeInterval = CACurrentMediaTime()
     ) -> NotchKeyframes? {
         guard let spring else {
             if crossFade, target != movement.target { addCrossFade() }
             jump(to: target, at: time)
+            setEdgeOpacity(edgeFollowsSwell ? NotchMembrane.edgeOpacity(swell: target.swell) : 1, track: nil)
             return nil
         }
         movement.retarget(to: target, spring: spring, at: time)
@@ -104,8 +109,31 @@ public final class NotchHullLayer {
             animation.duration = keyframes.duration
             layer.add(animation, forKey: "path")
         }
+        setEdgeOpacity(
+            edgeFollowsSwell ? NotchMembrane.edgeOpacity(swell: target.swell) : 1,
+            track: edgeFollowsSwell ? keyframes : nil)
         CATransaction.commit()
         return keyframes
+    }
+
+    /// The key of the lower edge's opacity track (add-notch-membrane M11).
+    public static let edgeOpacityKey = "membraneEdge"
+
+    /// Sets the lower edge's model opacity and, with `track`, the keyframe track that ends on it.
+    private func setEdgeOpacity(_ final: CGFloat, track: NotchKeyframes?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lowerEdge.removeAnimation(forKey: Self.edgeOpacityKey)
+        lowerEdge.opacity = Float(final)
+        if let track, track.duration > 0 {
+            let animation = CAKeyframeAnimation(keyPath: "opacity")
+            animation.calculationMode = .linear
+            animation.values = track.edgeOpacities.map { Double($0) }
+            animation.keyTimes = Self.keyTimes(track.times)
+            animation.duration = track.duration
+            lowerEdge.add(animation, forKey: Self.edgeOpacityKey)
+        }
+        CATransaction.commit()
     }
 
     /// Called when the transition has settled: an expanded shape's static shadow below T fades in over `quick`.

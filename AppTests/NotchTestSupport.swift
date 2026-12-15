@@ -23,6 +23,12 @@ import Testing
     var acceptsBodyClicks = false
     var presentedHullPath: CGPath?
     var onHullFrame: (() -> Void)?
+    /// The membrane's approach window and the hull's settle state (add-notch-membrane M1, M6).
+    var approachActive = false {
+        didSet { if oldValue != approachActive { approachChanges += 1 } }
+    }
+    var hullSettled = true
+    var approachChanges = 0
     var actions: NotchContentActions?
     /// Runs inside `commit`, after the frame is recorded (the first-frame stall).
     var afterCommit: (() -> Void)?
@@ -58,6 +64,30 @@ import Testing
     var noticeLine: String?
     func setPresentingBadge(_ on: Bool) { badged = on }
     func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter) { noticeLine = notice.map(NoticeMapping.line) }
+}
+
+/// The menu-tracking observer as a recording fake (add-notch-membrane M9): tests post `began()` by hand.
+@MainActor final class FakeMenuTracking {
+    private(set) var behaviors: [DistributedNotificationCenter.SuspensionBehavior] = []
+    private(set) var removals = 0
+    private var handler: (@MainActor () -> Void)?
+
+    var installed: Bool { handler != nil }
+
+    var observer: MenuTrackingObserver {
+        MenuTrackingObserver(
+            add: { [self] behavior, onBegin in
+                self.behaviors.append(behavior)
+                self.handler = onBegin
+                return "token"
+            },
+            remove: { [self] _ in
+                self.handler = nil
+                self.removals += 1
+            })
+    }
+
+    func began() { handler?() }
 }
 
 /// A fixed pointer the tests move by hand, and monitors that are only counted.
@@ -100,6 +130,7 @@ import Testing
     let bar = FakeNotchBar()
     let status = FakeNotchStatus()
     let pointer = NotchTestPointer()
+    let menuTracking = FakeMenuTracking()
     let host: IslandHost
     let notices: NoticeCenter
     let announcements: AnnouncementLog
@@ -120,6 +151,7 @@ import Testing
         copyClock: any Clock<Duration> = ContinuousClock(),
         dialWakeClock: any Clock<Duration> = ContinuousClock(),
         popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
+        membranePopUpRead: (@Sendable () async -> Bool)? = nil,
         dialPinned: @escaping @MainActor (Bool) -> Void = { _ in },
         copyRow: @escaping @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in },
         perform: @escaping @MainActor (DialAction) -> Bool = { _ in false },
@@ -152,6 +184,8 @@ import Testing
         deps.copyClock = copyClock
         deps.dialWakeClock = dialWakeClock
         deps.popUpMenuOnScreen = popUpMenuOnScreen
+        deps.membranePopUpRead = membranePopUpRead ?? { await MainActor.run { popUpMenuOnScreen() } }
+        deps.menuTracking = menuTracking.observer
         deps.dialPinned = dialPinned
         deps.copyRow = copyRow
         deps.perform = perform

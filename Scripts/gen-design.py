@@ -150,7 +150,7 @@ def swift_source(tokens):
     motion = tokens["motion"]
     seconds = [(camel(k), v) for k, v in motion["durations"].items()]
     seconds += [("liveAttack", motion["live"]["attackMs"]), ("liveRelease", motion["live"]["releaseMs"])]
-    for spring_name in ("detent", "retract", "unfold"):
+    for spring_name in ("detent", "retract", "unfold", "membrane"):
         spring = motion["springs"].get(spring_name)
         if not isinstance(spring, dict) or not is_number(spring.get("duration")):
             fail("motion.springs.%s needs a numeric duration" % spring_name)

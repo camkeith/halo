@@ -185,6 +185,32 @@ import Testing
         }
     }
 
+    /// add-notch-membrane M18: a membrane frame. The black under the swell centre reaches H + A within one device
+    /// pixel, the walls sit at the leaning sides, and the membrane draws no content.
+    @Test func membraneFrameReachesTheSwellUnderThePointer() throws {
+        let content = makeContent()
+        var state = NotchContentState(metrics: metrics, shape: .rest, contentShown: false)
+        state.membraneOnly = true
+        for point in [CGPoint(x: 0, y: metrics.h + 6), CGPoint(x: -40, y: 50)] {
+            let target = NotchMembrane.target(pointer: point, metrics: metrics)
+            show(content, state, target: target)
+            let bitmap = try CARenderedView.render(content)
+            let scale = bitmap.scale
+            let pw = content.bounds.width
+            let column = Int(((pw / 2 + target.swellX) * scale).rounded(.down))
+            var depth = 0
+            while depth < bitmap.height, bitmap.drawn(x: column, y: depth) { depth += 1 }
+            let expected = (metrics.h + target.swell) * scale
+            #expect(abs(CGFloat(depth) - expected) <= 1.5, "swell at \(point): \(depth) px, not \(expected)")
+            let mid = Int((metrics.h / 2 * scale).rounded(.down))
+            let run = try #require(bitmap.run(y: mid))
+            let left = (pw / 2 - (target.w - target.tilt)) * scale
+            let right = (pw / 2 + target.w + target.tilt) * scale
+            #expect(abs(CGFloat(run.first) - left) <= 1, "left wall at \(run.first), not \(left)")
+            #expect(abs(CGFloat(run.last + 1) - right) <= 1, "right wall at \(run.last + 1), not \(right)")
+        }
+    }
+
     /// At y = H/2 the black run spans [Pw/2 − w, Pw/2 + w] within one device pixel and is symmetric; at y = T + 10
     /// no content pixel lies outside the hull's run.
     private func check(

@@ -41,16 +41,20 @@ struct NotchDownload: Equatable {
 /// A full-screen observation belongs to one probe in the current app and Space.
 struct IslandFullScreenState {
     private var fact: IslandFullScreenFact?
+    /// Why the fact was cleared, while its probe is in flight (add-notch-membrane M10, review 2 F3).
+    private(set) var pending: IslandFullScreenPending?
     private(set) var generation = 0
 
-    mutating func invalidate() {
+    mutating func invalidate(reason: IslandFullScreenPending = .spaceOrScreen) {
         generation += 1
         fact = nil
+        pending = reason
     }
 
     mutating func accept(_ result: IslandFullScreenFact, generation: Int) -> Bool {
         guard generation == self.generation else { return false }
         fact = result
+        pending = nil
         return true
     }
 
@@ -58,6 +62,7 @@ struct IslandFullScreenState {
         // Do not infer a normal window from a pending or failed read.
         snapshot.fullScreen = fact == .attributeTrue || fact == .attributeMissing(fullWidth: true)
         snapshot.fullScreenUnconfirmed = fact == nil || fact == .timeout
+        snapshot.fullScreenPending = fact == nil ? pending : nil
         snapshot.clickOnly = IslandFullScreen.clickOnly(
             fact ?? .timeout, menuBarAutoHides: snapshot.metrics.map { $0.m < $0.h } ?? false)
     }
@@ -202,6 +207,11 @@ struct IslandFullScreenState {
                         sensor.onSecondaryClick = { _ in
                             MainActor.assumeIsolated { status?.popUpMenu(at: NSEvent.mouseLocation) }
                         }
+                    },
+                    approach: { approach in
+                        // add-notch-membrane M1, M6: motion is a sample; an exit reads the pointer once.
+                        approach.onMove = { MainActor.assumeIsolated { hostRef?.membraneSample(.live()) } }
+                        approach.onExit = { MainActor.assumeIsolated { hostRef?.membraneExited() } }
                     })
             }, bar: sources.bar, status: status, notices: sources.notices)
         deps.perform = sources.perform
@@ -523,7 +533,7 @@ struct IslandFullScreenState {
         ) { [weak self] suppressed in
             guard let self else { return }
             if suppressed { self.host.setScreenSuppressed(true) }
-            self.refreshFullScreen()
+            self.refreshFullScreen(reason: .spaceOrScreen)
             if !suppressed { self.host.setScreenSuppressed(false) }
         }
         let entries: [(NotificationCenter, Notification.Name)] = [
@@ -551,7 +561,8 @@ struct IslandFullScreenState {
             guard let window, window === sources.status?.buttonWindow else { return }
             refreshScreens()
         case NSWorkspace.didActivateApplicationNotification.rawValue:
-            refreshFullScreen()
+            // An activation in the same Space holds the membrane gate until the probe answers (M10, review 2 F3).
+            refreshFullScreen(reason: .activation)
             gaps.refresh(metrics: builtInMetrics())
             host.frontmostChanged()
             return
@@ -580,8 +591,8 @@ struct IslandFullScreenState {
     }
 
     /// The cached fact expires on environment changes, even if the pointer never comes near Halo.
-    private func refreshFullScreen() {
-        fullScreen.invalidate()
+    private func refreshFullScreen(reason: IslandFullScreenPending = .spaceOrScreen) {
+        fullScreen.invalidate(reason: reason)
         applyFullScreen()
         probeFullScreen()
     }
@@ -633,6 +644,7 @@ struct IslandFullScreenState {
         guard
             snapshot.clickOnly != old.clickOnly || snapshot.fullScreen != old.fullScreen
                 || snapshot.fullScreenUnconfirmed != old.fullScreenUnconfirmed
+                || snapshot.fullScreenPending != old.fullScreenPending
         else { return }
         host.update(snapshot)
     }

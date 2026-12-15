@@ -2,6 +2,7 @@ import AppKit
 import HaloPlatform
 @_spi(NotchDiagnostics) import HaloUI
 import QuartzCore
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -420,5 +421,49 @@ import Testing
             Issue.record("the leading wing is not the live mark: \(String(describing: first.leading))")
         }
         #expect(first.markDrawn, "the Warming mark was not in the committed tree before the stall")
+    }
+
+    /// add-notch-membrane task 4.4 and 6.2: from a drawn swell, the hotkey's first wing frame comes before any
+    /// window-list read and before any approach-window call; the approach window leaves on the next main-queue turn,
+    /// still without a read, and a sample that arrives after the wings never reaches the hull.
+    @Test func hotkeyFromADrawnSwellMakesNoReadAndNoApproachCallBeforeTheWings() async throws {
+        let reads = Atomic<Int>(0)
+        let gaps = MenuBarGaps(
+            reader: {
+                reads.add(1, ordering: .sequentiallyConsistent)
+                return []
+            }, sleep: { try? await Task.sleep(for: $0) }, primaryHeight: { NotchMetrics.thisMac.frame.height })
+        defer { gaps.setPeriodic(false) }
+        let clock = NotchMembraneTests.Clock()
+        let rig = NotchRig(gaps: gaps, clock: { clock.now }, membranePopUpRead: { false })
+        rig.update { $0.reduceMotion = false }
+        for (y, advance) in [(metrics.h + 60, 0.1), (metrics.h + 37, 0.1), (metrics.h + 36, 0.01)] {
+            clock.now += advance
+            rig.pointer.location = rig.global(x: 0, y: y)
+            rig.host.membraneSample(NotchPointer(location: rig.global(x: 0, y: y), buttons: 0))
+        }
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.membraneDrawn }
+        let readsBefore = reads.load(ordering: .sequentiallyConsistent)
+        let approachChanges = rig.canvas.approachChanges
+        var atWings: (reads: Int, approachChanges: Int)?
+        rig.canvas.afterCommit = {
+            if atWings == nil {
+                atWings = (reads.load(ordering: .sequentiallyConsistent), rig.canvas.approachChanges)
+            }
+        }
+
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+
+        let first = try #require(atWings)
+        #expect(rig.canvas.commits.last?.target.swell == 0, "the wings replace the swell")
+        #expect(first.reads == readsBefore, "no window-list read before the first wing frame")
+        #expect(first.approachChanges == approachChanges, "no approach-window call before the first wing frame")
+        let wings = rig.canvas.commits.count
+        clock.now += 0.02
+        rig.host.membraneSample(NotchPointer(location: rig.global(x: 10, y: metrics.h + 20), buttons: 0))
+        #expect(rig.canvas.commits.count == wings, "a sample after the wings never reaches the hull")
+        await NotchRig.turn()
+        #expect(!rig.canvas.approachActive, "the approach window leaves on the next turn")
+        #expect(reads.load(ordering: .sequentiallyConsistent) == readsBefore)
     }
 }

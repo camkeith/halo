@@ -216,6 +216,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     isolated deinit {
         stopMeter()
         speechTask?.cancel()
+        if let reduceMotionObserver { NSWorkspace.shared.notificationCenter.removeObserver(reduceMotionObserver) }
+    }
+
+    private var reduceMotionObserver: NSObjectProtocol?
+
+    /// Reduce Motion changed while the window is open: the Open the notch footnote reads it again (M15).
+    private func observeReduceMotion() {
+        guard reduceMotionObserver == nil else { return }
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshReduceMotion() }
+        }
+    }
+
+    private func refreshReduceMotion() {
+        let on = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if live.reduceMotion != on { live.reduceMotion = on }
     }
 
     /// The meter's capture runs (tests read it).
@@ -271,6 +289,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         isKey = true
+        observeReduceMotion()
+        refreshReduceMotion()
         reloadLibrary()
         sources.refreshHealth()
         refreshEnvironment()
@@ -635,6 +655,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var reportCopied = false
     /// Bumped when a recorded chord changes, so the panes that name a chord draw again.
     var shortcutsRevision = 0
+    /// Reduce Motion, so the Open the notch footnote describes the membrane only when it exists (add-notch-membrane
+    /// M15).
+    var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     /// Calendar's authorization for Settings › Meetings, read when the window becomes key and after Allow.
     var calendar = CalendarAccess.notDetermined
 }
@@ -703,17 +726,25 @@ private struct DictationHost: View {
     let sources: SettingsWindowController.Sources
     let actions: DictationSettingsActions
 
+    private static func withReduceMotion(_ on: Bool, _ make: () -> SettingsInputs) -> SettingsInputs {
+        var inputs = make()
+        inputs.reduceMotion = on
+        return inputs
+    }
+
     var body: some View {
-        let inputs = SettingsInputs(
-            settings: sources.settings, personalization: sources.personalization, report: sources.report(),
-            environment: live.environment,
-            listener: sources.listener(), backgroundDelivery: sources.backgroundDelivery(),
-            inactiveSeconds: sources.inactiveSeconds(), speech: sources.speech(),
-            ultraDownloading: sources.ultraDownloading(),
-            level: live.level, cleanup: sources.cleanup, apps: sources.apps,
-            cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
-            lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
-            shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
+        let inputs = Self.withReduceMotion(live.reduceMotion) {
+            SettingsInputs(
+                settings: sources.settings, personalization: sources.personalization, report: sources.report(),
+                environment: live.environment,
+                listener: sources.listener(), backgroundDelivery: sources.backgroundDelivery(),
+                inactiveSeconds: sources.inactiveSeconds(), speech: sources.speech(),
+                ultraDownloading: sources.ultraDownloading(),
+                level: live.level, cleanup: sources.cleanup, apps: sources.apps,
+                cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
+                lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
+                shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
+        }
         let _ = live.shortcutsRevision
         var state = SettingsInputs.makeState(inputs)
         state.alsoAddToToday = sources.notes.dictationToToday

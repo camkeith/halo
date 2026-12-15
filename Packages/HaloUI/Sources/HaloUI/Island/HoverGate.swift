@@ -346,16 +346,13 @@ public struct HoverGate: Sendable {
         if recentMoves.count > 16 { recentMoves.removeFirst(recentMoves.count - 16) }
     }
 
-    /// Within 50 ms, |vx| > 2|vy| and speed > 150 pt/s.
+    /// Within 50 ms, |vx| > 2|vy| and speed > 150 pt/s (`SweepFilter`, shared with the notch membrane).
     private func isSweep(at time: TimeInterval) -> Bool {
         guard recentMoves.count >= 2, let first = recentMoves.first, let last = recentMoves.last else {
             return false
         }
-        let dt = last.t - first.t
-        guard dt > 1e-4 else { return false }
-        let dx = last.p.x - first.p.x
-        let dy = last.p.y - first.p.y
-        return abs(dx) > Island.gateSweepVxOverVy * abs(dy) && hypot(dx, dy) / dt > Island.gateSweepSpeedPts
+        return SweepFilter.isSweep(
+            from: SweepFilter.Move(time: first.t, point: first.p), to: SweepFilter.Move(time: last.t, point: last.p))
     }
 
     private func speedEMA() -> CGFloat {

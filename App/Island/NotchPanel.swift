@@ -123,13 +123,16 @@ final class NotchPanelContent: NSView {
         CATransaction.begin()
         host.rootView = NotchContentView(state: state, level: level, actions: actions, meterActivity: meterActivity)
         host.stateValue = state.accessibilityValue
+        host.membraneOnly = state.membraneOnly
         host.appearance = NSAppearance(named: state.increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
         hull.setIncreaseContrast(state.increaseContrast)
         hull.setLowerEdge(state.lowerEdge, highContrast: state.increaseContrast)
         if !state.fadesReadyWings { clearReadyFade() }
         // Timer and state changes must not interrupt or restart an in-flight hull transition.
         if target != hull.target || hull.hull.path == nil {
-            let keyframes = hull.apply(target, spring: spring, crossFade: state.reduceMotion, at: time)
+            let keyframes = hull.apply(
+                target, spring: spring, crossFade: state.reduceMotion,
+                edgeFollowsSwell: state.membraneOnly && state.increaseContrast, at: time)
             if state.fadesReadyWings, let keyframes { fadeReadyWings(state, along: keyframes) }
         }
         #if DEBUG
@@ -186,8 +189,18 @@ final class NotchHostingView: NSHostingView<NotchContentView> {
     /// The panel's one accessibility group, "Halo", whose value is the state (report 17 §6.1): "Listening, into
     /// Slack", a notice's title. Set with each frame; pointer-only reveals post nothing.
     var stateValue = ""
+    /// Only the notch membrane is drawn (add-notch-membrane M13): the panel hangs over other apps while the pointer
+    /// rests in the band, so it is no accessibility element and exposes no children. Its content then has no body, so
+    /// it has no tooltips either.
+    var membraneOnly = false {
+        didSet {
+            guard membraneOnly != oldValue else { return }
+            NSAccessibility.post(element: self, notification: .layoutChanged)
+        }
+    }
 
-    override func isAccessibilityElement() -> Bool { true }
+    override func isAccessibilityElement() -> Bool { !membraneOnly }
+    override func accessibilityChildren() -> [Any]? { membraneOnly ? [] : super.accessibilityChildren() }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { "Halo" }
     override func accessibilityValue() -> Any? { stateValue }
@@ -263,4 +276,69 @@ final class NotchSensorView: NSView {
         if event.modifierFlags.contains(.control) { onSecondaryClick?(event) } else { onClick?() }
     }
     override func rightMouseDown(with event: NSEvent) { onSecondaryClick?(event) }
+}
+
+/// The approach window (add-notch-membrane M1): the housing plus the 72 pt band on the left, right and bottom, at
+/// level 27, behind the hull panel and the sensor. It never takes a click (`ignoresMouseEvents` is set once and never
+/// changed), but its one tracking area still sees the pointer moving inside it, which the spike measured to cost
+/// nothing while the pointer is still or elsewhere. Its fill is the hull at `approachAlpha`: a `.clear` window loses
+/// most tracking events.
+final class NotchApproachWindow: NSPanel {
+    let approach = NotchApproachView()
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init(metrics: NotchMetrics) {
+        super.init(
+            contentRect: IslandPanelSpec.approachRect(metrics: metrics), styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: true)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        isFloatingPanel = true
+        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
+        hidesOnDeactivate = false
+        isMovable = false
+        isReleasedWhenClosed = false
+        hasShadow = false
+        isOpaque = false
+        animationBehavior = .none
+        ignoresMouseEvents = true
+        backgroundColor = HaloTokens.Color.islandHull.nsColor.withAlphaComponent(IslandPanelSpec.approachAlpha)
+        sharingType = .none
+        unregisterDraggedTypes()
+        contentView = approach
+    }
+
+    /// Clicks always pass through; nothing may turn that off.
+    override var ignoresMouseEvents: Bool {
+        get { super.ignoresMouseEvents }
+        set { super.ignoresMouseEvents = true }
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    func update(metrics: NotchMetrics) {
+        setFrame(IslandPanelSpec.approachRect(metrics: metrics), display: false)
+    }
+}
+
+/// The approach window's tracking area: motion is a membrane sample; an exit only asks the renderer to read the
+/// pointer once (the hull panel and the sensor sit in front of it, so an exit is not a band exit). Entry is never
+/// motion: a window ordered in under a still pointer must not grow a swell (M6).
+final class NotchApproachView: NSView {
+    var onMove: (() -> Void)?
+    var onExit: (() -> Void)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        let options: NSTrackingArea.Options = [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect]
+        addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
+    }
+
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityChildren() -> [Any]? { [] }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func mouseMoved(with event: NSEvent) { onMove?() }
+    override func mouseExited(with event: NSEvent) { onExit?() }
 }

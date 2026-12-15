@@ -347,6 +347,24 @@ import Testing
 
     // MARK: Notch (improve-notch-island D20, task 13.2)
 
+    /// add-notch-membrane M15: Reduce Motion removes the membrane, so the footnote drops its sentence and reads as
+    /// before the membrane; On click is unchanged either way.
+    @Test func openNotchFootnoteDescribesTheMembraneOnlyWithoutReduceMotion() {
+        var reduced = state { $0.showControlsChord = "⌃⇧⌘N" }
+        reduced.reduceMotion = true
+        #expect(
+            reduced.openNotchFootnote
+                == "Point at the notch, or press ⌃⇧⌘N, for Paste, Copy and more. Full-screen apps and an auto-hiding "
+                + "menu bar always open on click.")
+        var motion = reduced
+        motion.reduceMotion = false
+        #expect(motion.openNotchFootnote.contains("As you approach, the notch leans toward the pointer."))
+        reduced.openNotch = .click
+        motion.openNotch = .click
+        #expect(reduced.openNotchFootnote == "Click the notch, or press ⌃⇧⌘N, for Paste, Copy and more.")
+        #expect(motion.openNotchFootnote == reduced.openNotchFootnote)
+    }
+
     @Test func notchFootersNameTheBoundChords() {
         let bound = state {
             $0.showControlsChord = "⌃⇧⌘N"
@@ -355,8 +373,8 @@ import Testing
         #expect(bound.presentingFootnote == "Screen sharing can capture the notch. Presenting? ⌃⇧⌘H hides Halo.")
         #expect(
             bound.openNotchFootnote
-                == "Point at the notch, or press ⌃⇧⌘N, for Paste, Copy and more. Full-screen apps and an auto-hiding "
-                + "menu bar always open on click.")
+                == "Point at the notch, or press ⌃⇧⌘N, for Paste, Copy and more. As you approach, the notch leans "
+                + "toward the pointer. Full-screen apps and an auto-hiding menu bar always open on click.")
         var click = bound
         click.openNotch = .click
         #expect(click.openNotchFootnote == "Click the notch, or press ⌃⇧⌘N, for Paste, Copy and more.")
@@ -364,8 +382,8 @@ import Testing
         #expect(unbound.openNotch == .hover)
         #expect(
             unbound.openNotchFootnote
-                == "Point at the notch for Paste, Copy and more. Full-screen apps and an auto-hiding menu bar always "
-                + "open on click.")
+                == "Point at the notch for Paste, Copy and more. As you approach, the notch leans toward the pointer. "
+                + "Full-screen apps and an auto-hiding menu bar always open on click.")
         #expect(unbound.presentingFootnote.hasPrefix("Screen sharing can capture the notch."))
         #expect(S.OpenNotch.allCases.map(\.title) == ["On hover", "On click"])
         #expect(S.OpenNotch.allCases.map(\.rawValue) == ["hover", "click"])

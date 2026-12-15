@@ -508,6 +508,11 @@ def parse_tokens(text):
         island = mapping(document.get("island"), "island")
         for key in ("ghostOpacity",):
             result.island_opacities[key] = number(island.get(key), f"island.{key}", 0, 1)
+        if "membrane" in island:
+            # The notch membrane's Increase Contrast edge fades in with the drawn bulge and is fully opaque from
+            # edgeFull on, so edgeFull is at most 1 pt (add-notch-membrane M11).
+            membrane = mapping(island.get("membrane"), "island.membrane")
+            number(membrane.get("edgeFull"), "island.membrane.edgeFull", 0, 1)
     except InvalidInput as error:
         result.diagnostics.append(error.diagnostic)
     for section, reader in MIRROR_READERS.items():
@@ -844,6 +849,8 @@ COMPONENT_USES = {
         "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
     },
     "island-ask-ring": {"color": ("nontext", "ink-2", "island-hull"), "countColor": ("text", "ink-2", "island-hull")},
+    # The notch membrane's Increase Contrast lower edge (add-notch-membrane M11), measured in the darkHC slot.
+    "island-membrane-edge": {"color": ("nontext", "border", "island-hull")},
     "graph-node": {"backgroundColor": ("nontext", "surface"), "borderColor": ("nontext", "ink-3", "ground", "strata-band-b")},
     "graph-node-selected": {
         "backgroundColor": ("nontext", "surface"), "borderColor": ("nontext", "ink", "ground", "strata-band-b"),

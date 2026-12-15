@@ -2,19 +2,32 @@ import CoreGraphics
 import Foundation
 
 /// The four silhouette parameters: half-width w (to the walls), depth d, ear e and bottom corner r
-/// (improve-notch-island D2).
+/// (improve-notch-island D2), plus the membrane's three (add-notch-membrane M4), each 0 for every other state:
+/// `tilt` moves the right wall out and the left wall in by the same amount (right wall at w + tilt, left at
+/// w − tilt), `swell` is the lower edge's Gaussian bulge below d and `swellX` its centre.
 public struct NotchShape: Sendable, Equatable {
     public var w: CGFloat
     public var d: CGFloat
     public var e: CGFloat
     public var r: CGFloat
+    public var tilt: CGFloat
+    public var swell: CGFloat
+    public var swellX: CGFloat
 
-    public init(w: CGFloat, d: CGFloat, e: CGFloat, r: CGFloat) {
+    public init(
+        w: CGFloat, d: CGFloat, e: CGFloat, r: CGFloat, tilt: CGFloat = 0, swell: CGFloat = 0, swellX: CGFloat = 0
+    ) {
         self.w = w
         self.d = d
         self.e = e
         self.r = r
+        self.tilt = tilt
+        self.swell = swell
+        self.swellX = swellX
     }
+
+    /// True when the shape needs the membrane form of the path (a non-zero swell or tilt).
+    public var usesMembraneForm: Bool { abs(swell) > 1e-6 || abs(tilt) > 1e-6 }
 
     /// Wall-to-wall width.
     public var wallToWall: CGFloat { 2 * w }
