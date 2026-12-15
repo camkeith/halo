@@ -88,7 +88,7 @@ final class HourglassMarkView: NSView {
     private let goldMask = CAShapeLayer()
     private let streakHost = CALayer()
     private let streakMask = CAShapeLayer()
-    let streaks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
+    private(set) var streaks: [CAShapeLayer] = []
     nonisolated(unsafe) private var link: CADisplayLink?
     #if DEBUG
         var hasRunningDisplayLink: Bool { link?.isPaused == false }
@@ -377,21 +377,14 @@ final class HourglassMarkView: NSView {
         streakHost.mask = streakMask
         streakHost.isHidden = true
         turn.addSublayer(streakHost)
-        for shape in streaks {
-            shape.fillColor = nil
-            shape.lineCap = .round
-            shape.lineJoin = .round
-            shape.shadowOpacity = 0
-            shape.shadowRadius = 0
-            shape.opacity = 0
-            streakHost.addSublayer(shape)
-        }
+        syncStreakLayers(3)
         applyGeometry()
         applyColors(gold: true)
     }
 
     /// Above this ribbon height the mark draws the thick master's silhouette (ribbon and inner faces), so a large
     /// live mark has the glossy mark's weight; the brand keeps its optical small renditions up to 32 pt.
+    /// The writing streak widens with that silhouette. At this height and below it keeps the 18 pt widths.
     static let silhouetteAbove: CGFloat = 32
 
     /// The ribbon, its masks and the centerline at `ribbonHeight`, scaled from the 18 pt samples.
@@ -578,43 +571,106 @@ final class HourglassMarkView: NSView {
         CATransaction.commit()
     }
 
+    /// One gold streak on the centerline, with no shadow. The head is wider than the ribbon, so the mask clips a
+    /// clean segment and the tail narrows. On the thick silhouette the same head, middle and tail grow together,
+    /// and the taper is filled in so each step is at most a point.
     private func startStreak() {
-        let k = scaleFactor
-        let length = max(HourglassPath.metrics().centerlineLength * k, 1)
-        let widths = (
-            FloatingBarMotion.streakWidths.0 * k, FloatingBarMotion.streakWidths.1 * k,
-            FloatingBarMotion.streakWidths.2 * k
-        )
-        let head = length * 0.16
-        let specs: [(CGFloat, CGFloat, CGFloat)] = [
-            (widths.0, head, 0),
-            (widths.1, head * 0.62, head * 0.28),
-            (widths.2, head * 0.34, head * 0.55),
-        ]
+        let length = max(HourglassPath.metrics().centerlineLength * scaleFactor, 1)
+        let strokes = streakStrokes(length: length)
+        syncStreakLayers(strokes.count)
         let mark = resolve(palette.streak)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         streakHost.isHidden = false
-        for (shape, spec) in zip(streaks, specs) {
-            shape.lineWidth = spec.0
-            let gap = max(length - spec.1, 1)
-            shape.lineDashPattern = [NSNumber(value: Double(spec.1)), NSNumber(value: Double(gap))]
-            shape.lineDashPhase = spec.2
+        for (shape, stroke) in zip(streaks, strokes) {
+            shape.lineWidth = stroke.width
+            let gap = max(length - stroke.dash, 1)
+            shape.lineDashPattern = [NSNumber(value: Double(stroke.dash)), NSNumber(value: Double(gap))]
+            shape.lineDashPhase = stroke.phase
             shape.opacity = 1
             shape.strokeColor = mark
         }
         CATransaction.commit()
-        for (shape, spec) in zip(streaks, specs) {
+        for (shape, stroke) in zip(streaks, strokes) {
             guard shape.animation(forKey: "dash") == nil else { continue }
             let anim = CABasicAnimation(keyPath: "lineDashPhase")
-            anim.fromValue = spec.2
-            anim.toValue = spec.2 - length
+            anim.fromValue = stroke.phase
+            anim.toValue = stroke.phase - length
             anim.duration = FloatingBarMotion.streakLoop
             anim.timingFunction = CAMediaTimingFunction(name: .linear)
             anim.repeatCount = .infinity
             anim.isRemovedOnCompletion = false
             shape.add(anim, forKey: "dash")
         }
+    }
+
+    /// Head, middle and tail. Dash length and phase are fractions of the head dash, matching the 18 pt streak.
+    private func streakStrokes(length: CGFloat) -> [StreakStroke] {
+        let scale = scaleFactor
+        let growth = ribbonHeight > Self.silhouetteAbove ? HourglassPath.writingStreakGrowth : 1
+        let authored = [
+            FloatingBarMotion.streakWidths.0, FloatingBarMotion.streakWidths.1, FloatingBarMotion.streakWidths.2,
+        ]
+        let dashFractions: [(CGFloat, CGFloat)] = [(1, 0), (0.62, 0.28), (0.34, 0.55)]
+        let head = length * 0.16
+        let controls = zip(authored, dashFractions).map { width, dash in
+            StreakStroke(width: width * scale * growth, dash: head * dash.0, phase: head * dash.1)
+        }
+        guard growth > 1, let first = controls.first, let last = controls.last else { return controls }
+        // A point is the largest step that still reads as one edge. The head-to-middle drop is the steep one.
+        let maxStep: CGFloat = 1
+        let widest = zip(controls, controls.dropFirst()).map { $0.width - $1.width }.max() ?? 0
+        let perSegment = max(1, Int((widest / maxStep).rounded(.up)))
+        let count = perSegment * (controls.count - 1) + 1
+        guard count > controls.count else { return controls }
+        return (0..<count).map { index in
+            if index == 0 { return first }
+            if index == count - 1 { return last }
+            return blend(controls, CGFloat(index) / CGFloat(count - 1))
+        }
+    }
+
+    private func blend(_ controls: [StreakStroke], _ t: CGFloat) -> StreakStroke {
+        let scaled = min(CGFloat(controls.count - 1), max(0, t * CGFloat(controls.count - 1)))
+        let lower = min(controls.count - 2, Int(scaled))
+        let local = scaled - CGFloat(lower)
+        let start = controls[lower]
+        let end = controls[lower + 1]
+        return StreakStroke(
+            width: start.width + (end.width - start.width) * local,
+            dash: start.dash + (end.dash - start.dash) * local,
+            phase: start.phase + (end.phase - start.phase) * local)
+    }
+
+    private func syncStreakLayers(_ count: Int) {
+        while streaks.count < count {
+            let shape = CAShapeLayer()
+            shape.fillColor = nil
+            shape.lineCap = .round
+            shape.lineJoin = .round
+            shape.shadowOpacity = 0
+            shape.shadowRadius = 0
+            shape.opacity = 0
+            if let template = streaks.first {
+                shape.path = template.path
+                shape.bounds = template.bounds
+                shape.position = template.position
+                shape.contentsScale = template.contentsScale
+            }
+            streakHost.addSublayer(shape)
+            streaks.append(shape)
+        }
+        while streaks.count > count {
+            let extra = streaks.removeLast()
+            extra.removeAllAnimations()
+            extra.removeFromSuperlayer()
+        }
+    }
+
+    private struct StreakStroke {
+        var width: CGFloat
+        var dash: CGFloat
+        var phase: CGFloat
     }
 
     private func stopStreak() {

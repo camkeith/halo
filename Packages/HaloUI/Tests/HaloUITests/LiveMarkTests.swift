@@ -33,16 +33,51 @@ import Testing
         #expect(abs(view.fillHeight - FloatingBarReducer.fillFraction(-12) * 75) < 0.01)
     }
 
-    @Test func streakWidthsScale() {
+    @Test func thickSilhouetteNeedsAWiderStreak() {
+        #expect(FloatingBarMotion.streakWidths.0 > HourglassPath.ribbonCoverWidth)
+        #expect(HourglassPath.silhouetteCoverWidth > FloatingBarMotion.streakWidths.0)
+        #expect(HourglassPath.writingStreakGrowth > 1)
+    }
+
+    @Test func plateStreakCoversTheLobeAndTapers() {
         let view = plateView()
         view.apply(FloatingBarModel(kind: .writing(labeled: false), showStreak: true, startedAt: t0))
         let k: CGFloat = 75 / 18
-        let expected = [2.4 * k, 1.4 * k, 0.7 * k]
+        let growth = HourglassPath.writingStreakGrowth
         let widths = view.streaks.map(\.lineWidth)
-        #expect(widths.count == 3)
-        for (width, want) in zip(widths, expected) {
-            #expect(abs(width - want) < 0.0001)
+        let head = 2.4 * k * growth
+        let tail = 0.7 * k * growth
+        #expect(widths.count > 3)
+        #expect(abs((widths.first ?? 0) - head) < 0.01)
+        #expect(abs((widths.last ?? 0) - tail) < 0.01)
+        #expect((widths.first ?? 0) > HourglassPath.silhouetteCoverWidth * k)
+        #expect((widths.last ?? 0) < HourglassPath.silhouetteCoverWidth * k)
+        for pair in zip(widths, widths.dropFirst()) {
+            #expect(pair.0 > pair.1)
+            #expect(pair.0 - pair.1 <= 1.001)
         }
+        let length = HourglassPath.metrics().centerlineLength * k
+        #expect(abs((view.streaks.first?.lineDashPhase ?? -1) - 0) < 0.001)
+        #expect(abs((view.streaks.last?.lineDashPhase ?? 0) - length * 0.16 * 0.55) < 0.01)
+        let mark = color(HaloTokens.Color.markLight, for: view)
+        for stroke in view.streaks {
+            #expect(stroke.shadowOpacity == 0)
+            #expect(stroke.shadowRadius == 0)
+            #expect(stroke.lineCap == .round)
+            #expect(stroke.strokeColor == mark)
+            #expect(stroke.animation(forKey: "dash") != nil)
+        }
+    }
+
+    @Test func streakStaysThinAt32Points() {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 48, height: 48))
+        view.ribbonHeight = HourglassMarkView.silhouetteAbove
+        view.apply(FloatingBarModel(kind: .writing(labeled: false), showStreak: true, startedAt: t0))
+        let k = HourglassMarkView.silhouetteAbove / 18
+        #expect(view.streaks.count == 3)
+        #expect(abs(view.streaks[0].lineWidth - 2.4 * k) < 0.0001)
+        #expect(abs(view.streaks[1].lineWidth - 1.4 * k) < 0.0001)
+        #expect(abs(view.streaks[2].lineWidth - 0.7 * k) < 0.0001)
     }
 
     @Test func defaultHeightKeepsTheBarsNumbers() throws {
@@ -355,9 +390,13 @@ import Testing
     }
 
     private func inkColor(for view: NSView) -> CGColor {
-        var color = HaloTokens.Color.ink3.nsColor.cgColor
+        color(HaloTokens.Color.ink3, for: view)
+    }
+
+    private func color(_ token: ColorToken, for view: NSView) -> CGColor {
+        var color = token.nsColor.cgColor
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            color = HaloTokens.Color.ink3.nsColor.cgColor
+            color = token.nsColor.cgColor
         }
         return color
     }
