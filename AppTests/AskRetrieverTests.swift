@@ -144,7 +144,8 @@ import Testing
     /// transcript is grounded in that transcript, not dropped for a title that does not match.
     @Test func lookInOffersMeetingsOnceTheSectionShips() {
         #expect(AskSession.shippedKinds(.shipping) == [.meetings, .dictations, .chats])
-        #expect(AskSession.shippedKinds(LibrarySectionRegistry(shipped: [.home, .dictations])) == [.dictations, .chats])
+        let withoutMeetings = LibrarySectionRegistry(shipped: [.home, .dictations])
+        #expect(AskSession.shippedKinds(withoutMeetings) == [.dictations, .chats])
     }
 
     @Test func aMeetingFoundByItsTranscriptGroundsAPassage() async throws {

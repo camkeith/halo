@@ -56,9 +56,12 @@
                 // An hour of conversation: the final pass shows in the header, above rows that run past the window.
                 return make(phase: .writing, duration: 3_600_000, segments: segments(final: false, repeats: 40))
             case .failed:
-                return make(
+                // Retention erases a failed meeting's audio 7 days after it ended, and the note names the day (#193).
+                var input = make(
                     phase: .failed(stoppedMilliseconds: 1_122_000), duration: 2_530_000,
                     segments: segments(final: false))
+                input.audioDeletedOn = input.startedAt.addingTimeInterval(2_530 + 7 * 86_400)
+                return input
             case .languageNote:
                 var input = make(phase: .writing, duration: 1_806_000, segments: [])
                 input.title = "Tokyo office check-in"
