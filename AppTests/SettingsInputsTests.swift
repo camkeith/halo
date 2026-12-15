@@ -433,9 +433,14 @@ import Testing
         settings.language = .de
         let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
         history.store = FakeHistoryCounts()
+        defaults.set(3.0, forKey: PlaybackKind.dictation.speedDefaultsKey)
+        let player = TranscriptPlayer(
+            output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: defaults)
         await AppDelegate.resetSettings(
             dictation: settings, cleanup: cleanup, personalization: PersonalizationSettings(defaults: defaults),
-            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, shortcuts: {})
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, player: player, shortcuts: {})
+        // add-transcript-player D2: the remembered speeds too.
+        #expect(defaults.object(forKey: PlaybackKind.dictation.speedDefaultsKey) == nil)
 
         // A fresh read of the stored values, so the test sees what the next launch would.
         let stored = CleanupSettings(defaults: defaults)
@@ -464,7 +469,8 @@ import Testing
         await AppDelegate.resetSettings(
             dictation: DictationSettings(defaults: defaults, globe: { .doNothing }),
             cleanup: CleanupSettings(defaults: defaults), personalization: PersonalizationSettings(defaults: defaults),
-            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, shortcuts: { calls.shortcuts += 1 })
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, player: nil,
+            shortcuts: { calls.shortcuts += 1 })
         #expect(calls.shortcuts == 1)
     }
 
@@ -504,7 +510,7 @@ import Testing
         model.store = counts
         await AppDelegate.resetSettings(
             dictation: dictation, cleanup: CleanupSettings(defaults: defaults), personalization: personalization,
-            alwaysOn: alwaysOn, history: model, shortcuts: {})
+            alwaysOn: alwaysOn, history: model, player: nil, shortcuts: {})
         #expect(model.state.confirmation == nil)
         // add-personalization D16: both learning switches come back on; the dictionary is library data and stays.
         #expect(personalization.learn)
@@ -865,7 +871,9 @@ import Testing
         let settings = temporaryHistorySettings()
         let list = DictationsModel(
             retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
-            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            player: TranscriptPlayer(
+                output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
+            history: nil,
             pasteboard: PasteboardWriter(
                 pasteboard: NSPasteboard(name: NSPasteboard.Name("halo-settings-tests-\(UUID().uuidString)")),
                 sourceBundleID: "io.github.camkeith.halo.dev"),

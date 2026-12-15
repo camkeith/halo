@@ -403,7 +403,7 @@ import Testing
     func noTextFieldOnlyReportsActualDelivery(failFinish: Bool, failCopy: Bool) async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(
             DictationHistoryTests.StoreDouble(library.store, failFinish: failFinish ? .fileSystem : nil))
         let fixture = BarFixture(history: history.sink, noTextField: true, failCopy: failCopy)
@@ -845,7 +845,7 @@ import Testing
     func transcriptionFailureOffersRetryOnlyForCommittedReadableAudio(audio: RetryAudio) async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let journal = DictationHistoryTests.StoreDouble(library.store, failAppend: audio == .missing) { id in
             guard audio == .unreadable else { return }
             let record = try await library.store.dictation(id: DictationHistory.key(id))

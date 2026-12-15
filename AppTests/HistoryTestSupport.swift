@@ -54,6 +54,14 @@ struct TemporaryStore {
         clock: SystemInsertionClock())
 }
 
+/// A private defaults suite, so the player's remembered speed never touches the app's real defaults.
+func temporaryDefaults() -> UserDefaults {
+    let name = "halo-player-tests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    return defaults
+}
+
 @MainActor func temporaryHistorySettings() -> DictationHistorySettings {
     let name = "halo-history-tests-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: name)!

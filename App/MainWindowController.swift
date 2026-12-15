@@ -20,6 +20,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private var confirmingChatDeletion = false
     var askComposerField: AskComposerFieldHandle? { ask?.composerField }
     var askNotices: AskNotices? { ask?.notices }
+    /// Shown and not closed since. A closed window keeps its navigation path, so the path alone does not say it.
+    private var isOpen = false
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(
@@ -46,6 +48,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // Retry's "Undo Retry" goes on the window's own undo stack (add-dictation-history D9).
         dictations?.undoManager = window.undoManager
         observeOverlay()
+        observeShownDetail()
     }
 
     /// The main window without a saved frame, showing `state` and never opening the library. The snapshot tool
@@ -61,6 +64,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func show() {
+        isOpen = true
+        dictations?.detailShown(shownDetail)
         ask?.beginCopyPresentation()
         present(window)
     }
@@ -212,6 +217,50 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         LibraryOwnerViews.correctableDictation(library: model, dictations: dictations)
     }
 
+    // MARK: Controls (add-transcript-player D13)
+
+    @objc func togglePlayback(_ sender: Any?) {
+        guard let dictations else { return }
+        if dictations.player.isPlaying {
+            dictations.player.pause()
+        } else if let id = playableDictation {
+            Task { await dictations.play(id: id) }
+        }
+    }
+    @objc func skipBackPlayback(_ sender: Any?) { dictations?.skipPlayback(by: -5) }
+    @objc func skipForwardPlayback(_ sender: Any?) { dictations?.skipPlayback(by: 5) }
+    @objc func slowerPlayback(_ sender: Any?) { dictations?.player.slower() }
+    @objc func fasterPlayback(_ sender: Any?) { dictations?.player.faster() }
+
+    static let playbackActions: Set<Selector> = [
+        #selector(togglePlayback(_:)), #selector(skipBackPlayback(_:)), #selector(skipForwardPlayback(_:)),
+        #selector(slowerPlayback(_:)), #selector(fasterPlayback(_:)),
+    ]
+
+    /// The dictation Controls › Play plays: the shown detail's, or the row selected in Dictations.
+    private var playableDictation: String? {
+        LibraryOwnerViews.playableDictation(library: model, dictations: dictations)
+    }
+
+    /// Whether `action` has something to act on. Pause reaches a dictation that plays on after its detail closed; the
+    /// skips need a loaded recording, which a row that is only selected does not have (D9).
+    func canPerformPlayback(_ action: Selector) -> Bool {
+        guard let player = dictations?.player else { return false }
+        if action == #selector(skipBackPlayback(_:)) || action == #selector(skipForwardPlayback(_:)) {
+            return player.loadedID != nil
+        }
+        return player.isPlaying || playableDictation != nil
+    }
+
+    /// The Controls items act only while no text is being edited and no control outside the player has focus, so the
+    /// brackets reach a search field, a sheet or a focused button as usual. A list is an `NSControl` too and keeps them.
+    static func playbackEnabled(canControl: Bool, firstResponder: NSResponder?) -> Bool {
+        guard canControl else { return false }
+        if let text = firstResponder as? NSTextView { return !text.isEditable }
+        guard let control = firstResponder as? NSControl, !(control is NSTableView) else { return true }
+        return sequence(first: control as NSView, next: \.superview).contains { $0 is TranscriptPlayerView }
+    }
+
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
@@ -221,6 +270,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if menuItem.action == #selector(attachAskFiles(_:)) { return attachFilesAction != nil }
         if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
+        if let action = menuItem.action, Self.playbackActions.contains(action) {
+            guard NSApp.keyWindow === window else { return false }
+            return Self.playbackEnabled(
+                canControl: canPerformPlayback(action), firstResponder: window.firstResponder)
+        }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)
     }
@@ -228,6 +282,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Playback stops when the window closes (add-dictation-history D8), and so does the Timeline's minute clock.
     func windowWillClose(_ notification: Notification) {
         ask?.endCopyPresentation()
+        isOpen = false
         dictations?.stopPlayback()
         ask?.retireWebPresentation()
         model.setWindowVisible(false)
@@ -240,6 +295,29 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The Timeline's clock moves each minute only while the window is visible (improve-timeline D13).
     func windowDidChangeOcclusionState(_ notification: Notification) {
         model.setWindowVisible(window.occlusionState.contains(.visible))
+    }
+
+    // MARK: The shown dictation (add-transcript-player D9)
+
+    /// The dictation whose detail this open window shows, or nil. Only its recording is decrypted.
+    private var shownDetail: String? {
+        guard isOpen, case .item(.dictation, let id)? = model.state.path.last else { return nil }
+        return id
+    }
+
+    /// Tells the Dictations model each time the shown detail changes. Read from the navigation path rather than from
+    /// the detail's appearance, which SwiftUI does not report when the window closes.
+    private func observeShownDetail() {
+        guard dictations != nil else { return }
+        withObservationTracking {
+            _ = model.state.path
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.dictations?.detailShown(self.shownDetail)
+                self.observeShownDetail()
+            }
+        }
     }
 
     // MARK: Focus around the overlay (D10)

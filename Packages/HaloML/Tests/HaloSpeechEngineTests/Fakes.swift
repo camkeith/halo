@@ -32,6 +32,36 @@ final class Gate: Sendable {
     }
 }
 
+/// A counting semaphore for tests: `acquire()` waits until `release()` grants a permit.
+final class Permits: Sendable {
+    private let state = Mutex<(available: Int, waiters: [CheckedContinuation<Void, Never>])>((0, []))
+
+    func acquire() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = state.withLock { state in
+                if state.available > 0 {
+                    state.available -= 1
+                    return true
+                }
+                state.waiters.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func release(_ count: Int = 1) {
+        let resumed = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            var resumed: [CheckedContinuation<Void, Never>] = []
+            for _ in 0..<count {
+                if state.waiters.isEmpty { state.available += 1 } else { resumed.append(state.waiters.removeFirst()) }
+            }
+            return resumed
+        }
+        for waiter in resumed { waiter.resume() }
+    }
+}
+
 /// Polls `condition` for up to five seconds and records an issue if it never holds.
 func eventually(
     _ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ condition: @Sendable () async -> Bool
@@ -97,16 +127,26 @@ final class FakeRunner: ParakeetRunner {
     let appends = AppendTracker()
     /// What each boosted sliding session reports from its windows.
     let slidingReplacements: [BoostReplacement]
+    /// The token timings each batch pass returns (add-transcript-player D4).
+    let timings: @Sendable ([Float]) -> [TokenTiming]
+    /// When set, each batch pass waits for one permit before it returns.
+    let permits: Permits?
 
     init(
         transcribeGate: Gate? = nil, prewarmGate: Gate? = nil,
         text: @escaping @Sendable ([Float]) -> String = { _ in "fake text" },
-        slidingReplacements: [BoostReplacement] = []
+        slidingReplacements: [BoostReplacement] = [],
+        timings: @escaping @Sendable ([Float]) -> [TokenTiming] = { _ in
+            [TokenTiming(token: "fake", tokenId: 1, startTime: 0, endTime: 0.1, confidence: 1)]
+        },
+        permits: Permits? = nil
     ) {
         self.transcribeGate = transcribeGate
         self.prewarmGate = prewarmGate
         self.text = text
         self.slidingReplacements = slidingReplacements
+        self.timings = timings
+        self.permits = permits
     }
 
     func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> ParakeetPass {
@@ -117,9 +157,8 @@ final class FakeRunner: ParakeetRunner {
             $0.transcribePriorities.append(priority)
         }
         await transcribeGate?.wait()
-        return ParakeetPass(
-            text: text(samples),
-            tokenTimings: [TokenTiming(token: "fake", tokenId: 1, startTime: 0, endTime: 0.1, confidence: 1)])
+        await permits?.acquire()
+        return ParakeetPass(text: text(samples), tokenTimings: timings(samples))
     }
 
     func makeSlidingSession(language: DictationLanguage, boost: (any BoostSession)?) async throws

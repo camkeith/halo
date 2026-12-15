@@ -196,6 +196,8 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var confirmingRetry: Bool
     /// Correct… was chosen from a menu for this dictation: the detail opens its sheet once (D11).
     public var opensCorrect = false
+    /// The transcript player (add-transcript-player D7); nil hides the row.
+    public var player: TranscriptPlayerState?
 
     public init(
         id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
@@ -206,8 +208,10 @@ public struct DictationDetailInput: Equatable, Sendable {
         retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
         correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
-        learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false
+        learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false,
+        player: TranscriptPlayerState? = nil
     ) {
+        self.player = player
         self.id = id
         self.createdAt = createdAt
         self.rawText = rawText
@@ -489,6 +493,8 @@ public struct DictationDetailState: Equatable, Sendable {
     public let retryConfirmation: String?
     /// Correct… was chosen from a menu: the detail opens its sheet and says so with `correctOpened`.
     public var opensCorrect = false
+    /// The transcript player row between the header and the text (add-transcript-player D11); nil without audio.
+    public var player: TranscriptPlayerState?
 
     /// The retry control's title: "Retry with <name>" for one engine, "Retry" for a menu.
     public var retryTitle: String? {
@@ -905,7 +911,9 @@ public struct DictationsViewState: Equatable, Sendable {
             notices.append(DictationsCopy.audioUnreadable)
         } else {
             if !done { notices.append(DictationsCopy.untranscribed) }
-            if let deleted = DictationsCopy.audioDeleted(input.audio) { notices.append(deleted) }
+            if let deleted = DictationsCopy.audioDeleted(input.audio) {
+                notices.append(deleted)
+            }
         }
         let corrected = input.correctedText != nil
         if done, differs, input.aiEditUndone, !corrected, input.isLastTranscript {
@@ -931,7 +939,8 @@ public struct DictationsViewState: Equatable, Sendable {
             learnedLine: done ? DictationsCopy.learnedLine(input.learned) : nil,
             learnedPairs: input.learned.count > 1 ? input.learned.map(DictationsCopy.willWrite) : [],
             retryConfirmation: input.confirmingRetry && corrected ? DictationsCopy.retryReplacesCorrection : nil,
-            opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty)
+            opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty,
+            player: readable ? input.player : nil)
     }
 
     /// Each live replacement found in the shown text by its occurrence, in text order; a replacement whose words are
@@ -957,7 +966,7 @@ public struct DictationsViewState: Equatable, Sendable {
     }
 
     /// The `occurrence`-th non-overlapping literal match of `target`, counted as the library counts them.
-    static func occurrence(_ occurrence: Int, of target: String, in text: String) -> Range<String.Index>? {
+    public static func occurrence(_ occurrence: Int, of target: String, in text: String) -> Range<String.Index>? {
         guard !target.isEmpty, occurrence >= 0 else { return nil }
         var start = text.startIndex
         var seen = 0
@@ -1069,6 +1078,10 @@ public struct DictationsActions: Sendable {
     public var requestCorrect: @MainActor @Sendable (String) -> Void
     /// The detail opened the sheet a menu asked for.
     public var correctOpened: @MainActor @Sendable () -> Void
+    /// The transcript player's actions (add-transcript-player D11).
+    public var player = TranscriptPlayerActions()
+    /// The app's player, read by the player row once per frame while playing.
+    public var playbackSource: @MainActor @Sendable () -> (any TranscriptPlaybackSource)? = { nil }
 
     public init(
         select: @escaping @MainActor @Sendable (String?) -> Void = { _ in },

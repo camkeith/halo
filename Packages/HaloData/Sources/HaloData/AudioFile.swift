@@ -55,12 +55,28 @@ enum AudioFile {
         return data
     }
 
+    /// The whole recording as an array (recovery and retry). Pre-sized from the frame headers so growth never frees
+    /// plaintext unzeroed; each frame's plaintext is zeroed after it is decoded (add-transcript-player D9). The array
+    /// it returns is outside that guarantee.
     static func readSamples(from url: URL, fileKey: SymmetricKey) throws -> [Float] {
+        let buffer = try readSampleBuffer(from: url, fileKey: fileKey)
+        defer { buffer.zero() }
+        return buffer.withSamples(in: 0..<buffer.count) { Array($0) } ?? []
+    }
+
+    /// Called with each frame's plaintext after it was zeroed (tests only).
+    @TaskLocal static var scratchObserver: (@Sendable (Data) -> Void)?
+
+    /// The whole recording in one zeroable buffer (add-transcript-player D9): the frame headers are read first to size
+    /// it, then each frame is decrypted straight into its slice and its plaintext zeroed before the next.
+    static func readSampleBuffer(from url: URL, fileKey: SymmetricKey) throws -> DecryptedSamples {
         let file = try Data(contentsOf: url)
         let (uuid, noncePrefix) = try parseHeader(file)
+        // Pass 1: validate the frame headers and sum the samples.
+        var frames: [(index: UInt32, start: Int, end: Int, samples: Int)] = []
         var offset = headerLength
-        var samples: [Float] = []
         var expected: UInt32 = 0
+        var total = 0
         while offset < file.count {
             guard offset + 12 <= file.count else { throw StoreError.invalidAudio }
             let index = readUInt32(file, at: offset)
@@ -72,27 +88,37 @@ enum AudioFile {
             let start = offset + 12
             let end = start + cipherCount
             guard end <= file.count else { throw StoreError.invalidAudio }
-            let payload = file.subdata(in: start..<end)
-            let tag = payload.suffix(16)
-            let ciphertext = payload.prefix(payload.count - 16)
-            let box = try AES.GCM.SealedBox(
-                nonce: try AES.GCM.Nonce(data: nonce(prefix: noncePrefix, index: index)),
-                ciphertext: ciphertext,
-                tag: tag
-            )
-            let plain = try AES.GCM.open(box, using: fileKey, authenticating: aad(recordingID: uuid, index: index))
-            guard plain.count == plainCount else { throw StoreError.invalidAudio }
-            let decoded: [Float]
-            do {
-                decoded = try SpeechAudioFormat.samples(from: plain)
-            } catch {
-                throw StoreError.invalidAudio
-            }
-            samples.append(contentsOf: decoded)
+            frames.append((index, start, end, plainCount / 4))
+            total += plainCount / 4
             offset = end
             expected += 1
         }
-        return samples
+        // Pass 2: decrypt each frame into its slice.
+        let buffer = DecryptedSamples(count: total)
+        var position = 0
+        do {
+            for frame in frames {
+                let payload = file.subdata(in: frame.start..<frame.end)
+                let box = try AES.GCM.SealedBox(
+                    nonce: try AES.GCM.Nonce(data: nonce(prefix: noncePrefix, index: frame.index)),
+                    ciphertext: payload.prefix(payload.count - 16),
+                    tag: payload.suffix(16)
+                )
+                var plain = try AES.GCM.open(
+                    box, using: fileKey, authenticating: aad(recordingID: uuid, index: frame.index))
+                defer {
+                    plain.resetBytes(in: 0..<plain.count)
+                    scratchObserver?(plain)
+                }
+                guard plain.count == frame.samples * 4 else { throw StoreError.invalidAudio }
+                try buffer.write(frame: plain, at: position)
+                position += frame.samples
+            }
+        } catch {
+            buffer.zero()
+            throw error
+        }
+        return buffer
     }
 
     /// Bytes on disk for one frame of `samples` samples.
@@ -118,8 +144,9 @@ enum AudioFile {
             openFrame(file, at: offset, index: index, recordingID: uuid, noncePrefix: noncePrefix, fileKey: fileKey)
         }
         while offset < file.count {
-            guard let frame = open(at: offset, index: expected),
-                let decoded = try? SpeechAudioFormat.samples(from: frame.plain)
+            // Each frame's plaintext and decoded copy are zeroed once appended (add-transcript-player D9).
+            guard var frame = open(at: offset, index: expected),
+                var decoded = try? SpeechAudioFormat.samples(from: frame.plain)
             else {
                 if expected == 0 { return (samples, offset, false, true) }
                 let full = frameLength(samples: samplesPerFrame)
@@ -133,6 +160,8 @@ enum AudioFile {
                 return (samples, offset, true, false)
             }
             samples.append(contentsOf: decoded)
+            frame.plain.resetBytes(in: 0..<frame.plain.count)
+            decoded.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
             offset = frame.end
             expected += 1
         }

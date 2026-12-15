@@ -48,7 +48,7 @@ import Testing
         if state == .purged { try await store.deleteDictation(id: sourceID) }
 
         let output = SampleOutput()
-        let player = DictationPlayer(output: output, clock: TestClock())
+        let player = TranscriptPlayer(output: output, clock: TestClock(), defaults: temporaryDefaults())
         let dictations = await DictationsModelTests().makeModel(
             store, speech: ScriptedSpeech([]).transcriber, player: player)
         defer { dictations.stopPlayback() }
@@ -129,7 +129,7 @@ import Testing
             sources: [.init(number: 7, kind: "dictation", itemID: sourceID, excerpt: quote, title: "Orchard")], at: now)
 
         let output = SampleOutput()
-        let player = DictationPlayer(output: output, clock: TestClock())
+        let player = TranscriptPlayer(output: output, clock: TestClock(), defaults: temporaryDefaults())
         let dictations = await DictationsModelTests().makeModel(
             store, speech: ScriptedSpeech([]).transcriber, player: player)
         defer { dictations.stopPlayback() }
@@ -201,15 +201,17 @@ import Testing
         return try #require(value(), sourceLocation: sourceLocation)
     }
 
-    private final class SampleOutput: DictationAudioOutput {
+    private final class SampleOutput: TranscriptAudioOutput {
         var samples: [Float]?
-        var playedSeconds: Double? { nil }
-        func play(_ buffer: AVAudioPCMBuffer, finished: @escaping @MainActor () -> Void) throws {
+        var rate: Float = 1
+        var onInterruption: (@MainActor () -> Void)?
+        var playedFrames: Int? { nil }
+        func play(_ buffer: AVAudioPCMBuffer, startFrame: Int, finished: @escaping @MainActor () -> Void) throws {
             let channel = try #require(buffer.floatChannelData?[0])
-            samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+            let frames = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+            samples = Array(frames[min(startFrame, frames.count)...])
         }
         func pause() {}
-        func resume() throws {}
         func stop() {}
     }
 
