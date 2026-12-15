@@ -529,8 +529,18 @@ public struct LibraryWindowState: Equatable, Sendable {
             }
     }
 
-    /// Gate bulk erasure in Ask-enabled builds until the mixed-kind operation is verified.
-    public var allowsEmptyTrash: Bool { !registry.shipped.contains(.ask) }
+    /// Empty Trash erases every trashed note and chat (add-ask D58), so it is offered whenever Trash holds anything.
+    public var allowsEmptyTrash: Bool { !trash.isEmpty }
+
+    /// Trash counted by kind in sidebar order: "3 chats", "1 note and 2 chats", "2 chats, 1 note and 4 dictations".
+    var trashCount: String {
+        let parts = ItemKind.allCases.compactMap { kind -> String? in
+            let count = trash.filter { $0.kind == kind }.count
+            return count > 0 ? kind.count(count) : nil
+        }
+        guard let last = parts.last else { return "0 items" }
+        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+    }
 
     func restorableTrashRows(in selection: Set<String>) -> [TrashRowState] {
         let rows = trashRows.filter { selection.contains($0.id) }
@@ -569,7 +579,11 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
         guard count > 0 else { return "" }
-        if case .section(.trash) = destination { return ItemKind.note.count(count) }
+        if case .section(.trash) = destination {
+            let kinds = Set(trash.map(\.kind))
+            if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
+            return "\(count) \(count == 1 ? "item" : "items")"
+        }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
     }
@@ -767,8 +781,15 @@ public struct LibraryWindowState: Equatable, Sendable {
                 title: "Delete '\(title)' now?", message: message, confirm: "Delete Now",
                 isDestructive: true)
         case .emptyTrash:
+            let chats = trash.filter { $0.kind == .chat }.count
+            let lost =
+                switch chats {
+                case 0: ""
+                case 1: "This deletes the chat, its messages, replies and unshared attachments. "
+                default: "This deletes the chats, their messages, replies and unshared attachments. "
+                }
             return LibraryAlertCopy(
-                title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
+                title: "Erase \(trashCount) now?", message: lost + "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
         case .deleteChat(_, let title):
             return LibraryAlertCopy(

@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import HaloData
+import Synchronization
 import os
 
 nonisolated protocol AskStreamingService: Sendable {
@@ -163,14 +164,23 @@ actor AskRunner: AskQuitWork {
     private var admission: AskAdmission<String>
     private var streamWaiters: [String: CheckedContinuation<Void, Never>] = [:]
     private var modelWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
-    private var runs: [String: Run] = [:]
-    private var unwrittenReplies: [String: UnwrittenReply] = [:]
+    private var runs: [String: Run] = [:] {
+        didSet { updateWorkBeforeQuit() }
+    }
+    private var unwrittenReplies: [String: UnwrittenReply] = [:] {
+        didSet { updateWorkBeforeQuit() }
+    }
     private var sessionWebReplies: [String: [String: SessionWebReply]] = [:]
     private var observers: [String: [UUID: AsyncStream<Update>.Continuation]] = [:]
     private var activityObservers: [UUID: AsyncStream<[String: Activity]>.Continuation] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
     private var refusedFollowUps: [String: RefusedFollowUp] = [:]
-    private var followUpRetries: [String: Task<Void, Never>] = [:]
+    private var followUpRetries: [String: Task<Void, Never>] = [:] {
+        didSet { updateWorkBeforeQuit() }
+    }
+    /// Whether Quit has anything to stop or save, kept in step with the state above so `applicationShouldTerminate`
+    /// can answer without awaiting the actor.
+    private nonisolated let workBeforeQuit = Mutex(false)
     private enum RemovalPhase { case checkingTrash, stoppingWork }
     private var removals: [String: RemovalPhase] = [:]
     private var recovery: Task<Int, Error>?
@@ -581,6 +591,15 @@ actor AskRunner: AskQuitWork {
             await task.value
         }
         for retry in retries { await retry.value }
+    }
+
+    /// A run (writing, queued or waiting for a model), a reply the library has not taken yet, or a follow-up being
+    /// saved. Idle, Quit terminates at once.
+    nonisolated func hasWorkBeforeQuit() -> Bool { workBeforeQuit.withLock { $0 } }
+
+    private func updateWorkBeforeQuit() {
+        let busy = !runs.isEmpty || !unwrittenReplies.isEmpty || !followUpRetries.isEmpty
+        workBeforeQuit.withLock { if $0 != busy { $0 = busy } }
     }
 
     func drainForQuit() async -> Bool {

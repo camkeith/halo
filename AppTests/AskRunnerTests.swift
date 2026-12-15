@@ -555,6 +555,28 @@ import Testing
         #expect(try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .done)
     }
 
+    /// Quit, logout and restart are not deferred once every reply is saved (add-ask D57).
+    @Test @MainActor func quitTerminatesAtOnceWhenEveryReplyIsSaved() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "Synthetic question")
+        let runner = AskRunner(store: fixture.store, service: Service(finalText: "Completed answer"), tier: .essentials)
+        let quit = AskQuit(
+            runner: runner,
+            present: { _ in
+                Issue.record("Idle Ask should not present a quit alert")
+                return .alertFirstButtonReturn
+            })
+        var deferred: [Bool] = []
+        #expect(quit.request { deferred.append($0) } == .terminateNow)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        await runner.waitForReply(in: chatID)
+        #expect(try await eventually { !runner.hasWorkBeforeQuit() })
+        #expect(quit.request { deferred.append($0) } == .terminateNow)
+        #expect(deferred.isEmpty)
+        #expect(try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .done)
+    }
+
     @Test @MainActor func quitSavesACompletedReplyInTerminationMode() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -566,6 +588,7 @@ import Testing
         try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
         await runner.waitForReply(in: chatID)
         try #require(await runner.preview(in: chatID)?.saveFailed == true)
+        #expect(runner.hasWorkBeforeQuit())
         await fault.allowFinish()
 
         let quit = AskQuit(

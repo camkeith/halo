@@ -350,6 +350,76 @@ import Vision
         #expect(try await store.trashRows().map(\.kind) == [.note])
     }
 
+    /// Empty Trash in the shipping build erases trashed chats through the store's purge path, and the window lets go
+    /// of them (add-ask D58).
+    @Test func emptyTrashErasesChatsInTheShippingBuild() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let bytes = Data("Trashed attachment".utf8)
+        let blob = AskDraftAttachment(data: bytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: blob.hash, name: "Trashed.txt")
+        var ids: [String] = []
+        for (index, attachments) in [[card], []].enumerated() {
+            let thread = AskThread.start(
+                text: "Trashed chat \(index)", attachments: attachments, lookIn: AskScope(shipped: [.dictations]),
+                at: now)
+            let id = try await store.createConversation(
+                firstVersion: try #require(thread.selectedPath().first), attachments: attachments.isEmpty ? [] : [blob],
+                at: now)
+            try await store.trashConversation(id: id, at: now)
+            ids.append(id)
+        }
+        let kept = AskThread.start(text: "Kept chat", lookIn: AskScope(shipped: [.dictations]), at: now)
+        let keptID = try await store.createConversation(
+            firstVersion: try #require(kept.selectedPath().first), attachments: [], at: now)
+        let library = LibraryWindowModel(
+            store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        let notices = AskNotices(visibility: { .init() }, openChat: { _, _ in false })
+        library.askNotices = notices
+        notices.completed(chatID: ids[0], title: "Trashed chat 0")
+        library.state.select(.section(.trash))
+        try #require(library.state.trashRows.map(\.kind) == [.chat, .chat])
+        #expect(library.state.allowsEmptyTrash)
+        #expect(library.state.copy(for: .emptyTrash).title == "Erase 2 chats now?")
+        let erased = library.chatsErased
+
+        library.makeActions().emptyTrash()
+        try await waitUntil { library.state.trashRows.isEmpty && library.chatsErased == erased + 1 }
+        for id in ids { #expect(try await store.conversation(id: id) == nil) }
+        #expect(try await store.trashRows().isEmpty)
+        #expect((try? await store.blobData(hash: blob.hash)) == nil)
+        #expect(try await store.conversation(id: keptID) != nil)
+        #expect(!notices.unread.contains(ids[0]))
+        #expect(!library.state.allowsEmptyTrash)
+    }
+
+    /// With notes and chats in Trash, Empty Trash erases both kinds and says so.
+    @Test func emptyTrashErasesNotesAndChatsTogether() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let noteID = try await store.insertNote(title: "Trashed note", body: "notebody", createdAt: now)
+        try await store.trashNote(id: noteID, at: now)
+        let thread = AskThread.start(text: "Trashed chat", lookIn: AskScope(shipped: [.dictations]), at: now)
+        let chatID = try await store.createConversation(
+            firstVersion: try #require(thread.selectedPath().first), attachments: [], at: now)
+        try await store.trashConversation(id: chatID, at: now)
+        let library = await model(store)
+        try #require(Set(library.state.trashRows.map(\.kind)) == [.note, .chat])
+        let copy = library.state.copy(for: .emptyTrash)
+        #expect(copy.title == "Erase 1 chat and 1 note now?")
+        #expect(copy.message?.contains("messages, replies and unshared attachments") == true)
+
+        library.makeActions().emptyTrash()
+        try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(try await store.conversation(id: chatID) == nil)
+        #expect(try await store.trashRows().isEmpty)
+    }
+
     @Test func trashConfirmationKeepsAChatRestoredByAnotherStore() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

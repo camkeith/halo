@@ -754,14 +754,27 @@ final class LibraryWindowModel {
             },
             restore: { [weak self] ids in self?.restoreTrashRows(ids) },
             deleteNow: { [weak self] id in self?.deleteTrashRow(id) },
-            emptyTrash: { [weak self] in
-                guard let self, state.allowsEmptyTrash else { return }
-                write(nil) { store, _ in
-                    try await store.emptyTrash()
-                    return []
-                }
-            },
+            emptyTrash: { [weak self] in self?.emptyTrash() },
             deleteChat: { [weak self] id in self?.deleteChatImmediately(id) })
+    }
+
+    /// Empty Trash: every trashed note and chat through `LocalStore.emptyTrash` (add-ask D58). The chats it erased
+    /// close and leave Quick Ask and the toasts, as Keep chats' do.
+    func emptyTrash() {
+        guard state.allowsEmptyTrash, let store else { return }
+        Task {
+            do {
+                let chats = try await store.emptyTrash()
+                if !chats.isEmpty {
+                    await chatsExpired(chats)
+                    return
+                }
+            } catch {
+                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
+            }
+            await reload()
+        }
     }
 
     private func restoreTrashRows(_ rowIDs: [String]) {

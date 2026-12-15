@@ -125,7 +125,11 @@ When the Ask model does not fit in memory and a smaller installed model that pas
 - **THEN** the turn reads "Not enough free memory for {model} right now ({n} GB needed, {m} GB free)." with "Use {smaller} for This Reply", and choosing it writes this reply on the smaller model without changing Settings › Ask
 
 ### Requirement: Quitting while a reply writes
-Quitting Halo while any reply is writing SHALL ask "A reply is still writing." with Wait and Quit; Quit SHALL keep every partial reply as stopped.
+Quitting Halo while any reply is writing SHALL ask "A reply is still writing." with Wait and Quit; Quit SHALL keep every partial reply as stopped. Halo SHALL defer termination only while Ask has work to stop or save, and Ask SHALL never keep Halo from quitting indefinitely.
+
+#### Scenario: Quit while Ask is idle
+- **WHEN** no reply is writing, queued, waiting for a model or waiting to be saved, and the owner quits, logs out or restarts
+- **THEN** Halo terminates at once without an Ask alert
 
 #### Scenario: Quit chosen
 - **WHEN** the owner chooses Quit in that alert
@@ -133,7 +137,11 @@ Quitting Halo while any reply is writing SHALL ask "A reply is still writing." w
 
 #### Scenario: Quit with an unsaved reply
 - **WHEN** a reply is still in memory after a library write failure and the owner quits
-- **THEN** Halo retries the write. If it still cannot save, Halo stays open and explains how to retry
+- **THEN** Halo retries the write. If it still cannot save, Halo asks "Halo couldn't save an Ask reply." with Cancel, which keeps Halo open and explains how to retry, and Quit Anyway, which quits without that reply's unsaved text
+
+#### Scenario: Logout or restart with Ask work
+- **WHEN** a logout, restart or shut down quits Halo while a reply is writing or cannot be saved
+- **THEN** Halo stops every run, saves what it can and quits without showing an alert
 
 ### Requirement: Ask logs codes and counts only
 Ask SHALL never log questions, answers, titles, passages, excerpts, attachment names or contents. Its log lines SHALL carry codes and counts only.

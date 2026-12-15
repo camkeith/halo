@@ -30,6 +30,14 @@
                     return alert.window
                 }
             ),
+            (
+                "ask-quit-save-failed",
+                {
+                    let alert = AskQuit.makeSaveFailedAlert()
+                    alert.layout()
+                    return alert.window
+                }
+            ),
             ("main-window", { MainWindowController.makeWindow() }),
             ("ask-model-check-failed", { askModelCheckFailedWindow() }),
             ("ask-not-enough-memory", { askMemoryRefusalWindow() }),

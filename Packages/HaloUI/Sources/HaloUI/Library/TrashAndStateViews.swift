@@ -72,16 +72,14 @@ struct TrashToolbar: ToolbarContent {
             }
             .help(restoreTitle)
             .disabled(rows.isEmpty)
-            if state.allowsEmptyTrash {
-                Button {
-                    state.alert = .emptyTrash
-                } label: {
-                    Label("Empty Trash…", systemImage: "trash")
-                        .labelStyle(.titleOnly)
-                }
-                .help("Erase every note in the Trash")
-                .disabled(state.trash.isEmpty)
+            Button {
+                state.alert = .emptyTrash
+            } label: {
+                Label("Empty Trash…", systemImage: "trash")
+                    .labelStyle(.titleOnly)
             }
+            .help("Erase everything in the Trash")
+            .disabled(!state.allowsEmptyTrash)
         }
     }
 }

@@ -417,8 +417,9 @@ public actor LocalStore {
 
     /// Purges every trashed note and chat now, then checks one full WAL truncate, then removes the attachment files no
     /// chat references any more. Not undoable. With only chats in Trash, a cleanup failure after the purge commits is
-    /// deferred to the sweep, as for Delete Immediately.
-    public func emptyTrash() async throws {
+    /// deferred to the sweep, as for Delete Immediately. Returns the purged chat ids, so windows can let go of them.
+    @discardableResult
+    public func emptyTrash() async throws -> [String] {
         try await exclusive {
             let ids = try await self.read { db in
                 try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
@@ -426,13 +427,13 @@ public actor LocalStore {
             for id in ids {
                 try await self.purgeNoteNow(id: id)
             }
+            var chats: [String] = []
             var paths: [String] = []
             if self.includesAsk {
-                paths = try await self.write { db in
-                    try AskStore.purge(
-                        db,
-                        conversationIDs: try String.fetchAll(
-                            db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL"))
+                (chats, paths) = try await self.write { db in
+                    let chats = try String.fetchAll(
+                        db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL")
+                    return (chats, try AskStore.purge(db, conversationIDs: chats))
                 }
             }
             if ids.isEmpty {
@@ -442,6 +443,7 @@ public actor LocalStore {
                 try await self.requireFullTruncate()
                 try self.removePurgedAskAttachments(paths)
             }
+            return chats
         }
     }
 

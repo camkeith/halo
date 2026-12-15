@@ -8,7 +8,18 @@ Give Ask and Quick Ask access to citable public information while keeping the pr
 
 ### Requirement: Shared Web control and local scope
 
-Main Ask and Quick Ask SHALL expose Web as available by default with a visible way to turn it off. Look in SHALL remain an independent selector for local sources. Opening, focusing, typing and changing local scope SHALL issue zero provider requests.
+Main Ask and Quick Ask SHALL share one Settings › Ask › Web search choice that starts at None, which makes Web unavailable in both composers. Once the owner configures SearXNG or Exa, both composers SHALL expose Web with a visible way to turn it off. Look in SHALL remain an independent selector for local sources. Opening, focusing, typing and changing local scope SHALL issue zero provider requests.
+
+#### Scenario: Default with no provider
+
+- **WHEN** Halo runs for the first time, or after Reset Settings, and the owner opens either composer
+- **THEN** Web search is None, the composer offers "Set up Web Search" instead of Web, and choosing it opens Settings › Ask
+- **AND** opening, typing, attaching, changing Look in and submitting a question issue zero provider requests
+
+#### Scenario: Provider configured
+
+- **WHEN** the owner has saved a SearXNG instance or an Exa key and opens either composer
+- **THEN** Web is available in both composers, with a visible control that turns it off for both
 
 #### Scenario: Local work while Web is off
 
@@ -115,7 +126,7 @@ The app-owned Offline policy SHALL govern every dispatch and continuation. Turni
 
 ### Requirement: Cited public evidence with local fallback
 
-Halo SHALL associate public citations with their originating reply and preserve their source URL, title and provider. Rendering a citation SHALL NOT fetch remote resources. Provider failures SHALL leave local replies and existing actions available.
+Halo SHALL associate public citations with their originating reply and keep their source URL, title and provider for the current app session. Rendering a citation SHALL NOT fetch remote resources. Provider failures SHALL leave local replies and existing actions available.
 
 #### Scenario: Success, failure and obsolete replies
 

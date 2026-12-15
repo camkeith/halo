@@ -73,6 +73,13 @@ Moving a chat to Trash SHALL keep it, all its versions, replies and attachments 
 - **WHEN** a chat has been in Trash for 30 days
 - **THEN** it is deleted with everything it owns, and attachment content no other chat references is removed
 
+### Requirement: Empty Trash includes chats
+Empty Trash SHALL be offered whenever Trash holds anything, chats included, and SHALL erase every trashed chat and note after a confirmation that counts them by kind.
+
+#### Scenario: Empty Trash with chats in it
+- **WHEN** the Trash holds three chats and the owner chooses Empty Trash…
+- **THEN** the confirmation reads "Erase 3 chats now?" (with a note too, "Erase 3 chats and 1 note now?"), and confirming deletes those chats with everything they own and removes attachment content no other chat references
+
 ### Requirement: Chat retention
 Settings › Ask › Keep chats SHALL default to Forever, with 1 year, 90 days and 30 days. Chats whose last activity is older than the window SHALL be deleted without passing through Trash. Shortening the window SHALL first say how many chats it would delete and ask.
 
