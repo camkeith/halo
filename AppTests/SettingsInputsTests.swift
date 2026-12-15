@@ -700,7 +700,7 @@ import Testing
         #expect(model.state.confirmation == nil)
         #expect(model.state.needsLibrary)
         await model.setAudio(.oneDay)
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
         #expect(model.state.needsLibrary)
 
         // A longer window still applies and clears the line.
@@ -864,7 +864,7 @@ import Testing
     }
 
     @Test func theAudioPickerOffersOnlyChoicesShorterThanTheDictationWindow() async {
-        let (model, settings) = Self.historyModel(nil)
+        let (model, settings) = Self.historyModel(FakeHistoryCounts())
         #expect(model.state.audioChoices == ["untilTranscribed", "oneDay", "sevenDays", "sameAsDictations"])
         await model.setKeep(.oneDay)
         #expect(model.state.audioChoices == ["untilTranscribed", "sameAsDictations"])
