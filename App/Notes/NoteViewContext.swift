@@ -87,10 +87,12 @@ struct NoteDictation {
     }
 
     /// The view of the note on top of a window's stack, which the window's note commands act on: the newest loaded
-    /// view of that note (a note pushed twice has two).
+    /// view of that note still in a window (a note pushed twice has two, and a view popped off the stack may outlive
+    /// its window for a moment).
     func shownHost(path: [LibraryRoute]) -> NoteEditorHost? {
         guard case .item(.note, let id)? = path.last else { return nil }
-        return hosts(noteID: id).last
+        let loaded = hosts(noteID: id)
+        return loaded.last { $0.editor.window != nil } ?? loaded.last
     }
 
     // MARK: Following links (D5)

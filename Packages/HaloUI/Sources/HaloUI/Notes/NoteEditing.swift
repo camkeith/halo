@@ -337,6 +337,7 @@ extension HaloTextView {
     /// Toggles the `[ ]` or `[x]` whose `[` is at `location`: one character, one Undo.
     @discardableResult
     public func toggleTask(markerAt location: Int) -> Bool {
+        willInteract?()
         let text = sourceText
         guard location >= 0, location + 3 <= text.length else { return false }
         let box = text.substring(with: NSRange(location: location, length: 3))

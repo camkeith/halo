@@ -12,13 +12,17 @@ public protocol NotePasteboardReading {
 extension NSPasteboard: NotePasteboardReading {}
 
 /// What a `HaloTextView` needs from the App to read and write pastes (design D8, D12,
-/// D19). The App supplies the per-launch tokens, the Keep formatting setting and the
-/// attachment handling; HaloUI never touches the store.
+/// D19). The App supplies the per-launch proofs, the Keep formatting setting and the
+/// attachment handling; HaloUI never touches the store. A proof is a keyed hash under a
+/// key the App keeps only in memory, bound to the exact text (and runs) it was made for,
+/// so a proof another app copies off the pasteboard fits no other text.
 @MainActor public protocol NotePasteboard: AnyObject {
-    /// This launch's token for Halo's taint-runs type, kept only in memory.
-    var taintRunsToken: String { get }
-    /// Whether `token`, read from Halo's dictated type, is this launch's dictated token.
-    func isDictatedToken(_ token: String) -> Bool
+    /// This launch's proof for a copy of `text` with `runs` in Halo's taint-runs type.
+    func taintRunsToken(for text: String, runs: [EditorTaintRun]) -> String
+    /// Whether `token` is this launch's proof for `text` with `runs`.
+    func isTaintRunsToken(_ token: String, for text: String, runs: [EditorTaintRun]) -> Bool
+    /// Whether `token`, read from Halo's dictated type, is this launch's dictated proof for `text`.
+    func isDictatedToken(_ token: String, for text: String) -> Bool
     /// Settings › Notes › Keep formatting when pasting.
     var keepsFormatting: Bool { get }
     /// Takes the pasteboard's files or image data as attachments and returns true.
@@ -71,12 +75,12 @@ public enum NotePaste {
         if let provider, let plain {
             if types.contains(taintRunsType), let data = pasteboard.data(forType: taintRunsType),
                 let payload = try? JSONDecoder().decode(TaintPayload.self, from: data),
-                !payload.token.isEmpty, payload.token == provider.taintRunsToken
+                !payload.token.isEmpty, provider.isTaintRunsToken(payload.token, for: plain, runs: payload.runs)
             {
                 return .text(plain, runs: clamped(payload.runs, to: plain.utf16.count))
             }
             if types.contains(dictatedType), let token = pasteboard.string(forType: dictatedType), !token.isEmpty,
-                provider.isDictatedToken(token)
+                provider.isDictatedToken(token, for: plain)
             {
                 return .text(plain, runs: [])
             }
@@ -94,9 +98,15 @@ public enum NotePaste {
         return nil
     }
 
-    /// The taint-runs payload for a copy of `runs` (relative to the copied text).
-    @MainActor static func payload(runs: [EditorTaintRun], token: String) -> Data? {
-        try? JSONEncoder().encode(TaintPayload(token: token, runs: runs))
+    /// The taint-runs payload for a copy of `text` with `runs` (relative to the copied text).
+    @MainActor static func payload(text: String, runs: [EditorTaintRun], provider: any NotePasteboard) -> Data? {
+        try? JSONEncoder().encode(TaintPayload(token: provider.taintRunsToken(for: text, runs: runs), runs: runs))
+    }
+
+    /// The bytes a taint-runs proof covers: the text's UTF-8 length, the text, then each run, so no other text and
+    /// runs give the same bytes.
+    public static func proofInput(text: String, runs: [EditorTaintRun]) -> String {
+        "\(text.utf8.count):\(text)" + runs.map { "|\($0.start),\($0.end),\($0.label.rawValue)" }.joined()
     }
 
     private static func foreign(_ text: String) -> Content {

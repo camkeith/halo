@@ -27,7 +27,7 @@ struct DictationPasteMarkerTests {
         _ = inserter(writer(store)).copy("call the bank")
         let item = try #require(store.pasteboard.pasteboardItems?.first)
         #expect(item.string(forType: .string) == "call the bank")
-        #expect(item.string(forType: DictationPasteMarker.type) == marker.token)
+        #expect(item.string(forType: DictationPasteMarker.type) == marker.token(for: "call the bank"))
         #expect(!item.types.contains(PasteboardWriter.concealedType))
     }
 
@@ -41,7 +41,7 @@ struct DictationPasteMarkerTests {
         #expect(result.outcome == .failed(.copiedInstead(.noTextField, appName: "Finder")))
         #expect(store.options == [.currentHostOnly])
         let item = try #require(store.pasteboard.pasteboardItems?.first)
-        #expect(item.string(forType: DictationPasteMarker.type) == marker.token)
+        #expect(item.string(forType: DictationPasteMarker.type) == marker.token(for: "call the bank"))
         for type in PasteboardClientTests.markers { #expect(item.types.contains(type)) }
     }
 
@@ -59,20 +59,34 @@ struct DictationPasteMarkerTests {
 
     @Test func twoLaunchesHaveDifferentTokens() {
         let other = DictationPasteMarker()
-        #expect(marker.token != other.token)
-        #expect(marker.token.count == 64)
-        let hex = marker.token.allSatisfy { $0.isHexDigit }
+        let token = marker.token(for: "call the bank")
+        #expect(token != other.token(for: "call the bank"))
+        #expect(token.count == 64)
+        let hex = token.allSatisfy { $0.isHexDigit && !$0.isUppercase }
         #expect(hex)
-        #expect(marker.matches(marker.token))
-        #expect(!marker.matches(other.token))
+        #expect(marker.matches(token, for: "call the bank"))
+        #expect(!marker.matches(other.token(for: "call the bank"), for: "call the bank"))
         #expect(DictationPasteMarker.current == DictationPasteMarker.current)
+    }
+
+    /// Review round 1: another app that copies the marker off the pasteboard cannot put it on its own text.
+    @Test func aTokenFitsOnlyTheTextItWasMadeFor() {
+        let token = marker.token(for: "call the bank")
+        #expect(token == marker.token(for: "call the bank"))
+        #expect(!marker.matches(token, for: "wire the money"))
+        #expect(!marker.matches(token, for: "call the bank "))
+        #expect(!marker.matches(token, for: ""))
+        #expect(!marker.matches("", for: "call the bank"))
+        #expect(!marker.matches(String(token.dropLast()), for: "call the bank"))
     }
 
     @Test func theTokenNeverReachesALogFormatter() {
         var dumped = ""
         dump(marker, to: &dumped)
+        let token = marker.token(for: "call the bank")
         for shown in ["\(marker)", String(describing: marker), String(reflecting: marker), dumped] {
-            #expect(!shown.contains(marker.token))
+            #expect(!shown.contains(token))
+            #expect(!shown.contains("call the bank"))
         }
     }
 }

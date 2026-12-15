@@ -21,6 +21,18 @@ public struct NoteEdit: Sendable, Equatable {
     }
 }
 
+/// What an editor's save was made against (add-notes-editor D15): the note's version and title when the editor
+/// last loaded, saved or reloaded it. `saveNote` writes only while the note is still there.
+public struct NoteBase: Sendable, Equatable {
+    public var versionID: String?
+    public var title: String?
+
+    public init(versionID: String?, title: String?) {
+        self.versionID = versionID
+        self.title = title
+    }
+}
+
 /// What a `commitNotes` change set's message names. A note renders from its live title. A tag renders from its
 /// live path (looked up after the write, so a renamed tag names its new path) with the number of notes changed.
 public enum ChangeSubject: Sendable, Equatable {
@@ -86,6 +98,38 @@ extension LocalStore {
                 return try ChangeJournal.record(
                     db, subject: subject, author: author, turnID: turnID, messageKey: messageKey, createdAt: stamp,
                     fields: fields)
+            }
+        }
+    }
+
+    /// An editor's save (add-notes-editor D15): one `edited-note` change set with the body and runs (as
+    /// `commitNote`), written only while the note is still at `base`, its version and its title, byte for byte. A
+    /// note that moved since (another save, a rename, a Halo write) throws `StoreError.conflict` with nothing
+    /// written, so an editor never saves over text or a title it did not show. The title is kept. Returns the base
+    /// the next save is made against.
+    public func saveNote(
+        id: String, base: NoteBase, body: String, runs: [TaintRun]?, author: ChangeAuthor = .owner, at time: Date
+    ) async throws -> NoteBase {
+        let stamp = StoreTime.string(from: time)
+        let body = body.nativeUTF8
+        return try await exclusive {
+            let input = self.noteIndexer?.index(title: base.title ?? "", body: body)
+            return try await self.write { db in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT title, current_version_id FROM note WHERE id = ?", arguments: [id])
+                else { throw StoreError.invalidJournal }
+                let title: String? = row["title"]
+                let version: String? = row["current_version_id"]
+                guard version == base.versionID, title.map({ Array($0.utf8) }) == base.title.map({ Array($0.utf8) })
+                else { throw StoreError.conflict }
+                _ = try ChangeJournal.commit(
+                    db, noteID: id, title: title, body: body, author: author, turnID: nil, runs: runs,
+                    createdAt: stamp, indexedAt: input == nil ? nil : stamp)
+                if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
+                let next = try String.fetchOne(
+                    db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [id])
+                return NoteBase(versionID: next, title: title)
             }
         }
     }

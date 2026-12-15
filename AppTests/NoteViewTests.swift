@@ -313,6 +313,95 @@ import Testing
         #expect(view.selectedRange() == NSRange(location: 2, length: 3))
     }
 
+    /// A note pushed twice (A, then B, then A again) has one session: Back to the first view of A brings the text
+    /// typed in the second, and typing there never saves the older text over it (review round 1, D15).
+    @Test func aNoteOpenedAgainNeverSavesItsOlderView() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let b = try await rig.store.createNote(title: "B", body: "Bee", at: rig.notes.instant)
+        let a = try await rig.store.createNote(title: "A", body: "See [[B]]", at: rig.notes.instant)
+        let first = try await rig.open(a)
+        rig.model.state.open(.item(.note, b))
+        _ = try await rig.openedHost(b)
+        rig.model.state.open(.item(.note, a))
+        let second = try await rig.secondHost(a, over: first)
+
+        let view = second.editor.sourceView
+        view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+        type("\n\nA paragraph", in: view)
+        #expect(await second.session?.flush() == true)
+        #expect(try await rig.store.noteBody(id: a) == "See [[B]]\n\nA paragraph")
+
+        rig.controller.libraryBack(nil)
+        rig.controller.libraryBack(nil)
+        try await waitUntil { rig.model.state.path == [.item(.note, a)] }
+        try await waitUntil { rig.controller.activeNote === first }
+        // The earlier view already shows the newer text, and takes the note's session back when the owner acts in it.
+        #expect(first.editor.sourceView.string == "See [[B]]\n\nA paragraph")
+        rig.controller.window.makeFirstResponder(nil)
+        rig.controller.window.makeFirstResponder(first.editor.sourceView)
+        #expect(rig.notes.coordinator.session(noteID: a)?.view === first.editor.sourceView)
+        let back = first.editor.sourceView
+        back.setSelectedRange(NSRange(location: (back.string as NSString).length, length: 0))
+        type("!", in: back)
+        #expect(await first.session?.flush() == true)
+        #expect(try await rig.store.noteBody(id: a) == "See [[B]]\n\nA paragraph!")
+    }
+
+    /// Today opened again while it shows (File › Today): Halo's Add to Today line written while the second view shows
+    /// is still there after Back and an edit in the first view.
+    @Test func todayOpenedAgainKeepsHalosLines() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let today = try await rig.notes.coordinator.openToday()
+        let first = try await rig.open(today)
+        rig.model.state.open(.item(.note, today))
+        let second = try await rig.secondHost(today, over: first)
+
+        try await rig.notes.coordinator.appendToToday(text: "call the bank", at: rig.notes.instant)
+        let stored = try #require(try await rig.store.noteBody(id: today))
+        #expect(stored.contains("call the bank"))
+        try await waitUntil { second.editor.sourceView.string == stored }
+
+        rig.controller.libraryBack(nil)
+        try await waitUntil { rig.model.state.path == [.item(.note, today)] }
+        try await waitUntil { rig.controller.activeNote === first }
+        #expect(first.editor.sourceView.string == stored)
+        rig.controller.window.makeFirstResponder(nil)
+        rig.controller.window.makeFirstResponder(first.editor.sourceView)
+        let back = first.editor.sourceView
+        back.setSelectedRange(NSRange(location: (back.string as NSString).length, length: 0))
+        type("x", in: back)
+        #expect(await first.session?.flush() == true)
+        #expect(try await rig.store.noteBody(id: today) == stored + "x")
+    }
+
+    /// A rename from the second view of a note survives Back and an edit in the first view.
+    @Test func aRenameFromTheSecondViewSurvivesTheFirst() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let a = try await rig.store.createNote(title: "Plan", body: "Text", at: rig.notes.instant)
+        let first = try await rig.open(a)
+        rig.model.state.open(.item(.note, a))
+        _ = try await rig.secondHost(a, over: first)
+        try await rig.notes.coordinator.rename(noteID: a, to: "Plan B")
+        #expect(try await rig.store.noteRecord(id: a)?.title == "Plan B")
+
+        rig.controller.libraryBack(nil)
+        try await waitUntil { rig.model.state.path == [.item(.note, a)] }
+        try await waitUntil { rig.controller.activeNote === first }
+        rig.controller.window.makeFirstResponder(nil)
+        rig.controller.window.makeFirstResponder(first.editor.sourceView)
+        #expect(first.title == "Plan B")
+        let back = first.editor.sourceView
+        back.setSelectedRange(NSRange(location: (back.string as NSString).length, length: 0))
+        type(" more", in: back)
+        #expect(await first.session?.flush() == true)
+        let record = try #require(try await rig.store.noteRecord(id: a))
+        #expect(record.title == "Plan B")
+        #expect(record.body == "Text more")
+    }
+
     @Test func dictateItemStartsAndStopsALockedDictation() async throws {
         let fake = FakeNoteDictation()
         let rig = try await NoteViewRig(dictation: fake.seam)
@@ -400,6 +489,19 @@ import Testing
             return true
         }
         let host = try #require(found)
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+        return host
+    }
+
+    /// The loaded view of `noteID` pushed over `first`, an earlier view of the same note.
+    func secondHost(_ noteID: String, over first: NoteEditorHost) async throws -> NoteEditorHost {
+        var found: NoteEditorHost?
+        try await waitUntil {
+            found = context.shownHost(path: model.state.path)
+            return found.map { $0 !== first && $0.noteID == noteID } ?? false
+        }
+        let host = try #require(found)
+        #expect(host !== first)
         controller.window.contentView?.layoutSubtreeIfNeeded()
         return host
     }

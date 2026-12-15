@@ -63,14 +63,24 @@ struct FakePasteboard: NotePasteboardReading {
     func string(forType dataType: NSPasteboard.PasteboardType) -> String? { strings[dataType] }
 }
 
-/// The App's side of pasting, with fixed tokens.
+/// The App's side of pasting, with fixed launch keys: a proof is the key, then the text (and runs) it covers.
 @MainActor final class FakeNotePasteboard: NotePasteboard {
-    var taintRunsToken = "launch-token-1"
-    var dictatedToken = "dictated-token-1"
+    var taintRunsKey = "launch-key-1"
+    var dictatedKey = "dictated-key-1"
     var keepsFormatting = true
     var attachmentPastes = 0
 
-    func isDictatedToken(_ token: String) -> Bool { token == dictatedToken }
+    func dictatedToken(for text: String) -> String { "\(dictatedKey)#\(text)" }
+
+    func taintRunsToken(for text: String, runs: [EditorTaintRun]) -> String {
+        "\(taintRunsKey)#\(NotePaste.proofInput(text: text, runs: runs))"
+    }
+
+    func isTaintRunsToken(_ token: String, for text: String, runs: [EditorTaintRun]) -> Bool {
+        token == taintRunsToken(for: text, runs: runs)
+    }
+
+    func isDictatedToken(_ token: String, for text: String) -> Bool { token == dictatedToken(for: text) }
 
     func pasteAttachments(from pasteboard: any NotePasteboardReading, into view: HaloTextView) -> Bool {
         attachmentPastes += 1

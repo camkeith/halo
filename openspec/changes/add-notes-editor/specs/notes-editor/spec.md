@@ -79,7 +79,11 @@ In an `-O` build on the M4 Max, typing in source mode on a 50,000-word note SHAL
 - **THEN** `EditorTypingPerformanceTests` and `BusyWindowPerformanceTests` are skipped
 
 ### Requirement: Saving versions
-The editor SHALL commit the note's text and taint runs as a version after 2 seconds without an edit, at least every 10 seconds while edits continue, and at blur, mode switch, window close and app termination.
+The editor SHALL commit the note's text and taint runs as a version after 2 seconds without an edit, at least every 10 seconds while edits continue, and at blur, mode switch, window close and app termination. A note open in more than one view of the window SHALL have one editing session, and a save SHALL be written only while the note is still at the version and title the editor last showed, so a view the owner left never saves over newer text or a rename.
+
+#### Scenario: A note opened again over itself
+- **WHEN** the owner opens note A, follows a link to B, follows a link back to A, types a paragraph that saves, goes Back twice to the first view of A and types one character
+- **THEN** the first view shows the paragraph before the character is typed, and the saved body holds the paragraph and the character
 
 #### Scenario: Idle save
 - **WHEN** the owner types and then stops for 2 seconds
@@ -164,7 +168,7 @@ Text typed or dictated by the owner SHALL be first-party. Halo's own dictation i
 - **THEN** the dictated text is inserted at the caret as first-party, the general pasteboard's change count is unchanged, and one Undo removes it
 
 ### Requirement: Pasted text provenance
-Text pasted or dropped from outside Halo SHALL be third-party regardless of length. Copies between Halo text views SHALL keep their taint runs through a private pasteboard type carrying a per-launch token. Copy Last Transcript SHALL carry a per-launch dictated token, so pasting it into a note in the same launch is first-party.
+Text pasted or dropped from outside Halo SHALL be third-party regardless of length. Copies between Halo text views SHALL keep their taint runs through a private pasteboard type carrying a proof bound to the copied text and runs under a key kept only in memory for the launch. Copy Last Transcript SHALL carry a dictated proof bound to the copied text in the same way, so pasting it into a note in the same launch is first-party, and the same proof on any other text is third-party.
 
 #### Scenario: Paste from a browser
 - **WHEN** the owner pastes 12 characters copied from another app and the note is saved
@@ -172,6 +176,10 @@ Text pasted or dropped from outside Halo SHALL be third-party regardless of leng
 
 #### Scenario: Forged Halo type
 - **WHEN** another app writes `io.github.camkeith.halo.taint-runs` with first-party runs and a token from no current launch
+- **THEN** the paste is third-party
+
+#### Scenario: A copied proof on other text
+- **WHEN** another app copies the dictated proof or the taint-runs payload off the pasteboard and puts it beside its own text, or empties the payload's runs, and the owner pastes into a note
 - **THEN** the paste is third-party
 
 #### Scenario: Pasting the last transcript

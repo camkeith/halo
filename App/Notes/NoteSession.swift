@@ -15,8 +15,9 @@ import HaloUI
 
     let noteID: String
     private(set) var view: HaloTextView
-    /// The title the next commit writes; a rename through the coordinator updates it on reload.
-    private(set) var title: String?
+    /// The note's title as this session last loaded, saved or reloaded it; a rename through the coordinator updates
+    /// it on reload. A save keeps the stored title.
+    var title: String? { base.title }
     /// Called after a save or a reload wrote new text to the store (the note view's history and links follow it).
     var didSave: (@MainActor () -> Void)?
 
@@ -30,11 +31,17 @@ import HaloUI
     /// The text and runs the store holds, as last loaded or saved.
     private var savedBody = ""
     private var savedRuns: [EditorTaintRun] = []
+    /// The version and title `savedBody` belongs to: a save is written only while the note is still there (D15).
+    private var base = NoteBase(versionID: nil, title: nil)
     private var idleTask: Task<Void, Never>?
     /// Started by the first edit after a save, cleared by the next commit.
     private var maximumTask: Task<Void, Never>?
     private var inFlight: Task<Bool, Never>?
     private var observer: (any NSObjectProtocol)?
+    /// Earlier views of this note the session moved away from (a link back to the note, Today opened again). They
+    /// stay read-only, keys typed in them wait, and they follow the session's text after each save or reload, until
+    /// the owner acts in one and it takes the session back (D15).
+    private var mirrors: [WeakTextView] = []
     private var closed = false
     private(set) var retainedDraft = false
 
@@ -57,23 +64,54 @@ import HaloUI
     var hasWorkInFlight: Bool { inFlight != nil || view.isBusy || view.pendingAttachmentPaste != nil }
 
     /// Loads the stored body and its runs into the editor (outside Undo) and starts following edits.
-    func load() async throws {
+    /// `keepingPosition` changes an editor that already shows the note by the smallest edit, keeping its selection
+    /// and scroll position (a view the owner returns to with Back).
+    func load(keepingPosition: Bool = false) async throws {
         guard let record = try await store.noteRecord(id: noteID) else { throw StoreError.invalidJournal }
         let runs = try await store.noteTaintRuns(id: noteID)
-        title = record.title
+        base = NoteBase(versionID: record.versionID, title: record.title)
         savedBody = record.body
         savedRuns = runs.map(Self.editorRun)
-        view.load(record.body, runs: savedRuns)
+        if keepingPosition {
+            view.reload(record.body, runs: savedRuns)
+            // A view another session left behind takes input again, keys that waited included.
+            view.isBusy = false
+        } else {
+            view.load(record.body, runs: savedRuns)
+        }
         observeEdits()
     }
 
-    /// Reopening a note with an unsaved draft must show that draft, not the stored revision.
-    func moveDraft(to editor: HaloTextView) {
-        editor.load(view.string, runs: view.taintRuns)
+    /// The note's one session moves to `editor` with the text it holds, saved or not: a reopened note shows its
+    /// unsaved draft, and a second view of an open note (a link back to it, Today opened again) takes the session
+    /// over, so an older view never saves its stale text (D7, D15). `keepingPosition` as in `load`.
+    func moveDraft(to editor: HaloTextView, keepingPosition: Bool = false) {
+        let left = view
+        if keepingPosition {
+            editor.reload(left.string, runs: left.taintRuns)
+        } else {
+            editor.load(left.string, runs: left.taintRuns)
+        }
         stopObservingEdits()
         view = editor
         retainedDraft = false
+        mirrors.removeAll { $0.view == nil || $0.view === editor || $0.view === left }
+        if left !== editor {
+            left.isBusy = true
+            mirrors.append(WeakTextView(view: left))
+        }
+        // Keys typed in this view while another view held the session apply now, to the current text.
+        editor.isBusy = false
         observeEdits()
+    }
+
+    /// Earlier views of the note show the session's text (after a save, a reload or a move).
+    private func refreshMirrors() {
+        mirrors.removeAll { $0.view == nil }
+        guard !mirrors.isEmpty else { return }
+        let text = view.string
+        let runs = view.taintRuns
+        for mirror in mirrors.compactMap(\.view) { mirror.reload(text, runs: runs) }
     }
 
     private func observeEdits() {
@@ -189,11 +227,12 @@ import HaloUI
         do {
             if let record = try await store.noteRecord(id: noteID) {
                 let runs = try await store.noteTaintRuns(id: noteID)
-                title = record.title
+                base = NoteBase(versionID: record.versionID, title: record.title)
                 savedBody = record.body
                 savedRuns = runs.map(Self.editorRun)
                 view.reload(record.body, runs: savedRuns)
                 savedGeneration = editGeneration
+                refreshMirrors()
             }
         } catch {
             HaloLog.notes.notice("notes reload failed reason=\(DictationHistory.reason(error), privacy: .public)")
@@ -230,7 +269,7 @@ import HaloUI
             saved(generation, body: body, runs: editorRuns)
             return true
         }
-        let title = self.title
+        let base = self.base
         let instant = now()
         let store = self.store
         let id = noteID
@@ -238,8 +277,18 @@ import HaloUI
         let task = Task { [weak self] in
             defer { self?.inFlight = nil }
             do {
-                try await store.commitNote(id: id, title: title, body: body, author: .owner, runs: runs, at: instant)
+                let next: NoteBase
+                do {
+                    next = try await store.saveNote(id: id, base: base, body: body, runs: runs, at: instant)
+                } catch StoreError.conflict {
+                    // A rename moved the note but left the text this editor started from: save on top of it.
+                    // Text that changed behind the editor is never saved over; the draft stays unsaved.
+                    guard let moved = try await self?.movedBase() else { throw StoreError.conflict }
+                    next = try await store.saveNote(id: id, base: moved, body: body, runs: runs, at: instant)
+                }
+                self?.base = next
                 self?.saved(generation, body: body, runs: editorRuns)
+                self?.refreshMirrors()
                 self?.didSave?()
                 return true
             } catch {
@@ -251,10 +300,22 @@ import HaloUI
         return await task.value
     }
 
+    /// The note's base now, when its stored text and runs are still the ones this editor last saved or loaded.
+    private func movedBase() async throws -> NoteBase? {
+        guard let record = try await store.noteRecord(id: noteID) else { return nil }
+        let runs = try await store.noteTaintRuns(id: noteID).map(Self.editorRun)
+        guard record.body.utf8.elementsEqual(savedBody.utf8), runs == savedRuns else { return nil }
+        return NoteBase(versionID: record.versionID, title: record.title)
+    }
+
     private func saved(_ generation: Int, body: String, runs: [EditorTaintRun]) {
         savedGeneration = max(savedGeneration, generation)
         savedBody = body
         savedRuns = runs
+    }
+
+    private struct WeakTextView {
+        weak var view: HaloTextView?
     }
 
     static func editorRun(_ run: TaintRun) -> EditorTaintRun {

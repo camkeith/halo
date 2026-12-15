@@ -56,14 +56,23 @@ import Testing
         let (harness, provider) = harness("")
         let view = harness.textView
         view.readPaste(
-            from: FakePasteboard(strings: [.string: "spoken", NotePaste.dictatedType: provider.dictatedToken]),
+            from: FakePasteboard(
+                strings: [.string: "spoken", NotePaste.dictatedType: provider.dictatedToken(for: "spoken")]),
             matchStyle: false)
         #expect(view.string == "spoken")
         #expect(view.taintRuns.isEmpty)
+        // The proof fits only the text it was made for (review round 1): reused on other text, it is foreign.
+        view.readPaste(
+            from: FakePasteboard(strings: [
+                .string: " other", NotePaste.dictatedType: provider.dictatedToken(for: "spoken"),
+            ]),
+            matchStyle: false)
+        #expect(view.string == "spoken other")
+        #expect(view.taintRuns == [EditorTaintRun(start: 6, end: 12, label: .thirdParty)])
         view.readPaste(
             from: FakePasteboard(strings: [.string: " stale", NotePaste.dictatedType: "previous-launch"]),
             matchStyle: false)
-        #expect(view.taintRuns == [EditorTaintRun(start: 6, end: 12, label: .thirdParty)])
+        #expect(view.taintRuns == [EditorTaintRun(start: 6, end: 18, label: .thirdParty)])
     }
 
     @Test func filesAndImagesGoToTheApp() {
@@ -159,7 +168,7 @@ import Testing
             ])
 
         let other = FakeNotePasteboard()
-        other.taintRunsToken = "next-launch"
+        other.taintRunsKey = "next-launch"
         let (stale, _) = harness("")
         stale.textView.pasteboardProvider = other
         stale.textView.readPaste(from: pasteboard, matchStyle: false)

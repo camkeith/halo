@@ -38,6 +38,47 @@ import Testing
         }
     }
 
+    /// An editor's save (review round 1): written only at its base version and title, keeping the stored title.
+    @Test func saveNoteWritesOnlyAtItsBase() async throws {
+        try await withIndexedStore { store, _ in
+            let when = try storeInstant("2026-12-01T10:00:00Z")
+            let plan = try await store.createNote(title: "Plan", body: "Goals", at: when)
+            let loaded = try #require(try await store.noteRecord(id: plan))
+            let base = NoteBase(versionID: loaded.versionID, title: loaded.title)
+            let next = try await store.saveNote(
+                id: plan, base: base, body: "Goals and dates", runs: [], at: try storeInstant("2026-12-01T10:01:00Z"))
+            let saved = try #require(try await store.noteRecord(id: plan))
+            #expect(next == NoteBase(versionID: saved.versionID, title: "Plan"))
+            #expect(next.versionID != base.versionID)
+            #expect(saved.body == "Goals and dates")
+
+            // A save from the older base (another view's) is refused and writes nothing.
+            let sets = try await setCount(store)
+            await #expect(throws: StoreError.conflict) {
+                try await store.saveNote(
+                    id: plan, base: base, body: "Goals!", runs: [], at: try storeInstant("2026-12-01T10:02:00Z"))
+            }
+            #expect(try await store.noteBody(id: plan) == "Goals and dates")
+            #expect(try await setCount(store) == sets)
+
+            // A rename moves the base even though the version stays.
+            try await store.commitNotes(
+                [NoteEdit(id: plan, expectedVersionID: saved.versionID, title: "Roadmap", body: saved.body)],
+                messageKey: "renamed-note", refs: .note(id: plan), author: .owner,
+                at: try storeInstant("2026-12-01T10:03:00Z"))
+            await #expect(throws: StoreError.conflict) {
+                try await store.saveNote(
+                    id: plan, base: next, body: "Goals!", runs: [], at: try storeInstant("2026-12-01T10:04:00Z"))
+            }
+            let renamed = NoteBase(versionID: saved.versionID, title: "Roadmap")
+            _ = try await store.saveNote(
+                id: plan, base: renamed, body: "Goals!", runs: [], at: try storeInstant("2026-12-01T10:05:00Z"))
+            let last = try #require(try await store.noteRecord(id: plan))
+            #expect(last.title == "Roadmap")
+            #expect(last.body == "Goals!")
+        }
+    }
+
     @Test func aNoteThatMovedMakesTheWriteAConflictThatWritesNothing() async throws {
         try await withIndexedStore { store, _ in
             let when = try storeInstant("2026-12-01T10:00:00Z")

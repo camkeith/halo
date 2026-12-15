@@ -67,6 +67,10 @@ public final class HaloTextView: NSTextView {
     public var onSlashCommand: (@MainActor (SlashCommand) -> Void)?
     /// Follows a link in source mode on ⌘-click or ⌘⏎ (design D5).
     public var followLink: (@MainActor (Link) -> Void)?
+    /// Called before the owner acts on the view (focus, a click, a key, a paste, an insertion,
+    /// a task box toggle), so the App can give a view of a note that another view of it left
+    /// behind the note's one editing session again before anything is edited (design D15).
+    public var willInteract: (@MainActor () -> Void)?
     /// The undo manager while the view is out of its window (the source view behind the
     /// Reading view), so a task box toggled there is one Undo in the window (design D11).
     var undoManagerFallback: (@MainActor () -> UndoManager?)?
@@ -198,6 +202,7 @@ public final class HaloTextView: NSTextView {
     /// Inserts `text` over the selection with `runs` (offsets into `text`) as one undoable edit.
     @discardableResult
     public func insert(_ text: String, runs: [EditorTaintRun], actionName: String? = nil) -> Bool {
+        willInteract?()
         let range = rangeForUserTextChange
         guard isEditable, let storage = textStorage, range.location != NSNotFound,
             range.location <= storage.length, range.length <= storage.length - range.location,
@@ -260,6 +265,7 @@ public final class HaloTextView: NSTextView {
     public var pendingKeyCount: Int { pendingKeys.count }
 
     public override func keyDown(with event: NSEvent) {
+        willInteract?()
         if isBusy {
             pendingKeys.append(event)
             return
@@ -363,6 +369,7 @@ public final class HaloTextView: NSTextView {
     /// Reads a paste in the design D19 order and inserts it with its provenance.
     @discardableResult
     public func readPaste(from pasteboard: any NotePasteboardReading, matchStyle: Bool) -> Bool {
+        willInteract?()
         guard isEditable, let content = NotePaste.read(pasteboard, provider: pasteboardProvider, matchStyle: matchStyle)
         else { return false }
         switch content {
@@ -385,7 +392,8 @@ public final class HaloTextView: NSTextView {
         guard let provider = pasteboardProvider, ranges.count == 1, let range = ranges.first, range.length > 0,
             let storage = textStorage,
             let data = NotePaste.payload(
-                runs: NoteTextTaint.runs(in: storage, range: range), token: provider.taintRunsToken)
+                text: (storage.string as NSString).substring(with: range),
+                runs: NoteTextTaint.runs(in: storage, range: range), provider: provider)
         else { return false }
         return pboard.setData(data, forType: type)
     }
@@ -484,6 +492,7 @@ public final class HaloTextView: NSTextView {
     /// In source mode a plain click places the caret; ⌘-click follows a link and a click on a
     /// task box toggles it (design D5, D11).
     public override func mouseDown(with event: NSEvent) {
+        willInteract?()
         if let link = linkToFollow(for: event) {
             followLink?(link)
             return
@@ -566,6 +575,11 @@ public final class HaloTextView: NSTextView {
     ) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
         if !stillSelectingFlag, completion?.context != nil { updateCompletion(openNew: false) }
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        willInteract?()
+        return super.becomeFirstResponder()
     }
 
     public override func resignFirstResponder() -> Bool {

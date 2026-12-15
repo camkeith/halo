@@ -8,23 +8,30 @@ import ImageIO
 import Observation
 import UniformTypeIdentifiers
 
-/// The App's paste and copy support for note editors (add-notes-editor D8, D12, D19): this launch's taint-runs token
-/// (random, in memory only), the dictated marker check, Keep formatting, and attachments.
+/// The App's paste and copy support for note editors (add-notes-editor D8, D12, D19): this launch's taint-runs proofs
+/// (an HMAC of the copied text and its runs under a key made at launch and kept only in memory, a key of its own,
+/// not the dictated marker's), the dictated marker check against the pasted text, Keep formatting, and attachments.
 @MainActor final class NotePasteSupport: NotePasteboard {
-    let taintRunsToken: String
+    private let taintKey = DictationPasteMarker()
+    private let dictated: DictationPasteMarker
     private let settings: NotesSettings
     let attachments: NoteAttachments
 
-    init(settings: NotesSettings, attachments: NoteAttachments) {
-        var generator = SystemRandomNumberGenerator()
-        taintRunsToken = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator))
-        }
-        .joined()
+    init(settings: NotesSettings, attachments: NoteAttachments, dictated: DictationPasteMarker = .current) {
         self.settings = settings
         self.attachments = attachments
+        self.dictated = dictated
     }
 
-    func isDictatedToken(_ token: String) -> Bool { DictationPasteMarker.current.matches(token) }
+    func taintRunsToken(for text: String, runs: [EditorTaintRun]) -> String {
+        taintKey.token(for: NotePaste.proofInput(text: text, runs: runs))
+    }
+
+    func isTaintRunsToken(_ token: String, for text: String, runs: [EditorTaintRun]) -> Bool {
+        taintKey.matches(token, for: NotePaste.proofInput(text: text, runs: runs))
+    }
+
+    func isDictatedToken(_ token: String, for text: String) -> Bool { dictated.matches(token, for: text) }
 
     var keepsFormatting: Bool { settings.keepsFormatting }
 

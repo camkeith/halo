@@ -104,6 +104,7 @@ import Observation
         if isLoaded {
             await Task.yield()
             unpark()
+            await reclaim()
             return
         }
         guard !isLoading else { return }
@@ -127,6 +128,46 @@ import Observation
         isLoaded = true
         if let anchor = context.takeAnchor(for: noteID) { scroll(to: anchor) }
         if context.takeTitleFocus(for: noteID) { focusTitle() }
+    }
+
+    /// Back to this view while another view of the same note took its session (the note was opened again above
+    /// it): the session moves back with the newer text by the smallest edit, so this view never saves stale text
+    /// (D15).
+    private func reclaim() async {
+        guard needsSession else { return }
+        do {
+            adopt(try await coordinator.open(noteID: noteID, in: editor.sourceView, keepingPosition: true))
+        } catch {
+            HaloLog.notes.notice("notes open failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return
+        }
+        await refresh()
+    }
+
+    /// The owner acts in this view (focus, a click, a key, a paste): it takes the note's session back first.
+    private func claim() {
+        guard needsSession else { return }
+        if let session = coordinator.claim(noteID: noteID, in: editor.sourceView) {
+            adopt(session)
+            scheduleRefresh()
+        } else {
+            Task { await reclaim() }
+        }
+    }
+
+    /// This loaded view does not hold the note's session: a later view of the note took it.
+    private var needsSession: Bool {
+        guard isLoaded, let held = session else { return false }
+        return coordinator.session(noteID: noteID) !== held || held.view !== editor.sourceView
+    }
+
+    private func adopt(_ session: NoteSession) {
+        let wasEditingTitle = isEditingTitle
+        session.didSave = { [weak self] in self?.scheduleRefresh() }
+        self.session = session
+        storedTitle = session.title ?? ""
+        if !wasEditingTitle { title = storedTitle }
+        document = HaloMarkdown.parse(editor.sourceView.string)
     }
 
     /// A new note's view: the title field takes focus with its text selected (D7).
@@ -163,7 +204,8 @@ import Observation
         // empty "Untitled" (D7).
         await renaming?.value
         if titleEdited, typed != storedTitle { await rename(to: typed) }
-        if session.view === editor.sourceView { await coordinator.close(session) }
+        // The note's session may have moved to a later view of it; it closes when no view of the note is left.
+        if session.view === editor.sourceView || !context.isOpenInWindow(noteID) { await coordinator.close(session) }
     }
 
     private func park() {
@@ -193,6 +235,7 @@ import Observation
         view.sourceStyler?.resolver = { [weak self] link in self?.resolves(link) ?? true }
         view.followLink = { [weak self] link in self?.follow(link) }
         view.onCreateNote = { [weak self] title in _ = self?.coordinator.createFromLink(title) }
+        view.willInteract = { [weak self] in self?.claim() }
         editor.renderer.actions = readingActions
         for textView in [editor.sourceView, editor.readingView] {
             textView.noteMenuItems = { [weak self] in self?.contextMenuItems() ?? [] }

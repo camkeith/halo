@@ -49,19 +49,30 @@ import Synchronization
 
     // MARK: Sessions
 
-    /// Opens a note in `view`: loads it and follows its edits until `close`.
-    func open(noteID: String, in view: HaloTextView) async throws -> NoteSession {
+    /// Opens a note in `view`: loads it and follows its edits until `close`. A note has one session (D15): when the
+    /// note is already open in another view (a link back to it, Today opened again, Back to an earlier view of it),
+    /// that session saves its pending text and moves here with the text it holds, so a view the owner left never
+    /// saves over newer text. `keepingPosition` changes a view that already shows the note by the smallest edit.
+    func open(noteID: String, in view: HaloTextView, keepingPosition: Bool = false) async throws -> NoteSession {
         if let pending = discards[noteID] {
             pending.veto.veto()
             await pending.task.value
         }
-        if let existing = sessions[noteID] {
+        while let existing = sessions[noteID] {
             if existing.view === view { return existing }
-            if existing.retainedDraft {
-                guard !existing.view.isBusy else { throw StoreError.conflict }
-                existing.moveDraft(to: view)
-                return existing
+            // A Halo write holds the editor; the session moves once it reloaded.
+            if heldNoteIDs.contains(noteID) {
+                await waitForHolds(on: [noteID])
+                continue
             }
+            if !existing.retainedDraft {
+                await existing.drainAttachmentPastes()
+                await existing.flush()
+                // The flush waited: another open, close or hold may have run.
+                guard sessions[noteID] === existing, !heldNoteIDs.contains(noteID) else { continue }
+            }
+            existing.moveDraft(to: view, keepingPosition: keepingPosition)
+            return existing
         }
         let session = NoteSession(noteID: noteID, view: view, store: store, clock: clock, gate: gate, now: now)
         opening[noteID, default: 0] += 1
@@ -69,12 +80,29 @@ import Synchronization
             opening[noteID, default: 1] -= 1
             if opening[noteID] == 0 { opening[noteID] = nil }
         }
-        try await session.load()
+        try await session.load(keepingPosition: keepingPosition)
+        // Another view opened the note while this one loaded: the note keeps that session, moved here.
+        if let other = sessions[noteID], other !== session {
+            _ = await session.close()
+            return try await open(noteID: noteID, in: view, keepingPosition: true)
+        }
         sessions[noteID] = session
         return session
     }
 
     func session(noteID: String) -> NoteSession? { sessions[noteID] }
+
+    /// The owner acts in `view`, an earlier view of a note whose session moved to a later view: the session moves
+    /// back at once with the text it holds, saved or not (D15). Nil while a Halo write holds the note, or an
+    /// attachment paste is still landing in the other view; the caller then opens it again, which waits.
+    func claim(noteID: String, in view: HaloTextView) -> NoteSession? {
+        guard let existing = sessions[noteID] else { return nil }
+        if existing.view === view { return existing }
+        guard !heldNoteIDs.contains(noteID), !existing.view.isBusy, existing.view.pendingAttachmentPaste == nil
+        else { return nil }
+        existing.moveDraft(to: view, keepingPosition: true)
+        return existing
+    }
 
     func session(for view: HaloTextView) -> NoteSession? {
         sessions.values.first { $0.view === view }

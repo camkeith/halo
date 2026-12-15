@@ -56,7 +56,7 @@ public protocol PasteboardWriting: AnyObject {
     func writePromise(_ text: String) -> PasteboardWriteResult
     /// Writes the text as a plain string; with `markers`, current host only and marked like
     /// the promise (clipboard-only), without them as a normal copy. With `dictated`, the item
-    /// also carries this launch's `DictationPasteMarker`.
+    /// also carries this launch's `DictationPasteMarker` proof for `text`.
     func writePlain(_ text: String, markers: Bool, dictated: Bool) -> PasteboardWriteResult
     /// Puts a snapshot's items back and reports whether the pasteboard accepted them.
     func restore(_ snapshot: ClipboardSnapshot) -> Bool
@@ -117,7 +117,7 @@ public final class PasteboardWriter: PasteboardWriting {
         guard item.setString(text, forType: .string) else {
             return .rejected(previous: pasteboard.changeCount, prepared: nil)
         }
-        if dictated { item.setString(marker.token, forType: DictationPasteMarker.type) }
+        if dictated { item.setString(marker.token(for: text), forType: DictationPasteMarker.type) }
         return write(item, currentHostOnly: markers)
     }
 
