@@ -1751,7 +1751,9 @@ private enum PickerKeyRoute: String {
     _ condition: () -> Bool
 ) async throws {
     let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: timingBudget(.seconds(5)))
+    // CI multiplies timingBudget by 1000, so an unmet condition would hold the
+    // runner until the job timeout. Forty-five seconds is enough for a loaded Mac.
+    let deadline = clock.now.advanced(by: min(timingBudget(.seconds(5)), .seconds(45)))
     while !condition(), clock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
