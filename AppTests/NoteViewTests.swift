@@ -479,9 +479,10 @@ import Testing
     }
 
     /// The loaded view of `noteID` (or of the note on top of the stack) once it shows.
+    /// The five second budget is this Mac's; CI slack stretches it (`timingBudget`).
     func openedHost(_ noteID: String? = nil) async throws -> NoteEditorHost {
         var found: NoteEditorHost?
-        try await waitUntil {
+        try await waitUntil(timeout: timingBudget(.seconds(5))) {
             guard case .item(.note, let top)? = model.state.path.last, noteID == nil || top == noteID,
                 let host = context.shownHost(path: model.state.path), host.noteID == top
             else { return false }
