@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Trash: newest trash first, the title over the kind, "Trashed <date>" and when Halo erases the item.
+/// Trash: newest trash first, the title over the kind, "Trashed <date>" and when Halo erases the item. A meeting keeps
+/// its audio in Trash and Restore returns it (add-meeting-capture D6).
 /// Restore, Delete Now… and Empty Trash… from the context menu; Restore and Empty Trash… from the toolbar; Delete
 /// Now… also on the Delete key. Empty: "Trash is
 /// empty" with no button, because there is nothing to act on.

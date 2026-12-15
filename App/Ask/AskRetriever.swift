@@ -153,7 +153,7 @@ nonisolated struct AskRetriever: Sendable {
                 text = try await store.noteBody(id: hit.id)
                 label = hit.title
             case .meeting:
-                text = try await store.meetingTitle(id: hit.id)
+                text = try await meetingText(hit.id)
                 label = "Meeting"
             }
             guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
@@ -173,6 +173,26 @@ nonisolated struct AskRetriever: Sendable {
                         title: hit.kind == .dictation ? label : hit.title, itemDate: hit.createdAt))
             }
         }
+    }
+
+    /// A meeting's transcript as its page shows it, one speaker turn per line, so a hit on the transcript grounds
+    /// a passage (add-ask D26). A meeting with no transcript yet falls back to its title.
+    private func meetingText(_ id: String) async throws -> String? {
+        guard let record = try await store.meeting(id: id) else { return nil }
+        let me = record.inPerson ? MeetingViewState.inTheRoomLabel : MeetingViewState.meLabel
+        let others = record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
+        var turns: [(track: MeetingTrack, text: String)] = []
+        for segment in try await store.meetingSegments(id: id) {
+            let words = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { continue }
+            if let last = turns.last, last.track == segment.track {
+                turns[turns.count - 1].text += " " + words
+            } else {
+                turns.append((segment.track, words))
+            }
+        }
+        guard !turns.isEmpty else { return record.title }
+        return turns.map { "\($0.track == .me ? me : others): \($0.text)" }.joined(separator: "\n")
     }
 
     private static func folderPath(_ id: String, folders: [String: FolderRow]) -> String? {

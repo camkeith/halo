@@ -350,6 +350,21 @@ struct LedgerColumn: View {
                 }
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
+            } else if let phase = ledger.phase, phase != .writing, let words = DictationLedger.words(for: phase) {
+                // Writing is the motion in the row's slot; the rest say their phase. The recording dot is the
+                // ledger's only gold and never animates.
+                HStack(alignment: .center, spacing: HaloTokens.Spacing.xxs) {
+                    if phase == .recording {
+                        Circle()
+                            .fill(RowInk(token: HaloTokens.Color.goldInk))
+                            .frame(width: MeetingBarState.dotSize, height: MeetingBarState.dotSize)
+                    } else if case .failed = phase {
+                        StatusGlyph(.attention)
+                    }
+                    Text(words)
+                }
+                .haloTextStyle(HaloTokens.Typography.caption)
+                .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
             } else if let fineness = ledger.fineness {
                 Text(fineness)
                     .haloTextStyle(HaloTokens.Typography.caption)

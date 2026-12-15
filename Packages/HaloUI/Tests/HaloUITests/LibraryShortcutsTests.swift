@@ -69,16 +69,20 @@ import Testing
     @Test func boundSetUnderShipping() {
         let bound = Set(shipping.filter { $0.status == .bound && $0.scope == .menu }.map(\.chord))
         let expected: [KeyChord] = [
-            KeyChord("1", .command), KeyChord("2", .command), KeyChord("1", [.option, .command]),
+            KeyChord("1", .command), KeyChord("2", .command), KeyChord("3", .command),
+            KeyChord("1", [.option, .command]),
             KeyChord("2", [.option, .command]), KeyChord("3", [.option, .command]), KeyChord("[", .command),
             KeyChord("f", [.shift, .command]), KeyChord("k", .command),
         ]
         for chord in expected { #expect(bound.contains(chord), "\(chord)") }
         #expect(!bound.contains(KeyChord("o", .command)))
         #expect(bound.contains(KeyChord(KeyChord.deleteKey, .command)))
-        #expect(bound.contains(KeyChord("3", .command)))
-        #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.meaning == "Dictations")
+        #expect(bound.contains(KeyChord("4", .command)))
+        #expect(shipping.first { $0.chord == KeyChord("4", .command) }?.meaning == "Dictations")
+        #expect(shipping.first { $0.chord == KeyChord("5", .command) }?.status == .reserved)
         #expect(shipping.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")
+        #expect(shipping.first { $0.chord == KeyChord("2", .command) }?.meaning == "Ask")
+        #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.meaning == "Meetings")
     }
 
     @Test func askRegistersItsChords() {

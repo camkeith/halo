@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The floating dictation bar. It takes a value state and its actions (`open` runs the action of a notice that
-/// offers one).
-/// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
+/// The floating dictation bar, and the meeting bar (add-meeting-capture D15). It takes a value state and its actions
+/// (`open` runs the action of a notice that offers one, or opens the meeting from its body; a meeting notice's
+/// buttons call `noticeAction`). The level closure is read by the hourglass on a display link while listening or
+/// recording, and is not observed by SwiftUI.
 /// `rehearsal` draws the same shapes and motion without gold, for the onboarding demo and practice, which do not
 /// listen (add-onboarding-shortcuts D6); the live panel never sets it.
 public struct FloatingBarView: View {
@@ -14,6 +15,12 @@ public struct FloatingBarView: View {
     private let open: () -> Void
     /// The recorded pause chord as macOS writes it ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
     private let pauseShortcut: String?
+    private let stop: () -> Void
+    private let noticeAction: (MeetingNoticeAction) -> Void
+    /// True when the host draws the material behind the bar (the live `FloatingBarPanel`). The view then draws the
+    /// stone tint as a plain fill instead of its own glass, which in that clear panel adapts to the windows behind it
+    /// and washed a light bar over a dark window out to 2.60:1 (DESIGN.md, Reduce Transparency; issue #118).
+    private let hostMaterial: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -25,6 +32,9 @@ public struct FloatingBarView: View {
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
         open: @escaping () -> Void = {},
+        stop: @escaping () -> Void = {},
+        noticeAction: @escaping (MeetingNoticeAction) -> Void = { _ in },
+        hostMaterial: Bool = false,
         rehearsal: Bool = false,
         pauseShortcut: String? = nil
     ) {
@@ -35,6 +45,9 @@ public struct FloatingBarView: View {
         self.hide = hide
         self.open = open
         self.pauseShortcut = pauseShortcut
+        self.stop = stop
+        self.noticeAction = noticeAction
+        self.hostMaterial = hostMaterial
     }
 
     private var motionReduced: Bool { reduceMotion || model.reduceMotion }
@@ -57,13 +70,20 @@ public struct FloatingBarView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if case .notice(let notice) = model.kind {
+        switch model.kind {
+        case .meetingNotice(let notice):
+            meetingNoticeRow(notice)
+        case .notice(let notice):
             noticeRow(notice)
-        } else if model.markOnly {
-            well.accessibilityElement(children: .ignore)
-                .accessibilityLabel(model.accessibilityLabel)
-        } else {
-            meterRow
+        case .meeting(let state):
+            meetingRow(state)
+        default:
+            if model.markOnly {
+                well.accessibilityElement(children: .ignore)
+                    .accessibilityLabel(model.accessibilityLabel)
+            } else {
+                meterRow
+            }
         }
     }
 
@@ -102,6 +122,70 @@ public struct FloatingBarView: View {
         }
     }
 
+    /// Meeting recording (DESIGN.md states table): the hourglass, the solid dot, the Recording label, the meeting
+    /// timer (`MeetingBarState.timerText`), Pause or Resume and Stop. The body opens the meeting. The fill carries the motion; the dot never moves.
+    private func meetingRow(_ state: MeetingBarState) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            well
+            HStack(spacing: HaloTokens.Spacing.xs) {
+                RecordingDot(token: state.dotToken)
+                Text(state.label)
+                    .haloTextStyle(HaloTokens.Typography.label)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Text(state.timerText)
+                .haloTextStyle(HaloTokens.Typography.monoTimer)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .lineLimit(1)
+                .accessibilityLabel(state.timerText)
+            BarIconButton(
+                label: state.pauseAccessibilityLabel, help: state.pauseAccessibilityLabel,
+                systemName: state.isPaused ? "play.fill" : "pause.fill", reduceMotion: motionReduced, action: pause)
+            BarIconButton(
+                label: MeetingBarState.stopAccessibilityLabel, help: MeetingBarState.stopAccessibilityLabel,
+                systemName: "stop.fill", reduceMotion: motionReduced, action: stop)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state.accessibilityLabel)
+        .accessibilityAction(named: "Open meeting", open)
+    }
+
+    /// A meeting notice: the status glyph (or, on the consent reminder, the gold dot and "Recording"), the text, and
+    /// one button per action.
+    private func meetingNoticeRow(_ notice: MeetingNotice) -> some View {
+        HStack(alignment: .center, spacing: HaloTokens.Spacing.sm) {
+            if notice.showsRecordingDot {
+                HStack(spacing: HaloTokens.Spacing.xs) {
+                    RecordingDot(token: HaloTokens.Color.goldInk)
+                    Text("Recording")
+                        .haloTextStyle(HaloTokens.Typography.label)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            } else {
+                StatusGlyph(notice.status)
+            }
+            Text(notice.message)
+                .haloTextStyle(HaloTokens.Typography.label)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            ForEach(notice.actions, id: \.self) { action in
+                Button(action.rawValue) { noticeAction(action) }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            }
+        }
+        .padding(.horizontal, HaloTokens.Spacing.md)
+        .accessibilityElement(children: notice.actions.isEmpty ? .combine : .contain)
+        .accessibilityLabel(notice.accessibilityLabel)
+    }
+
     private var well: some View {
         ZStack {
             RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
@@ -126,7 +210,7 @@ public struct FloatingBarView: View {
     }
 
     private var showsBadge: Bool {
-        if case .paused = model.kind { return !motionReduced }
+        if case .paused = model.kind.glyphKind { return !motionReduced }
         return false
     }
 
@@ -200,6 +284,8 @@ public struct FloatingBarView: View {
                 shape.fill(HaloTokens.Color.barTint.color)
                     .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
             }
+        } else if hostMaterial {
+            foreground.background { shape.fill(HaloTokens.Color.barTint.color.opacity(0.92)) }
         } else {
             foreground
                 .glassEffect(
@@ -264,5 +350,19 @@ private struct PauseBadge: View {
         }
         .frame(width: 8, height: 8)
         .accessibilityHidden(true)
+    }
+}
+
+/// The meeting's solid 8 pt dot: gold while recording (gold means listening), ink-3 while paused. No pulse, no
+/// animation: a color change is a plain swap.
+struct RecordingDot: View {
+    var token: ColorToken
+
+    var body: some View {
+        Circle()
+            .fill(token.color)
+            .frame(width: MeetingBarState.dotSize, height: MeetingBarState.dotSize)
+            .transaction { $0.animation = nil }
+            .accessibilityHidden(true)
     }
 }

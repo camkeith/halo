@@ -61,16 +61,25 @@ public final class DecryptedSamples: @unchecked Sendable {
         }
     }
 
-    /// Writes `frame` (little-endian Float32 bytes) at sample `offset`. Used only while decrypting.
-    func write(frame: Data, at offset: Int) throws {
-        let count = frame.count / 4
-        guard frame.count.isMultiple(of: 4), offset >= 0, offset + count <= storage.count else {
+    /// Writes `frame` (little-endian Float32 bytes, or a meeting track's 16-bit PCM, add-meeting-capture D6) at sample
+    /// `offset`. Used only while decrypting.
+    func write(frame: Data, format: AudioFile.SampleFormat = .float32, at offset: Int) throws {
+        let width = format.bytesPerSample
+        let count = frame.count / width
+        guard frame.count.isMultiple(of: width), offset >= 0, offset + count <= storage.count else {
             throw StoreError.invalidAudio
         }
         frame.withUnsafeBytes { raw in
             for index in 0..<count {
-                storage[offset + index] = Float(
-                    bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)))
+                switch format {
+                case .float32:
+                    storage[offset + index] = Float(
+                        bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)))
+                case .int16:
+                    storage[offset + index] =
+                        Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: index * 2, as: Int16.self)))
+                        / 32_767
+                }
             }
         }
     }

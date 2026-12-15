@@ -120,7 +120,8 @@ struct LibraryTimelineView: View {
                 time: row.time, title: AttributedString(row.title),
                 caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                copy: copyAction(row.hasCopyText, id: row.itemID, actions: actions),
+                // A meeting's final pass draws the Writing motion (add-meeting-capture D15).
+                transcribing: row.isWriting, copy: copyAction(row.hasCopyText, id: row.itemID, actions: actions),
                 rail: cell, arriving: row.kind == .dictation && state.arrivals.contains(row.itemID),
                 drawInDelay: drawIn[row.id], reduceMotion: state.reduceMotion, open: open
             )

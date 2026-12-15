@@ -1,5 +1,7 @@
 import Foundation
 import HaloCore
+import HaloData
+import HaloUI
 import Testing
 
 @testable import Halo
@@ -136,6 +138,38 @@ import Testing
         let result = try await AskRetriever(store: store).retrieve(
             "puffin", scope: scope, now: now, calendar: calendar)
         #expect(result.sources.map(\.itemID) == [wantedID])
+    }
+
+    /// add-ask D26: Look in offers Meetings once the Meetings section ships, and a meeting found only by its
+    /// transcript is grounded in that transcript, not dropped for a title that does not match.
+    @Test func lookInOffersMeetingsOnceTheSectionShips() {
+        #expect(AskSession.shippedKinds(.shipping) == [.meetings, .dictations, .chats])
+        let withoutMeetings = LibrarySectionRegistry(shipped: [.home, .dictations])
+        #expect(AskSession.shippedKinds(withoutMeetings) == [.dictations, .chats])
+    }
+
+    @Test func aMeetingFoundByItsTranscriptGroundsAPassage() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let id = try await store.createMeeting(
+            createdAt: now, title: "Weekly sync", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.renameOthersSpeaker(id: id, label: "Dev", at: now)
+        try await store.insertLiveSegments(
+            meetingID: id, track: .me,
+            segments: [.init(startMs: 0, endMs: 2_000, text: "What about pricing?")], onSpeakers: false)
+        try await store.insertLiveSegments(
+            meetingID: id, track: .others,
+            segments: [.init(startMs: 2_000, endMs: 5_000, text: "We decided the pricing stays at ten dollars.")],
+            onSpeakers: false)
+        let result = try await AskRetriever(store: store).retrieve(
+            "what did we decide about pricing", scope: AskScope(shipped: AskSession.shippedKinds()), now: now,
+            calendar: calendar)
+        #expect(result.sources.map(\.itemID).contains(id))
+        #expect(result.sources.map(\.kind) == ["meeting"])
+        #expect(result.passages.first?.text.contains("Dev: We decided the pricing stays at ten dollars.") == true)
+        #expect(result.passages.first?.text.contains("Me: What about pricing?") == true)
     }
 
     @Test func attachmentChunksShareOneBudgetAndPreferMatches() async throws {

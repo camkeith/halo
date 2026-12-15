@@ -142,6 +142,9 @@ final class HourglassMarkView: NSView {
     }
 
     func apply(_ model: FloatingBarModel, warmingSince: TimeInterval? = nil) {
+        // A meeting draws the Listening fill or the Paused freeze; its timer and level never restart the motion.
+        var model = model
+        model.kind = model.kind.glyphKind
         if host.bounds.isEmpty { layoutLayers() }
         let previous = kind
         let wasHolding = holdingFill
@@ -194,9 +197,9 @@ final class HourglassMarkView: NSView {
             showReady()
         case .paused:
             showPaused(frozenFill: sampledFill ?? model.fill)
-        case .notice:
+        case .notice, .meetingNotice:
             showWriting(streak: false)
-        case .hidden:
+        case .hidden, .meeting:
             stopLink()
             streakWanted = false
             stopStreak()
@@ -711,7 +714,8 @@ struct HourglassPalette: Equatable {
         switch kind {
         case .listening, .ready: return fill[0]
         case .writing: return body
-        case .paused, .notice, .hidden: return nil
+        // The rehearsal bar never shows a meeting (add-meeting-capture D15).
+        case .paused, .notice, .hidden, .meeting, .meetingNotice: return nil
         }
     }
 }

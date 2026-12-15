@@ -87,7 +87,9 @@ enum FloatingBarStateMap {
 }
 
 /// Shows the floating bar for the live dictation controller. It never becomes key and never announces:
-/// `DictationController` speaks the state and `NoticeCenter` the notices.
+/// `DictationController` speaks the state, `NoticeCenter` the notices and `MeetingAnnouncer` the meetings. It also
+/// shows meetings (add-meeting-capture D15): a dictation shows its own states, and meeting mode returns when it is
+/// idle again.
 @MainActor final class FloatingBarController {
     private let dictation: DictationController
     private let displays: () -> [FloatingBarPanel.Display]
@@ -99,6 +101,8 @@ enum FloatingBarStateMap {
     /// The presentation `NoticeCenter` shows on the bar, nil when none.
     private var notice: NoticeQueue.Shown?
     private var captureSession: UUID?
+    /// Meeting mode and meeting notices; empty until `attach(meetings:)`.
+    private let meetings = FloatingBarMeetingFeed()
     private var captureDisplay: UInt32?
     private var noticeDisplay: UInt32?
     private var model = FloatingBarModel.hidden
@@ -154,6 +158,13 @@ enum FloatingBarStateMap {
 
     func start() { observe() }
 
+    /// The meeting coordinator exists once the library opens; from then on the bar shows meetings and their notices.
+    func attach(meetings coordinator: MeetingCoordinator) {
+        meetings.onChange = { [weak self] in self?.sync() }
+        meetings.attach(coordinator)
+        sync()
+    }
+
     /// Whether the island, not the bar, shows dictation now.
     var showsOnIsland: Bool { presentation == .yieldsToIsland }
 
@@ -190,6 +201,36 @@ enum FloatingBarStateMap {
                 captureDisplay = nil
             }
         }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        meetings.setNoticeVisible(
+            state == .idle && presentation != .screenUnavailable && dictation.hideState != .hiddenWhilePresenting)
+        if presentation != .screenUnavailable {
+            // Meetings keep the bar even when the island shows dictation, and a user hide does not hide a live
+            // meeting (DESIGN.md Hidden); presenting hides both (the choice reads the hide state).
+            switch meetings.choice(dictationIdle: state == .idle, hideState: dictation.hideState) {
+            case .meeting(let meeting):
+                cancelWritingChecks()
+                hourTask?.cancel()
+                hourTask = nil
+                model = FloatingBarReducer.meeting(model, meeting, reduceMotion: reduceMotion)
+                present(model)
+                return
+            case .notice(let notice):
+                cancelWritingChecks()
+                model = FloatingBarReducer.step(
+                    model,
+                    FloatingBarInput(
+                        kind: .meetingNotice(notice), levelDBFS: FloatingBarMotion.stoppedLevelDBFS,
+                        reduceMotion: reduceMotion, at: Date()))
+                present(model)
+                return
+            case .hidden:
+                hideImmediately()
+                return
+            case .dictation:
+                break
+            }
+        }
         if presentation == .screenUnavailable || presentation == .presenting || presentation == .yieldsToIsland {
             hideImmediately()
             return
@@ -197,7 +238,7 @@ enum FloatingBarStateMap {
         var input = FloatingBarStateMap.input(
             state, presentation: presentation, notice: notice?.notice,
             levelDBFS: dictation.level,
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            reduceMotion: reduceMotion,
             at: Date())
         if case .finalizing = input.kind { input.gettingReady = gettingReady() }
         if input.markOnly, input.kind == .idle {
@@ -281,8 +322,8 @@ enum FloatingBarStateMap {
         guard model.kind != .hidden else {
             panel?.update(
                 model: model,
-                level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
-                pause: { [weak self] in self?.dictation.togglePause() },
+                level: { [weak self] in self?.level ?? FloatingBarMotion.loudnessFloorDBFS },
+                pause: { [weak self] in self?.pauseTapped() },
                 hide: { [weak self] in self?.hideCurrent() },
                 open: {})
             panel?.dismiss(reduceMotion: model.reduceMotion)
@@ -293,15 +334,22 @@ enum FloatingBarStateMap {
         let presentationID = notice?.presentationID
         panel.update(
             model: model,
-            level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
-            pause: { [weak self] in self?.dictation.togglePause() },
+            level: { [weak self] in self?.level ?? FloatingBarMotion.loudnessFloorDBFS },
+            pause: { [weak self] in self?.pauseTapped() },
             hide: { [weak self] in self?.hideCurrent() },
             open: { [weak self] in
-                guard let self, case .notice(let notice) = model.kind, let presentationID,
+                guard let self else { return }
+                if case .meeting = model.kind {
+                    self.meetings.openMeeting()
+                    return
+                }
+                guard case .notice(let notice) = model.kind, let presentationID,
                     self.presentation.allowsNotice(notice)
                 else { return }
                 self.notices.actOnCard(notice, presentationID: presentationID, surface: .floatingBar)
-            }, pauseShortcut: pauseShortcut())
+            }, pauseShortcut: showsMeeting ? nil : pauseShortcut(),
+            stop: { [weak self] in self?.meetings.stop() },
+            meetingAction: { [weak self] action in self?.meetings.perform(action) })
         panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
@@ -352,10 +400,21 @@ enum FloatingBarStateMap {
 
     private func makePanel() -> FloatingBarPanel {
         FloatingBarPanel(
-            level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
-            pause: { [weak self] in self?.dictation.togglePause() },
+            level: { [weak self] in self?.level ?? FloatingBarMotion.loudnessFloorDBFS },
+            pause: { [weak self] in self?.pauseTapped() },
             hide: { [weak self] in self?.hideCurrent() },
             open: {})
+    }
+
+    private var showsMeeting: Bool {
+        if case .meeting = model.kind { true } else { false }
+    }
+
+    /// The level, Pause and the body follow a meeting or a dictation, whichever the bar shows.
+    private var level: Double { showsMeeting ? meetings.level : dictation.level }
+
+    private func pauseTapped() {
+        if showsMeeting { meetings.togglePause() } else { dictation.togglePause() }
     }
 }
 
@@ -401,7 +460,8 @@ enum FloatingBarStateMap {
         open: @escaping () -> Void
     ) {
         hosting = FirstMouseHostingView(
-            rootView: FloatingBarView(model: .hidden, level: level, pause: pause, hide: hide, open: open))
+            rootView: FloatingBarView(
+                model: .hidden, level: level, pause: pause, hide: hide, open: open, hostMaterial: true))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 120, height: 68),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -419,18 +479,53 @@ enum FloatingBarStateMap {
         // Halo stays inactive while you dictate into another app, so the controls' tags need this to show.
         allowsToolTipsWhenApplicationIsInactive = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        contentView = hosting
+        contentView = Self.container(hosting: hosting, size: contentRect(forFrameRect: frame).size)
+    }
+
+    /// The bar's material, drawn by AppKit in the always-active state behind the SwiftUI content, which then
+    /// draws only the stone tint (`hostMaterial`). SwiftUI glass in this clear, borderless, never-key panel adapts to
+    /// the windows behind it instead of carrying its 92 percent tint: a light bar over a dark window measured 2.60:1
+    /// for the meeting label (issue #118; DESIGN.md, Reduce Transparency).
+    private static func container(hosting: NSView, size: NSSize) -> NSView {
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        let material = NSVisualEffectView()
+        material.material = .hudWindow
+        material.blendingMode = .behindWindow
+        material.state = .active
+        material.maskImage = roundedMask(radius: HaloTokens.Radius.xl)
+        material.frame = container.bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
+        material.autoresizingMask = [.width, .height]
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(material)
+        container.addSubview(hosting)
+        return container
+    }
+
+    /// A stretchable rounded rectangle; only its alpha is used.
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        mask.resizingMode = .stretch
+        return mask
     }
 
     func update(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
-        hide: @escaping () -> Void, open: @escaping () -> Void, pauseShortcut: String? = nil
+        hide: @escaping () -> Void, open: @escaping () -> Void, pauseShortcut: String? = nil,
+        stop: @escaping () -> Void = {}, meetingAction: @escaping (MeetingNoticeAction) -> Void = { _ in }
     ) {
         #if DEBUG
             noticeAction = model.notice?.action == nil ? nil : open
         #endif
         hosting.rootView = FloatingBarView(
-            model: model, level: level, pause: pause, hide: hide, open: open, pauseShortcut: pauseShortcut)
+            model: model, level: level, pause: pause, hide: hide, open: open, stop: stop,
+            noticeAction: meetingAction, hostMaterial: true, pauseShortcut: pauseShortcut)
     }
 
     /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.

@@ -691,7 +691,9 @@ extension ShippingStagingWorkspace {
                     let row = try Row.fetchOne(
                         db,
                         sql: """
-                            SELECT r.wrapped_file_key, COALESCE(d.state = 'recording', 0) AS interrupted
+                            SELECT r.wrapped_file_key,
+                              COALESCE(d.state = 'recording', 0) OR (r.subject_kind = 'meeting' AND r.frame_count = 0)
+                                AS interrupted
                             FROM recording r LEFT JOIN dictation d ON r.subject_kind = 'dictation' AND d.id = r.subject_id
                             WHERE r.id = ?
                             """, arguments: [id]),

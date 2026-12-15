@@ -97,7 +97,12 @@ import Testing
         let notice = NoticeCatalog.b1()
         fixture.host.post(notice)
         let panel = try fixture.visiblePanel()
-        let hosting = try #require(panel.contentView)
+        // The panel's content is the material container (issue #118); the hosting view inside it tracks the card.
+        let content = try #require(panel.contentView)
+        let hosting = try #require(
+            ([content] + content.subviews).first { view in
+                view.trackingAreas.contains { $0.userInfo?["floatingNotice"] != nil }
+            })
         let area = try #require(hosting.trackingAreas.first { $0.userInfo?["floatingNotice"] != nil })
         let owner = try #require(area.owner as? NSResponder)
         let margin = FloatingBarFrame.shadowMargin

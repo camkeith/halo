@@ -7,6 +7,9 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
+            /// Meeting mode (add-meeting-capture D15).
+            case meeting(MeetingBarState)
+            case meetingNotice(MeetingNotice)
             /// Push-to-talk Writing after 1 s while the speech model recompiles after a macOS update
             /// (add-model-self-test D16).
             case gettingReady
@@ -34,6 +37,30 @@
             return window
         }
 
+        /// The same sample in the production host (issue #118): a real `FloatingBarPanel` (borderless,
+        /// non-activating, clear, glass composited by the window server) as a child of a plain ground window, so the
+        /// capture shows the panel's glass over a neutral backdrop rather than the owner's desktop. Only this fixture
+        /// lets the panel be captured; the live panel keeps `sharingType = .none`.
+        static func panel(_ sample: Sample) -> NSWindow {
+            let model = model(sample)
+            let backdrop = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: model.size.width + 160, height: model.size.height + 120),
+                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            backdrop.title = "Halo"
+            backdrop.contentView = NSHostingView(rootView: HaloTokens.Color.ground.color)
+            let panel = FloatingBarPanel(level: { level(sample) }, pause: {}, hide: {}, open: {})
+            panel.update(model: model, level: { level(sample) }, pause: {}, hide: {}, open: {})
+            panel.sharingType = .readOnly
+            let content = backdrop.contentLayoutRect
+            let bar = CGRect(
+                x: backdrop.frame.minX + content.midX - model.size.width / 2,
+                y: backdrop.frame.minY + content.midY - model.size.height / 2,
+                width: model.size.width, height: model.size.height)
+            panel.setFrame(FloatingBarFrame.panelFrame(around: bar), display: true)
+            backdrop.addChildWindow(panel, ordered: .above)
+            return backdrop
+        }
+
         private static func model(_ sample: Sample) -> FloatingBarModel {
             let started = Date().addingTimeInterval(-8)
             switch sample {
@@ -57,6 +84,10 @@
                 return FloatingBarModel(kind: .notice(NoticeCatalog.d2()))
             case .recovered:
                 return FloatingBarModel(kind: .notice(NoticeCatalog.l1(count: 2)))
+            case .meeting(let state):
+                return FloatingBarReducer.meeting(FloatingBarModel(), state, reduceMotion: false)
+            case .meetingNotice(let notice):
+                return FloatingBarModel(kind: .meetingNotice(notice))
             case .gettingReady:
                 return FloatingBarModel(
                     kind: .writing(labeled: false), fill: 0.72, showStreak: true, startedAt: started,
@@ -86,6 +117,7 @@
         private static func level(_ sample: Sample) -> Double {
             switch sample {
             case .listening, .listeningHour, .pttHiddenIndicator: -16
+            case .meeting(.recording(_, let level)): level
             case .paused: -36
             default: -60
             }

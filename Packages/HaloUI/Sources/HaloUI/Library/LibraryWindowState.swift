@@ -136,6 +136,8 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    /// Record Meeting or Stop Recording Meeting, as Option-Cmd-R does (add-meeting-capture D18).
+    case toggleMeeting
     case newChat
     case quickAsk
     case stopAllReplies
@@ -199,6 +201,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var copied: Set<String>
     public var hasLastTranscript: Bool
     public var copyLastTranscriptHint: String?
+    /// The recorded Record Meeting chord as text ("⌥⌘R"), or nil when none is recorded.
+    public var recordMeetingHint: String? = nil
     /// The registered Quick Ask chord, for the palette's Quick Ask row (nil while not registered).
     public var quickAskHint: String?
     public var sheet: LibrarySheet?
@@ -544,7 +548,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     func restorableTrashRows(in selection: Set<String>) -> [TrashRowState] {
         let rows = trashRows.filter { selection.contains($0.id) }
-        return rows.count == 1 || rows.allSatisfy { $0.kind == .note } ? rows : []
+        // A chat is put back alone; notes and meetings restore together (add-meeting-capture D16).
+        return rows.count == 1 || !rows.contains { $0.kind == .chat } ? rows : []
     }
 
     /// Home's header, on Home's unfiltered Timeline when it lists dictations; nil elsewhere, and while the Lens
@@ -636,6 +641,18 @@ public struct LibraryWindowState: Equatable, Sendable {
         }
     }
 
+    /// "3 notes", "1 meeting", or "4 items" when Trash holds both kinds.
+    static func trashCount(_ trash: [LibraryTrashItem]) -> String {
+        let kinds = Set(trash.map(\.kind))
+        if kinds.count == 1, let kind = kinds.first { return kind.count(trash.count) }
+        return "\(trash.count) \(trash.count == 1 ? "item" : "items")"
+    }
+
+    /// Kind-prefixed identifiers of selected Trash rows in display order.
+    public var selectedTrashIDs: [String] {
+        trashRows.filter { selection.contains($0.id) }.map(\.id)
+    }
+
     /// Selected note ids in row order (the organization actions, Notes only).
     public var selectedNoteIDs: [String] {
         orderedSelection.compactMap { route in
@@ -713,7 +730,13 @@ public struct LibraryWindowState: Equatable, Sendable {
             registry: registry, section: section, mode: mode, availableModes: availableModes,
             hasLastTranscript: hasLastTranscript,
             copyLastTranscriptHint: copyLastTranscriptHint, askWorking: askWorkingCount > 0,
-            quickAskHint: quickAskHint, canScrollToNow: timelineShowsNow)
+            quickAskHint: quickAskHint, canScrollToNow: timelineShowsNow, meetingOpen: meetingOpen,
+            recordMeetingHint: recordMeetingHint)
+    }
+
+    /// A meeting records or is paused: Record reads Stop Recording.
+    public var meetingOpen: Bool {
+        snapshot.meetings.contains { $0.meetingPhase == .recording || $0.meetingPhase == .paused }
     }
 
     /// Runs an overlay row's target. Window changes apply here; the App's part is returned. An item target pushes
@@ -735,6 +758,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
+            case .recordMeeting, .stopRecording: return .toggleMeeting
             case .newChat: return .newChat
             case .quickAsk: return .quickAsk
             case .stopAllReplies: return .stopAllReplies

@@ -52,6 +52,55 @@ import Testing
         #expect(try Data(contentsOf: copy).range(of: plain) == nil)
     }
 
+    /// Trash first (add-meeting-capture D6): trashing keeps both tracks encrypted and playable; Empty Trash shreds them.
+    @Test func trashingAMeetingKeepsBothTracksAndEmptyTrashShredsThem() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Date(), seconds: 2)
+        let recordings = try #require(try await store.meeting(id: id)).recordings
+        #expect(recordings.count == 2)
+        var copies: [(URL, Data)] = []
+        for recording in recordings {
+            let source = fixture.root.appending(path: "Audio/\(recording.id).haloaudio")
+            let copy = fixture.support.appending(path: "\(recording.id).copy")
+            try FileManager.default.copyItem(at: source, to: copy)
+            copies.append((copy, try #require(try await wrappedKey(store, recordingID: recording.id))))
+        }
+        try await store.trashMeeting(id: id, at: Date())
+        let pagesInTrash = try await decryptedPages(store)
+        for (index, recording) in recordings.enumerated() {
+            #expect(contains(copies[index].1, in: pagesInTrash))
+            #expect(
+                FileManager.default.fileExists(
+                    atPath: fixture.root.appending(path: "Audio/\(recording.id).haloaudio").path))
+            #expect(try await store.readSamples(recordingID: recording.id).count == 32_000)
+        }
+
+        try await store.emptyTrash()
+        let counts = try await store.walTruncateCounts()
+        #expect(counts.walFrameCount == 0)
+        #expect(counts.checkpointedFrameCount == 0)
+        let pages = try await decryptedPages(store)
+        let audioKey = try #require(await fixture.keys.audioKey())
+        for (copy, wrapped) in copies {
+            #expect(!contains(wrapped, in: pages))
+            // The copy only opens with the deleted key, which nothing in the store still holds.
+            let key = try unwrapFileKey(wrapped, audioKey: audioKey)
+            #expect(try AudioFile.readSamples(from: copy, fileKey: key).count == 32_000)
+            for remaining in try await store.withDatabase({ db in
+                try Data.fetchAll(db, sql: "SELECT wrapped_file_key FROM recording")
+            }) {
+                let other = try unwrapFileKey(remaining, audioKey: audioKey)
+                #expect(throws: (any Error).self) {
+                    try AudioFile.readSamples(from: copy, fileKey: other)
+                }
+            }
+        }
+        #expect(regularFiles(under: fixture.root.appending(path: "Audio")).isEmpty)
+    }
+
     @Test func deletingADictationShredsItsJournalAudio() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

@@ -55,6 +55,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let startup = ModelRegistry.parakeetUltra
         let legacy = ModelRegistry.s1MiniQ4KM
+        let meeting = ModelRegistry.localVqe
         let queued = ModelRegistry.qwen35_4B
         let progress = OnboardingProgress(defaults: defaults)
         progress.completed = true
@@ -79,6 +80,8 @@ import Testing
         boot.resumeSavedChecklist([startup.id])
         #expect(boot.resources.install(legacy.id) == nil)
         #expect(boot.resources.readiness[legacy.id] == .failed(.offline))
+        #expect(boot.resources.install(meeting.id) == nil)
+        #expect(boot.resources.readiness[meeting.id] == .failed(.offline))
         LanguageModelActions.perform(.resume, queued.id, llm: nil, resources: boot.resources)
         #expect(boot.resources.readiness[queued.id] == .paused(completedBytes: 0, totalBytes: queued.totalBytes))
         #expect(source.repos.isEmpty)
@@ -106,13 +109,15 @@ import Testing
 
         let install = try #require(reopened.resources.install(legacy.id))
         await install.value
+        let meetingInstall = try #require(reopened.resources.install(meeting.id))
+        await meetingInstall.value
         LanguageModelActions.perform(.resume, queued.id, llm: nil, resources: reopened.resources)
         let failed = await eventually {
             if case .failed = reopened.resources.readiness[queued.id] { return true }
             return false
         }
         try #require(failed)
-        #expect(source.repos == [legacy.repo, queued.repo])
+        #expect(source.repos == [legacy.repo, meeting.repo, queued.repo])
     }
 
     @Test func diagnosticsDownloadRequiresAFreshActionAfterOffline() async throws {
@@ -165,9 +170,11 @@ import Testing
 
     #if DEBUG
         @Test(arguments: [
-            ["-HaloInstallOnboardingModels", "YES"],
-            ["-HaloInstallModel", ModelRegistry.parakeetUltra.id],
-        ]) func debugInstallRejectsTheOldLaunchGrant(arguments: [String]) async throws {
+            (["-HaloInstallOnboardingModels", "YES"], ModelRegistry.onboarding.map(\.repo)),
+            (["-HaloInstallModel", ModelRegistry.parakeetUltra.id], [ModelRegistry.parakeetUltra.repo]),
+            (["-HaloInstallModel", ModelRegistry.sileroVad.id], [ModelRegistry.sileroVad.repo]),
+            (["-HaloInstallModel", ModelRegistry.localVqe.id], [ModelRegistry.localVqe.repo]),
+        ]) func debugInstallRejectsTheOldLaunchGrant(arguments: [String], expectedRepositories: [String]) async throws {
             let suite = "halo-network-\(UUID().uuidString)"
             let defaults = try #require(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
@@ -191,10 +198,7 @@ import Testing
 
             let fresh = producers()
             await fresh.runDebugInstalls(arguments: arguments)
-            let expected =
-                arguments.first == "-HaloInstallOnboardingModels"
-                ? ModelRegistry.onboarding.map(\.repo) : [ModelRegistry.parakeetUltra.repo]
-            #expect(source.repos == expected)
+            #expect(source.repos == expectedRepositories)
         }
     #endif
 

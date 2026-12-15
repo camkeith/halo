@@ -22,7 +22,7 @@ import Testing
 
     @Test func hiddenKindsDoNotFillHome() {
         let hidden = LibrarySnapshot(meetings: [item("m", "Standup", older)], notes: [item("n", "Shopping", older)])
-        let home = state(.home, hidden, .shipping)
+        let home = state(.home, hidden, LibrarySectionRegistry(shipped: [.home, .dictations]))
         #expect(isEmpty(home))
         #expect(rows(home).isEmpty)
     }
@@ -71,11 +71,15 @@ import Testing
         #expect(item.kind == .note && item.folderID == nil && item.tagIDs.isEmpty && item.preview == nil)
     }
 
-    @Test func shippingSidebarIsHomeAskAndDictations() {
-        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Ask", "Dictations"])
+    @Test func shippingSidebarIsHomeAskMeetingsAndDictations() {
+        #expect(
+            LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Ask", "Meetings", "Dictations"])
         let copies: [(LibrarySection, String, String)] = [
-            (.home, "No dictations yet", "Hold Fn in any app and speak."),
-            (.meetings, "No meetings yet", "Meetings you record on this Mac appear here."),
+            (.home, "Nothing here yet", "Meetings and dictations you make or record on this Mac appear here."),
+            (
+                .meetings, "Your next call lands here",
+                "Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records."
+            ),
             (.notes, "No notes yet", "Notes you keep on this Mac appear here."),
             (.dictations, "No dictations yet", "Hold Fn in any app and speak."),
         ]
@@ -114,11 +118,12 @@ import Testing
         #expect(partial.erasedText == "Erased in 2 days")
     }
 
-    @Test func shippingCopyNamesNoHiddenKind() {
-        let sections: [LibrarySection] = [.home, .dictations]
-        let copies = sections.map {
-            EmptyStateCopy.section($0, registry: .shipping, keyName: "Fn")
+    @Test func copyNamesNoHiddenKind() {
+        let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
+        var copies = dictationsOnly.visibleSections.map {
+            EmptyStateCopy.section($0, registry: dictationsOnly, keyName: "Fn")
         }
+        copies.append(.unavailable(registry: dictationsOnly))
         for copy in copies {
             let text = (copy.title + " " + copy.sentence).lowercased()
             #expect(!text.contains("meeting") && !text.contains("note"), "\(copy)")
@@ -130,7 +135,7 @@ import Testing
         #expect(copies[1].action?.title == "Dictation Settings…")
         let unavailable = EmptyStateCopy.unavailable(registry: .shipping)
         #expect(unavailable.title == "Couldn't open your library")
-        #expect(unavailable.sentence == "Your chats and dictations are still on this Mac.")
+        #expect(unavailable.sentence == "Your chats, meetings and dictations are still on this Mac.")
         #expect(unavailable.action?.title == "Try Again")
         let fixture = EmptyStateCopy.section(.home, registry: LibraryTestSupport.fixtureRegistry, keyName: "Fn")
         #expect(fixture.sentence == "Notes and dictations you make on this Mac appear here.")
@@ -140,7 +145,9 @@ import Testing
         // QA RES-3: a full disk is named, with what to do, and Try Again stays.
         let full = EmptyStateCopy.unavailable(registry: .shipping, outOfSpace: true)
         #expect(full.title == "Your Mac is out of space")
-        #expect(full.sentence == "Your chats and dictations are still on this Mac. Free up some space, then try again.")
+        #expect(
+            full.sentence
+                == "Your chats, meetings and dictations are still on this Mac. Free up some space, then try again.")
         #expect(full.action == .tryAgain)
     }
 
@@ -151,10 +158,16 @@ import Testing
     }
 
     @Test func emptyHomeExplainsAReservedShortcutAndKeepsSettingsAvailable() {
-        let copy = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
+        let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
+        let copy = EmptyStateCopy.section(.home, registry: dictationsOnly, keyName: nil)
         #expect(copy.title == "No dictations yet")
         #expect(copy.sentence == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
         #expect(copy.action == .dictationSettings)
+        // With meetings shipped, Home names both kinds and advertises no key (add-meeting-capture).
+        let shipping = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
+        #expect(shipping.sentence == "Meetings and dictations you make or record on this Mac appear here.")
+        #expect(!shipping.sentence.contains("Control"))
+        #expect(shipping.action == .dictationSettings)
     }
 
     @Test func unavailableNeverShowsTheLibraryEmptyCopy() {

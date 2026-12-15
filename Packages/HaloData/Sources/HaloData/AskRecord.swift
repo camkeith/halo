@@ -195,5 +195,7 @@ public struct AskAttachmentCardMetadata: Equatable, Sendable {
 /// What `trashRows()` lists.
 public enum TrashKind: String, Equatable, Sendable {
     case note
+    /// A deleted meeting (add-meeting-capture D6).
+    case meeting
     case chat
 }

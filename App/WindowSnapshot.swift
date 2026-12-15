@@ -50,6 +50,9 @@
             ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
             ("library-shipping-home-calendar-week", { L.window(L.shipped(mode: .calendar, period: .week)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
+            ("library-shipping-meetings", { L.window(L.meetingsRecording) }),
+            ("library-shipping-meetings-empty", { L.window(L.emptyLibrary(.meetings)) }),
+            ("library-shipping-trash-meetings", { L.window(L.shipped(.section(.trash))) }),
             ("library-shipping-home-voiceover", { L.window(L.voiceOver(L.shipped())) }),
             ("library-shipping-home-empty-voiceover", { L.window(L.voiceOver(L.emptyLibrary(.home))) }),
             ("library-shipping-search-results", { L.window(L.searching("call")) }),
@@ -287,6 +290,61 @@
             ("dictations-search-results", { D.window(.searchResults) }),
             ("dictations-no-matches", { D.window(.noMatches) }),
             ("main-window-home-dictations", { D.homeWindow() }),
+            (
+                "floating-bar-meeting-recording",
+                { FloatingBarFixtures.window(.meeting(.recording(elapsed: 754, level: -18))) }
+            ),
+            ("floating-bar-meeting-paused", { FloatingBarFixtures.window(.meeting(.paused(elapsed: 754))) }),
+            ("floating-bar-meeting-offer", { notice(.offer(appName: "Zoom")) }),
+            // The same three in the production `FloatingBarPanel` host (issue #118).
+            (
+                "floating-bar-meeting-panel-recording",
+                { FloatingBarFixtures.panel(.meeting(.recording(elapsed: 754, level: -18))) }
+            ),
+            ("floating-bar-meeting-panel-paused", { FloatingBarFixtures.panel(.meeting(.paused(elapsed: 754))) }),
+            (
+                "floating-bar-meeting-panel-offer",
+                { FloatingBarFixtures.panel(.meetingNotice(.offer(appName: "Zoom"))) }
+            ),
+            ("floating-bar-meeting-stopped-call-ended", { notice(.stopped(.callEnded, nobodySpoke: false)) }),
+            ("floating-bar-meeting-stopped-calendar-ended", { notice(.stopped(.calendarEnded, nobodySpoke: false)) }),
+            ("floating-bar-meeting-stopped-silence", { notice(.stopped(.silence, nobodySpoke: false)) }),
+            ("floating-bar-meeting-stopped-no-one-spoke", { notice(.stopped(.silence, nobodySpoke: true)) }),
+            ("floating-bar-meeting-stopped-sleep", { notice(.stopped(.sleep, nobodySpoke: false)) }),
+            ("floating-bar-meeting-stopped-disk-full", { notice(.stopped(.diskFull, nobodySpoke: false)) }),
+            ("floating-bar-meeting-stopped-save-failed", { notice(.stopped(.saveFailed, nobodySpoke: false)) }),
+            ("floating-bar-meeting-others-silent", { notice(.othersSilent) }),
+            ("floating-bar-meeting-others-unavailable", { notice(.othersUnavailable) }),
+            ("floating-bar-meeting-consent-reminder", { notice(.consentReminder) }),
+            ("floating-bar-meeting-recovered", { notice(.recovered(count: 1)) }),
+            ("floating-bar-meeting-disk-low", { notice(.diskLow(freeBytes: 1_540_000_000)) }),
+            ("floating-bar-meeting-disk-too-low", { notice(.diskTooLow) }),
+            ("floating-bar-meeting-microphone-unavailable", { notice(.microphoneUnavailable) }),
+            ("floating-bar-meeting-presenting-hint", { notice(.presentingHint(chord: nil)) }),
+            ("meeting-recording", { M.window(.recording) }),
+            ("meeting-paused", { M.window(.paused) }),
+            ("meeting-empty", { M.window(.empty) }),
+            ("meeting-final", { M.window(.final) }),
+            ("meeting-my-side-only", { M.window(.mySideOnly) }),
+            ("meeting-writing", { M.window(.writing) }),
+            ("meeting-writing-long", { M.window(.writingLong) }),
+            ("meeting-failed", { M.window(.failed) }),
+            ("meeting-language-note", { M.window(.languageNote) }),
+            ("meeting-echo-note", { M.window(.echoNote) }),
+            ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),
+            ("meeting-rename-call-audio", { M.window(.final, dialog: .renameCallAudio) }),
+            ("meeting-setup-consent", { M.window(.consent) }),
+            ("meeting-setup-not-requested", { M.window(.notRequested) }),
+            ("meeting-setup-waiting", { M.window(.waiting) }),
+            ("meeting-setup-granted", { M.window(.granted) }),
+            ("meeting-setup-skipped", { M.window(.skipped) }),
+            ("meeting-setup-calendar", { M.window(.calendar) }),
+            ("meeting-setup-models", { M.window(.models) }),
+            ("settings-meetings", { S.meetingsWindow(installed: false) }),
+            ("settings-meetings-installed", { S.meetingsWindow(installed: true) }),
+            ("settings-meetings-top", { S.meetingsWindow(installed: false, atTop: true) }),
+            ("settings-privacy-meetings", { S.privacyMeetingsWindow(shortening: false) }),
+            ("settings-privacy-meetings-shorten", { S.privacyMeetingsWindow(shortening: true) }),
             // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,
             // Settings and Diagnostics with Control and Option.
             ("onboarding-shortcuts", { F.shortcutsWindow(F.shortcutsDefault) }),
@@ -412,6 +470,10 @@
                 { featureToastWindow(FailedChecks.toast(for: [ModelRegistry.parakeetUltra.id])) }
             ),
         ]
+
+        private static func notice(_ notice: MeetingNotice) -> NSWindow {
+            FloatingBarFixtures.window(.meetingNotice(notice))
+        }
 
         private static func dictionaryRefusalWindow() -> NSWindow {
             let window = SettingsFixtures.dictionaryWindow()
@@ -634,6 +696,7 @@
         private typealias S = SettingsFixtures
         private typealias L = LibraryFixtures
         private typealias D = DictationsFixtures
+        private typealias M = MeetingFixtures
         private typealias LM = LanguageModelFixtures
 
         enum SnapshotError: String, Error {
@@ -805,6 +868,8 @@
                     window.isReleasedWhenClosed = false
                     // The window's own appearance; the system appearance is never touched.
                     window.appearance = NSAppearance(named: appearance)
+                    // A child panel (the production bar host) follows the app, not its parent, so it is set too.
+                    for child in window.childWindows ?? [] { child.appearance = window.appearance }
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
                     // places the window on a Space that is not showing and the capture fails.
                     // AppKit asserts when canJoinAllSpaces meets moveToActiveSpace (Quick Ask's panel), and that

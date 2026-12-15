@@ -28,10 +28,10 @@ import Testing
             #expect(!shipping.contains(chord), "\(chord) is bound without Notes")
             #expect(fixture.contains(chord), "\(chord) is not bound with Notes")
         }
-        // Command-digits follow the visible primary sections: Home and Dictations, then Notes in between.
-        #expect(shipping.contains(LibraryShortcuts.section(digit: 2)))
-        #expect(!shipping.contains(LibraryShortcuts.section(digit: 3)))
-        #expect(fixture.contains(LibraryShortcuts.section(digit: 3)))
+        // Command-digits follow the visible primary sections: Home, Meetings and Dictations, then Notes in between.
+        #expect(shipping.contains(LibraryShortcuts.section(digit: 3)))
+        #expect(!shipping.contains(LibraryShortcuts.section(digit: 4)))
+        #expect(fixture.contains(LibraryShortcuts.section(digit: 4)))
     }
 
     /// Help › Keyboard Shortcuts holds Command-/ once (add-onboarding-shortcuts D12).
@@ -46,7 +46,7 @@ import Testing
 
     @Test func globalRowsMatchDictationDefaults() {
         let rows = LibraryShortcuts.table(registry: .shipping).filter {
-            $0.status == .global && ["add-dictation", "improve-notch-island"].contains($0.owner)
+            $0.status == .global && ["add-dictation", "add-meeting-capture", "improve-notch-island"].contains($0.owner)
         }
         let hotkeys = rows.compactMap { InAppShortcuts.hotkey($0.chord) }
         // Quick Ask's ⌃⌘K is add-ask's global row, not add-dictation's (add-ask D12).

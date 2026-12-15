@@ -67,7 +67,7 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
     private var flushTask: Task<Void, Never>?
 
     /// - Parameters:
-    ///   - isHeadphones: the cached route (`OutputRoute.isHeadphones`), never a CoreAudio read.
+    ///   - isHeadphones: the cached route (`OutputRouteCache.isHeadphones`), never a CoreAudio read.
     public init(
         post: @escaping @MainActor (Announcement) -> Void,
         playTone: @escaping @MainActor () -> Void,
@@ -86,7 +86,7 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
 
     /// The live announcer: `NSAccessibility` announcements, the system sound "Tink", `isVoiceOverEnabled`, the
     /// route's cache and the setting.
-    public static func live(route: OutputRoute, settings: DictationSettings, clock: any InsertionClock)
+    public static func live(route: OutputRouteCache, settings: DictationSettings, clock: any InsertionClock)
         -> DictationAnnouncer
     {
         DictationAnnouncer(
