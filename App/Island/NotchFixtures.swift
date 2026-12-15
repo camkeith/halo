@@ -22,9 +22,7 @@
                 let level = level(name)
                 let canvas = LiveNotchCanvas(
                     metrics: state.metrics, level: { level }, actions: NotchContentActions(), sensor: { _ in })
-                canvas.commit(
-                    state, target: NotchLayout.target(state.shape, metrics: state.metrics), spring: nil,
-                    at: CACurrentMediaTime())
+                canvas.commit(state, target: target(name, state: state), spring: nil, at: CACurrentMediaTime())
                 if showsCue(name) { canvas.panel.content.hull.showCueStill(highContrast: state.increaseContrast) }
                 deviceCanvas = canvas
             }
@@ -55,8 +53,27 @@
             "dial-figure-p2", "dial-figure-unseen-p1", "dial-pinned-focus", "dial-presenting-hint", "dial-undone",
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
             "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware", "capture-ready-cue",
-            "dial-cue", "dial-quick-ask",
+            "dial-cue", "dial-quick-ask", "membrane-near", "membrane-close", "membrane-side", "membrane-contrast",
         ]
+
+        /// The membrane states' pointer, shape-local (add-notch-membrane M18): 36 pt below the housing centre (c 0.5,
+        /// A 3.5), at (−40, 50) (c 0.84, A 5.9) and in the menu bar at (128.5, 15) (A 1.27, leaning right).
+        static func membranePointer(_ name: String, metrics: NotchMetrics) -> CGPoint? {
+            switch name {
+            case "membrane-near", "membrane-contrast": CGPoint(x: 0, y: metrics.h + 36)
+            case "membrane-close": CGPoint(x: -40, y: 50)
+            case "membrane-side": CGPoint(x: 128.5, y: 15)
+            default: nil
+            }
+        }
+
+        /// The hull's target for a state: the membrane's for a pointer, otherwise the layout's.
+        static func target(_ name: String, state: NotchContentState) -> NotchShape {
+            if let pointer = membranePointer(name, metrics: state.metrics) {
+                return NotchMembrane.target(pointer: pointer, metrics: state.metrics)
+            }
+            return NotchLayout.target(state.shape, metrics: state.metrics)
+        }
 
         /// The `-cue` states hold the toast cue's held frame over their base state (add-app-notification-toasts D9).
         static func showsCue(_ name: String) -> Bool { name.hasSuffix("-cue") }
@@ -130,6 +147,11 @@
                 state.shape, metrics: metrics, increaseContrast: false, reduceMotion: reduced)
             // The 9 pt candidate stays reviewable beside the chosen 11 pt token (task 15.2).
             if name == "badges-9" { state.badgeSide = 9 }
+            if name == "membrane-contrast" {
+                // Increase Contrast: the swell carries the 1 pt border-hc lower edge (add-notch-membrane M11).
+                state.increaseContrast = true
+                state.lowerEdge = true
+            }
             return state
         }
 
@@ -157,6 +179,10 @@
             switch name {
             case "aware", "full-screen-aware":
                 return NotchContentState(metrics: metrics, shape: .aware(notice: false))
+            case "membrane-near", "membrane-close", "membrane-side", "membrane-contrast":
+                var membrane = NotchContentState(metrics: metrics, shape: .rest, contentShown: false)
+                membrane.membraneOnly = true
+                return membrane
             case "aware-p2":
                 let h2 = NoticeCatalog.h2()
                 return NotchContentState(
@@ -356,7 +382,8 @@
             let root = FlippedView(frame: frame)
             for (index, state) in states.enumerated() {
                 let scene = NotchFixtureScene(
-                    state: state, height: sceneHeight, level: level(name), cue: showsCue(name))
+                    state: state, target: target(name, state: state), height: sceneHeight, level: level(name),
+                    cue: showsCue(name), pointer: membranePointer(name, metrics: metrics))
                 scene.frame.origin.y = sceneHeight * CGFloat(index)
                 root.addSubview(scene)
             }
@@ -369,6 +396,26 @@
         override var isFlipped: Bool { true }
     }
 
+    /// The membrane snapshots' pointer: a neutral arrow (hull fill, white keyline) with its hot spot at the origin.
+    private final class FixturePointerGlyph: NSView {
+        override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let arrow = NSBezierPath()
+            arrow.move(to: CGPoint(x: 1, y: 1))
+            for point in [(1, 17.5), (5.2, 13.6), (8, 20), (10.6, 18.9), (7.9, 12.6), (13.6, 12.6)] {
+                arrow.line(to: CGPoint(x: point.0, y: point.1))
+            }
+            arrow.close()
+            arrow.lineJoinStyle = .round
+            arrow.lineWidth = 1.2
+            HaloTokens.Color.islandHull.nsColor.setFill()
+            arrow.fill()
+            NSColor.white.setStroke()
+            arrow.stroke()
+        }
+    }
+
     /// One notch over a menu bar backdrop: the wallpaper (white in light, the Lydite ground in dark), the 34 pt
     /// menu bar strip with three status items from x +141.5 (or, at M = 0, the black band of a full-screen app),
     /// the housing, and over them the production `NotchPanelContent` placed at the panel's origin, so the shape
@@ -376,7 +423,10 @@
     private final class NotchFixtureScene: NSView {
         private let metrics: NotchMetrics
 
-        init(state: NotchContentState, height: CGFloat, level: Double, cue: Bool = false) {
+        init(
+            state: NotchContentState, target: NotchShape, height: CGFloat, level: Double, cue: Bool = false,
+            pointer: CGPoint? = nil
+        ) {
             metrics = state.metrics
             let size = IslandPanelSpec.panelSize(metrics: metrics)
             super.init(frame: CGRect(x: 0, y: 0, width: size.width, height: height))
@@ -386,11 +436,15 @@
             addSubview(content)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            content.show(
-                state, target: NotchLayout.target(state.shape, metrics: metrics), spring: nil,
-                at: CACurrentMediaTime())
+            content.show(state, target: target, spring: nil, at: CACurrentMediaTime())
             if cue { content.hull.showCueStill(highContrast: state.increaseContrast) }
             CATransaction.commit()
+            if let pointer {
+                // Fixture only: where the membrane's sample was, so the review can see the swell follow it.
+                let glyph = FixturePointerGlyph(frame: CGRect(x: 0, y: 0, width: 16, height: 22))
+                glyph.frame.origin = CGPoint(x: size.width / 2 + pointer.x, y: pointer.y)
+                addSubview(glyph)
+            }
         }
 
         @available(*, unavailable)

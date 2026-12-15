@@ -29,11 +29,21 @@ import os
     var acceptsBodyClicks: Bool { get set }
     /// One pass of the toast cue on the drawn shape (add-app-notification-toasts D9); no shape, mask or hit change.
     func playToastCue(highContrast: Bool)
+    /// The approach window (add-notch-membrane M1): ordered in while the membrane gate is open and nothing is
+    /// committed, always behind the hull panel and the sensor.
+    var approachActive: Bool { get set }
+    /// True when no hull transition is in flight.
+    var hullSettled: Bool { get }
 }
 
 extension NotchCanvas {
     var presentedHullPath: CGPath? { nil }
     func observeHullFrames(_ onFrame: @escaping () -> Void) {}
+    var approachActive: Bool {
+        get { false }
+        set {}
+    }
+    var hullSettled: Bool { true }
 }
 
 /// The floating bar as the renderer drives it (D7, D8).
@@ -81,6 +91,46 @@ struct NotchEnvironment: Equatable {
     }
 }
 
+/// Why the full-screen fact was cleared, while its probe is in flight (add-notch-membrane M10, review 2 F3).
+enum IslandFullScreenPending: Equatable {
+    /// An app activated in the same Space: the membrane gate holds its value until the probe answers.
+    case activation
+    /// A Space or screen change: the membrane gate closes at once.
+    case spaceOrScreen
+}
+
+/// The HIToolbox menu-tracking notifications on `DistributedNotificationCenter` (add-notch-membrane M9). They are not
+/// documented API; Halo is inactive whenever another app's menu is open, and AppKit suspends distributed delivery for
+/// an inactive app unless the observer asks for `.deliverImmediately`. Tests record the behaviour and post by hand.
+struct MenuTrackingObserver {
+    var add: @MainActor (DistributedNotificationCenter.SuspensionBehavior, @escaping @MainActor () -> Void) -> Any
+    var remove: @MainActor (Any) -> Void
+
+    static let beginTracking = Notification.Name("com.apple.HIToolbox.beginMenuTrackingNotification")
+
+    static var live: MenuTrackingObserver {
+        MenuTrackingObserver(
+            add: { behavior, onBegin in
+                let receiver = MenuTrackingReceiver(onBegin)
+                DistributedNotificationCenter.default().addObserver(
+                    receiver, selector: #selector(MenuTrackingReceiver.began(_:)), name: beginTracking, object: nil,
+                    suspensionBehavior: behavior)
+                return receiver
+            },
+            remove: { token in DistributedNotificationCenter.default().removeObserver(token) })
+    }
+}
+
+private final class MenuTrackingReceiver: NSObject {
+    private let onBegin: @MainActor () -> Void
+
+    init(_ onBegin: @escaping @MainActor () -> Void) { self.onBegin = onBegin }
+
+    @objc func began(_ note: Notification) {
+        MainActor.assumeIsolated { onBegin() }
+    }
+}
+
 // MARK: - Renderer
 
 /// The notch island's renderer (improve-notch-island D5, D9, D10, D11, D16). It turns the dictation state, the
@@ -99,6 +149,8 @@ struct NotchEnvironment: Equatable {
         var clickOnly = false
         var fullScreen = false
         var fullScreenUnconfirmed = false
+        /// Why the full-screen fact is being read again, while it is (add-notch-membrane M10, review 2 F3).
+        var fullScreenPending: IslandFullScreenPending?
         var settings = IslandSettings.defaults
         var reduceMotion = false
         var increaseContrast = false
@@ -139,6 +191,12 @@ struct NotchEnvironment: Equatable {
         var flush: @MainActor () -> Void = { CATransaction.flush() }
         /// A level-101 pop-up menu is on screen; read for pointer intent, never on the dictation hotkey path.
         var popUpMenuOnScreen: @MainActor () -> Bool = { IslandHost.popUpMenuOnScreen() }
+        /// The membrane's one pop-up read per band entry, off the main thread (add-notch-membrane M9).
+        var membranePopUpRead: @Sendable () async -> Bool = {
+            await Task.detached(priority: .userInitiated) { IslandHost.popUpMenuOnScreen() }.value
+        }
+        /// The menu-tracking observer, installed only while the pointer is in the band (M9).
+        var menuTracking: MenuTrackingObserver = .live
         var signpost: @MainActor (StaticString) -> (@MainActor () -> Void) = { name in
             let signposter = HaloLog.signposter
             let interval = signposter.beginInterval(name, id: signposter.makeSignpostID())
@@ -240,6 +298,34 @@ struct NotchEnvironment: Equatable {
     /// The toast presentation the cue last answered, so a toast cues the notch once (D9).
     private var cuedPresentationID: UUID?
 
+    // MARK: Membrane state (add-notch-membrane)
+
+    /// The membrane gate's last value (M10).
+    private(set) var membraneGateOpen = false
+    /// A motion sample arrived after the latest change the pointer did not cause (M6).
+    private var membraneArmed = false
+    /// Band entry and exit, computed from the samples' distance (M6).
+    private var membraneBand = NotchMembrane.Band()
+    private var membraneSweep = SweepFilter()
+    /// The swell, the lean or their relaxing tail is drawn while nothing is committed.
+    private(set) var membraneDrawn = false
+    /// The membrane's current target while it is drawn.
+    private(set) var membraneTarget: NotchShape?
+    /// A target that arrived less than one display frame after the last retarget (M4).
+    private(set) var pendingMembraneTarget: NotchShape?
+    private var lastMembraneRetarget: TimeInterval = -.infinity
+    /// The last accepted sample, shape-local.
+    private var membranePoint: CGPoint?
+    /// The band entry's pop-up answer (M9).
+    private enum MembraneMenu { case unread, reading, allowed, blocked }
+    private var membraneMenu = MembraneMenu.unread
+    private var membraneMenuRead: Task<Void, Never>?
+    private var membraneMenuGeneration = 0
+    /// The HIToolbox menu-tracking observer's token, only while the pointer is in the band (M9).
+    private var menuTrackingToken: Any?
+    /// The hotkey's first wing frame is not flushed yet: the approach window waits (M10).
+    private var holdApproachForFirstFrame = false
+
     init(_ deps: Dependencies) {
         self.deps = deps
         deps.notices.onChange = { [weak self] in self?.render() }
@@ -311,9 +397,13 @@ struct NotchEnvironment: Equatable {
             armFocus()
             startElapsed(at: now)
         }
+        // The approach window leaves on the next main-queue turn after the first wing frame is flushed (M10).
+        holdApproachForFirstFrame = true
         render(cause: .hotkey)
         deps.flush()
         endSignpost?()
+        holdApproachForFirstFrame = false
+        DispatchQueue.main.async { [weak self] in self?.syncMembraneGate() }
     }
 
     private var hotkeyShowsWings: Bool {
@@ -632,6 +722,18 @@ struct NotchEnvironment: Equatable {
         sensorEntry: Bool = false
     ) {
         guard !snapshot.locked, !trackingNotchMenu else { return }
+        // While only the membrane is drawn, the monitors' moves feed the membrane and the hit test only, never the
+        // hover gate, and a click counts only inside the drawn swell (add-notch-membrane M6, review R3).
+        if let hit, committed == nil, membraneDrawn {
+            switch kind {
+            case .moved, .dragged: membraneSample(pointer)
+            case .leftDown: if hit == .target { membraneClick(pointer) }
+            case .rightDown: if hit == .target { deps.secondaryClick(pointer.location) }
+            }
+            return
+        }
+        // The sensor's motion also feeds the membrane (M6): inside the housing c = 1 until Aware commits (M7).
+        if hit == nil, committed == nil, kind == .moved || kind == .dragged { membraneSample(pointer) }
         let now = deps.clock()
         defer { scheduleHover(at: now) }
         let region = hit ?? region(of: pointer.location)
@@ -908,6 +1010,271 @@ struct NotchEnvironment: Equatable {
         }
     #endif
 
+    // MARK: Membrane (add-notch-membrane)
+
+    /// The membrane gate's inputs from the snapshot and the environment (M10).
+    private var membraneGateInputs: NotchMembrane.GateInputs {
+        let fullScreen: NotchMembrane.FullScreen
+        switch snapshot.fullScreenPending {
+        case .activation?: fullScreen = .pendingAfterActivation
+        case .spaceOrScreen?: fullScreen = .pendingAfterSpaceChange
+        case nil:
+            fullScreen = snapshot.fullScreen ? .fullScreen : snapshot.fullScreenUnconfirmed ? .unknown : .normal
+        }
+        return NotchMembrane.GateInputs(
+            sensorOn: environment.sensorOn && snapshot.metrics != nil, openOnClick: snapshot.settings.openOnClick,
+            menuBarAutoHides: snapshot.metrics.map { $0.m < $0.h } ?? false, fullScreen: fullScreen,
+            reduceMotion: snapshot.reduceMotion)
+    }
+
+    /// Re-evaluates the gate after every frame: a close with a swell drawn clears it, and the approach window is in
+    /// exactly while the gate is open and nothing is committed (M1, M10).
+    private func syncMembraneGate() {
+        let gate = NotchMembrane.gate(membraneGateInputs, wasOpen: membraneGateOpen)
+        let wasOpen = membraneGateOpen
+        membraneGateOpen = gate.isOpen
+        if wasOpen, case .closed(let closing) = gate { dismissMembrane(closing) }
+        guard let canvas else { return }
+        let active = gate.isOpen && committed == nil
+        if !active, holdApproachForFirstFrame { return }
+        canvas.approachActive = active
+    }
+
+    /// One pointer sample from the approach window, the sensor or (while the swell is drawn) the monitors (M6).
+    func membraneSample(_ pointer: NotchPointer) {
+        guard membraneGateOpen, committed == nil, !snapshot.locked, let metrics = snapshot.metrics else { return }
+        let now = deps.clock()
+        let point = CGPoint(x: pointer.location.x - metrics.cx, y: metrics.top - pointer.location.y)
+        membraneArmed = true
+        membranePoint = point
+        membraneSweep.record(point, at: now)
+        switch membraneBand.sample(distance: NotchMembrane.distance(point, metrics: metrics)) {
+        case .entry?:
+            membraneMenu = .unread
+            addMenuTrackingObserver()
+        case .exit?:
+            cancelMembraneMenuRead()
+            membraneMenu = .unread
+            if !membraneDrawn { removeMenuTrackingObserver() }
+        case nil:
+            break
+        }
+        // A held button blocks the swell until a fresh band entry (M9).
+        if pointer.buttons != 0, membraneBand.inBand { membraneMenu = .blocked }
+        let sweeping = membraneSweep.isSweep
+        let reaching = membraneBand.inBand && !sweeping && NotchMembrane.closeness(point, metrics: metrics) > 0
+        if reaching, membraneMenu == .unread { readMembraneMenu() }
+        let target =
+            membraneMenu == .allowed && membraneBand.inBand
+            ? NotchMembrane.target(pointer: point, metrics: metrics, sweeping: sweeping)
+            : NotchMembrane.zeroShape(
+                metrics: metrics, swellX: membraneTarget?.swellX ?? 0)
+        retargetMembrane(target, metrics: metrics, at: now)
+    }
+
+    /// The approach window's tracking area saw an exit: the hull panel and the sensor sit in front of it, so read
+    /// the pointer once and let the distance decide (M6, "Leaving").
+    func membraneExited() {
+        membraneSample(deps.pointer())
+    }
+
+    /// A click inside the drawn swell opens the dial as a click on the housing does (M8).
+    private func membraneClick(_ pointer: NotchPointer) {
+        click(pointer, region: .target, at: deps.clock())
+        scheduleHover(at: deps.clock())
+    }
+
+    /// Commits now, or keeps the target for the next hull frame when the last retarget was less than one display
+    /// frame ago (M4).
+    private func retargetMembrane(_ target: NotchShape, metrics: NotchMetrics, at now: TimeInterval) {
+        let zero = target.swell == 0 && target.tilt == 0 && target.e == 0
+        if !membraneDrawn {
+            // Nothing drawn and nothing to draw: the hull panel stays out.
+            guard !zero else { return }
+        } else if target == membraneTarget {
+            pendingMembraneTarget = nil
+            return
+        }
+        if membraneDrawn, now - lastMembraneRetarget < Self.membraneFrame, canvas?.hullSettled == false {
+            pendingMembraneTarget = target
+            return
+        }
+        commitMembrane(target, metrics: metrics, at: now)
+    }
+
+    /// One display frame at 120 Hz.
+    static let membraneFrame: TimeInterval = 1.0 / 120
+
+    private func commitMembrane(_ target: NotchShape, metrics: NotchMetrics, at now: TimeInterval) {
+        guard let canvas = canvas ?? (environment.notchDraws ? makeCanvas(metrics) : nil) else { return }
+        let end = deps.signpost("membraneStep")
+        defer { end() }
+        settleTask?.cancel()
+        settleTask = nil
+        pendingMembraneTarget = nil
+        lastMembraneRetarget = now
+        var content = NotchContentState(
+            metrics: metrics, shape: .rest, increaseContrast: snapshot.increaseContrast,
+            lowerEdge: snapshot.increaseContrast, contentShown: false)
+        content.membraneOnly = true
+        membraneDrawn = true
+        membraneTarget = target
+        canvas.commit(content, target: target, spring: .membrane, at: now)
+        hitTester?.setShape(target, bands: NotchMembrane.excludedRects(metrics: metrics), metrics: metrics)
+    }
+
+    /// Every hull frame: a pending target is applied only while the membrane still owns the notch (M4, review 2
+    /// F2); a settled zero shape orders the panel out (M6, review 2 F1).
+    private func membraneHullFrame() {
+        guard membraneDrawn, committed == nil, let metrics = snapshot.metrics else {
+            pendingMembraneTarget = nil
+            return
+        }
+        if let pending = pendingMembraneTarget {
+            guard membraneGateOpen, membraneArmed else {
+                pendingMembraneTarget = nil
+                return
+            }
+            commitMembrane(pending, metrics: metrics, at: deps.clock())
+            return
+        }
+        guard let target = membraneTarget, target.swell == 0, target.tilt == 0, target.e == 0,
+            canvas?.hullSettled != false
+        else { return }
+        finishMembrane(metrics: metrics)
+    }
+
+    /// The zero shape settled: nothing is drawn any more.
+    private func finishMembrane(metrics: NotchMetrics) {
+        membraneDrawn = false
+        membraneTarget = nil
+        pendingMembraneTarget = nil
+        hitTester?.setShape(nil, bands: [], metrics: metrics)
+        canvas?.orderOut()
+        canvas?.sensorActive = environment.sensorOn && committed == nil
+        if !membraneBand.inBand { removeMenuTrackingObserver() }
+    }
+
+    /// The target a pointer-caused exit from Aware or the dial lands on, or nil when the membrane has nothing to
+    /// draw there (M6, review R5). The exit continues the entry that preceded Aware or the dial.
+    private func membraneHandBackTarget(metrics: NotchMetrics) -> NotchShape? {
+        guard membraneGateOpen, membraneArmed else { return nil }
+        let location = deps.pointer().location
+        let point = CGPoint(x: location.x - metrics.cx, y: metrics.top - location.y)
+        membraneBand.resume(distance: NotchMembrane.distance(point, metrics: metrics))
+        guard membraneBand.inBand else { return nil }
+        membranePoint = point
+        if membraneMenu == .unread { readMembraneMenu() }
+        guard membraneMenu == .allowed else { return nil }
+        let target = NotchMembrane.target(pointer: point, metrics: metrics)
+        return target.swell > 0 || target.tilt != 0 ? target : nil
+    }
+
+    /// A committed shape takes over from the swell (the hotkey, Aware, a notice): the pending target is dropped, and
+    /// a change the pointer did not cause disarms the membrane (M4, M6, M9).
+    private func yieldMembrane(byPointer: Bool) {
+        pendingMembraneTarget = nil
+        membraneDrawn = false
+        membraneTarget = nil
+        removeMenuTrackingObserver()
+        if !byPointer { disarmMembrane() }
+    }
+
+    /// Until the next motion sample nothing can draw a swell, and the next sample in the band is a fresh entry.
+    private func disarmMembrane() {
+        membraneArmed = false
+        membraneBand.reset()
+        membraneSweep.reset()
+        membraneMenu = .unread
+        cancelMembraneMenuRead()
+        pendingMembraneTarget = nil
+    }
+
+    /// The gate closed with a swell drawn (M10, review R8): clean up the monitors, the observer and the windows, then
+    /// relax on the spring or remove at once.
+    private func dismissMembrane(_ closing: NotchMembrane.Closing) {
+        disarmMembrane()
+        removeMenuTrackingObserver()
+        guard membraneDrawn, let metrics = snapshot.metrics else { return }
+        hitTester?.setShape(nil, bands: [], metrics: metrics)
+        canvas?.ignoresMouseEvents = true
+        let zero = NotchMembrane.zeroShape(metrics: metrics, swellX: membraneTarget?.swellX ?? 0)
+        switch closing {
+        case .retract:
+            membraneTarget = zero
+            var content = NotchContentState(metrics: metrics, shape: .rest, contentShown: false)
+            content.membraneOnly = true
+            canvas?.commit(content, target: zero, spring: .membrane, at: deps.clock())
+        case .remove:
+            var content = NotchContentState(metrics: metrics, shape: .rest, contentShown: false)
+            content.membraneOnly = true
+            canvas?.commit(content, target: zero, spring: nil, at: deps.clock())
+            finishMembrane(metrics: metrics)
+        }
+    }
+
+    /// `hideAll`: nothing may stay drawn or observed.
+    private func clearMembrane() {
+        disarmMembrane()
+        removeMenuTrackingObserver()
+        membraneDrawn = false
+        membraneTarget = nil
+    }
+
+    /// The one off-main pop-up read per band entry (M9).
+    private func readMembraneMenu() {
+        membraneMenu = .reading
+        membraneMenuGeneration += 1
+        let generation = membraneMenuGeneration
+        let read = deps.membranePopUpRead
+        membraneMenuRead = Task { @MainActor [weak self] in
+            let open = await read()
+            guard let self, !Task.isCancelled, generation == self.membraneMenuGeneration,
+                self.membraneMenu == .reading
+            else { return }
+            self.membraneMenuRead = nil
+            self.membraneMenu = open ? .blocked : .allowed
+            guard !open, let point = self.membranePoint, let metrics = self.snapshot.metrics else { return }
+            // The answer arrived: draw for the latest sample, with no new motion needed.
+            let location = CGPoint(x: point.x + metrics.cx, y: metrics.top - point.y)
+            self.membraneSample(NotchPointer(location: location, buttons: 0))
+        }
+    }
+
+    private func cancelMembraneMenuRead() {
+        membraneMenuRead?.cancel()
+        membraneMenuRead = nil
+        membraneMenuGeneration += 1
+    }
+
+    private func addMenuTrackingObserver() {
+        guard menuTrackingToken == nil else { return }
+        menuTrackingToken = deps.menuTracking.add(.deliverImmediately) { [weak self] in self?.menuTrackingBegan() }
+    }
+
+    private func removeMenuTrackingObserver() {
+        guard let token = menuTrackingToken else { return }
+        menuTrackingToken = nil
+        deps.menuTracking.remove(token)
+    }
+
+    /// Another app's menu began tracking: the swell relaxes at once and waits for a fresh band entry (M9).
+    private func menuTrackingBegan() {
+        guard let metrics = snapshot.metrics else { return }
+        cancelMembraneMenuRead()
+        membraneMenu = .blocked
+        guard membraneDrawn, committed == nil else { return }
+        let zero = NotchMembrane.zeroShape(metrics: metrics, swellX: membraneTarget?.swellX ?? 0)
+        commitMembrane(zero, metrics: metrics, at: deps.clock())
+    }
+
+    #if DEBUG
+        /// The membrane's resources, for the hosted tests.
+        var membraneCost: (observer: Bool, readInFlight: Bool, inBand: Bool, armed: Bool) {
+            (menuTrackingToken != nil, membraneMenuRead != nil, membraneBand.inBand, membraneArmed)
+        }
+    #endif
+
     // MARK: Keyboard (D17)
 
     /// "Show Halo Controls": opens the dial pinned; pressed again it opens the hub when the shelf is on, else it
@@ -1160,6 +1527,7 @@ struct NotchEnvironment: Equatable {
             syncCopyExpiry()
             scheduleHover(at: now)
             syncToastCue()
+            syncMembraneGate()
             onRender?()
         }
         if hover.phase == .hub {
@@ -1241,6 +1609,7 @@ struct NotchEnvironment: Equatable {
             bodyFade = nil
         }
         canvas.sensorActive = false
+        yieldMembrane(byPointer: cause == .pointer)
         canvas.commit(content, target: target, spring: spring, at: now)
         if let endSignpost {
             deps.flush()
@@ -1335,7 +1704,10 @@ struct NotchEnvironment: Equatable {
         let canvas = deps.makeCanvas(metrics, actions)
         self.canvas = canvas
         let tester = NotchHitTester(target: canvas, pointer: deps.pointer, monitors: deps.monitors)
-        canvas.observeHullFrames { [weak tester] in tester?.retest() }
+        canvas.observeHullFrames { [weak tester, weak self] in
+            tester?.retest()
+            self?.membraneHullFrame()
+        }
         tester.onEvent = { [weak self] event, region in self?.pointer(event.kind, event.pointer, region: region) }
         hitTester = tester
         Self.logMetrics(metrics)
@@ -1359,7 +1731,10 @@ struct NotchEnvironment: Equatable {
             canvas.sensorActive = environment.sensorOn
             return
         }
-        let spring = springFor(from: from, to: .rest, cause: cause)
+        // A pointer-caused exit with the pointer in the band hands back to the membrane (M6, M7, review R5).
+        let handBack = cause == .pointer ? membraneHandBackTarget(metrics: metrics) : nil
+        if cause != .pointer { disarmMembrane() }
+        let spring = handBack != nil ? IslandSpring.detent : springFor(from: from, to: .rest, cause: cause)
         let outgoing = committedContent
         hover.shapeChanged(to: .none, byPointer: cause == .pointer, at: now)
         clickGate.openStarted = nil
@@ -1368,9 +1743,19 @@ struct NotchEnvironment: Equatable {
         committed = nil
         committedContent = nil
         deps.gapsPeriodic(false)
-        hitTester?.setShape(nil, bands: [], metrics: metrics)
         settleTask?.cancel()
-        let rest = NotchLayout.target(.rest, metrics: metrics)
+        settleTask = nil
+        if let handBack {
+            // The membrane owns the panel from here: its hit shape, the sensor in front, no settle task (F1).
+            hitTester?.setShape(handBack, bands: NotchMembrane.excludedRects(metrics: metrics), metrics: metrics)
+            canvas.sensorActive = environment.sensorOn
+            membraneDrawn = true
+            membraneTarget = handBack
+            addMenuTrackingObserver()
+        } else {
+            hitTester?.setShape(nil, bands: [], metrics: metrics)
+        }
+        let rest = handBack ?? NotchLayout.target(.rest, metrics: metrics)
         let fadeBody = from.isExpanded && cause != .hotkey && environment.notchShowsCapture
         bodyFade = fadeBody ? .rest : nil
         // Ordinary close lets the outgoing fade run for 40 ms before retargeting the hull (D9).
@@ -1386,6 +1771,10 @@ struct NotchEnvironment: Equatable {
         leaving.accessibilityValue = ""
         leaving.contentShown = false
         if !fadeBody { leaving.body = .none }
+        if handBack != nil {
+            leaving.membraneOnly = true
+            leaving.lowerEdge = snapshot.increaseContrast
+        }
         if fadeBody {
             canvas.commit(leaving, target: NotchLayout.target(from, metrics: leaving.metrics), spring: nil, at: now)
         } else {
@@ -1393,17 +1782,19 @@ struct NotchEnvironment: Equatable {
         }
         let delay = settleDelay(spring)
         let retractAt = ContinuousClock.now + .seconds(lead)
+        if handBack != nil, !fadeBody { return }
         settleTask = Task { @MainActor [weak self] in
             if fadeBody {
                 try? await Task.sleep(until: retractAt, clock: .continuous)
                 guard let self, !Task.isCancelled, self.committed == nil else { return }
                 // With Reduce Motion the old body fades in place, then the panel orders out without a spring.
                 if let spring {
-                    canvas.commit(leaving, target: rest, spring: spring, at: self.deps.clock())
+                    canvas.commit(leaving, target: self.membraneTarget ?? rest, spring: spring, at: self.deps.clock())
                 }
             }
             if !fadeBody || spring != nil { try? await Task.sleep(for: .seconds(delay)) }
-            guard let self, !Task.isCancelled, self.committed == nil else { return }
+            // The membrane orders the panel out itself once its swell settles (add-notch-membrane M6, review 2 F1).
+            guard let self, !Task.isCancelled, self.committed == nil, !self.membraneDrawn else { return }
             self.settleTask = nil
             self.bodyFade = nil
             canvas.orderOut()
@@ -1426,6 +1817,7 @@ struct NotchEnvironment: Equatable {
         canvas.acceptsBodyClicks = false
         hitTester?.setShape(nil, bands: [], metrics: metrics)
         hover.shapeChanged(to: gateContent(shape), byPointer: cause == .pointer, at: now)
+        yieldMembrane(byPointer: cause == .pointer)
         committed = shape
         committedContent = nil
         bodyFade = .compact
@@ -1459,6 +1851,7 @@ struct NotchEnvironment: Equatable {
     }
 
     private func hideAll() {
+        clearMembrane()
         stopDownloadSampling()
         stopCopyExpiry()
         schedulePreviewExpiry(at: nil)
@@ -2009,7 +2402,7 @@ struct NotchEnvironment: Equatable {
     }
 
     /// Whether a level-101 pop-up menu is on screen (the menu guard). A window-list read: never on the hotkey path.
-    static func popUpMenuOnScreen() -> Bool {
+    nonisolated static func popUpMenuOnScreen() -> Bool {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
@@ -2024,6 +2417,8 @@ struct NotchEnvironment: Equatable {
 @MainActor final class LiveNotchCanvas: NotchCanvas {
     let panel: NotchPanel
     let sensorWindow: NotchSensorWindow
+    /// The membrane's approach window (add-notch-membrane M1).
+    let approachWindow: NotchApproachWindow
     private var onHullFrame: (() -> Void)?
     private var hullLink: CADisplayLink?
     private var lastHullPath: CGPath?
@@ -2031,7 +2426,15 @@ struct NotchEnvironment: Equatable {
 
     #if DEBUG
         var hullLinkRunning: Bool { hullLink != nil }
+        /// Every order call on the three level-27 windows (add-notch-membrane M1, review 2 F9).
+        private(set) var reorderCalls = 0
     #endif
+
+    private func countReorder() {
+        #if DEBUG
+            reorderCalls += 1
+        #endif
+    }
 
     @MainActor private final class HullFrameTarget: NSObject {
         weak var canvas: LiveNotchCanvas?
@@ -2048,17 +2451,20 @@ struct NotchEnvironment: Equatable {
     init(
         metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions,
         meterActivity: NotchMeterActivity? = nil,
-        sensor: (NotchSensorView) -> Void
+        sensor: (NotchSensorView) -> Void, approach: (NotchApproachView) -> Void = { _ in }
     ) {
         panel = NotchPanel(metrics: metrics, level: level, actions: actions, meterActivity: meterActivity)
         sensorWindow = NotchSensorWindow(metrics: metrics)
+        approachWindow = NotchApproachWindow(metrics: metrics)
         sensor(sensorWindow.sensor)
+        approach(approachWindow.approach)
     }
 
     func update(metrics: NotchMetrics) {
         stopHullFrames()
         panel.update(metrics: metrics)
         sensorWindow.update(metrics: metrics)
+        approachWindow.update(metrics: metrics)
     }
 
     func commit(_ content: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval) {
@@ -2066,7 +2472,16 @@ struct NotchEnvironment: Equatable {
         let changesPath = target != hull.target || hull.hull.path == nil
         let previousPath = changesPath ? presentedHullPath : nil
         panel.content.show(content, target: target, spring: spring, at: time)
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+            countReorder()
+            // Front to back at level 27: sensor, hull panel, approach window (add-notch-membrane M1). Only the membrane
+            // shows the panel with the sensor in, and only here, when the panel goes from hidden to visible.
+            if sensorWindow.isVisible {
+                sensorWindow.order(.above, relativeTo: panel.windowNumber)
+                countReorder()
+            }
+        }
         guard changesPath else { return }
         if spring != nil {
             // Until Core Animation presents a frame, the model path already points at the destination.
@@ -2129,8 +2544,27 @@ struct NotchEnvironment: Equatable {
         set {
             guard newValue != sensorWindow.isVisible else { return }
             if newValue { sensorWindow.orderFrontRegardless() } else { sensorWindow.orderOut(nil) }
+            countReorder()
         }
     }
+
+    /// Ordered behind the hull panel when it shows, otherwise behind the sensor; never `orderFrontRegardless`.
+    var approachActive: Bool {
+        get { approachWindow.isVisible }
+        set {
+            guard newValue != approachWindow.isVisible else { return }
+            if newValue {
+                let anchor =
+                    panel.isVisible ? panel.windowNumber : sensorWindow.isVisible ? sensorWindow.windowNumber : 0
+                approachWindow.order(.below, relativeTo: anchor)
+            } else {
+                approachWindow.orderOut(nil)
+            }
+            countReorder()
+        }
+    }
+
+    var hullSettled: Bool { panel.content.hull.hull.animation(forKey: "path") == nil }
 
     var ignoresMouseEvents: Bool {
         get { panel.ignoresMouseEvents }
