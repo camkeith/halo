@@ -31,7 +31,10 @@ import Testing
         }
     }
 
-    private func rig(boosting: DictionarySettingsViewState.Boosting = .ready) async throws -> Rig {
+    private func rig(
+        boosting: DictionarySettingsViewState.Boosting = .ready,
+        post: @escaping @MainActor (SettingsPaneOutcome) -> Void = { _ in }
+    ) async throws -> Rig {
         let library = try await TemporaryStore()
         let store = PersonalizationStore(
             backend: library.store,
@@ -39,12 +42,88 @@ import Testing
         let model = DictionaryPaneModel(
             environment: DictionaryPaneModel.Environment(
                 store: { store }, commonWords: Self.spelling, language: { .en }, boosting: { boosting },
-                downloadBoosting: {}, chooseFile: { nil }))
+                downloadBoosting: {}, chooseFile: { nil }, postOutcome: post))
         let undo = UndoManager()
         undo.groupsByEvent = false
         model.undoManager = undo
         await model.reload()
         return Rig(library: library, store: store, model: model, undo: undo)
+    }
+
+    @Test func refusedAndEmptyImportsReleasePendingRowsAndWriteNothing() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let privateFile = folder.appending(path: "private-fixture-name")
+        let valid = Data("Private fixture".utf8)
+        for rejected in [Data(repeating: 65, count: VocabularyImport.maximumBytes + 1), Data([0])] {
+            rig.model.importData(valid)
+            let preview = try #require(rig.model.state.pendingImport)
+            #expect(preview.adding == 1)
+            try rejected.write(to: privateFile)
+            rig.model.importFile(at: privateFile)
+            #expect(rig.model.state.pendingImport == nil)
+            #expect(rig.model.confirmImport(preview.confirmationID) == nil)
+        }
+        rig.model.importData(valid)
+        let cancelled = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.cancelImport(cancelled)
+        #expect(rig.model.confirmImport(cancelled) == nil)
+        #expect(try await rig.entries().isEmpty)
+        #expect(!rig.undo.canUndo)
+        #expect(
+            notices.map(\.detail) == [
+                "Halo imports files up to 3 MB.", "Halo can import plain text, CSV or TSV files.",
+            ])
+        rig.model.importData(valid)
+        let confirmed = try #require(rig.model.state.pendingImport?.confirmationID)
+        await rig.model.confirmImport(confirmed)?.value
+        rig.undo.removeAllActions()
+        let tooLong = String(repeating: "q", count: 61)
+        rig.model.importData(Data(("Private fixture\n" + tooLong + "\n!!!").utf8))
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(rig.model.confirmImport(confirmed) == nil)
+        #expect(try await rig.entries().count == 1)
+        #expect(!rig.undo.canUndo)
+        #expect(notices.count == 3)
+        let empty = try #require(notices.last)
+        #expect(empty.title == "Nothing new to import.")
+        #expect(empty.detail == "1 is already in your dictionary; 1 is longer than 60 characters; 1 is empty.")
+        #expect(!notices.contains { $0.announce.text.contains("Private") || $0.action != nil })
+    }
+
+    @Test func staleImportButtonsCannotConsumeAReplacementPreview() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.model.importData(Data("First".utf8))
+        let old = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.importData(Data("Second".utf8))
+        let new = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.actions.confirmImport(old)
+        rig.model.actions.cancelImport(old)
+        #expect(rig.model.state.pendingImport?.confirmationID == new)
+        #expect(!rig.undo.canUndo)
+        rig.model.actions.cancelImport(new)
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(try await rig.entries().isEmpty)
+    }
+
+    @Test func unsavedDraftKeepsFeedbackAndClosedOperationsPostOnce() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        #expect(!(await rig.model.add("!!!", aliases: [])))
+        #expect(rig.model.state.failure == DictionaryPaneModel.tooLongFailure)
+        rig.model.actions.dismissFailure()
+        #expect(!(await rig.model.add("!!!", aliases: [], editorIsOpen: { false })))
+        rig.model.undo("private-nonexistent-change")
+        await rig.model.undoWork?.value
+        #expect(notices.map(\.title) == [DictionaryPaneModel.writeFailure, DictionaryPaneModel.undoFailure])
+        #expect(rig.model.state.failure == nil)
+        #expect(!rig.undo.canUndo)
     }
 
     @Test func addIsOneUndoableChangeSet() async throws {
@@ -101,7 +180,7 @@ import Testing
         try Data("word\nSiobhan\npgvector\nc thirty,calendly.com/call/30-mins\n".utf8).write(to: url)
         rig.model.importFile(at: url)
         let summary = try #require(rig.model.state.pendingImport)
-        #expect(summary.title == "Import 2 words.")
+        #expect(summary.title == "Import 2 words and 1 sounds-like spelling.")
         #expect(summary.message == "1 is already in your dictionary.")
         // Nothing is written before the confirmation.
         #expect(try await rig.entries().count == 1)
@@ -117,8 +196,50 @@ import Testing
         #expect(try await rig.entries().map(\.term) == ["pgvector"])
     }
 
-    @Test func aRefusedFileSaysWhichFormatsWork() async throws {
+    @Test func reimportOfAnExistingAliasHasNoPreviewOrUndo() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("Private name", aliases: ["Private spelling"]))
+        rig.undo.removeAllActions()
+        rig.model.importData(Data("Private spelling,Private name".utf8))
+        #expect(rig.model.pendingImport == nil)
+        #expect(rig.model.confirmImport(UUID()) == nil)
+        #expect(!rig.undo.canUndo)
+        #expect(notices.map(\.detail) == ["1 is already in your dictionary."])
+        #expect(try await rig.library.store.aliases().count == 1)
+    }
+
+    /// QA personalize-2: a plain text list keeps "Acme, Inc." as one word instead of "Inc." sounding like "Acme".
+    @Test func plainTextImportKeepsCommasInWords() async throws {
         let rig = try await rig()
+        defer { rig.library.remove() }
+        let url = rig.library.support.appending(path: "words.txt")
+        try Data("Acme, Inc.\nKubernetes\nSmith, John\n".utf8).write(to: url)
+        rig.model.importFile(at: url)
+        let summary = try #require(rig.model.state.pendingImport)
+        #expect(summary.title == "Import 3 words.")
+        await rig.model.confirmImport(summary.confirmationID)?.value
+        #expect(Set(try await rig.entries().map(\.term)) == ["Acme, Inc.", "Kubernetes", "Smith, John"])
+        #expect(try await rig.library.store.aliases().isEmpty)
+    }
+
+    /// QA personalize-5: a spelling the dictionary already has is counted as a duplicate, not as a new word.
+    @Test func importOfAKnownSpellingIsADuplicate() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("SQL", aliases: ["sequel"]))
+        let url = rig.library.support.appending(path: "spellings.csv")
+        try Data("sequel,SQL\nsee quell,SQL\n".utf8).write(to: url)
+        rig.model.importFile(at: url)
+        let summary = try #require(rig.model.state.pendingImport)
+        #expect(summary.title == "Import 1 sounds-like spelling.")
+        #expect(summary.message == "1 is already in your dictionary.")
+    }
+
+    @Test func aRefusedFileSaysWhichFormatsWork() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
         defer { rig.library.remove() }
         let plist = try PropertyListSerialization.data(
             fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
@@ -127,27 +248,11 @@ import Testing
         rig.model.importData(Data("First".utf8))
         let oldID = try #require(rig.model.state.pendingImport?.confirmationID)
         rig.model.importFile(at: url)
-        let firstRefusal = try #require(rig.model.state.importRefusal)
-        #expect(firstRefusal.message == "Halo can import plain text, CSV or TSV files.")
+        #expect(notices.map(\.detail) == ["Halo can import plain text, CSV or TSV files."])
         #expect(rig.model.state.pendingImport == nil)
         #expect(rig.model.confirmImport(oldID) == nil)
         #expect(try await rig.entries().isEmpty)
         #expect(!rig.undo.canUndo)
-
-        rig.model.importFile(at: url)
-        let secondRefusal = try #require(rig.model.state.importRefusal)
-        #expect(firstRefusal.message == secondRefusal.message)
-        #expect(firstRefusal.id != secondRefusal.id)
-        rig.model.actions.dismissImportRefusal(firstRefusal.id)
-        #expect(rig.model.state.importRefusal == secondRefusal)
-        rig.model.actions.dismissImportRefusal(secondRefusal.id)
-        #expect(rig.model.state.importRefusal == nil)
-
-        rig.model.importData(Data("Second".utf8))
-        let replacement = try #require(rig.model.state.pendingImport?.confirmationID)
-        rig.model.actions.dismissImportRefusal(secondRefusal.id)
-        #expect(rig.model.state.importRefusal == nil)
-        #expect(rig.model.state.pendingImport?.confirmationID == replacement)
     }
 
     @Test(arguments: [false, true])

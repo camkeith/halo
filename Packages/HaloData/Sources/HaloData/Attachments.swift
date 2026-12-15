@@ -146,14 +146,19 @@ extension LocalStore {
         }
     }
 
-    /// Unlinks every file under `Attachments/` that no row names, after a full TRUNCATE checkpoint so a deleted
-    /// row's key is not left in a freed page or the WAL. Does nothing, and checkpoints nothing, when none is left.
+    /// Unlinks every note attachment file under `Attachments/` that no row names, after a full TRUNCATE checkpoint so
+    /// a deleted row's key is not left in a freed page or the WAL. Does nothing, and checkpoints nothing, when none is
+    /// left. Only a note attachment's own name (a lowercase UUID with no extension) is a candidate: Ask's chat files
+    /// (`<id>.haloatt`) share the folder and are swept only by `sweepAttachments()`, so this never deletes them.
     func sweepAttachmentFiles() async throws {
         let paths = try await read { db in
             try String.fetchSet(db, sql: "SELECT relative_path FROM attachment")
         }
         let children = try fileManager.contentsOfDirectory(at: attachmentsURL, includingPropertiesForKeys: nil)
-        let orphans = children.filter { !paths.contains("Attachments/\($0.lastPathComponent)") }
+        let orphans = children.filter { child in
+            let name = child.lastPathComponent
+            return Self.isNoteAttachmentName(name) && !paths.contains("Attachments/\(name)")
+        }
         guard !orphans.isEmpty else { return }
         try await requireFullTruncate()
         for orphan in orphans {
@@ -162,6 +167,12 @@ extension LocalStore {
     }
 
     var attachmentsURL: URL { root.appending(path: "Attachments", directoryHint: .isDirectory) }
+
+    /// A note attachment file's name: the row id, a lowercase UUID, with no extension (`newID()`).
+    static func isNoteAttachmentName(_ name: String) -> Bool {
+        guard let uuid = UUID(uuidString: name) else { return false }
+        return uuid.uuidString.lowercased() == name
+    }
 
     /// Binds a sealed file to its row, so swapping two files fails to open.
     private static func attachmentAAD(_ id: String) -> Data { Data("halo-attachment:\(id)".utf8) }

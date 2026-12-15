@@ -30,6 +30,13 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case attachmentType
     /// An attachment is over the 100 MB limit.
     case attachmentTooLarge
+    /// An Ask attachment file that is missing, cut short or fails its tag, or a version that names content with no
+    /// stored row and no draft.
+    case invalidAttachment
+    /// No Ask chat or version with that id, or one not on the selected path where one is required.
+    case invalidChat
+    /// The volume holding the library is out of space (a journal file write failed with `ENOSPC`).
+    case diskFull
 
     var reason: String {
         switch self {
@@ -55,6 +62,9 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
         case .dailyNoteExists: "dailyNoteExists"
         case .attachmentType: "attachmentType"
         case .attachmentTooLarge: "attachmentTooLarge"
+        case .invalidAttachment: "invalidAttachment"
+        case .invalidChat: "invalidChat"
+        case .diskFull: "diskFull"
         }
     }
 

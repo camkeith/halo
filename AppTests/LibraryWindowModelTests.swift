@@ -3,6 +3,7 @@ import HaloCore
 import HaloModels
 import HaloPlatform
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -61,6 +62,27 @@ import Testing
         let window = try #require(delegate.mainWindowController?.window)
         #expect(window.isVisible)
         #expect(delegate.libraryModel.state.destination == .section(.home))
+    }
+
+    @Test func moveToTrashActsOnTheOpenChat() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let now = Date()
+        let draft = AskThread.start(text: "A fixture question", lookIn: AskScope(shipped: [.chats]), at: now)
+        let version = try #require(draft.selectedPath().first)
+        let chat = try await fixture.store.createConversation(firstVersion: version, attachments: [], at: now)
+        let model = LibraryWindowModel(store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        model.state.select(.section(.ask))
+        model.state.open(.item(.chat, chat))
+        let item = NSMenuItem(
+            title: "Move to Trash", action: #selector(AppDelegate.moveLibraryItemsToTrash(_:)), keyEquivalent: "")
+        #expect(model.validate(item, editingText: false))
+        #expect(!model.validate(item, editingText: true))
+        model.perform(.moveToTrash)
+        try await waitUntil { model.state.trash.map(\.id) == [chat] }
+        #expect(model.state.path.isEmpty)
+        #expect(!model.validate(item, editingText: false))
     }
 
     @Test func modeNotInSectionIsDisabled() {
@@ -149,14 +171,16 @@ import Testing
         let window = controller.window
         window.setFrameAutosaveName("")
         defer { window.close() }
-        NSApp.activate()
         controller.show()
 
-        let rowIndex = mode == .timeline ? 2 : 0
+        // The rail (improve-timeline) draws Today's header, the row, then the now line and the runway; Home's header
+        // sits in the pinned inset above the list.
+        let rowIndex = mode == .timeline ? 1 : 0
+        let rowCount = mode == .timeline ? 4 : 1
         let primaryClick = NSSelectorFromString("didClick:")
         try await waitUntil {
             window.contentView?.layoutSubtreeIfNeeded()
-            guard let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
+            guard let table = collectionTable(in: window), table.numberOfRows == rowCount,
                 table.rowView(atRow: rowIndex, makeIfNecessary: false)?.window === window
             else { return false }
             return table.action == primaryClick
@@ -252,10 +276,10 @@ import Testing
             LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer),
         ]
         model.state.selection = selected
-        // The Timeline draws newest first, so the newer row comes first.
-        #expect(model.state.selectedDictationIDs == [newer, older])
+        // The Timeline draws in chronological order (improve-timeline D2), so the older row comes first.
+        #expect(model.state.selectedDictationIDs == [older, newer])
         await model.copyDictations(model.state.selectedDictationIDs)
-        #expect(pasteboard.string(forType: .string) == "Book the venue walkthrough.\n\nSend the deck to Ana.")
+        #expect(pasteboard.string(forType: .string) == "Send the deck to Ana.\n\nBook the venue walkthrough.")
         #expect(announced == ["Copied 2 dictations"])
         #expect(
             model.state.copied == [
@@ -328,9 +352,15 @@ import Testing
         var announcements: [String] = []
         model.announce = { announcements.append($0) }
         await model.storeOpened()
-        let timeline = model.state.timelineDays.flatMap(\.rows)
-        #expect(Set(timeline.map(\.itemID)) == [legacy, audio, text, second])
-        #expect(timeline.filter(\.hasCopyText).map(\.itemID) == [text, second])
+        // The Timeline rail draws oldest first (improve-timeline D2); its rows take Copy from the snapshot's items.
+        let timeline = model.state.timelineRail.rowIDs.compactMap(LibraryWindowState.route(rowID:)).compactMap {
+            route -> String? in
+            guard case .item(.dictation, let id) = route else { return nil }
+            return id
+        }
+        #expect(Set(timeline) == [legacy, audio, text, second])
+        let copyable = Set(model.state.snapshot.dictations.filter(\.hasCopyText).map(\.id))
+        #expect(timeline.filter(copyable.contains) == [second, text])
         #expect(model.state.listRows.filter(\.hasCopyText).map(\.itemID) == [text, second])
 
         let textRow = LibraryWindowState.rowID(.dictation, text)
@@ -416,8 +446,18 @@ import Testing
         let model = LibraryWindowModel(
             store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
         let controller = MainWindowController(model: model)
-        defer { controller.window.close() }
-        let undo = try #require(controller.window.undoManager)
+        let window = try #require(controller.window as? ToastContentWindow)
+        let undo = try #require(window.undoManager)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(keyWindow: { window })
+        defer {
+            window.close()
+            withExtendedLifetime(router) {}
+        }
+        center.toast = router
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
         await model.storeOpened()
 
         // Undo processes the original group in reverse. Its inverse reverses that order again on Redo.
@@ -445,32 +485,38 @@ import Testing
         try await waitUntil {
             Set(model.state.trash.map(\.id)) == expectedTrash
                 && Set(model.state.snapshot.notes.map(\.id)) == expectedNotes
-                && (partiallyApplied || model.state.alert != nil)
+                && !announcements.isEmpty
         }
-        let alert = try #require(model.state.alert)
-        let copy = model.state.copy(for: alert)
-        #expect(alert.isNotice && copy.confirm == "OK" && !copy.isDestructive)
-        #expect(copy.title == (isRedo ? "Redo stopped" : "Undo stopped"))
+        let shown = try #require(center.queue.visible)
+        let title = isRedo ? "Redo stopped" : "Undo stopped"
+        #expect(shown.notice.title == title)
+        #expect(shown.notice.action == nil)
+        #expect(window.toastPresentation.item != nil)
+        #expect(model.state.alert == nil)
         let inverse = isRedo ? "Undo" : "Redo"
         let message =
             partiallyApplied
             ? "\(inverse) is available for the steps Halo completed."
             : "This attempt added no \(inverse) command."
-        #expect(copy.message == message)
+        #expect(shown.notice.detail == message)
+        #expect(announcements == ["\(title) \(message)"])
         #expect(Set(try await store.trashRows().map(\.id)) == expectedTrash)
         #expect(Set(try await store.libraryRows(.note).map(\.id)) == expectedNotes)
         let inverseAvailable = isRedo ? undo.canUndo : undo.canRedo
         try #require(inverseAvailable == partiallyApplied)
+        center.closeCard(presentationID: shown.presentationID, surface: shown.surface)
+        #expect(window.toastPresentation.item == nil)
         if partiallyApplied {
             // Remove the failure injection before exercising the reciprocal action.
             try await store.withWrite { db in try db.execute(sql: "DROP TRIGGER refuse_grouped_revert") }
-            model.state.alert = nil
             if isRedo { undo.undo() } else { undo.redo() }
             let originalTrash = isRedo ? Set<String>() : allNotes
             try await waitUntil { Set(model.state.trash.map(\.id)) == originalTrash }
             #expect(Set(try await store.trashRows().map(\.id)) == originalTrash)
             #expect(Set(model.state.snapshot.notes.map(\.id)) == allNotes.subtracting(originalTrash))
+            #expect(window.toastPresentation.item == nil)
             #expect(model.state.alert == nil)
+            #expect(announcements.count == 1)
         }
         await store.close()
     }
@@ -482,7 +528,22 @@ import Testing
         let now = LibraryFixtures.now
         let blocked = try await store.insertNote(title: "Blocked fixture", body: "", createdAt: now)
         let kept = try await store.insertNote(title: "Kept fixture", body: "", createdAt: now)
-        let (model, undo) = await notesModel(fixture)
+        let model = LibraryWindowModel(
+            store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model)
+        let window = try #require(controller.window as? ToastContentWindow)
+        let undo = try #require(window.undoManager)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(keyWindow: { window })
+        defer {
+            window.close()
+            withExtendedLifetime(router) {}
+        }
+        center.toast = router
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        await model.storeOpened()
 
         model.moveToTrash([blocked, kept])
         try await waitUntil { undo.canUndo && Set(model.state.trash.map(\.id)) == [blocked, kept] }
@@ -500,10 +561,13 @@ import Testing
                     """)
         }
         undo.undo()
-        try await waitUntil { model.state.alert != nil }
-        let alert = try #require(model.state.alert)
-        #expect(model.state.copy(for: alert).title == "Undo stopped")
-        #expect(model.state.copy(for: alert).message == "Redo is available for the steps Halo completed.")
+        try await waitUntil { !announcements.isEmpty }
+        let shown = try #require(center.queue.visible)
+        #expect(shown.notice.title == "Undo stopped")
+        #expect(shown.notice.detail == "Redo is available for the steps Halo completed.")
+        #expect(announcements == ["Undo stopped Redo is available for the steps Halo completed."])
+        #expect(window.toastPresentation.item != nil)
+        #expect(model.state.alert == nil)
         #expect(undo.canRedo && undo.redoActionName == "Move to Trash")
         #expect(model.state.snapshot.notes.map(\.id) == [kept])
         #expect(model.state.trash.map(\.id) == [blocked])
@@ -529,7 +593,7 @@ import Testing
         try await peer.restoreNote(id: note, at: LibraryFixtures.now.addingTimeInterval(1))
         await peer.close()
         #expect(model.state.trash.map(\.id) == [note])
-        model.makeActions().deleteNow(note)
+        model.makeActions().deleteNow(LibraryWindowState.rowID(.note, note))
 
         try await waitUntil {
             model.state.trash.isEmpty && model.state.snapshot.notes.map(\.id) == [note]
@@ -546,7 +610,7 @@ import Testing
         let (model, undo) = await notesModel(store)
         #expect(model.state.trash.map(\.id) == [note])
 
-        model.restore([note])
+        model.restore([LibraryWindowState.rowID(.note, note)])
         try await waitUntil { undo.canUndo }
         #expect(undo.undoActionName == "Restore")
         #expect(try await store.store.trashRows().isEmpty)
@@ -610,6 +674,10 @@ import Testing
         let erased = try await store.store.insertNote(title: "Old", body: "a", createdAt: LibraryFixtures.now)
         let kept = try await store.store.insertNote(title: "Plan", body: "b", createdAt: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
 
         model.makeActions().tagNotes([erased, kept], "review")
         try await waitUntil { undo.canUndo }
@@ -617,10 +685,9 @@ import Testing
         try await store.store.deleteNoteNow(id: erased)
 
         undo.undo()
-        try await waitUntil { model.state.alert != nil }
-        #expect(model.state.alert == .undoUnavailable("This change can't be undone because a note in it was erased."))
-        #expect(model.state.alert?.isNotice == true)
-        #expect(model.state.copy(for: .undoKeptLaterChange).confirm == "OK")
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["Nothing was undone This change can't be undone because a note in it was erased."])
+        #expect(model.state.alert == nil)
         #expect(!undo.canRedo)
         #expect(try await store.store.tags().first?.noteCount == 1)
     }
@@ -633,18 +700,120 @@ import Testing
         await store.store.setNoteIndexer(NoteIndexAdapter())
         let note = try await store.store.createNote(title: "Plan", body: "#project/halo", at: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
         try await store.store.commitNote(
             id: note, title: "Plan", body: "#project/halo #work/halo", author: .owner, at: LibraryFixtures.now)
+        let tagPathsBefore = try await store.store.tags().map(\.path).sorted()
         let project = try #require(model.state.snapshot.tags.first { $0.path == "project/halo" }).id
 
         model.makeActions().renameTag(project, "work/halo")
-        try await waitUntil { model.state.alert != nil }
-        #expect(model.state.alert == .changeNotMade("Another tag already has one of the new names."))
-        #expect(model.state.alert?.isNotice == true)
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["This change wasn't made Another tag already has one of the new names."])
+        #expect(model.state.alert == nil)
+        #expect(try await store.store.tags().map(\.path).sorted() == tagPathsBefore)
         #expect(!undo.canUndo)
     }
 
+    @Test func undoOfGroupedTrashRetainsRedoForSurvivingNote() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let purged = try await store.store.insertNote(title: "Private first", body: "", createdAt: LibraryFixtures.now)
+        let surviving = try await store.store.insertNote(
+            title: "Private second", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        model.host.postOutcome = { outcomes.append($0) }
+        model.moveToTrash([purged, surviving])
+        try await waitUntil { undo.canUndo }
+        try await store.store.deleteNoteNow(id: purged)
+        undo.undo()
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [.revertUnavailable(.undo, .erased, partial: true)])
+        #expect(try await store.store.libraryRows(.note).map(\.id) == [surviving])
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { try await store.store.trashRows().map(\.id) == [surviving] }
+        #expect(outcomes.count == 1)
+    }
+
+    @Test func redoOfPurgedNoteReportsRedoAndLeavesNoUndo() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let note = try await store.store.insertNote(title: "Private", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        model.host.postOutcome = { outcomes.append($0) }
+        model.moveToTrash([note])
+        try await waitUntil { undo.canUndo }
+        undo.undo()
+        try await waitUntil { try await store.store.trashRows().isEmpty }
+        try await store.store.deleteNoteNow(id: note)
+        undo.redo()
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [.revertUnavailable(.redo, .erased, partial: false)])
+        #expect(outcomes.map(NoticeCatalog.library).first?.title == "Nothing was redone")
+        #expect(!undo.canUndo)
+    }
+
+    @Test func undoKeepsALaterMoveAndRedoesOnlyTheRevertedMove() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        for name in ["Work", "Archive"] {
+            try await store.store.createFolder(name: name, parentID: nil, at: LibraryFixtures.now)
+        }
+        let folders = try await store.store.folders()
+        let work = try #require(folders.first { $0.name == "Work" }).id
+        let archive = try #require(folders.first { $0.name == "Archive" }).id
+        let first = try await store.store.insertNote(title: "First", body: "", createdAt: LibraryFixtures.now)
+        let second = try await store.store.insertNote(title: "Second", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        model.makeActions().fileNotes([first, second], work)
+        try await waitUntil { undo.canUndo }
+        try await store.store.fileNotes(ids: [first], folderID: archive, at: Date())
+        undo.undo()
+        try await waitUntil { !announcements.isEmpty }
+        #expect(
+            announcements == [
+                "Part of this change was kept It changed again afterward, so Undo left the newer version."
+            ])
+        try await waitUntil { model.state.snapshot.notes.first { $0.id == first }?.folderID == archive }
+        #expect(model.state.snapshot.notes.first { $0.id == second }?.folderID == nil)
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { model.state.snapshot.notes.first { $0.id == second }?.folderID == work }
+        #expect(model.state.snapshot.notes.first { $0.id == first }?.folderID == archive)
+        #expect(announcements.count == 1)
+    }
+
     // MARK: Load states (D20)
+
+    @Test func reopeningLibraryClearsTheLockedToast() async throws {
+        let store = try await LibraryTestStore(keys: FailingOnceKeyStore(), open: false)
+        defer { store.remove() }
+        let rig = NotchRig()
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        let app = AppDelegate(
+            networkDefaults: LibraryTestStore.defaults(), localStore: store.store, notices: rig.notices)
+        let model = app.libraryModel
+
+        await #expect(throws: (any Error).self) { try await store.store.open() }
+        model.storeOpenFailed()
+        rig.notices.storeOpened(false)
+        try #require(toast.shown?.notice.row == .h5)
+
+        await model.tryAgain()
+
+        #expect(model.state.load == .ready)
+        #expect(toast.shown == nil)
+    }
 
     @Test func storeErrorIsUnavailableAndTryAgainLoads() async throws {
         let keys = FailingOnceKeyStore()
@@ -666,7 +835,7 @@ import Testing
             return
         }
         #expect(copy.title == "Couldn't open your library")
-        #expect(copy.sentence == "Your notes and dictations are still on this Mac.")
+        #expect(copy.sentence == "Your notes, meetings and dictations are still on this Mac.")
 
         // A query typed into the window still shows why, with Try Again, never a blank column.
         model.state.lens.query = "pricing"
@@ -685,7 +854,236 @@ import Testing
         }
     }
 
+    // MARK: Timeline rail (improve-timeline D13)
+
+    @Test func onlyListeningIsLive() {
+        let session = UUID()
+        #expect(LibraryWindowModel.isLive(.listening(.pushToTalk, sessionID: session)))
+        #expect(LibraryWindowModel.isLive(.listening(.handsFree, sessionID: session)))
+        #expect(!LibraryWindowModel.isLive(.idle))
+        #expect(!LibraryWindowModel.isLive(.paused(.handsFree, sessionID: session)))
+        #expect(!LibraryWindowModel.isLive(.finalizing(sessionID: session)))
+        #expect(!LibraryWindowModel.isLive(nil))
+    }
+
+    @Test func liveInputDoesNotRebuildTheRail() throws {
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { LibraryFixtures.now })
+        model.state.snapshot = LibrarySnapshot(dictations: [Self.dictation("d1", minutesAgo: 60)])
+        let revision = try #require(Self.railRevision(model.state))
+        model.setInputs(
+            modelName: nil, dictationKeyName: "Fn", hasLastTranscript: false, copyLastTranscriptHint: nil,
+            isLive: true)
+        #expect(model.state.isLive)
+        #expect(Self.railRevision(model.state) == revision)
+        model.setInputs(
+            modelName: nil, dictationKeyName: "Fn", hasLastTranscript: false, copyLastTranscriptHint: nil,
+            isLive: false)
+        #expect(!model.state.isLive)
+        #expect(Self.railRevision(model.state) == revision)
+    }
+
+    /// At midnight the clock moves, the model notifies, and the old rows' "Today" becomes "Yesterday".
+    @Test func dayChangeMovesTheClock() async throws {
+        let wall = WallClock(LibraryFixtures.now)
+        let center = NotificationCenter()
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { wall.now }, notificationCenter: center)
+        let item = Self.dictation("d1", minutesAgo: 60)
+        model.state.snapshot = LibrarySnapshot(dictations: [item])
+        #expect(model.state.fixedNow == nil)
+        #expect(model.state.now == LibraryFixtures.now)
+        #expect(Self.header(item, model.state) == "Today")
+        let rail = model.state.timelineRail
+
+        wall.now = LibraryFixtures.now.addingTimeInterval(86_400)
+        let changed = ChangeFlag()
+        withObservationTracking {
+            _ = model.state
+        } onChange: {
+            changed.fired.store(true, ordering: .relaxed)
+        }
+        center.post(name: .NSCalendarDayChanged, object: nil)
+        try await waitUntil { changed.fired.load(ordering: .relaxed) && model.state.clock == wall.now }
+        #expect(Self.header(item, model.state) == "Yesterday")
+        #expect(model.state.timelineRail != rail)
+    }
+
+    @Test func systemClockChangeMovesTheClock() async throws {
+        let wall = WallClock(LibraryFixtures.now)
+        let center = NotificationCenter()
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { wall.now }, notificationCenter: center)
+        model.state.snapshot = LibrarySnapshot(dictations: [Self.dictation("d1", minutesAgo: 60)])
+        let revision = try #require(Self.railRevision(model.state))
+
+        wall.now = LibraryFixtures.now.addingTimeInterval(-1_800)
+        let changed = ChangeFlag()
+        withObservationTracking {
+            _ = model.state
+        } onChange: {
+            changed.fired.store(true, ordering: .relaxed)
+        }
+        center.post(name: .NSSystemClockDidChange, object: nil)
+        try await waitUntil { changed.fired.load(ordering: .relaxed) }
+        #expect(model.state.clock == wall.now)
+        #expect(model.state.now == wall.now)
+        #expect(Self.railRevision(model.state) != revision)
+    }
+
+    @Test(arguments: [NSWorkspace.didWakeNotification, .NSSystemClockDidChange])
+    func visibleClockRealignsAfterTimeResync(_ notice: Notification.Name) async throws {
+        let start = Date(timeIntervalSinceReferenceDate: 600)
+        let wall = WallClock(start.addingTimeInterval(10))
+        let clock = TestClock()
+        let center = NotificationCenter()
+        let workspace = NotificationCenter()
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), currentDate: { wall.now },
+            notificationCenter: center, workspaceNotificationCenter: workspace,
+            minuteClock: clock)
+        model.setWindowVisible(true)
+        defer { model.setWindowVisible(false) }
+        try #require(await eventually { clock.sleepers == 1 })
+
+        // The original sleep has 50 seconds left, but the resynced wall clock is five seconds from a boundary.
+        wall.now = start.addingTimeInterval(175)
+        let sender = notice == NSWorkspace.didWakeNotification ? workspace : center
+        sender.post(name: notice, object: nil)
+        #expect(model.state.now == wall.now)
+        try #require(await eventually { clock.sleepers == 1 })
+
+        wall.now = start.addingTimeInterval(179)
+        clock.advance(by: .seconds(4))
+        #expect(clock.sleepers == 1)
+        #expect(model.state.now == start.addingTimeInterval(175))
+        wall.now = start.addingTimeInterval(180)
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { model.state.now == wall.now })
+
+        model.setWindowVisible(false)
+        #expect(await eventually { clock.sleepers == 0 })
+    }
+
+    /// A dictation new since the last load arrives with motion and leaves `arrivals` once its 370 ms are over,
+    /// including a five-minute hands-free one; the first load and a recovered dictation never arrive.
+    @Test func newDictationsArriveAndLeave() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let now = Date()
+        _ = try await store.store.insertDictation(
+            rawText: "Earlier words.", cleanedText: nil, bundleID: nil, createdAt: now.addingTimeInterval(-7_200))
+        let model = LibraryWindowModel(
+            store: store.store, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar)
+        await model.storeOpened()
+        #expect(model.state.snapshot.dictations.count == 1)
+        #expect(model.state.arrivals.isEmpty)
+
+        let fresh = try await store.store.insertDictation(
+            rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil, createdAt: now)
+        await model.reload()
+        #expect(model.state.arrivals == [fresh])
+        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+
+        let long = try await store.store.insertDictation(
+            rawText: "A long hands-free dictation.", cleanedText: nil, bundleID: nil,
+            createdAt: Date().addingTimeInterval(-300))
+        await model.reload()
+        #expect(model.state.arrivals == [long])
+        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+
+        // A dictation cut off by a crash comes back at the next open as recovered: no motion.
+        let id = UUID()
+        try await store.store.beginDictationJournal(
+            id: id, createdAt: Date().addingTimeInterval(-60), language: "en", mode: "handsFree", appName: nil,
+            bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+        try await store.store.appendJournal(id: id, samples: historySamples(24_000))
+        await store.store.close()
+        try await store.store.open()
+        await model.reload()
+        let recovered = DictationHistory.key(id)
+        #expect(model.state.snapshot.dictations.contains { $0.id == recovered && $0.recovered })
+        #expect(model.state.arrivals.isEmpty)
+    }
+
+    /// A dictation stamped after the clock's last minute tick lands above the now line: the reload moves the clock
+    /// before it applies the rows (improve-timeline D2, D13).
+    @Test func aMidMinuteDictationLandsAboveNow() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let seconds = Date().timeIntervalSinceReferenceDate
+        let minute = Date(timeIntervalSinceReferenceDate: seconds - seconds.truncatingRemainder(dividingBy: 60))
+        let wall = WallClock(minute)
+        let model = LibraryWindowModel(
+            store: store.store, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { wall.now })
+        _ = try await store.store.insertDictation(
+            rawText: "Earlier words.", cleanedText: nil, bundleID: nil, createdAt: minute.addingTimeInterval(-600))
+        await model.storeOpened()
+        #expect(model.state.clock == minute)
+
+        let fresh = try await store.store.insertDictation(
+            rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil,
+            createdAt: minute.addingTimeInterval(30))
+        wall.now = minute.addingTimeInterval(40)
+        await model.reload()
+        #expect(model.state.now == wall.now)
+        let ids = Self.railEntryIDs(model.state)
+        let row = try #require(ids.firstIndex(of: "dictation:\(fresh)"), "\(ids)")
+        let now = try #require(ids.firstIndex(of: "now"), "\(ids)")
+        #expect(row < now, "\(ids)")
+    }
+
+    /// QA RES-3: a failed open on a nearly full disk says so; a successful Try Again clears it.
+    @Test func outOfSpaceIsNamedAndClearedByTryAgain() async throws {
+        let keys = FailingOnceKeyStore()
+        let store = try await LibraryTestStore(keys: keys, open: false)
+        defer { store.remove() }
+        let model = LibraryWindowModel(store: store.store, defaults: LibraryTestStore.defaults())
+        _ = try? await store.store.open()
+        model.storeOpenFailed(outOfSpace: true)
+        guard case .unavailable(let copy) = model.state.body(elapsed: .infinity) else {
+            Issue.record("expected the unavailable state, got \(model.state.body(elapsed: .infinity))")
+            return
+        }
+        #expect(copy.title == "Your Mac is out of space")
+        #expect(
+            copy.sentence
+                == "Your meetings and dictations are still on this Mac. Free up some space, then try again.")
+        #expect(copy.action == .tryAgain)
+
+        await model.tryAgain()
+        #expect(model.state.load == .ready)
+        #expect(!model.state.outOfSpace)
+    }
+
     // MARK: Helpers
+
+    /// The rail's entry ids in drawing order, read by reflection (the entries are internal to HaloUI).
+    private static func railEntryIDs(_ state: LibraryWindowState) -> [String] {
+        let entries = Mirror(reflecting: state.timelineRail).descendant("entries") as? [Any] ?? []
+        return entries.compactMap { Mirror(reflecting: $0).descendant("id") as? String }
+    }
+
+    private static func dictation(_ id: String, minutesAgo: Double) -> HaloUI.LibraryItem {
+        HaloUI.LibraryItem(
+            id: id, title: "Send the deck to Ana", createdAt: LibraryFixtures.now.addingTimeInterval(-minutesAgo * 60),
+            kind: .dictation)
+    }
+
+    /// The day header the rail gives `item` at the state's clock.
+    private static func header(_ item: HaloUI.LibraryItem, _ state: LibraryWindowState) -> String {
+        LibraryFormat.dayHeader(item.createdAt, calendar: state.calendar, now: state.now)
+    }
+
+    /// The state's internal rebuild counter (improve-timeline D3), read by reflection: AppTests does not import HaloUI
+    /// with `@testable`.
+    private static func railRevision(_ state: LibraryWindowState) -> Int? {
+        Mirror(reflecting: state).children.first { $0.label == "railRevision" }?.value as? Int
+    }
 
     private func modeItem(_ mode: LibraryViewMode) -> NSMenuItem {
         let item = NSMenuItem(
@@ -815,6 +1213,17 @@ actor SearchStub {
         try await Task.sleep(for: .milliseconds(20))
     }
     Issue.record("condition not met within \(timeout)", sourceLocation: sourceLocation)
+}
+
+/// The wall clock a test moves.
+@MainActor private final class WallClock {
+    var now: Date
+    init(_ now: Date) { self.now = now }
+}
+
+/// Set by an observation's `onChange`.
+private final class ChangeFlag: Sendable {
+    let fired = Atomic<Bool>(false)
 }
 
 /// How many times the host was told Dictations is shown.

@@ -243,7 +243,8 @@ if [ -n "$(find "$APP" -name 'SQLCipher.framework' -print 2>/dev/null)" ]; then
 fi
 report 15 sqlcipher-binding "$p"
 
-# 16. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings).
+# 16. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings), and the third-party
+#     notices that About opens are the checked copy (add-release-pipeline D10).
 p=""
 for name in privacy terms; do
     found=$(find "$APP/Contents/Resources" -name "${name}.md" -print -quit)
@@ -253,6 +254,8 @@ for name in privacy terms; do
         p+="${name}.md differs from docs/legal; "
     fi
 done
+cmp -s "$APP/Contents/Resources/ThirdPartyNotices.txt" "$ROOT/App/Resources/Legal/ThirdPartyNotices.txt" ||
+    p+="ThirdPartyNotices.txt is missing or differs from App/Resources/Legal; "
 report 16 legal "$p"
 
 # 17. llama.cpp is CPU only and static in HaloSpeech (add-dictation-cleanup D6): no ggml Metal symbol in any
@@ -291,7 +294,16 @@ if [ "$CONFIG" = Debug ]; then
 fi
 report 17 llama-confinement "$p"
 
-# 18. Notes confinement (add-notes-editor D2): neither service carries swift-markdown
+# 18. Meeting capture can ask for system audio and the calendar (add-meeting-capture D13): both usage
+#     strings are present and the signed entitlements hold the calendar entitlement, which the
+#     Hardened Runtime requires for EventKit.
+p=""
+[ -n "$(plist "$APP" NSAudioCaptureUsageDescription)" ] || p+="NSAudioCaptureUsageDescription empty; "
+[ -n "$(plist "$APP" NSCalendarsFullAccessUsageDescription)" ] || p+="NSCalendarsFullAccessUsageDescription empty; "
+grep -qF 'com.apple.security.personal-information.calendars' <<< "$ents" || p+="entitlement com.apple.security.personal-information.calendars missing; "
+report 18 meeting "$p"
+
+# 19. Notes confinement (add-notes-editor D2): neither service carries swift-markdown
 #     or HaloNotes symbols, and no image carries SymbolKit (a defensive clause: SwiftPM prunes swift-markdown's
 #     plugin-only SymbolKit today). Symbols are captured before grep, so a closed pipe cannot hide a hit.
 p=""
@@ -310,6 +322,6 @@ for b in "${app_images[@]}"; do
     syms=$(nm -j "$b" 2>/dev/null)
     grep -qF 'SymbolKit' <<< "$syms" && p+="SymbolKit symbols in $(basename "$b"); "
 done
-report 18 notesConfinement "$p"
+report 19 notesConfinement "$p"
 
 exit "$failed"

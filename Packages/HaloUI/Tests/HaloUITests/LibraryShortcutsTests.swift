@@ -41,7 +41,7 @@ import Testing
             (KeyChord("2", .control), "add-meeting-notes"),
             (KeyChord("3", .control), "add-meeting-notes"),
             (KeyChord(KeyChord.returnKey, [.shift, .command]), "add-meeting-notes"),
-            (KeyChord("j", .command), "add-agent"),
+
         ]
         for (chord, owner) in expected {
             let row = dictationsOnly.first { $0.chord == chord }
@@ -60,9 +60,15 @@ import Testing
             global.map(\.chord) == [
                 KeyChord(KeyChord.space, [.control, .shift]), KeyChord("v", [.control, .command]),
                 KeyChord("c", [.control, .command]), KeyChord("r", [.option, .command]),
+                KeyChord("k", [.control, .command]), KeyChord("n", [.control, .shift, .command]),
+                KeyChord("h", [.control, .shift, .command]),
             ])
-        #expect(global.map(\.owner) == ["add-dictation", "add-dictation", "add-dictation", "add-meeting-capture"])
-        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R"])
+        #expect(
+            global.map(\.owner) == [
+                "add-dictation", "add-dictation", "add-dictation", "add-meeting-capture", "add-ask",
+                "improve-notch-island", "improve-notch-island",
+            ])
+        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⌘K", "⌃⇧⌘N", "⌃⇧⌘H"])
         #expect(global.map(\.meaning)[1] == "Paste Last Transcript")
     }
 
@@ -85,10 +91,61 @@ import Testing
         let bound = Set(shipping.filter { $0.status == .bound }.map(\.chord))
         #expect(bound.contains(KeyChord("o", .command)))
         #expect(bound.contains(KeyChord(KeyChord.deleteKey, .command)))
-        #expect(bound.contains(KeyChord("3", .command)))
+        #expect(bound.contains(KeyChord("5", .command)))
         #expect(bound.contains(KeyChord("n", .command)))
-        #expect(shipping.first { $0.chord == KeyChord("2", .command) }?.meaning == "Notes")
-        #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.meaning == "Dictations")
+        #expect(shipping.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")
+        #expect(shipping.first { $0.chord == KeyChord("2", .command) }?.meaning == "Ask")
+        #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.meaning == "Notes")
+        #expect(shipping.first { $0.chord == KeyChord("4", .command) }?.meaning == "Meetings")
+        #expect(shipping.first { $0.chord == KeyChord("5", .command) }?.meaning == "Dictations")
+        #expect(shipping.first { $0.chord == KeyChord("6", .command) }?.status == .reserved)
+        #expect(LibraryShortcuts.moveToTrash.display == "⌘⌫")
+    }
+
+    @Test func askRegistersItsChords() {
+        let expected: [(KeyChord, String)] = [
+            (KeyChord("j", .command), "Ask About This"),
+            (KeyChord("n", [.option, .command]), "New Chat"),
+            (KeyChord("m", [.shift, .command]), "Choose Model"),
+            (KeyChord("a", [.shift, .command]), "Attach Files"),
+            (KeyChord(".", .command), "Stop Reply"),
+            (KeyChord("c", [.shift, .command]), "Copy Answer"),
+            (KeyChord(KeyChord.returnKey, .command), "Send Now"),
+            (KeyChord(KeyChord.downArrow, .command), "Jump to Latest"),
+        ]
+        for (chord, label) in expected {
+            let row = shipping.first { $0.chord == chord }
+            let isWired =
+                chord == LibraryShortcuts.askAboutThis || chord == LibraryShortcuts.newAskChat
+                || chord == LibraryShortcuts.copyAnswer || chord == LibraryShortcuts.attachAskFiles
+                || chord == LibraryShortcuts.stopAskReply || chord.key == KeyChord.downArrow
+            #expect(row?.status == (isWired ? .bound : .reserved), "\(chord)")
+            #expect(row?.owner == "add-ask", "\(chord)")
+            #expect(row?.meaning == label, "\(chord)")
+        }
+    }
+
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12): one bound menu row in every build.
+    @Test func keyboardShortcutsRowExistsOnce() {
+        for table in [shipping, fixture] {
+            let rows = table.filter { $0.chord == KeyChord("/", .command) }
+            #expect(rows.count == 1)
+            #expect(rows.first?.meaning == "Keyboard Shortcuts")
+            #expect(rows.first?.owner == "add-onboarding-shortcuts")
+            #expect(rows.first?.status == .bound)
+            #expect(rows.first?.scope == .menu)
+        }
+        #expect(LibraryShortcuts.keyboardShortcuts == KeyChord("/", .command))
+        let inApp = LibraryShortcuts.inAppChords(registry: .shipping)
+        #expect(inApp[LibraryShortcuts.keyboardShortcuts] == "Keyboard Shortcuts")
+    }
+
+    @Test func noteChordsBindWithNotes() {
+        let bound = Set(fixture.filter { $0.status == .bound }.map(\.chord))
+        #expect(bound.contains(KeyChord("o", .command)))
+        #expect(bound.contains(KeyChord(KeyChord.deleteKey, .command)))
+        #expect(bound.contains(KeyChord("3", .command)))
+        #expect(fixture.first { $0.chord == KeyChord("3", .command) }?.meaning == "Dictations")
         #expect(LibraryShortcuts.moveToTrash.display == "⌘⌫")
     }
 
@@ -108,6 +165,6 @@ import Testing
 
     @Test func viewRowsAreNotMenuRows() {
         let view = shipping.filter { $0.scope == .view }.map(\.chord.display)
-        #expect(view == ["⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "↑", "↓", "←", "→", "↩", "⎋", "Space"])
+        #expect(view == ["⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⌘↓", "↑", "↓", "←", "→", "↩", "⎋", "Space"])
     }
 }

@@ -21,9 +21,9 @@ public struct CaptureInputSample: Equatable, Sendable {
 /// `stop()` remove it. `level`, `meterReading` and the gate hook follow the hub only while this client
 /// demands input; otherwise they read the floor and the empty reading, as the legacy capture does after a
 /// pause or stop.
-@MainActor public final class CaptureClient: MicrophoneCapturing {
+@MainActor public final class CaptureClient: MicrophoneCapturing, Sendable {
     public let events: AsyncStream<MicrophoneCaptureEvent>
-    private let hub: CaptureHub
+    let hub: CaptureHub
     /// The hub's key for this client.
     let id: Int
 
@@ -69,6 +69,12 @@ public struct CaptureInputSample: Equatable, Sendable {
 
     public func beginRecording() -> AsyncStream<[Float]> {
         hub.beginRecording(id)
+    }
+
+    /// A recording whose chunks carry the host time of their first sample and mark the first chunk after a
+    /// rebuild, stop or overrun (add-meeting-capture D2). Placement and pause follow `beginRecording()`.
+    public func beginTimedRecording() -> AsyncStream<TimedChunk> {
+        hub.beginTimedRecording(id)
     }
 
     public func endRecording() {

@@ -142,18 +142,17 @@ import Testing
 
     /// A recorded Open Today chord opens today's note; every other chord still reaches dictation.
     @Test func openTodayChordCallsOpenToday() {
-        let center = FakeShortcutCenter()
         var opened = 0
         var dictation: [ShortcutAction] = []
-        center.install(
-            onPress: DictationWiring.shortcutHandler(
-                dictation: { dictation.append($0) }, openToday: { opened += 1 }))
+        var handlers = ShortcutHandlers()
+        handlers.dictation = { dictation.append($0) }
+        handlers.openToday = { opened += 1 }
 
-        center.press(.openToday)
+        handlers.handle(.openToday)
         #expect(opened == 1)
         #expect(dictation.isEmpty)
-        center.press(.copyLastTranscript)
-        center.press(.toggleDictation)
+        handlers.handle(.copyLastTranscript)
+        handlers.handle(.toggleDictation)
         #expect(opened == 1)
         #expect(dictation == [.copyLastTranscript, .toggleDictation])
     }
@@ -174,18 +173,5 @@ import Testing
         #expect(!next.textServicesAllowed)
         // The choice is gone, so Don't keep reads off again.
         #expect(!next.dictationToToday)
-    }
-}
-
-/// A shortcut center that holds the handler Halo installs and fires it, as KeyboardShortcuts does on a key down.
-@MainActor final class FakeShortcutCenter {
-    private var onPress: (@MainActor (ShortcutAction) -> Void)?
-
-    func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        self.onPress = onPress
-    }
-
-    func press(_ action: ShortcutAction) {
-        onPress?(action)
     }
 }

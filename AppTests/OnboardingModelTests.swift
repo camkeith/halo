@@ -148,14 +148,19 @@ import Testing
     }
 
     /// Records each install's start and end; with `holdUltra`, Parakeet Ultra's install waits for `releaseUltra`.
-    @MainActor @Observable final class FakeInstaller: ModelInstalling {
+    @MainActor @Observable final class FakeInstaller: ModelInstalling, SelfTestInstalls {
         var readiness: [ModelSpec.ID: ModelReadiness] = [:]
+        /// Bumped when an install ends, as `ResourceCoordinator` does when its install sets `.ready`; tests set the
+        /// readiness themselves.
+        var installCompletions: [ModelSpec.ID: Int] = [:]
         var installed: [ModelSpec.ID] = []
         var log: [String] = []
         /// A removal reports a file-system failure instead of deleting the model.
         var failRemoval = false
         @ObservationIgnored var holdUltra = false
         @ObservationIgnored private var gate: CheckedContinuation<Void, Never>?
+        /// The held install's task starts after `install` returns, so a release can come before it waits.
+        @ObservationIgnored private var released = false
 
         var ultraIsHeld: Bool { gate != nil }
 
@@ -164,11 +169,13 @@ import Testing
             log.append("start \(id)")
             guard holdUltra, id == ModelRegistry.parakeetUltra.id else {
                 log.append("end \(id)")
+                installCompletions[id, default: 0] += 1
                 return nil
             }
             return Task {
-                await withCheckedContinuation { self.gate = $0 }
+                if !self.released { await withCheckedContinuation { self.gate = $0 } }
                 self.log.append("end \(id)")
+                self.installCompletions[id, default: 0] += 1
             }
         }
 
@@ -178,6 +185,7 @@ import Testing
         }
 
         func releaseUltra() {
+            released = true
             gate?.resume()
             gate = nil
         }
@@ -200,14 +208,19 @@ import Testing
             self.latency = latency
         }
 
-        private func begin(_ request: SpeechSessionRequest) -> SpeechEngineID {
+        var waitToBegin: (() async -> Void)?
+        var onFinish: (() -> Void)?
+
+        private func begin(_ request: SpeechSessionRequest) async -> SpeechEngineID {
             requests.append(request)
+            await waitToBegin?()
             return transcript.engine
         }
 
         private func finish() -> Transcript {
             finished += 1
             clock?.advance(by: latency)
+            onFinish?()
             return transcript
         }
 
@@ -242,6 +255,12 @@ import Testing
         var environment = InputEnvironment(
             defaultInput: OnboardingFixtures.builtIn, devices: [OnboardingFixtures.builtIn], lidClosed: false)
         @ObservationIgnored var suspended: [Bool] = []
+        /// Every `suspendShortcuts` call (add-onboarding-shortcuts D4).
+        @ObservationIgnored var shortcutsOff: [Bool] = []
+        /// Chords another app holds; Halo's own Paste Last and Copy Last read as held while they are on (D7).
+        @ObservationIgnored var otherAppHolds: Set<ShortcutAction> = []
+        @ObservationIgnored var voiceOver = false
+        @ObservationIgnored var hasFnKeyboard: Bool?
         @ObservationIgnored let keySource = FakeKeySource()
         @ObservationIgnored private var continuations: [AsyncStream<DictationSignal>.Continuation] = []
 
@@ -265,7 +284,21 @@ import Testing
                     }),
                 setSuspended: { self.suspended.append($0) },
                 startListener: { try? self.keySource.start() },
-                environment: { self.environment })
+                environment: { self.environment },
+                suspendShortcuts: { self.shortcutsOff.append($0) },
+                shortcutConflicts: {
+                    // A probe of a chord Halo still holds is refused like another app's (D7).
+                    let held =
+                        self.shortcutsOff.last == true ? [] : [ShortcutAction.pasteLastTranscript, .copyLastTranscript]
+                    var conflicts: [ShortcutAction: ShortcutConflict] = [:]
+                    for action in Set(held).union(self.otherAppHolds) { conflicts[action] = .otherApp }
+                    return conflicts
+                },
+                lookup: {
+                    .fixed(menuKeys: OnboardingFixtures.menuKeys, chords: DictationShortcuts.defaultChords)
+                },
+                voiceOver: { self.voiceOver },
+                hasFnKeyboard: { self.hasFnKeyboard })
         }
     }
 
@@ -335,6 +368,7 @@ import Testing
         let noteFolder = FileManager.default.temporaryDirectory.appending(path: "OnboardingModelTests-\(UUID())")
         let world = World()
         let monitor: HealthMonitor
+        let selfTests: ModelSelfTests
         let model: OnboardingModel
 
         init(
@@ -343,6 +377,9 @@ import Testing
             prepare: @escaping @Sendable () async throws -> SpeechServiceStatus = {
                 throw SpeechServiceError.sessionNotFound
             },
+            transcript: @escaping @Sendable (SpeechEngineID) -> String = { _ in ModelSelfTestSample.sentence },
+            makeSample: @escaping @MainActor () async throws -> [Float] = { [Float](repeating: 0.1, count: 16_000) },
+            readStatus: (@Sendable () async throws -> SpeechServiceStatus)? = nil,
             testClock: TestClock? = nil,
             advanceDelay: Duration = .milliseconds(10),
             reportPollInterval: Duration = .milliseconds(10),
@@ -351,7 +388,8 @@ import Testing
             defaultLanguage: DictationLanguage = .en,
             configureDictation: (FakeDictation, DictationSettings) -> Void = { _, _ in },
             osVersion: OperatingSystemVersion = OperatingSystemVersion(
-                majorVersion: 26, minorVersion: 1, patchVersion: 0)
+                majorVersion: 26, minorVersion: 1, patchVersion: 0),
+            passed: [ModelSpec.ID] = [], failed: [ModelSpec.ID] = []
         ) {
             configure(system)
             capture.startError = captureError
@@ -373,15 +411,68 @@ import Testing
             let capture = capture
             let world = world
             let note = PracticeNote(directory: noteFolder) { world.openedNotes.append($0) }
+            let pinSettings = self.settings
+            // `passed` and `failed` are checks stored by an earlier launch on this OS build, so they run nothing now.
+            let store = ModelSelfTestStore(defaults: defaults, osBuild: "25B78", appBuild: "1")
+            for id in passed {
+                store.save(
+                    ModelSelfTestRecord(
+                        modelID: id, stamp: store.currentStamp(for: id),
+                        outcome: .passed(milliseconds: 70, engine: .ultra)))
+            }
+            for id in failed {
+                store.save(
+                    ModelSelfTestRecord(
+                        modelID: id, stamp: store.currentStamp(for: id), outcome: .failed(.transcriptMismatch)))
+            }
+            selfTests = ModelSelfTests(
+                installs: installer,
+                service: Self.selfTestService(
+                    prepare: prepare, readStatus: readStatus ?? prepare, transcript: transcript),
+                store: store, quiet: .alwaysOpen(),
+                speechPin: { pinSettings.speechPin }, language: { pinSettings.language }, makeSample: makeSample,
+                clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock())
             model = OnboardingModel(
                 progress: progress, monitor: monitor, effects: recorder.effects, guide: recorder.guide,
-                makeCapture: { capture }, installs: installs, prepare: prepare, transcriber: speech.transcriber,
+                makeCapture: { capture }, installs: installs, selfTests: selfTests, transcriber: speech.transcriber,
                 dictation: dictation.dictation(settings: settings), practiceNote: note,
                 defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
                 advanceDelay: advanceDelay, staleDelay: staleDelay, meterInterval: meterInterval,
                 memoryBytes: 16 * HardwareModelTiers.gibibyte)
+            selfTests.start()
             model.windowDidShow()
+        }
+
+        /// The speech service as the checks use it: `prepare` and the status read answer `prepare`; a session
+        /// transcribes the check's sentence (or `transcript` when set) and cleanup keeps every word.
+        static func selfTestService(
+            prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+            readStatus: @escaping @Sendable () async throws -> SpeechServiceStatus,
+            transcript: @escaping @Sendable (SpeechEngineID) -> String = { _ in ModelSelfTestSample.sentence }
+        ) -> SelfTestService {
+            let engines = Mutex<[UUID: SpeechEngineID]>([:])
+            let latest = LatestSpeechStatus()
+            return SelfTestService(
+                latest: latest, prepare: latest.noting(prepare), status: latest.noting(readStatus),
+                begin: { request in
+                    let engine = request.preferredEngine ?? .ultra
+                    engines.withLock { $0[request.sessionID] = engine }
+                    return engine
+                },
+                append: { _, _ in },
+                finish: { id in
+                    let engine = engines.withLock { $0[id] } ?? .ultra
+                    return Transcript(
+                        text: transcript(engine), engine: engine, language: .en, mode: .batch,
+                        audioMilliseconds: 1_000, decodeMilliseconds: 40)
+                },
+                cancel: { _ in },
+                cleanup: { _ in
+                    CleanupModelReply(
+                        text: "This is a quick check that cleanup works on this computer.", failure: nil,
+                        modelMilliseconds: 50)
+                })
         }
 
         func cleanUp() {
@@ -518,7 +609,7 @@ import Testing
         harness.model.actions.notNow()
         #expect(harness.progress.skipped == [.typing])
         #expect(harness.model.state.currentStep == .hotkey)
-        #expect(harness.model.state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .anywhere])
+        #expect(harness.model.state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere])
     }
 
     @Test func inputMonitoringRequestsThenOpensThePane() {
@@ -531,6 +622,36 @@ import Testing
     }
 
     // MARK: Downloads and the engine (D8, task 8.1)
+
+    /// add-meeting-capture D17: meeting audio is not part of first run, so neither the ledger nor the download choice
+    /// names a meeting model, even when one is toggled by id.
+    @Test func ledgerAndChoiceLeaveOutTheMeetingModels() {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let meetingIDs = Set(ModelRegistry.meetings.map(\.id))
+        #expect(meetingIDs == ["silero-vad-coreml", "localvqe-coreml"])
+        let ledger = harness.model.state.ledger.map(\.id)
+        // First run also leaves out the word boosting model (add-personalization D6).
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        #expect(ledger == ModelRegistry.all.map(\.id).filter { $0 != boosting })
+        #expect(meetingIDs.isDisjoint(with: ledger))
+        let choice = DownloadChoice(progress: harness.progress, memoryBytes: 64 * HardwareModelTiers.gibibyte)
+        #expect(meetingIDs.isDisjoint(with: choice.recommended))
+        #expect(meetingIDs.isDisjoint(with: choice.installOrder))
+        choice.toggle(ModelRegistry.sileroVad.id)
+        #expect(meetingIDs.isDisjoint(with: choice.installOrder))
+        #expect(meetingIDs.isDisjoint(with: harness.progress.downloadSelection ?? []))
+    }
+
+    /// The held install's task starts after `install` returns, so a release can arrive before it waits.
+    @Test func releasingUltraBeforeItsInstallWaitsStillEndsIt() async {
+        let installer = FakeInstaller()
+        installer.holdUltra = true
+        let ultra = ModelRegistry.parakeetUltra.id
+        _ = installer.install(ultra)
+        installer.releaseUltra()
+        #expect(await eventually { installer.log == ["start \(ultra)", "end \(ultra)"] })
+    }
 
     @Test func getStartedInstallsUltraThenS1Mini() async {
         let harness = Harness(step: .welcome, holdUltra: true)
@@ -580,6 +701,23 @@ import Testing
         #expect(!choice.installOrder.contains(boosting))
     }
 
+    /// The ledger's Download fetches only the first-run models it shows, even with a word boosting check saved
+    /// from Settings › Models; Settings' Download passes its whole checked selection (review of #184).
+    @Test func theLedgerDownloadLeavesOutAWordBoostingCheck() async {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        harness.model.actions.toggleModel(boosting)
+        #expect(harness.progress.downloadSelection?.contains(boosting) == true)
+        harness.model.actions.downloadModels()
+        #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!harness.installer.installed.contains(boosting))
+
+        harness.model.downloadModels([boosting])
+        #expect(await eventually { harness.installer.installed.contains(boosting) })
+    }
+
     @Test func anUncheckedModelIsLeftOutAndTheLineHides() async {
         let harness = Harness(step: .welcome)
         defer { harness.cleanUp() }
@@ -610,7 +748,7 @@ import Testing
                 ultra: .ready(URL(filePath: "/models/ultra")),
                 s1: .ready(URL(filePath: "/models/s1")),
             ],
-            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) })
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [], cleanup: .ready) })
         defer { harness.cleanUp() }
         harness.model.actions.downloadModels()
         let ultraReady = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.parakeetUltra))
@@ -621,7 +759,9 @@ import Testing
         let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
         #expect(await eventually { harness.model.state.ledger.first?.phase == notDownloaded })
         #expect(await eventually { harness.installer.log.contains("remove \(ultra)") })
-        #expect(harness.model.state.ledger.first { $0.id == s1 }?.phase == s1Ready)
+        // Download Models above also asked the fake to install S1-mini, and the fake counts that as a finished
+        // install, so that row may still be on its check here.
+        #expect(await eventually { harness.model.state.ledger.first { $0.id == s1 }?.phase == s1Ready })
         let before = harness.installer.installed.filter { $0 == ultra }.count
         harness.model.actions.downloadModels()
         #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
@@ -676,6 +816,46 @@ import Testing
         harness.model.actions.downloadModels()
         #expect(harness.progress.removedModels.isEmpty)
         #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
+    }
+
+    /// QA MODELS-3: Settings' Remove and Delete Downloaded Models delete the files and keep the models out of the
+    /// next launch's resume, which saved consent would otherwise start again; Download asks for them again.
+    @Test func aSettingsRemovalStaysOutOfTheNextLaunch() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(step: .microphone)
+        defer { harness.cleanUp() }
+        harness.progress.downloadConsent = true
+        harness.installs.remove([ultra, s1])
+        #expect(harness.progress.removedModels == [ultra, s1])
+        #expect(await eventually { harness.installer.log.suffix(2) == ["remove \(ultra)", "remove \(s1)"] })
+
+        let launch = OnboardingInstalls(
+            installer: harness.installer, egress: ModelEgressSettings(defaults: harness.progress.defaults).policy,
+            progress: harness.progress)
+        launch.start([ultra, s1])
+        for _ in 0..<30 { await Task.yield() }
+        #expect(harness.installer.installed.isEmpty)
+
+        #expect(launch.download([ultra]))
+        #expect(await eventually { harness.installer.installed == [ultra] })
+        #expect(harness.progress.removedModels == [s1])
+    }
+
+    /// QA MODELS-7: a word boosting check made in Settings › Models is still checked at the next launch, and a
+    /// launch never downloads it on its own.
+    @Test func aWordBoostingCheckSurvivesARelaunchButDoesNotResume() {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        let choice = DownloadChoice(progress: harness.progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        #expect(!choice.contains(boosting))
+        choice.toggle(boosting)
+        let again = DownloadChoice(progress: harness.progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        #expect(again.contains(boosting))
+        #expect(again.installOrder.contains(boosting))
+        #expect(!again.firstRunOrder.contains(boosting))
+        #expect(again.firstRunOrder.contains(ModelRegistry.parakeetUltra.id))
     }
 
     /// Download Models while a sequence is installing one model does not start the removed model beside it.
@@ -762,7 +942,7 @@ import Testing
     }
 
     /// Removing Parakeet Ultra leaves the ready row alone until the files are gone, and a failed removal's Try
-    /// Again polls the engine again once the reinstall is ready.
+    /// Again checks the model again once the reinstall is ready (add-model-self-test D6).
     @Test func removingUltraDoesNotStickOnLoading() async {
         let ultra = ModelRegistry.parakeetUltra.id
         let url = URL(filePath: "/models/ultra")
@@ -809,8 +989,50 @@ import Testing
             readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
             prepare: { SpeechServiceStatus(engines: [.ultra: .failed(description: "x")], appleLanguages: []) })
         defer { harness.cleanUp() }
-        let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
+        let failed = LedgerRow.Phase.checkFailed(
+            message: "Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil)
         #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+    }
+
+    /// Like the service, `prepare` marks a failed engine loading again: the poll reads the running load's status
+    /// instead, so a failure shows at the next poll and the load is not restarted. Check Again asks for one new load
+    /// (issue #189).
+    @Test func aFailedEngineLoadIsNotRestartedByThePoll() async {
+        let clock = TestClock()
+        let prepares = Mutex(0)
+        let engine = Mutex(SpeechEngineState.notInstalled)
+        let status: @Sendable () -> SpeechServiceStatus = {
+            SpeechServiceStatus(engines: [.ultra: engine.withLock { $0 }], appleLanguages: [])
+        }
+        let harness = Harness(
+            step: .welcome,
+            readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
+            prepare: {
+                prepares.withLock { $0 += 1 }
+                engine.withLock { $0 = .loading }
+                return status()
+            }, readStatus: { status() }, testClock: clock)
+        defer { harness.cleanUp() }
+        #expect(await eventually { clock.sleepers > 0 })
+        guard case .checking? = harness.model.state.ledger.first?.phase else {
+            Issue.record("Ultra's row is not checking while it loads")
+            return
+        }
+        let asked = prepares.withLock { $0 }
+
+        engine.withLock { $0 = .failed(description: "x") }
+        clock.advance(by: .seconds(1))
+        #expect(
+            await eventually { harness.selfTests.checks[ModelRegistry.parakeetUltra.id] == .failed(.loadFailed) })
+        guard case .checkFailed? = harness.model.state.ledger.first?.phase else {
+            Issue.record("Ultra's row does not show the failed load")
+            return
+        }
+        #expect(prepares.withLock { $0 } == asked)
+
+        harness.model.actions.checkModelAgain(ModelRegistry.parakeetUltra.id)
+        #expect(await eventually { prepares.withLock { $0 } == asked + 1 })
+        #expect(harness.selfTests.checks[ModelRegistry.parakeetUltra.id]?.isFailed == false)
     }
 
     @Test func engineStillLoadingAfter180SecondsShowsTheEngineRow() async {
@@ -820,11 +1042,17 @@ import Testing
             readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
             prepare: { SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: []) }, testClock: clock)
         defer { harness.cleanUp() }
-        // The poll asked once and sleeps on the test clock; the row reads loading until the timeout.
+        // The poll asked once and sleeps on the test clock; the row reads checking (the service loads Ultra, the
+        // first model in its load order) until the timeout.
         #expect(await eventually { clock.sleepers > 0 })
-        #expect(harness.model.state.ledger.first?.phase == .loading)
+        #expect(
+            await eventually {
+                if case .checking? = harness.model.state.ledger.first?.phase { return true }
+                return false
+            })
         clock.advance(by: .seconds(181))
-        let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
+        let failed = LedgerRow.Phase.checkFailed(
+            message: "Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil)
         #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
     }
 
@@ -1274,6 +1502,420 @@ import Testing
         #expect(harness.installer.installed.count == ModelRegistry.onboarding.count + 1)
     }
 
+    // MARK: The routed engine's check (add-model-self-test D9)
+
+    static let ultraID = ModelRegistry.parakeetUltra.id
+    static let v2ID = ModelRegistry.parakeetV2.id
+    static let installedModel = ModelReadiness.ready(URL(filePath: "/nonexistent"))
+
+    /// Holds every sample until `release`, so a check stays in its run.
+    @MainActor final class SampleGate {
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var open = false
+
+        func make() async -> [Float] {
+            if !open { await withCheckedContinuation { waiters.append($0) } }
+            return [Float](repeating: 0.1, count: 16_000)
+        }
+
+        func release() {
+            open = true
+            for waiter in waiters { waiter.resume() }
+            waiters = []
+        }
+    }
+
+    /// The engine reads ready in the service, but Try it does not record until its check passed on this Mac.
+    @Test("try it waits while the routed engine checks") func tryItWaitsWhileTheRoutedEngineChecks() async {
+        let gate = SampleGate()
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) },
+            makeSample: { await gate.make() })
+        defer { harness.cleanUp() }
+        #expect(
+            await eventually {
+                if case .checking? = harness.selfTests.checks[Self.ultraID] { return true }
+                return false
+            })
+        #expect(harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet Ultra")))
+        harness.model.actions.toggleRecording()
+        #expect(harness.speech.requests.isEmpty)
+        gate.release()
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    @Test func tryItWaitsForPinnedV2WhileItVerifies() async throws {
+        let ready = Mutex(false)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: .verifying],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: ready.withLock { $0 } ? .ready : .notInstalled],
+                    appleLanguages: [])
+            },
+            configureDictation: { _, settings in settings.speechPin = .parakeetV2 },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        try #require(
+            await eventually {
+                harness.capture.started > 0 && harness.selfTests.speechStatus?.engines[.ultra] == .ready
+            })
+        #expect(harness.model.state.tryPhase == .waitingForModel(.downloading))
+        harness.model.actions.toggleRecording()
+        #expect(harness.capture.recordings == 0)
+        harness.model.actions.cancelRecording()
+
+        ready.withLock { $0 = true }
+        harness.installer.readiness[Self.v2ID] = Self.installedModel
+        try #require(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(harness.model.state.tryPhase == .ready)
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.last?.preferredEngine == .parakeetV2 })
+        harness.model.actions.cancelRecording()
+    }
+
+    /// The chosen Parakeet v2 could not load, so dictation uses the healthy Ultra, and so does Try it.
+    @Test("try it uses ultra when the chosen v2 could not load") func tryItWithAPinThatCannotLoad() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: .failed(description: "load")], appleLanguages: [])
+            },
+            configureDictation: { _, settings in settings.speechPin = .parakeetV2 },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID] == .failed(.loadFailed) })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// Parakeet Ultra failed its check and Parakeet v2 passed: Try it records with v2, and says so while v2 checks.
+    @Test("try it names the routed engine") func tryItNamesTheRoutedEngine() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: []) },
+            transcript: { $0 == .ultra ? "hello there" : ModelSelfTestSample.sentence })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(harness.selfTests.checks[Self.ultraID] == .failed(.transcriptMismatch))
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .parakeetV2)
+        harness.model.actions.cancelRecording()
+        let row = harness.model.state.ledger.first { $0.id == Self.ultraID }
+        guard case .checkFailed(let message, nil, nil)? = row?.phase else {
+            Issue.record("Ultra's row is not a failed check: \(String(describing: row?.phase))")
+            return
+        }
+        #expect(
+            message.hasPrefix(
+                "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet\u{00A0}TDT\u{00A0}v2 · "))
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Parakeet TDT v2" })
+    }
+
+    /// Ultra failed, no v2, and Apple Speech has English: Try it's primary is the fallback, and Check Again stays.
+    @Test("try it offers the fallback as primary action") func tryItOffersTheFallbackAsPrimaryAction() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]) },
+            transcript: { $0 == .ultra ? "hello there" : ModelSelfTestSample.sentence })
+        defer { harness.cleanUp() }
+        let failed = TryPhase.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .didNotPass))
+        #expect(await eventually { harness.model.state.tryPhase == failed })
+        let state = harness.model.state
+        #expect(state.primaryButton == .useFallback)
+        #expect(state.primaryTitle == "Use Apple Speech")
+        #expect(state.secondaryButtons == [.skip, .checkAgain])
+        #expect(state.tryFallback?.id == Self.ultraID)
+    }
+
+    /// Pressing the fallback checks Apple Speech; once it passes, Try it records with it.
+    @Test("try it becomes ready when the route-around engine passed") func tryItReadyAfterRouteAround() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]) },
+            transcript: { $0 == .ultra ? "hello there" : ModelSelfTestSample.sentence })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.primaryButton == .useFallback })
+        harness.model.actions.perform(.useFallback, asPrimary: true, modelID: harness.model.state.tryFallback?.id)
+        #expect(await eventually { harness.selfTests.checks[ModelSelfTestStore.appleSpeechID]?.isPassed == true })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
+        harness.model.actions.cancelRecording()
+    }
+
+    /// Parakeet Ultra's load fails every time, so the service's table already skips it: Try it still takes the passed
+    /// Parakeet v2, and the plate and Complete name it.
+    @Test("try it uses a passed v2 when ultra failed to load") func tryItUsesV2AfterAnUltraLoadFailure() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .failed(description: "load"), .parakeetV2: .ready], appleLanguages: [])
+            })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(harness.selfTests.checks[Self.ultraID] == .failed(.loadFailed))
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Parakeet TDT v2" })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .parakeetV2)
+        harness.model.actions.cancelRecording()
+    }
+
+    /// The same load failure with only Apple Speech to fall back to: once its check passes, Try it records with it.
+    @Test("try it uses a passed Apple Speech when ultra failed to load")
+    func tryItUsesAppleSpeechAfterAnUltraLoadFailure() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(engines: [.ultra: .failed(description: "load")], appleLanguages: [.en])
+            })
+        defer { harness.cleanUp() }
+        let failed = TryPhase.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))
+        #expect(await eventually { harness.model.state.tryPhase == failed })
+        #expect(harness.model.state.primaryTitle == "Use Apple Speech")
+        harness.model.actions.perform(.useFallback, asPrimary: true, modelID: harness.model.state.tryFallback?.id)
+        #expect(await eventually { harness.selfTests.checks[ModelSelfTestStore.appleSpeechID]?.isPassed == true })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Apple Speech" })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
+        harness.model.actions.cancelRecording()
+    }
+
+    /// A German Mac whose Parakeet Ultra fails to load, with no English in Apple Speech or with a passed Parakeet TDT
+    /// v2 that cannot take German: dictation goes through Apple Speech, so Try it records with it at once.
+    @Test("try it in German uses Apple Speech when ultra failed to load", arguments: [false, true])
+    func tryItInGermanAfterAnUltraLoadFailure(withV2: Bool) async {
+        let harness = Harness(
+            step: .tryIt,
+            readiness: withV2
+                ? [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel]
+                : [Self.ultraID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .failed(description: "load"), .parakeetV2: withV2 ? .ready : .notInstalled],
+                    appleLanguages: withV2 ? [.en, .de] : [.de])
+            },
+            configureDictation: { _, settings in settings.language = .de })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.ultraID] == .failed(.loadFailed) })
+        if withV2 { #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true }) }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.language == .de)
+        #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
+        harness.model.actions.cancelRecording()
+        let row = harness.model.state.ledger.first { $0.id == Self.ultraID }
+        guard case .checkFailed(let message, nil, nil)? = row?.phase else {
+            Issue.record("Ultra's row is not a failed check: \(String(describing: row?.phase))")
+            return
+        }
+        #expect(message == "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Apple\u{00A0}Speech")
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Apple Speech" })
+    }
+
+    /// A relaunch into Try it with the check stored as passed: the first status read finds Parakeet Ultra still
+    /// loading, and Try it becomes ready once a later read finds it ready, without leaving the step.
+    @Test("try it sees the engine finish loading after a relaunch") func tryItSeesTheEngineAfterARelaunch() async {
+        let loaded = Mutex(false)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: loaded.withLock { $0 } ? .ready : .loading], appleLanguages: [])
+            },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        #expect(harness.selfTests.checks[Self.ultraID]?.isPassed == true)
+        #expect(
+            await eventually {
+                harness.selfTests.speechStatus != nil
+                    && harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet Ultra"))
+            })
+        loaded.withLock { $0 = true }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// After a relaunch Parakeet v2, which passed, loads after the Parakeet Ultra that failed its check. Until v2 is in,
+    /// the service would hand a session to Ultra, so Try it waits for v2.
+    @Test("try it waits for the passed engine to load") func tryItWaitsForThePassedEngineToLoad() async {
+        let loaded = Mutex(false)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: loaded.withLock { $0 } ? .ready : .loading],
+                    appleLanguages: [])
+            },
+            passed: [Self.v2ID], failed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        #expect(
+            await eventually {
+                harness.selfTests.speechStatus != nil
+                    && harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet TDT v2"))
+            })
+        harness.model.actions.toggleRecording()
+        #expect(harness.speech.requests.isEmpty)
+        loaded.withLock { $0 = true }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// Only Parakeet v2 is on this Mac: Try it waits on v2's check, not on a Parakeet Ultra that never comes.
+    @Test("try it with only parakeet v2 waits on v2") func tryItWithOnlyV2() async {
+        let gate = SampleGate()
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.v2ID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.parakeetV2: .ready], appleLanguages: []) },
+            makeSample: { await gate.make() })
+        defer { harness.cleanUp() }
+        #expect(
+            await eventually {
+                harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet TDT v2"))
+            })
+        gate.release()
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// Nothing downloaded and Apple's English installed: Try it records with Apple Speech, which needs no check.
+    @Test("try it with no download uses apple speech") func tryItWithAppleSpeechOnly() async {
+        let harness = Harness(
+            step: .tryIt, prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// Parakeet Ultra's download failed or is paused, and another engine serves dictation: Try it records with that
+    /// one, and its result does not say that Ultra is still loading.
+    @Test(
+        "try it uses the engine that serves when ultra's download stopped",
+        arguments: [
+            ModelReadiness.failed(.download(description: "offline")), .paused(completedBytes: 1, totalBytes: 2),
+        ], [SpeechEngineID.parakeetV2, .appleSpeech])
+    func tryItWithAStoppedUltraDownload(stopped: ModelReadiness, engine: SpeechEngineID) async {
+        let hasV2 = engine == .parakeetV2
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: stopped, Self.v2ID: hasV2 ? Self.installedModel : .missing],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .notInstalled, .parakeetV2: hasV2 ? .ready : .notInstalled],
+                    appleLanguages: [.en])
+            },
+            passed: hasV2 ? [Self.v2ID] : [])
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.speech.transcript.engine = engine
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        harness.model.actions.toggleRecording()
+        #expect(
+            await eventually {
+                if case .result(_, _, nil, _) = harness.model.state.tryPhase { return true }
+                return false
+            })
+    }
+
+    /// Parakeet TDT v2 is chosen in Settings and the language is German, which only Parakeet Ultra takes: the session
+    /// asks for no engine by name, and the result has no caption.
+    @Test("try it with a choice that cannot take the language uses ultra") func tryItWithAChoiceForAnotherLanguage()
+        async
+    {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: []) },
+            configureDictation: { _, settings in
+                settings.speechPin = .parakeetV2
+                settings.language = .de
+            },
+            passed: [Self.ultraID, Self.v2ID])
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == nil)
+        harness.model.actions.toggleRecording()
+        #expect(
+            await eventually {
+                if case .result(_, _, nil, _) = harness.model.state.tryPhase { return true }
+                return false
+            })
+    }
+
+    /// Check Again on Try it and on the ledger runs the check again, which passes this time.
+    @Test("check again calls checkAgain") func checkAgainChecksAgain() async {
+        let passes = Mutex(false)
+        let prepares = Mutex(0)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: {
+                prepares.withLock { $0 += 1 }
+                return SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [])
+            },
+            transcript: { _ in passes.withLock { $0 } ? ModelSelfTestSample.sentence : "hello there" })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.ultraID] == .failed(.transcriptMismatch) })
+        #expect(harness.model.state.primaryButton == .checkAgain)
+        let row = harness.model.state.ledger.first { $0.id == Self.ultraID }
+        #expect(row?.control == .checkAgain)
+        let before = prepares.withLock { $0 }
+        harness.model.actions.perform(.checkAgain, asPrimary: true)
+        #expect(await eventually { prepares.withLock { $0 } > before })
+        #expect(await eventually { harness.selfTests.checks[Self.ultraID] == .failed(.transcriptMismatch) })
+        passes.withLock { $0 = true }
+        harness.model.actions.checkModelAgain(Self.ultraID)
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.selfTests.checks[Self.ultraID]?.isPassed == true)
+    }
+    @Test(arguments: [
+        (key: DictationSettingsViewState.Key.rightOption, instruction: "Hold Right Option"),
+        (key: DictationSettingsViewState.Key.rightCommand, instruction: "Hold Right Command"),
+    ])
+    func voiceOverConflictKeepsAccessiblePracticeAndLetsTheUserChooseAnotherKey(
+        replacement: (key: DictationSettingsViewState.Key, instruction: String)
+    ) async throws {
+        let harness = Harness(
+            step: .tryIt, configure: { $0.trusted = true }, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) },
+            configureDictation: { dictation, settings in
+                dictation.voiceOver = true
+                settings.key = .controlOption
+            },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+
+        try #require(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.model.state.headline == "Try dictation here.")
+        #expect(harness.model.state.primaryButton == .holdToTalk)
+        #expect(harness.model.state.paragraph?.contains("Activate Hold to Talk") == true)
+        harness.model.actions.toggleRecording()
+        guard case .listening(_, _, let handsFree) = harness.model.state.tryPhase else {
+            Issue.record("The accessible Hold to Talk action did not start recording")
+            return
+        }
+        #expect(handsFree)
+        #expect(harness.progress.defaults.string(forKey: DictationSettings.Key.key) == "controlOption")
+        harness.model.actions.cancelRecording()
+        harness.model.actions.perform(.skip, asPrimary: false)
+
+        #expect(harness.model.state.currentStep == .shortcuts)
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == .voiceOver)
+        #expect(harness.settings.key == .controlOption)
+        harness.model.actions.shortcuts.chooseKey(replacement.key)
+        harness.model.actions.primary()
+        #expect(harness.settings.key.rawValue == replacement.key.rawValue)
+        #expect(harness.model.state.currentStep == .anywhere)
+        #expect(harness.model.state.paragraph?.contains(replacement.instruction) == true)
+    }
+
     // MARK: Language and suspension (add-dictation D12, task 11.3)
 
     /// A German system with no stored language: entering Try it stores `de`, which later dictations use.
@@ -1294,9 +1936,9 @@ import Testing
         #expect(harness.model.state.language == "nl")
     }
 
-    /// Global dictation is suspended only while Try it shows: not before, not after, not while the window is
-    /// closed, minimized or hidden.
-    @Test func suspendedOnlyOnTryIt() async {
+    /// Global dictation is suspended only while Try it or Shortcuts shows: not before, not after, not while the
+    /// window is closed, minimized or hidden.
+    @Test func suspendedOnlyOnTryItAndShortcuts() async {
         let harness = Harness(step: .microphone)
         defer { harness.cleanUp() }
         #expect(!harness.dictation.isSuspended)
@@ -1310,6 +1952,10 @@ import Testing
         harness.model.windowDidShow()
         #expect(harness.dictation.isSuspended)
         harness.model.actions.notNow()
+        // The Shortcuts step owns the key too (add-onboarding-shortcuts D4); Any app runs global dictation.
+        #expect(harness.model.state.currentStep == .shortcuts)
+        #expect(harness.dictation.isSuspended)
+        harness.model.actions.primary()
         #expect(harness.model.state.currentStep == .anywhere)
         #expect(!harness.dictation.isSuspended)
     }
@@ -1422,5 +2068,212 @@ import Testing
         harness.model.actions.primary()
         #expect(harness.dictation.keySource.starts == 0)
         #expect(harness.recorder.opened == [.inputMonitoring])
+    }
+
+    // MARK: Shortcuts step (add-onboarding-shortcuts D3, D4, D7, D8)
+
+    /// A Fn press or release in the onboarding window.
+    private static func fn(_ down: Bool) -> PracticeKeyReader {
+        PracticeKeyReader(
+            type: .flagsChanged, keyCode: UInt16(63), flags: down ? CGEventFlags.maskSecondaryFn.rawValue : 0,
+            carbonModifiers: 0)!
+    }
+
+    @Test func enteringSuspendsDictationAndShortcuts() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        #expect(harness.dictation.isSuspended)
+        #expect(harness.dictation.shortcutsOff == [true])
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.selectedKey == .fn)
+        #expect(step.chordConflicts.isEmpty)
+    }
+
+    @Test func continueResumesBoth() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        #expect(harness.model.state.currentStep == .anywhere)
+        #expect(harness.dictation.shortcutsOff == [true, false])
+        #expect(!harness.dictation.isSuspended)
+        #expect(harness.progress.skipped.isEmpty)
+    }
+
+    @Test func closingOrHidingTheWindowResumesBoth() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.windowDidClose()
+        #expect(harness.dictation.shortcutsOff == [true, false])
+        #expect(!harness.dictation.isSuspended)
+        // Shown again: the step takes them again; closed for good: they come back.
+        harness.model.windowDidShow()
+        #expect(harness.dictation.shortcutsOff == [true, false, true])
+        #expect(harness.dictation.isSuspended)
+        harness.model.windowWillClose()
+        #expect(harness.dictation.shortcutsOff == [true, false, true, false])
+        #expect(!harness.dictation.isSuspended)
+    }
+
+    /// Through Any app to Complete and Open Halo, nothing stays off.
+    @Test func completeLeavesBothOn() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        harness.model.actions.notNow()
+        #expect(harness.model.state.currentStep == .complete)
+        harness.model.actions.primary()
+        #expect(harness.dictation.shortcutsOff.last == false)
+        #expect(harness.dictation.shortcutsOff.filter { $0 }.count == 1)
+        #expect(!harness.dictation.isSuspended)
+    }
+
+    /// The conflict check runs with Halo's own shortcuts off, so they never read as another app's; a chord another
+    /// app holds does (D7).
+    @Test func activationWhileSuspendedReportsOnlyOtherApps() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).chordConflicts.isEmpty)
+        harness.dictation.otherAppHolds = [.copyLastTranscript]
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).chordConflicts == ["copyLastTranscript": .otherApp])
+    }
+
+    @Test func activationReadsTheGlobeKeyAgain() throws {
+        let harness = Harness(step: .shortcuts, configure: { $0.fnUsage = 2 })
+        defer { harness.cleanUp() }
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == .globe(.emojiAndSymbols))
+        harness.system.fnUsage = 0
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == nil)
+    }
+
+    @Test func activationReadsVoiceOverAgain() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.chooseKey(.controlOption)
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == nil)
+        harness.dictation.voiceOver = true
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == .voiceOver)
+    }
+
+    @Test func recorderChangeKeepsShortcutsOffAndLeavingResumes() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.change("pasteLastTranscript")
+        #expect(harness.model.state.shortcuts?.recording == "pasteLastTranscript")
+        harness.model.recorderChanged()
+        #expect(harness.dictation.shortcutsOff == [true, true])
+        #expect(harness.model.state.shortcuts?.recording == nil)
+        harness.model.actions.primary()
+        #expect(harness.dictation.shortcutsOff.last == false)
+    }
+
+    /// A recorder change on another step (Settings) does not turn the shortcuts off.
+    @Test func recorderChangeOffTheStepLeavesShortcutsOn() {
+        let harness = Harness(step: .anywhere)
+        defer { harness.cleanUp() }
+        harness.model.recorderChanged()
+        #expect(harness.dictation.shortcutsOff.isEmpty)
+    }
+
+    @Test func eventsCountOnlyWhileTheWindowIsKey() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        #expect(OnboardingModel.PracticeGate.of(nil) == .elsewhere)
+        #expect(!harness.model.practiceKey(Self.fn(true), gate: .elsewhere))
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.keysDown.isEmpty)
+        #expect(step.cards.allSatisfy { !$0.down })
+    }
+
+    /// While a recorder edits, events pass through untouched; the next event that counts ends the recording and
+    /// practices (D3, D8).
+    @Test func editingPassesEventsThrough() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.change("pauseDictation")
+        let escape = PracticeKeyReader(type: .keyDown, keyCode: 53, flags: 0, carbonModifiers: 0)!
+        #expect(!harness.model.practiceKey(escape, gate: .editing))
+        #expect(!harness.model.practiceKey(Self.fn(true), gate: .editing))
+        var step = try #require(harness.model.state.shortcuts)
+        #expect(step.recording == "pauseDictation")
+        #expect(step.keysDown.isEmpty)
+        #expect(step.emphasized.isEmpty)
+        #expect(!harness.model.practiceKey(Self.fn(true), gate: .practice))
+        step = try #require(harness.model.state.shortcuts)
+        #expect(step.recording == nil)
+        #expect(step.keysDown == [.fn])
+        #expect(step.cards.first { $0.key == .fn }?.down == true)
+    }
+
+    @Test func useControlAndOptionStoresIt() throws {
+        let harness = Harness(step: .shortcuts, configure: { $0.fnUsage = 2 })
+        defer { harness.cleanUp() }
+        #expect(try #require(harness.model.state.shortcuts).offersGlobeFix)
+        harness.model.actions.shortcuts.useControlOption()
+        #expect(harness.settings.key == .controlOption)
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.selectedKey == .controlOption)
+        #expect(step.keyConflict == nil)
+    }
+
+    @Test func choosingAKeyUpdatesTheSheet() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.chooseKey(.rightOption)
+        #expect(harness.settings.key == .rightOption)
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.selectedKey == .rightOption)
+        #expect(step.instructedKey == .rightOption)
+        #expect(step.rows.first?.caps.map(\.label) == ["right option"])
+        #expect(step.cards.first { $0.key == .rightOption }?.selected == true)
+        #expect(step.sheet.menuSubtitle == "Hold Right Option\ndouble-tap to lock")
+    }
+
+    @Test func keyboardShortcutsButtonCallsTheApp() {
+        let harness = Harness(step: .complete)
+        defer { harness.cleanUp() }
+        var shown = 0
+        harness.model.onShowKeyboardShortcuts = { shown += 1 }
+        harness.model.actions.shortcuts.showKeyboardShortcuts()
+        #expect(shown == 1)
+    }
+
+    // MARK: Starting key (add-onboarding-shortcuts D20)
+
+    @Test func globeActingStartsOnControlAndOption() {
+        let harness = Harness(step: .tryIt, configure: { $0.fnUsage = 2 })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.hasStoredKey)
+        #expect(harness.settings.key == .controlOption)
+        #expect(harness.model.state.headline == "Hold Control and Option and say hello.")
+    }
+
+    @Test func noFnKeyboardStartsOnControlAndOption() {
+        let harness = Harness(step: .tryIt, configureDictation: { dictation, _ in dictation.hasFnKeyboard = false })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.key == .controlOption)
+    }
+
+    @Test func builtInKeyboardStartsOnFn() {
+        let harness = Harness(step: .tryIt, configureDictation: { dictation, _ in dictation.hasFnKeyboard = true })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.hasStoredKey)
+        #expect(harness.settings.key == .fn)
+        #expect(harness.model.state.headline == "Hold Fn and say hello.")
+    }
+
+    @Test func aStoredKeyIsNeverReplaced() {
+        let harness = Harness(
+            step: .tryIt, configure: { $0.fnUsage = 2 },
+            configureDictation: { dictation, settings in
+                dictation.hasFnKeyboard = false
+                settings.key = .rightCommand
+            })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.key == .rightCommand)
+        #expect(harness.model.state.headline == "Hold Right Command and say hello.")
     }
 }

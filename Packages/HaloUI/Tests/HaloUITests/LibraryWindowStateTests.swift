@@ -95,7 +95,10 @@ import struct SwiftUI.Binding
         state.snapshot.dictations.append(LibraryItem(id: "audio", title: "Dictation", createdAt: now))
         var copied: [String] = []
         let actions = LibraryActions(copyDictations: { copied = $0 })
-        let timeline = state.timelineDays.flatMap(\.rows)
+        let timeline = state.timelineRail.entries.compactMap { entry -> TimelineRow? in
+            if case .row(let row, _) = entry.kind { return row }
+            return nil
+        }
         let audio = try #require(timeline.first { $0.itemID == "audio" })
         #expect(copyAction(audio.hasCopyText, id: audio.itemID, actions: actions) == nil)
         let row = try #require(state.listRows.first { $0.itemID == "d1" })
@@ -108,7 +111,8 @@ import struct SwiftUI.Binding
         #expect(copySelectionCommand(state: binding, actions: actions) == nil)
         #expect(state.copyableDictationIDs(in: state.orderedSelection).isEmpty)
         state.selection = ["dictation:d2", "dictation:audio", "dictation:d1"]
-        #expect(state.selectedDictationIDs == ["d1", "d2"])
+        // The Timeline rail reads oldest first (improve-timeline D2).
+        #expect(state.selectedDictationIDs == ["d2", "d1"])
         state.listSort = ListSort(key: .created, ascending: true)
         state.setMode(.list)
         #expect(state.selectedDictationIDs == ["d2", "d1"])
@@ -160,6 +164,7 @@ import struct SwiftUI.Binding
             LibraryTrashItem(
                 id: "x", title: "Q1 planning", trashedAt: now, eraseAt: now.addingTimeInterval(86_400 * 30))
         ]
+        #expect(state.trashRows.map(\.id) == [LibraryWindowState.rowID(.note, "x")])
         let folder = state.copy(for: .deleteFolder(id: "f1"))
         #expect(folder.title == "Delete the folder 'Clients'?")
         #expect(folder.message == "Its notes move to 'Work'.")
@@ -168,6 +173,100 @@ import struct SwiftUI.Binding
         #expect(state.copy(for: .deleteNow(id: "x")).title == "Delete 'Q1 planning' now?")
         #expect(state.copy(for: .deleteNow(id: "x")).isDestructive)
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
+    }
+
+    @Test func trashActionsDistinguishKindsWithTheSameIdentifier() {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let id = "same:id"
+        let note = LibraryWindowState.rowID(.note, id)
+        let meeting = LibraryWindowState.rowID(.meeting, id)
+        state.trash = [
+            LibraryTrashItem(id: id, title: "Call", trashedAt: now, eraseAt: now, kind: .meeting),
+            LibraryTrashItem(id: id, title: "Notes", trashedAt: now.addingTimeInterval(-1), eraseAt: now),
+        ]
+        #expect(state.trashRows.map(\.id) == [meeting, note])
+        state.selection = [note, meeting]
+        #expect(state.selectedTrashIDs == [meeting, note])
+        #expect(state.copy(for: .deleteNow(id: id, kind: .meeting)).title == "Delete 'Call' now?")
+        #expect(state.copy(for: .deleteNow(id: id, kind: .note)).title == "Delete 'Notes' now?")
+        #expect(state.restorableTrashRows(in: [note, meeting]).map(\.id) == [meeting, note])
+        state.trash.removeFirst()
+        state.selection = [meeting, id]
+        #expect(state.selectedTrashIDs.isEmpty)
+    }
+
+    /// Trash's subtitle counts what it holds: meetings, notes, or items for both (add-meeting-capture D16).
+    @Test func trashSubtitleNamesItsKinds() {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "a", title: "Vendor call", trashedAt: now, eraseAt: erase, kind: .meeting),
+            LibraryTrashItem(id: "b", title: "Meeting", trashedAt: now, eraseAt: erase, kind: .meeting),
+        ]
+        #expect(state.subtitle == "2 meetings")
+        state.trash.append(LibraryTrashItem(id: "c", title: "Q1 planning", trashedAt: now, eraseAt: erase))
+        #expect(state.subtitle == "3 items")
+    }
+
+    @Test func sameIDTrashRowsKeepTheirKindForSelectionAndCopy() {
+        var state = state(.shipping)
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "same", title: "Note title", trashedAt: now, eraseAt: erase),
+            LibraryTrashItem(id: "same", title: "Chat title", trashedAt: now, eraseAt: erase, kind: .chat),
+        ]
+        #expect(Set(state.trashRows.map(\.id)) == ["note:same", "chat:same"])
+        #expect(state.restorableTrashRows(in: ["chat:same"]).map(\.title) == ["Chat title"])
+        #expect(state.trashRows.first { $0.kind == .chat }?.accessibilityLabel.hasPrefix("Chat title, Chat,") == true)
+        #expect(state.restorableTrashRows(in: ["chat:same", "note:same"]).isEmpty)
+        let copy = state.copy(for: .deleteNow(id: "same", kind: .chat))
+        #expect(copy.title == "Delete 'Chat title' now?")
+        #expect(copy.message?.contains("attachments") == true)
+        #expect(state.allowsEmptyTrash)
+    }
+
+    /// Empty Trash is offered in the shipping build with chats in Trash, and counts by kind (add-ask D58).
+    @Test func emptyTrashCountsChatsAndNotesByKind() {
+        var state = state(.shipping)
+        #expect(!state.allowsEmptyTrash)
+        let erase = now.addingTimeInterval(86_400 * 30)
+        let chats = (1...3).map {
+            LibraryTrashItem(id: "c\($0)", title: "Chat \($0)", trashedAt: now, eraseAt: erase, kind: .chat)
+        }
+        state.trash = chats
+        state.select(.section(.trash))
+        #expect(state.destination == .section(.trash))
+        #expect(state.allowsEmptyTrash)
+        var copy = state.copy(for: .emptyTrash)
+        #expect(copy.title == "Erase 3 chats now?")
+        #expect(
+            copy.message
+                == "This deletes the chats, their messages, replies and unshared attachments. This can't be undone.")
+        #expect(copy.confirm == "Empty Trash" && copy.isDestructive)
+        #expect(state.subtitle == "3 chats")
+
+        state.trash = [chats[0]]
+        #expect(state.copy(for: .emptyTrash).title == "Erase 1 chat now?")
+        #expect(
+            state.copy(for: .emptyTrash).message
+                == "This deletes the chat, its messages, replies and unshared attachments. This can't be undone.")
+
+        state.trash = chats + [LibraryTrashItem(id: "n1", title: "Note", trashedAt: now, eraseAt: erase)]
+        copy = state.copy(for: .emptyTrash)
+        #expect(copy.title == "Erase 3 chats and 1 note now?")
+        #expect(copy.message?.hasSuffix("This can't be undone.") == true)
+        #expect(state.subtitle == "4 items")
+
+        state.trash.append(
+            LibraryTrashItem(id: "d1", title: "Dictation", trashedAt: now, eraseAt: erase, kind: .dictation))
+        #expect(state.copy(for: .emptyTrash).title == "Erase 3 chats, 1 note and 1 dictation now?")
+
+        state.trash = [LibraryTrashItem(id: "n1", title: "Note", trashedAt: now, eraseAt: erase)]
+        #expect(
+            state.copy(for: .emptyTrash)
+                == LibraryAlertCopy(
+                    title: "Erase 1 note now?", message: "This can't be undone.", confirm: "Empty Trash",
+                    isDestructive: true))
     }
 
     @Test func footer() {
@@ -200,10 +299,6 @@ import struct SwiftUI.Binding
                 == "A tag named 'work/halo' already exists.")
         #expect(OrganizationRules.renameTagError("home", tags: nested, except: "p") == nil)
         #expect(OrganizationRules.renameTagError("Project", tags: nested, except: "p") == nil)
-        let notice = LibraryWindowState().copy(for: .changeNotMade("Reason."))
-        #expect(notice.title == "This change wasn't made")
-        #expect(notice.confirm == "OK")
-        #expect(LibraryAlert.changeNotMade("Reason.").isNotice)
     }
 
     @Test func loadingDrawsNothingThenSkeleton() {
@@ -220,6 +315,8 @@ import struct SwiftUI.Binding
     }
 
     @Test func subtitleCountsShownItems() {
+        // Home shows notes, meetings and dictations, so it counts items; with dictations alone it names them.
+        #expect(self.state(.shipping).subtitle == "2 items")
         var state = state(LibraryTestSupport.dictationsOnly)
         #expect(state.subtitle == "2 dictations")
         state.select(.section(.dictations))
@@ -299,13 +396,35 @@ import struct SwiftUI.Binding
         #expect(state.selection == ["dictation:d1"])
     }
 
+    @Test func openingAChatSearchRowKeepsTheMatchedVersionUntilBack() {
+        var state = state(.shipping)
+        state.ownedSections = [.ask]
+        state.lens.query = "demo"
+        let hit = SearchHitValue(id: "c1", kind: .chat, title: "Chat", createdAt: now, excerpt: nil, versionID: "v1")
+        state.search = SearchResultsState(
+            query: "demo", groups: [SearchGroupValue(kind: .chat, hits: [hit], total: 1)], problems: [],
+            section: .home, registry: state.registry, kinds: [.chat], range: nil, calendar: calendar, now: now)
+
+        let route = LibraryRoute.item(.chat, "c1")
+        state.openRow(route)
+        state.openRow(.item(.chat, "c2"))
+        #expect(state.destination == .section(.ask))
+        #expect(state.path == [route])
+        #expect(state.askSearchVersionID == "v1")
+
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.askSearchVersionID == nil)
+        #expect(state.showsSearchResults)
+    }
+
     /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root
     /// being its Timeline, and its count is the rows the owner reports inside the Lens range (D3, D18).
     @Test func anOwnedSectionRootHasItsModesAndTheLens() {
         var state = state(LibraryTestSupport.dictationsOnly)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
-        #expect(state.subtitle == "1 dictation")
+        #expect(state.subtitle == "1 item")
         state.select(.section(.dictations))
         #expect(state.availableModes == [.timeline, .list])
         #expect(
@@ -347,6 +466,19 @@ import struct SwiftUI.Binding
         #expect(
             header?.accessibilityLabel
                 == "Hold Right Option to dictate in any app. This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.dictationKeyName = nil
+        let blocked = state.homeHeader
+        #expect(blocked?.keyName == nil)
+        #expect(blocked?.week == header?.week)
+        #expect(
+            blocked?.instructionText == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
+        #expect(
+            blocked?.accessibilityLabel
+                == "VoiceOver uses Control and Option. Choose another key in Dictation Settings. "
+                + "This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.dictationKeyName = "Right Option"
+        #expect(state.homeHeader == header)
+
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
         #expect(state.homeHeader == nil)
         state.lens.range = nil
@@ -355,5 +487,201 @@ import struct SwiftUI.Binding
         state.setMode(.timeline)
         state.select(.section(.dictations))
         #expect(state.homeHeader == nil)
+    }
+
+    // MARK: Timeline rail (improve-timeline D2, D3, D9)
+
+    /// `count` dictations one hour apart, the newest an hour before `now`.
+    private func hourly(_ count: Int) -> LibrarySnapshot {
+        LibrarySnapshot(
+            dictations: (1...count).map { index in
+                LibraryItem(
+                    id: "h\(index)", title: "Dictation", createdAt: now.addingTimeInterval(Double(-3_600 * index)),
+                    preview: "Item \(index)")
+            })
+    }
+
+    @Test func visibleRowsAreChronologicalOnlyInTheTimeline() {
+        var state = state(.shipping)
+        #expect(state.visibleRowIDs == ["dictation:d2", "dictation:d1"])
+        state.setMode(.list)
+        #expect(state.visibleRowIDs == ["dictation:d1", "dictation:d2"])
+        state.setMode(.timeline)
+        state.lens.query = "send"
+        let hit = SearchHitValue(id: "d1", kind: .dictation, title: "Send it", createdAt: now, excerpt: nil)
+        let older = SearchHitValue(
+            id: "d2", kind: .dictation, title: "Call Ana", createdAt: now.addingTimeInterval(-60), excerpt: nil)
+        state.search = SearchResultsState(
+            query: "send", groups: [SearchGroupValue(kind: .dictation, hits: [hit, older], total: 2)], problems: [],
+            section: .home, registry: .shipping, kinds: [.dictation], range: nil, calendar: calendar, now: now)
+        // Search results keep their newest-first order.
+        #expect(state.visibleRowIDs == ["dictation:d1", "dictation:d2"])
+    }
+
+    @Test func loadingOlderGrowsTheLimitOnlyWhileOlderItemsRemain() {
+        var state = state(.shipping, snapshot: hourly(300))
+        #expect(state.timelinePageLimit == TimelineRail.pageSize)
+        #expect(state.timelineRail.hasOlder)
+        let firstPage = state.timelineRail.rowIDs.count
+        #expect(firstPage >= TimelineRail.pageSize)
+        state.loadOlderTimeline()
+        #expect(state.timelinePageLimit == firstPage + TimelineRail.pageSize)
+        #expect(!state.timelineRail.hasOlder)
+        #expect(state.timelineRail.rowIDs.count == 300)
+        state.loadOlderTimeline()
+        #expect(state.timelinePageLimit == firstPage + TimelineRail.pageSize)
+    }
+
+    /// A page cut back to a long day (over one page, at most two) still grows: each load adds rows while older
+    /// items remain, so paging never stalls at the top of the list.
+    @Test func everyOlderPageAddsRowsPastALongDay() {
+        let today = calendar.startOfDay(for: now)
+        func item(_ id: String, _ date: Date) -> LibraryItem {
+            LibraryItem(id: id, title: "Dictation", createdAt: date, kind: .dictation)
+        }
+        var items = (1...50).map { item("t\($0)", now.addingTimeInterval(Double(-10 * $0))) }
+        let yesterday = today.addingTimeInterval(-86_400 + 3_600)
+        items += (0..<390).map { item("y\($0)", yesterday.addingTimeInterval(Double(60 * $0))) }
+        for day in 2...31 {
+            let noon = today.addingTimeInterval(Double(-86_400 * day + 43_200))
+            items += (0..<20).map { item("o\(day)-\($0)", noon.addingTimeInterval(Double(60 * $0))) }
+        }
+        var state = state(.shipping, snapshot: LibrarySnapshot(dictations: items))
+        #expect(state.timelineRail.rowIDs.count == 440)
+        var loads = 0
+        while state.timelineRail.hasOlder {
+            let before = state.timelineRail.rowIDs.count
+            state.loadOlderTimeline()
+            #expect(state.timelineRail.rowIDs.count > before, "load \(loads) added nothing")
+            loads += 1
+            if loads > 10 { break }
+        }
+        #expect(state.timelineRail.rowIDs.count == items.count)
+    }
+
+    @Test func theRailPositionResetsOnSectionLensTagsAndKinds() {
+        func paged(_ change: (inout LibraryWindowState) -> Void) -> LibraryWindowState {
+            var state = state(LibraryTestSupport.fixtureRegistry, snapshot: hourly(300))
+            state.loadOlderTimeline()
+            state.timelineTopID = "dictation:h150"
+            #expect(state.timelinePageLimit > TimelineRail.pageSize)
+            change(&state)
+            return state
+        }
+        let changes: [(String, (inout LibraryWindowState) -> Void)] = [
+            ("section", { $0.select(.section(.dictations)) }),
+            ("range", { $0.lens.range = DateInterval(start: self.now.addingTimeInterval(-86_400), end: self.now) }),
+            ("tags", { $0.lens.tagPaths = ["project"] }),
+            ("kinds", { $0.kinds.choose(.kind(.dictation), in: .home) }),
+        ]
+        for (name, change) in changes {
+            let state = paged(change)
+            #expect(state.timelinePageLimit == TimelineRail.pageSize, "\(name)")
+            #expect(state.timelineTopID == nil, "\(name)")
+        }
+        // Typing a query, selecting and opening keep the position for Back.
+        let kept = paged { state in
+            state.lens.query = "call"
+            state.selection = ["dictation:h3"]
+            state.open(.item(.dictation, "h3"))
+        }
+        #expect(kept.timelinePageLimit > TimelineRail.pageSize)
+        #expect(kept.timelineTopID == "dictation:h150")
+    }
+
+    @Test func openingAnOwnedItemKeepsTheRecordedTopEntry() {
+        var state = state(.shipping)
+        state.ownedSections = [.dictations]
+        state.timelineTopID = "dictation:d2"
+        state.open(.item(.dictation, "d1"))
+        #expect(state.destination == .section(.dictations))
+        #expect(state.timelineTopID == "dictation:d2")
+    }
+
+    @Test func scrollingToNowBumpsTheRequestAndClearsTheTop() {
+        var state = state(.shipping)
+        state.timelineTopID = "dictation:d2"
+        state.scrollTimelineToNow()
+        #expect(state.scrollToNowRequest == 1)
+        #expect(state.timelineTopID == nil)
+        #expect(state.lens == .allTime)
+    }
+
+    @Test func theNowLineShowsOnlyOnALibraryRailWithNow() {
+        var state = state(.shipping)
+        #expect(state.timelineShowsNow)
+
+        // A custom range that ended before now: rows, no now line.
+        state.lens.range = DateInterval(start: now.addingTimeInterval(-3_600), end: now.addingTimeInterval(-45))
+        #expect(state.body(elapsed: .infinity) == .items)
+        #expect(!state.timelineShowsNow)
+        state.lens.range = nil
+
+        state.lens.query = "send"
+        #expect(!state.timelineShowsNow)
+        state.lens.query = ""
+
+        state.setMode(.list)
+        #expect(!state.timelineShowsNow)
+        state.setMode(.timeline)
+
+        // The Dictations section's root is its owner's list, not the rail.
+        state.ownedSections = [.dictations]
+        state.select(.section(.dictations))
+        #expect(state.mode == .timeline)
+        #expect(!state.timelineShowsNow)
+
+        // Lens Today with only yesterday's items: filtered-empty.
+        let yesterday = LibrarySnapshot(dictations: [
+            LibraryItem(id: "y", title: "Dictation", createdAt: now.addingTimeInterval(-86_400), preview: "Old")
+        ])
+        var filtered = self.state(.shipping, snapshot: yesterday)
+        #expect(filtered.timelineShowsNow)
+        filtered.lens.range = calendar.dateInterval(of: .day, for: now)
+        #expect(!filtered.timelineShowsNow)
+
+        #expect(!self.state(.shipping, snapshot: .empty).timelineShowsNow)
+    }
+
+    @Test func theRailRebuildsOnlyWhenItsInputsChange() {
+        var state = state(.shipping, snapshot: hourly(300))
+        let built = state.railRevision
+        state.selection = ["dictation:h1"]
+        state.overlay = .palette
+        state.lens.query = "item"
+        state.lens.query = ""
+        state.isLive = true
+        state.reduceMotion = true
+        state.arrivals = ["h1"]
+        state.railSeenThrough = now
+        state.copied = ["dictation:h1"]
+        state.scrollTimelineToNow()
+        #expect(state.railRevision == built)
+
+        var revision = state.railRevision
+        state.lens.range = DateInterval(start: now.addingTimeInterval(-86_400), end: now.addingTimeInterval(60))
+        #expect(state.railRevision > revision)
+        revision = state.railRevision
+        state.lens.range = nil
+        #expect(state.railRevision > revision)
+        revision = state.railRevision
+        state.loadOlderTimeline()
+        #expect(state.railRevision > revision)
+
+        var kinds = self.state(LibraryTestSupport.fixtureRegistry)
+        revision = kinds.railRevision
+        kinds.kinds.choose(.kind(.note), in: .home)
+        #expect(kinds.railRevision > revision)
+        #expect(kinds.timelineRail.rowIDs == ["note:n2", "note:n1"])
+
+        // The clock moves the rail when no fixed instant is set.
+        var clocked = LibraryWindowState(registry: .shipping, snapshot: fixture, calendar: calendar, clock: now)
+        revision = clocked.railRevision
+        clocked.clock = now.addingTimeInterval(60)
+        #expect(clocked.railRevision > revision)
+        #expect(clocked.now == now.addingTimeInterval(60))
+        revision = clocked.railRevision
+        clocked.clock = now.addingTimeInterval(60)
+        #expect(clocked.railRevision == revision)
     }
 }

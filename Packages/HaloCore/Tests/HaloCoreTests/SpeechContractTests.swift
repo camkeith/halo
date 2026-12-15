@@ -53,6 +53,93 @@ import Testing
         #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).kind == .dictation)
     }
 
+    /// Spec "Older request still decodes" (add-meeting-capture, meeting-transcription).
+    @Test func olderRequestDecodesWithoutTheMeetingFields() throws {
+        let legacy =
+            #"{"sessionID":"00000000-0000-0000-0000-000000000003","language":"en","kind":"history","preferredEngine":"ultra"}"#
+        let decoded = try SpeechSessionRequest(jsonData: Data(legacy.utf8))
+        #expect(decoded.kind == .history)
+        #expect(decoded.preferredEngine == .ultra)
+        #expect(decoded.track == nil)
+        #expect(decoded.echoReference == nil)
+        #expect(decoded.speakerRanges == nil)
+        #expect(decoded.gatedRanges == nil)
+    }
+
+    @Test func meetingRequestRoundTrips() throws {
+        let request = SpeechSessionRequest(
+            sessionID: UUID(), language: .de, kind: .meetingRepass, track: .me, echoReference: true,
+            speakerRanges: [MeetingTimeRange(startMilliseconds: 120_000, endMilliseconds: 480_000)],
+            gatedRanges: [MeetingTimeRange(startMilliseconds: 200_000, endMilliseconds: 260_000)])
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()) == request)
+        let live = SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .meetingLive, track: .others)
+        #expect(try SpeechSessionRequest(jsonData: live.jsonData()) == live)
+        #expect(SpeechSessionKind(rawValue: "meetingLive") == .meetingLive)
+        #expect(SpeechSessionKind(rawValue: "meetingRepass") == .meetingRepass)
+    }
+
+    /// Spec "Round trip": two segments and four speech flags.
+    @Test func liveUpdateRoundTrips() throws {
+        let update = LiveTranscriptUpdate(
+            confirmed: [
+                LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 4_480, text: "first"),
+                LiveTranscriptSegment(startMilliseconds: 4_480, endMilliseconds: 11_000, text: "second", gated: true),
+            ],
+            volatile: "tail", speech: [true, false, true, true])
+        #expect(try LiveTranscriptUpdate(jsonData: update.jsonData()) == update)
+        for outcome in [LiveUpdateOutcome.updated(update), .failed(.sessionNotFound)] {
+            #expect(try LiveUpdateOutcome(jsonData: outcome.jsonData()) == outcome)
+        }
+    }
+
+    @Test func meetingTranscriptOutcomesRoundTrip() throws {
+        let transcript = MeetingTranscript(
+            segments: [LiveTranscriptSegment(startMilliseconds: 30_000, endMilliseconds: 31_200, text: "final")],
+            engine: .appleSpeech, audioMilliseconds: 75_000, decodeMilliseconds: 180, echoNotRemoved: true)
+        let outcomes: [MeetingTranscriptOutcome] = [
+            .transcribed(transcript),
+            .failed(MeetingPassFailure(error: .engineFailed(description: "x"), stoppedMilliseconds: 1_122_000)),
+        ]
+        for outcome in outcomes {
+            #expect(try MeetingTranscriptOutcome(jsonData: outcome.jsonData()) == outcome)
+        }
+    }
+
+    @Test("selfTest request round trip") func selfTestRequestRoundTrip() throws {
+        let request = SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .selfTest, preferredEngine: .ultra)
+        let decoded = try SpeechSessionRequest(jsonData: request.jsonData())
+        #expect(decoded == request)
+        #expect(decoded.kind == .selfTest)
+        #expect(SpeechSessionKind(rawValue: "selfTest") == .selfTest)
+        let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000003","language":"en"}"#
+        #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).kind == .dictation)
+    }
+
+    @Test("status reply round trip") func statusReplyRoundTrip() throws {
+        let status = SpeechServiceStatus(
+            engines: [.ultra: .failed(description: "load"), .parakeetV2: .loading, .appleSpeech: .ready],
+            appleLanguages: [.en], cleanup: .ready)
+        #expect(try SpeechServiceStatus(jsonData: status.jsonData()) == status)
+    }
+
+    @Test func wordTimesAreOptInAndOlderPayloadsDecode() throws {
+        let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000003","language":"en","kind":"history"}"#
+        #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).wordTimes == false)
+        let request = SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .history, wordTimes: true)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()) == request)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()).wordTimes)
+
+        let oldTranscript = try JSONEncoder().encode(Self.transcript)
+        #expect(try JSONDecoder().decode(Transcript.self, from: oldTranscript).words == nil)
+        var timed = Self.transcript
+        timed.words = [
+            TranscriptWord(text: "hello", startMilliseconds: 120, endMilliseconds: 480),
+            TranscriptWord(text: "there", startMilliseconds: 520, endMilliseconds: 900),
+        ]
+        try Self.roundTrip(timed)
+        try Self.roundTrip(TranscriptionOutcome.transcribed(timed))
+    }
+
     @Test func jsonHelpersRoundTrip() throws {
         let request = SpeechSessionRequest(sessionID: UUID(), language: .zh)
         #expect(try SpeechSessionRequest(jsonData: request.jsonData()) == request)

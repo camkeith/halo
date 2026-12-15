@@ -427,4 +427,187 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
             license: spec4B.license, attribution: spec4B.attribution)
         #expect(await h.manager.activate(ActivateRequest(spec: repo, loadNow: true)) == .refused(.malformedSpec))
     }
+
+    // MARK: Fair share and reservations (add-ask D5)
+
+    /// A harness with the 4B model resident and replies long enough for any test below.
+    private static func streaming(clock: ManualClock? = nil) async throws -> Harness {
+        let h = try await Harness(clock: clock)
+        h.loader.reply.withLock { $0 = Array(repeating: 120, count: 2_000) }
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        return h
+    }
+
+    private static func ask(_ text: String = "hi", maxTokens: Int) -> LLMRequest {
+        LLMRequest(role: .agent, messages: userMessage(text), maxTokens: maxTokens)
+    }
+
+    /// Submits `requests` while the guard holds the first one at its first boundary, so all of them are queued
+    /// before any step runs, then opens the guard.
+    private static func startTogether(_ h: Harness, _ requests: [LLMRequest]) async -> [Task<LLMResult, any Error>] {
+        await h.gate.setGuard(held: true, sequence: 1)
+        let manager = h.manager
+        var tasks: [Task<LLMResult, any Error>] = []
+        for (index, request) in requests.enumerated() {
+            tasks.append(Task { try await manager.generate(request) })
+            await eventually { await manager.waitingJobs == index }
+        }
+        await h.gate.setGuard(held: false, sequence: 2)
+        return tasks
+    }
+
+    @Test(arguments: [2, 3]) func interactiveJobsShareDecodeStepsWithin20Percent(count: Int) async throws {
+        let h = try await Self.streaming()
+        let first = h.log.runnerCount + 1
+        let tasks = await Self.startTogether(h, (0..<count).map { _ in Self.ask(maxTokens: 200) })
+        for task in tasks {
+            let result = try await task.value
+            #expect(result.finish == .length)
+            #expect(result.stats.generatedTokens == 200)
+        }
+        let runners = Array(first..<(first + count))
+        let steps = h.log.all
+        // Shares while every job still runs: up to the last step of the first job to finish.
+        let end = runners.map { runner in steps.lastIndex { $0.runner == runner }! }.min()!
+        let shares = runners.map { runner in steps[...end].filter { $0 == .decode(runner: runner) }.count }
+        let mean = Double(shares.reduce(0, +)) / Double(count)
+        for share in shares {
+            #expect(abs(Double(share) - mean) <= mean * 0.2, "decode shares \(shares)")
+        }
+    }
+
+    @Test func aLongPrefillDelaysAnotherJobsNextDecodeByAtMostOneStep() async throws {
+        let h = try await Self.streaming()
+        h.log.stepSeconds.withLock { $0 = 0.001 }
+        let manager = h.manager
+        let a = h.log.runnerCount + 1
+        let writing = Task { try await manager.generate(Self.ask(maxTokens: 1_000)) }
+        await eventually { h.log.steps(of: a).filter { $0 == .decode(runner: a) }.count >= 5 }
+        let b = h.log.runnerCount + 1
+        let long = try await manager.generate(Self.ask(String(repeating: "a", count: 4_096), maxTokens: 4))
+        #expect(long.finish == .length)
+        let steps = h.log.all
+        let bPrefills = steps.indices.filter {
+            if case .prefill(b, _) = steps[$0] { return true }
+            return false
+        }
+        #expect(bPrefills.count >= 8)
+        // Between two of B's prefill steps A decodes again, so A's next decode waits at most one prefill step.
+        for (earlier, later) in zip(bPrefills, bPrefills.dropFirst()) {
+            #expect(steps[earlier..<later].contains(.decode(runner: a)), "prefill steps \(earlier) and \(later)")
+        }
+        writing.cancel()
+        _ = try await writing.value
+    }
+
+    @Test func aGuardHoldStopsEveryInteractiveJobWithinOneStep() async throws {
+        let h = try await Self.streaming()
+        let gate = h.gate
+        let start = h.log.all.count
+        let holdAt = start + 60
+        h.log.onStep.withLock {
+            $0 = { _, count in
+                guard count == holdAt else { return }
+                let held = DispatchSemaphore(value: 0)
+                Task.detached(priority: .high) {
+                    await gate.setGuard(held: true, sequence: 3)
+                    held.signal()
+                }
+                held.wait()
+            }
+        }
+        let first = h.log.runnerCount + 1
+        let tasks = await Self.startTogether(h, [Self.ask(maxTokens: 200), Self.ask(maxTokens: 200)])
+        await eventually { h.log.all.count >= holdAt }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(h.log.all.count == holdAt)
+        // Both jobs had started before the hold.
+        #expect(!h.log.steps(of: first).isEmpty && !h.log.steps(of: first + 1).isEmpty)
+        await gate.setGuard(held: false, sequence: 4)
+        for task in tasks { #expect(try await task.value.finish == .length) }
+    }
+
+    @Test func backgroundNeverRunsWhileAnInteractiveJobWaits() async throws {
+        let h = try await Self.streaming()
+        let first = h.log.runnerCount + 1
+        let notes = LLMRequest(role: .notes, messages: userMessage("summary"), maxTokens: 4)
+        let tasks = await Self.startTogether(h, [Self.ask(maxTokens: 120), Self.ask(maxTokens: 120), notes])
+        for task in tasks { _ = try await task.value }
+        let steps = h.log.all
+        let interactiveEnd = steps.lastIndex { $0.runner == first || $0.runner == first + 1 }!
+        let backgroundStart = steps.firstIndex { $0.runner == first + 2 }!
+        #expect(backgroundStart > interactiveEnd)
+    }
+
+    @Test func secondStreamWaitsWithoutStallingFirst() async throws {
+        let clock = ManualClock()
+        let h = try await Self.streaming(clock: clock)
+        h.log.stepSeconds.withLock { $0 = 0.001 }
+        let manager = h.manager
+        let a = h.log.runnerCount + 1
+        let writing = Task { try await manager.generate(Self.ask(maxTokens: 1_000)) }
+        await eventually { await manager.reservedBytes > 0 }
+        let reserved = await manager.reservedBytes
+        // A's reservation leaves no room for B beside the 1 GiB margin.
+        h.memory.free.withLock { $0 = (1 << 30) + reserved + reserved / 2 }
+
+        let phases = Recorder<LLMStreamEvent.Kind>()
+        let waiting = Task {
+            try await manager.generate(Self.ask(maxTokens: 4)) { phases.append($0) }
+        }
+        await eventually { phases.all.contains(.phase(.waitingForMemory)) }
+        await eventually { clock.sleeperCount >= 1 }
+        let before = h.log.steps(of: a).count
+        await eventually("the first stream stalled") { h.log.steps(of: a).count >= before + 40 }
+        #expect(h.log.runnerCount == a)
+
+        h.memory.free.withLock { $0 = 1 << 40 }
+        clock.advance(by: .seconds(1))
+        let second = try await waiting.value
+        #expect(second.finish == .length)
+        #expect(phases.all.contains(.phase(.writing)))
+        writing.cancel()
+        _ = try await writing.value
+    }
+
+    @Test func reservationsNeverOvercommit() async throws {
+        let h = try await Self.streaming()
+        h.log.stepSeconds.withLock { $0 = 0.001 }
+        let manager = h.manager
+        let first = Task { try await manager.generate(Self.ask(maxTokens: 150)) }
+        await eventually { await manager.reservedBytes > 0 }
+        let peak = await manager.reservedBytes
+        // Room for one reservation and a half beside the 1 GiB margin.
+        let free = (1 << 30) + peak + peak / 2
+        h.memory.free.withLock { $0 = free }
+        let others = [
+            Task { try await manager.generate(Self.ask(maxTokens: 150)) },
+            Task { try await manager.generate(Self.ask(maxTokens: 150)) },
+        ]
+        let highest = Mutex(Int64(0))
+        let watch = Task {
+            while !Task.isCancelled {
+                let reserved = await manager.reservedBytes
+                highest.withLock { $0 = max($0, reserved) }
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        for task in [first] + others { #expect(try await task.value.finish == .length) }
+        watch.cancel()
+        #expect(highest.withLock { $0 } == peak)
+        #expect(highest.withLock { $0 } <= free - (1 << 30))
+        #expect(await manager.reservedBytes == 0)
+    }
+
+    @Test func aCancelledJobsReservationIsReleased() async throws {
+        let h = try await Self.streaming()
+        h.log.stepSeconds.withLock { $0 = 0.002 }
+        let manager = h.manager
+        let request = Self.ask(maxTokens: 1_000)
+        let job = Task { try await manager.generate(request) }
+        await eventually { await manager.reservedBytes > 0 }
+        await manager.cancel(requestID: request.id)
+        #expect(try await job.value.finish == .cancelled)
+        #expect(await manager.reservedBytes == 0)
+    }
 }

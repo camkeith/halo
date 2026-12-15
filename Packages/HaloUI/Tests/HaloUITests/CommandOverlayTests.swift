@@ -55,13 +55,14 @@ import Testing
     @Test func promptNamesTitlesOnlyWhenTitledKindsShip() {
         #expect(palette(LibraryTestSupport.dictationsOnly).prompt == "Type a command or search")
         #expect(palette(.shipping).prompt == "Type a command or a title")
+        #expect(palette(LibraryTestSupport.fixtureRegistry).prompt == "Type a command or a title")
     }
 
     @Test func dictReturnSelectsDictationsAndCloses() {
         var state = palette(.shipping)
         state.setText("dict")
         #expect(state.rows.first?.target == .command(.goTo(.dictations)))
-        #expect(state.rows.first?.hint == "⌘3")
+        #expect(state.rows.first?.hint == "⌘5")
         #expect(state.handle(.returnKey) == .run(.command(.goTo(.dictations))))
         #expect(!state.isOpen)
     }
@@ -71,21 +72,34 @@ import Testing
         let titles = state.rows.map(\.title)
         #expect(
             titles == [
-                "Go to Home", "Go to Notes", "Go to Dictations", "View as Timeline", "View as List",
-                "View as Calendar", "Search Library", "Show Trash", "New Folder…", "Open Settings",
-                "Halo Diagnostics",
+                "Go to Home", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations", "View as Timeline",
+                "View as List", "View as Calendar", "Search Library", "Show Trash", "New Folder…", "Record Meeting",
+                "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
             ])
         for forbidden in [
-            "Go to Ask", "Go to Meetings", "View as Board", "View as Graph", "Paste Last Transcript",
-            "Copy Last Transcript",
+            "View as Board", "View as Graph", "Paste Last Transcript", "Copy Last Transcript", "Stop All",
         ] {
             #expect(!titles.contains(forbidden))
         }
         #expect(
-            state.rows.map(\.hint) == ["⌘1", "⌘2", "⌘3", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", nil, nil, "⌘,", nil])
+            state.rows.map(\.hint) == [
+                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", nil, nil, nil, "⌘,", nil, "⌥⌘N", nil,
+            ])
         // A build without Notes offers no note command.
         let dictationsOnly = palette(LibraryTestSupport.dictationsOnly).rows.map(\.title)
         for forbidden in ["Go to Notes", "Show Trash", "New Folder…"] { #expect(!dictationsOnly.contains(forbidden)) }
+    }
+
+    /// Record Meeting shows the recorded chord, and turns into Stop Recording Meeting while one records (D18).
+    @Test func recordMeetingFollowsTheRecording() {
+        var context = PaletteContext(registry: .shipping, section: .meetings, mode: .timeline, recordMeetingHint: "⌥⌘R")
+        let catalog = OverlayCatalog(snapshot: .empty, registry: .shipping)
+        let record = CommandOverlayState(mode: .palette, context: context, catalog: catalog)
+        #expect(record.rows.first { $0.target == .command(.recordMeeting) }?.hint == "⌥⌘R")
+        context.meetingOpen = true
+        let stop = CommandOverlayState(mode: .palette, context: context, catalog: catalog)
+        #expect(stop.rows.map(\.title).contains("Stop Recording Meeting"))
+        #expect(!stop.rows.map(\.title).contains("Record Meeting"))
     }
 
     @Test func copyLastTranscriptFollowsTheLastTranscript() {
@@ -118,6 +132,54 @@ import Testing
         #expect(!dictations.rows.map(\.title).contains("View as Calendar"))
     }
 
+    /// Scroll to Now is offered only where the rail draws the now line (improve-timeline D9); Today stays a Calendar
+    /// command.
+    @Test func scrollToNowFollowsTheRail() {
+        let now = LibraryTestSupport.now
+        let snapshot = LibrarySnapshot(dictations: [
+            LibraryItem(id: "d", title: "Dictation", createdAt: now.addingTimeInterval(-60), preview: "Send it")
+        ])
+        func offered(_ state: LibraryWindowState) -> Bool {
+            PaletteCommand.available(in: state.paletteContext).contains(.scrollToNow)
+        }
+        func today(_ state: LibraryWindowState) -> Bool {
+            PaletteCommand.available(in: state.paletteContext).contains(.today)
+        }
+        let calendar = LibraryTestSupport.calendar("America/Los_Angeles")
+        var state = LibraryWindowState(registry: .shipping, snapshot: snapshot, calendar: calendar, fixedNow: now)
+        #expect(offered(state))
+        #expect(!today(state))
+        #expect(PaletteCommand.scrollToNow.title == "Scroll to Now")
+
+        var past = state
+        past.lens.range = DateInterval(start: now.addingTimeInterval(-3_600), end: now.addingTimeInterval(-30))
+        #expect(!offered(past))
+        var searching = state
+        searching.lens.query = "send"
+        #expect(!offered(searching))
+        var owned = state
+        owned.ownedSections = [.dictations]
+        owned.select(.section(.dictations))
+        #expect(!offered(owned))
+        var filtered = state
+        filtered.lens.range = DateInterval(start: now.addingTimeInterval(-30), end: now.addingTimeInterval(3_600))
+        #expect(filtered.body(elapsed: .infinity) != .items)
+        #expect(!offered(filtered))
+        let empty = LibraryWindowState(registry: .shipping, calendar: calendar, fixedNow: now)
+        #expect(!offered(empty))
+
+        var calendarMode = state
+        calendarMode.setMode(.calendar)
+        #expect(today(calendarMode))
+        #expect(!offered(calendarMode))
+
+        state.overlay = .palette
+        #expect(state.run(.command(.scrollToNow)) == nil)
+        #expect(state.scrollToNowRequest == 1)
+        #expect(state.lens.range == nil)
+        #expect(state.overlay == nil)
+    }
+
     @Test func downTwiceSelectsTheThirdRowAndEscapeCloses() {
         var state = palette(.shipping)
         #expect(state.selection == 0)
@@ -132,13 +194,42 @@ import Testing
         #expect(state.handle(.returnKey) == .none)
     }
 
-    @Test func lastRowSearchesForTheText() {
-        var state = palette(.shipping)
+    @Test func searchRowSearchesForTheText() {
+        var state = palette(LibrarySectionRegistry(shipped: [.home, .dictations]))
         state.setText("pricing")
         #expect(state.rows.last?.title == "Search for 'pricing'")
         #expect(state.rows.last?.target == .search("pricing"))
         while state.selectedRow != state.rows.last { _ = state.handle(.down) }
         #expect(state.handle(.returnKey) == .run(.search("pricing")))
+    }
+
+    /// With Ask shipped the last row asks Halo, after Search for (add-ask D16).
+    @Test func lastRowAsksHalo() {
+        var state = palette(.shipping)
+        state.setText("pricing")
+        #expect(state.rows.suffix(2).map(\.target) == [.search("pricing"), .ask("pricing")])
+        #expect(state.rows.last?.title == "Ask Halo \u{201C}pricing\u{201D}")
+        while state.selectedRow != state.rows.last { _ = state.handle(.down) }
+        #expect(state.handle(.returnKey) == .run(.ask("pricing")))
+        var window = LibraryWindowState(registry: .shipping, snapshot: .empty)
+        #expect(window.run(.ask("pricing")) == .ask("pricing"))
+        #expect(window.run(.command(.newChat)) == .newChat)
+        #expect(window.run(.command(.quickAsk)) == .quickAsk)
+        #expect(window.run(.command(.stopAllReplies)) == .stopAllReplies)
+    }
+
+    @Test func askRowsFollowTheRegistryAndWork() {
+        let off = palette(LibrarySectionRegistry(shipped: [.home, .dictations]))
+        #expect(!off.rows.contains { [.command(.newChat), .command(.quickAsk)].contains($0.target) })
+        let idle = palette(.shipping)
+        #expect(!idle.rows.contains { $0.target == .command(.stopAllReplies) })
+        let working = CommandOverlayState(
+            mode: .palette,
+            context: PaletteContext(
+                registry: .shipping, section: .home, mode: .timeline, askWorking: true, quickAskHint: "⌃⌘K"),
+            catalog: OverlayCatalog(snapshot: .empty, registry: .shipping))
+        #expect(working.rows.contains { $0.target == .command(.stopAllReplies) && $0.title == "Stop All" })
+        #expect(working.rows.first { $0.target == .command(.quickAsk) }?.hint == "⌃⌘K")
     }
 
     @Test func hiddenKindsAndDictationsAreNotListed() {
@@ -147,7 +238,7 @@ import Testing
             dictations: [LibraryItem(id: "d", title: "Dictation", createdAt: base, preview: "Pricing call")])
         var state = palette(LibraryTestSupport.dictationsOnly, snapshot: snapshot)
         state.setText("pricing")
-        #expect(state.rows.map(\.target) == [.search("pricing")])
+        #expect(state.rows.map(\.target) == [.search("pricing"), .ask("pricing")])
     }
 
     @Test func switcherListsNotesFoldersAndTags() {

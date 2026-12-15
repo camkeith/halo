@@ -163,13 +163,17 @@ final class FakeLoader: ModelLoading {
     let reply = Mutex(FixtureTokenizer.tokens("OK"))
     let failing = Mutex<Set<String>>([])
     let loads = Mutex<[String]>([])
+    let architectureChecks = Recorder<String>()
 
     init(tokenizer: TokenizerBridge, log: StepLog) {
         self.tokenizer = tokenizer
         self.log = log
     }
 
-    func unsupportedArchitecture(spec: ModelSpec, directory: URL) async -> String? { nil }
+    func unsupportedArchitecture(spec: ModelSpec, directory: URL) async -> String? {
+        architectureChecks.append(spec.id)
+        return nil
+    }
 
     func predictedBytes(spec: ModelSpec, directory: URL, context: Int) -> Int64 {
         spec.files.reduce(0) { $0 + $1.size }
@@ -232,11 +236,13 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
     let exits: Recorder<Int32>
     /// One entry each time the manager cleared MLX's cache.
     let cacheClears: Recorder<Bool>
+    let generationDiagnostics = Recorder<String>()
     let manager: ModelManager
 
     init(
         gibibytes: UInt64 = 48, clock: ManualClock? = nil, verifier: ServiceVerifier? = nil,
-        loader: FakeLoader? = nil, onExit: @escaping @Sendable () -> Void = {}
+        loader: FakeLoader? = nil, guardNow: (@Sendable () -> ContinuousClock.Instant)? = nil,
+        onExit: @escaping @Sendable () -> Void = {}
     ) async throws {
         let tokenizer = try await FixtureTokenizer.load()
         let log = StepLog()
@@ -253,7 +259,7 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
             now = clock.now
             sleep = clock.sleep
         }
-        let gate = GPUGate(now: now, watchdogInterval: nil)
+        let gate = GPUGate(now: guardNow ?? now, watchdogInterval: nil)
         self.gate = gate
         let defaults = UserDefaults(suiteName: "HaloLLMEngineTests-\(UUID())")!
         self.defaults = defaults
@@ -261,21 +267,22 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
         self.loader = loader
         let cacheClears = Recorder<Bool>()
         self.cacheClears = cacheClears
-        manager = ModelManager(
-            environment: ModelManager.Environment(
-                loader: loader,
-                verifier: verifier
-                    ?? ServiceVerifier(
-                        root: FileManager.default.temporaryDirectory.appending(path: "HaloLLMEngineTests-\(UUID())"),
-                        hash: { _, _, _ in }),
-                memory: memory, transaction: transaction, gate: gate,
-                mlx: MLXMemoryHooks(clearCache: { cacheClears.append(true) }),
-                machine: MachineInfo(chip: "Test", memoryGB: 48),
-                defaults: ServiceDefaults(defaults), now: now, sleep: sleep,
-                exit: { code in
-                    onExit()
-                    exits.append(code)
-                }))
+        var environment = ModelManager.Environment(
+            loader: loader,
+            verifier: verifier
+                ?? ServiceVerifier(
+                    root: FileManager.default.temporaryDirectory.appending(path: "HaloLLMEngineTests-\(UUID())"),
+                    hash: { _, _, _ in }),
+            memory: memory, transaction: transaction, gate: gate,
+            mlx: MLXMemoryHooks(clearCache: { cacheClears.append(true) }),
+            machine: MachineInfo(chip: "Test", memoryGB: 48),
+            defaults: ServiceDefaults(defaults), now: now, sleep: sleep,
+            exit: { code in
+                onExit()
+                exits.append(code)
+            })
+        environment.generationDiagnostic = { [generationDiagnostics] in generationDiagnostics.append($0) }
+        manager = ModelManager(environment: environment)
     }
 
     func residency() async -> [String: ModelSlot] {

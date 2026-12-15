@@ -65,6 +65,8 @@ public enum HaloTokens {
         public static let xxs: CGFloat = 2
     }
     public enum Radius {
+        public static let bubble: CGFloat = 20
+        public static let composer: CGFloat = 24
         public static let lg: CGFloat = 8
         public static let md: CGFloat = 6
         public static let sm: CGFloat = 4
@@ -72,7 +74,9 @@ public enum HaloTokens {
         public static let xs: CGFloat = 2
     }
     public enum Layout {
+        public static let bubbleMaxWidth: CGFloat = 560
         public static let compactRow: CGFloat = 32
+        public static let composerMaxLines: CGFloat = 10
         public static let contentInset: CGFloat = 20
         public static let contentListIdeal: CGFloat = 320
         public static let contentListMax: CGFloat = 420
@@ -90,6 +94,8 @@ public enum HaloTokens {
         public static let paletteTopInset: CGFloat = 64
         public static let paletteWidth: CGFloat = 560
         public static let paragraphGap: CGFloat = 12
+        public static let quickAskMaxLines: CGFloat = 6
+        public static let quickAskWidth: CGFloat = 640
         public static let readingMeasure: CGFloat = 680
         public static let sectionGap: CGFloat = 32
         public static let settingsGuideWidth: CGFloat = 320
@@ -98,6 +104,9 @@ public enum HaloTokens {
         public static let sidebarIdeal: CGFloat = 220
         public static let sidebarMax: CGFloat = 280
         public static let sidebarMin: CGFloat = 200
+        public static let timelineMark: CGFloat = 7
+        public static let timelineRail: CGFloat = 16
+        public static let timelineRing: CGFloat = 9
         public static let transcriptCollapseBelow: CGFloat = 560
         public static let transcriptSpeakerGutter: CGFloat = 96
         public static let transcriptTimestampGutter: CGFloat = 64
@@ -112,6 +121,8 @@ public enum HaloTokens {
         public static let detent: Double = 0.16
         public static let drawOn: Double = 0.22
         public static let hold: Double = 0.24
+        public static let hoverIn: Double = 0.11
+        public static let hoverOut: Double = 0.16
         public static let land: Double = 0.18
         public static let lead: Double = 0.06
         public static let liveAttack: Double = 0.015
@@ -122,18 +133,35 @@ public enum HaloTokens {
         public static let snap: Double = 0.22
         public static let stamp: Double = 0.09
         public static let turn: Double = 0.28
+        public static let unfold: Double = 0.32
         public static let wind: Double = 0.12
-        public static let wingsLead: Double = 0.24
+    }
+    public enum LiveSurface {
+        public static let attack: CGFloat = 0.03
+        public static let cycles: CGFloat = 1.5
+        public static let deadRate: CGFloat = 1.4
+        public static let decay: CGFloat = 0.045
+        public static let driftWidthsPerSecond: CGFloat = 0.3
+        public static let flatRatio: CGFloat = 0.125
+        public static let fullRate: CGFloat = 4
+        public static let maxAmplitude: CGFloat = 1.25
+        public static let rateWindow: CGFloat = 0.03
     }
     public enum Island {
+        public static let aware: CGFloat = 10
         public static let axMessagingTimeoutSeconds: CGFloat = 0.1
-        public static let badge: CGFloat = 9
+        public static let badge: CGFloat = 11
         public static let bodyRadiusOpen: CGFloat = 12
-        public static let bodyRadiusRest: CGFloat = 8
         public static let contentRise: CGFloat = 2
         public static let cooldownMs: CGFloat = 400
+        public static let depthCap: CGFloat = 280
+        public static let dialBody: CGFloat = 138
+        public static let dialBodyShort: CGFloat = 72
         public static let dwellMs: CGFloat = 300
         public static let ear: CGFloat = 5
+        public static let earOpen: CGFloat = 5
+        public static let expandedMaxWidth: CGFloat = 400
+        public static let expandedWidth: CGFloat = 320
         public static let gateMenuGuardDropPts: CGFloat = 24
         public static let gateOpenDwellMs: CGFloat = 300
         public static let gateOpenRestAfterPeekMs: CGFloat = 80
@@ -148,17 +176,18 @@ public enum HaloTokens {
         public static let gateTopEdgePollMs: CGFloat = 80
         public static let gateTopEdgeRetentionPts: CGFloat = 1.5
         public static let ghostOpacity: CGFloat = 0.45
+        public static let hoverDeepenCapture: CGFloat = 6
+        public static let hoverLeanNotice: CGFloat = 6
+        public static let noticeBody: CGFloat = 56
         public static let openExitGraceMs: CGFloat = 240
         public static let overdraw: CGFloat = 1
-        public static let peek: CGFloat = 4
         public static let peekExitGraceMs: CGFloat = 100
-        public static let processingRibbonMarkLight: CGFloat = 0.6
-        public static let processingRibbonMarkShadow: CGFloat = 0.72
-        public static let shoulder: CGFloat = 6
+        public static let shelfRow: CGFloat = 28
         public static let wingAlwaysOn: CGFloat = 40
         public static let wingBadge: CGFloat = 24
         public static let wingCapturing: CGFloat = 56
         public static let wingMeeting: CGFloat = 72
+        public static let wingNotice: CGFloat = 40
         public static let wingRadius: CGFloat = 10
     }
     public enum Typography {

@@ -17,15 +17,15 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private static func makeWindow(rootView: some View) -> NSWindow {
         let size = NSSize(
             width: HaloTokens.Layout.diagnosticsWindowWidth, height: HaloTokens.Layout.diagnosticsWindowHeight)
-        let hosting = NSHostingController(rootView: rootView)
-        // The window keeps its token size: SwiftUI measures below the titlebar, so its sizes would add 32 pt.
-        hosting.sizingOptions = []
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        let hosting = NSHostingController(rootView: window.contentWithToast(rootView))
+        // The window keeps its token size: SwiftUI measures below the titlebar, so its sizes would add 32 pt.
+        hosting.sizingOptions = []
         window.contentViewController = hosting
         window.title = "Halo Diagnostics"
         // A window created in code is released on close by default, which would break reopening it.
@@ -39,10 +39,13 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private let monitor: HealthMonitor
     private let coordinator: ResourceCoordinator?
     private let speech: SpeechServiceClient?
+    private let selfTests: ModelSelfTests?
     private var window: NSWindow?
     private var guide: SettingsGuidePanel?
     private var liveToken: HealthMonitor.LiveToken?
     private var speechTask: Task<Void, Never>?
+    /// Turns Copy Report's "Copied" back after a moment.
+    private var copiedTask: Task<Void, Never>?
     /// Typing and hotkey panes opened from a fix; checked again after Halo comes back (D5 "Known caches").
     private var openedPanes: Set<SystemSettingsPane> = []
     private var activationObserver: (any NSObjectProtocol)?
@@ -52,12 +55,15 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
 
     init(
         monitor: HealthMonitor, coordinator: ResourceCoordinator?, speech: SpeechServiceClient?,
-        dictation: DictationWiring?
+        selfTests: ModelSelfTests? = nil, dictation: DictationWiring?
     ) {
+        self.selfTests = selfTests
         self.monitor = monitor
         self.coordinator = coordinator
         self.speech = speech
-        live = DiagnosticsLive(monitor: monitor, coordinator: coordinator, dictation: dictation)
+        live = DiagnosticsLive(
+            monitor: monitor, coordinator: coordinator, speech: speech?.latest, selfTests: selfTests,
+            dictation: dictation)
         super.init()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -69,6 +75,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     isolated deinit {
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         speechTask?.cancel()
+        copiedTask?.cancel()
     }
 
     func show() {
@@ -103,19 +110,21 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
-    /// Asks the speech service for its status now, then once a second while an engine is loading.
+    /// Asks the speech service for its status now (`prepare`, which starts any load not yet running, unless a model
+    /// check waits for one), then reads it once a second while an engine is loading. The window shows the shared
+    /// latest status (add-model-self-test D9).
     private func refreshSpeech() {
         guard let speech, speechTask == nil else { return }
         speechTask = Task { [weak self] in
-            while !Task.isCancelled {
-                let status = try? await speech.prepare()
-                guard let self else { return }
-                live.speech = status
-                live.speechAnswered = true
-                guard status?.engines.values.contains(.loading) == true else { break }
-                try? await Task.sleep(for: .seconds(1))
-            }
-            self?.speechTask = nil
+            let checking = self?.selfTests?.isChecking ?? false
+            let status = await AppDelegate.refreshSpeechStatus(speech, checking: checking)
+            guard let self, !Task.isCancelled else { return }
+            live.speechFailed = status == nil
+            // Follows the loads with `status()`: `prepare` would mark a missing Parakeet v2 or a failed model loading
+            // again on every call, so the window would ask every second while open and restart a failed load.
+            if let status { await speech.followLoads(from: status) }
+            // A closed window cancelled this task and cleared it; a reopened one may already run the next.
+            if !Task.isCancelled { speechTask = nil }
         }
     }
 
@@ -138,6 +147,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
             Relaunch.quitAndReopen()
         case .install(let model):
             coordinator?.install(model)
+        case .openMenuBar:
+            if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
         }
     }
 
@@ -162,6 +173,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         case .inputMonitoring: report.hotkeyReady
         case .keyboard: report.globe == .doNothing
         case .sound: report.inputDevice != nil
+        // Diagnostics never opens the meeting panes; Settings › Meetings shows their state (add-meeting-capture D17).
+        case .systemAudio, .calendars: false
         }
     }
 
@@ -170,11 +183,23 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         copyReport()
     }
 
-    private func copyReport() {
-        let pasteboard = NSPasteboard.general
+    /// Copies the report, then confirms: the button reads "Copied" for a moment and VoiceOver hears it (QA DIAG-9).
+    func copyReport(to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
-        pasteboard.setString(DiagnosticsInputs.reportText(live.inputs), forType: .string)
+        let inputs = live.inputs(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+        pasteboard.setString(DiagnosticsInputs.reportText(inputs), forType: .string)
+        live.copied = true
+        DictationsModel.postAnnouncement(DiagnosticsViewState.copiedTitle)
+        copiedTask?.cancel()
+        copiedTask = Task { [weak self] in
+            try? await Task.sleep(for: DiagnosticsViewState.copiedDuration)
+            guard !Task.isCancelled else { return }
+            self?.live.copied = false
+        }
     }
+
+    /// Copy Report's confirmation is showing (tests read it).
+    var reportCopied: Bool { live.copied }
 
     /// After Halo comes back from a pane it opened, a check still off `staleDelay` later offers Quit and Reopen.
     private func checkStaleAfterReturn() {
@@ -194,33 +219,54 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
 
 /// What the live window reads; the health report and readiness come from their own observable owners.
 @Observable final class DiagnosticsLive {
-    var speech: SpeechServiceStatus?
-    var speechAnswered = false
+    /// The window's own ask got no answer, so an earlier status says nothing about now.
+    var speechFailed = false
     var stale: Set<SystemSettingsPane> = []
+    var copied = false
 
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let coordinator: ResourceCoordinator?
+    @ObservationIgnored private let speech: LatestSpeechStatus?
+    @ObservationIgnored private let selfTests: ModelSelfTests?
     @ObservationIgnored private let dictation: DictationWiring?
 
-    init(monitor: HealthMonitor, coordinator: ResourceCoordinator?, dictation: DictationWiring?) {
+    init(
+        monitor: HealthMonitor, coordinator: ResourceCoordinator?, speech: LatestSpeechStatus?,
+        selfTests: ModelSelfTests?, dictation: DictationWiring?
+    ) {
         self.monitor = monitor
         self.coordinator = coordinator
+        self.speech = speech
+        self.selfTests = selfTests
         self.dictation = dictation
     }
 
-    var inputs: DiagnosticsInputs {
-        DiagnosticsInputs(
-            report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
-            speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
-            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
+    func inputs(voiceOverRunning: Bool) -> DiagnosticsInputs {
+        let key: DictationKey? =
+            if let dictation {
+                dictation.settings.availableInstructionKey(voiceOverRunning: voiceOverRunning)
+            } else {
+                .fn
+            }
+        let latest = speechFailed ? nil : speech?.value
+        return DiagnosticsInputs(
+            report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: latest,
+            speechAnswered: speechFailed || latest != nil,
+            route: selfTests?.speechRoute(pin: dictation?.settings.speechPin), stale: stale,
+            checkedAt: monitor.checkedAt,
+            key: key, listener: dictation?.controller.listener ?? .off,
+            menuBarIconHidden: StatusItemPlacement.current.hidden, copied: copied)
     }
 }
 
 private struct DiagnosticsHost: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
+
     let live: DiagnosticsLive
     let actions: DiagnosticsActions
 
     var body: some View {
-        DiagnosticsView(state: DiagnosticsInputs.makeState(live.inputs), actions: actions)
+        DiagnosticsView(
+            state: DiagnosticsInputs.makeState(live.inputs(voiceOverRunning: voiceOverRunning)), actions: actions)
     }
 }

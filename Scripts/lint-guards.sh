@@ -39,7 +39,7 @@ report releaseEntitlements "$(grep -nF 'com.apple.security.cs.disable-library-va
     | sed 's|^|App/Halo.entitlements:|')"
 
 # 5. Only HaloML depends on ML packages: no other manifest names them (mlx-swift, mlx-swift-lm,
-#    FluidAudio, swift-transformers, swift-jinja), project.yml declares no remote package, and no Swift
+#    FluidAudio, swift-transformers, swift-jinja), project.yml allows only Distribution's Sparkle URL, and no Swift
 #    file outside Packages/HaloML imports them. The language model modules (MLXLLM, MLXLMCommon,
 #    Tokenizers, Jinja) stay inside HaloLLMEngine and its tests (add-llm-service D2). The vendored
 #    llama.cpp (add-dictation-cleanup D6) is named only by HaloML's manifest and its own, and only
@@ -50,7 +50,13 @@ LLAMA_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|
 report mlConfinement "$(
     grep -HniE 'mlx-swift|ml-explore|FluidAudio|swift-transformers|swift-jinja' Packages/*/Package.swift \
         | grep -v '^Packages/HaloML/Package.swift:'
-    awk '/^[^[:space:]#]/ { p = ($0 ~ /^packages:/) } p && /^[[:space:]]+(url|github):/ { print FILENAME ":" FNR ":" }' project.yml
+    awk '
+        /^[^[:space:]#]/ { p = ($0 ~ /^packages:/) }
+        p && /^  [^[:space:]#]/ { sparkle = ($0 == "  Sparkle:") }
+        p && /^[[:space:]]+(url|github):/ {
+            if (!sparkle || $0 != "    url: https://github.com/sparkle-project/Sparkle") print FILENAME ":" FNR ":"
+        }
+    ' project.yml
     grep -rnE --include='*.swift' --exclude-dir=.build "$ML_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloML/'
     grep -rnE --include='*.swift' --exclude-dir=.build "$LM_IMPORTS" App Services AppTests Packages \
         | grep -vE '^Packages/HaloML/(Sources/HaloLLMEngine|Tests/HaloLLMEngineTests)/'
@@ -149,6 +155,27 @@ report noInstallTap "$(
         | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
+# 15. Clock times follow the Mac (owner rule CLOCK TIMES): no hard-coded "HH:mm", "H:mm", "hh:mm" or "h:mm"
+#     pattern and no two-digit or 24-hour hour field in App or HaloUI sources; times use a `jmm` template
+#     (`LibraryFormat.clockTime`) or a locale-aware style. Durations are not clock times and are not matched.
+#     Dates follow the Mac's locale too: no `dateFormat = "<literal>"` and no `VerbatimFormatStyle` there (use a
+#     template, `Date.FormatStyle` or `LibraryFormat`).
+report clockTimes "$(
+    grep -rnE --include='*.swift' \
+        -e '"([^"]*[^A-Za-z"])?(HH|hh|H|h):mm' -e 'hour(:[[:space:]]*|\([[:space:]]*)\.twoDigits' -e '\.twentyFourHour' \
+        -e '\.dateFormat[[:space:]]*=[[:space:]]*"' -e 'VerbatimFormatStyle' \
+        App Packages/HaloUI/Sources
+)"
+
+# 16. No destructive button in a system dialog (issues #119 and #177): its label measured 2.152:1 in Aqua and 2.833:1 in
+#     Dark Aqua. A destructive confirmation uses HaloUI's HaloDestructiveConfirmation sheet. Each file is matched whole:
+#     the dialog's parenthesized arguments, then its actions closure.
+DIALOGS='\.(?:alert|confirmationDialog)\s*(\((?:[^()]++|(?1))*+\))\s*(\{(?:[^{}]++|(?2))*+\})'
+report destructiveDialogs "$(DIALOGS="$DIALOGS" find App Packages/HaloUI/Sources Packages/HaloPlatform/Sources -name '*.swift' \
+    -exec perl -0777 -ne 'while (/$ENV{DIALOGS}/g) { my ($at, $actions) = ($-[0], $2);
+        print "$ARGV:", 1 + (substr($_, 0, $at) =~ tr/\n//), ":\n" if $actions =~ /\.destructive\b/ }' {} + \
+    | sort -t: -k1,1 -k2,2n)"
+
 # 14. No benchmark audio or Parquet in git, and the vendored leaderboard normalizer stays byte-identical to the
 #     SHA-256 values in its NOTICE.md (add-asr-benchmarks D3, D6).
 bench_vendor=Evals/asr-bench/vendor/open_asr_leaderboard
@@ -172,8 +199,27 @@ else
     failed=1
 fi
 
-# 15. Notes confinement (add-notes-editor D2, D24; renumbered after benchData at the merge): only HaloNotes' manifest names
-#     swift-markdown or swift-cmark, no Swift file outside Packages/HaloNotes imports Markdown (the import pattern
+# 17. Process taps stay in one file (add-meeting-capture D3): only the meeting's SystemAudioTap.swift may create a
+#     process tap or an aggregate device. Comments count, so a disabled call cannot hide.
+report tapConfinement "$(
+    find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
+        -o -name '*.swift' -type f ! -path ./Packages/HaloPlatform/Sources/HaloPlatform/Meeting/SystemAudioTap.swift -print0 \
+        | xargs -0 grep -HnE 'AudioHardwareCreate(ProcessTap|AggregateDevice)\(' | sed 's|^\./||'
+)"
+
+# 18. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting sources, and nothing in
+#     HaloML calls a FluidAudio loader that can download (the VAD loads from a verified install only).
+report meetingOffline "$(
+    find Packages/HaloPlatform/Sources/HaloPlatform/Meeting App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
+        \( -path 'Packages/HaloML/Sources/HaloSpeechEngine/*' ! -name 'Meeting*.swift' ! -name VoiceGate.swift \
+        ! -name EchoRemoval.swift \) -prune -o -name '*.swift' -type f -print0 2>/dev/null \
+        | xargs -0 grep -HnE 'URLSession|import[[:space:]]+Network([.[:space:]]|$)|NWConnection|ModelHub'
+    grep -rnE --include='*.swift' --exclude-dir=.build 'VadManager\(config:[^)]*modelDirectory|VadManager\(\)|DownloadUtils' \
+        Packages/HaloML/Sources
+)"
+
+# 19. Notes confinement (add-notes-editor D2, D24; renumbered after the meeting guards at the merge): only HaloNotes'
+#     manifest names swift-markdown or swift-cmark, no Swift file outside Packages/HaloNotes imports Markdown (the import pattern
 #     of guards 1, 5 and 6), no service imports HaloNotes, and no HaloLog.notes call interpolates a name from the
 #     deny list (title, body, text, name, path, host, alias), so user text never reaches a log line.
 MARKDOWN_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?Markdown([.[:space:]]|$)'

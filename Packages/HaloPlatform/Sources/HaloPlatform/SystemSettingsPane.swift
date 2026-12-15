@@ -8,6 +8,12 @@ import HaloCore
 /// also has a written path for the Settings guide (D7, K5).
 public enum SystemSettingsPane: String, Sendable, CaseIterable {
     case microphone, typing, inputMonitoring, keyboard, sound
+    /// Screen & System Audio Recording, whose System Audio Recording Only list holds Meeting audio
+    /// (add-meeting-capture D14). The anchor is unverified until the idle-Mac run (task 12.8); `open()` falls back
+    /// to `root`.
+    case systemAudio
+    /// Calendars (add-meeting-capture D13).
+    case calendars
 
     /// The Privacy & Security root, opened when no handler takes a pane's URL.
     public static let root = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
@@ -23,6 +29,8 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
         case .inputMonitoring: URL(string: "\(security)?Privacy_ListenEvent")!
         case .keyboard: URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
         case .sound: URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!
+        case .systemAudio: URL(string: "\(security)?Privacy_AudioCapture")!
+        case .calendars: URL(string: "\(security)?Privacy_Calendars")!
         }
     }
 
@@ -52,6 +60,13 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
                 ]
             case .sound:
                 []
+            case .systemAudio:
+                [
+                    "Privacy & Security › Screen & System Audio Recording",
+                    "Under System Audio Recording Only, turn on \(appName)",
+                ]
+            case .calendars:
+                ["Privacy & Security › Calendars", "Turn on \(appName)"]
             }
         return lines.isEmpty ? [] : lines + [Self.endLine]
     }

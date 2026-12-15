@@ -16,20 +16,36 @@ actor DictationRetry {
     static let chunkSamples = SpeechAudioFormat.sampleRate
 
     private let speech: DictationTranscriber
+    /// The service's latest status, whoever read it (add-model-self-test D9).
+    private let latest: LatestSpeechStatus
+    /// Asks the service, which updates `latest`; only while there is no answer yet or a model is still loading.
     private let status: @Sendable () async -> SpeechServiceStatus?
-    /// The last status. Asking the service (`prepare()`) restarts every missing or failed model load, so it is asked
-    /// only while there is no answer yet or a model is still loading; `noteStatus` takes the app's own answers.
-    private var cached: SpeechServiceStatus?
+    /// The engine dictation would use for a stored dictation's language, from `latest` (add-model-self-test D9).
+    private let route: @MainActor @Sendable (DictationLanguage) -> SpeechRoute
     /// The pass in flight; the next one awaits it.
     private var tail: Task<Void, Never>?
+    /// Tests: each timing window as it reads after it was sent and zeroed (add-transcript-player D9).
+    private var sentWindow: (@Sendable (UnsafeBufferPointer<Float>) -> Void)?
 
-    init(speech: DictationTranscriber, status: @escaping @Sendable () async -> SpeechServiceStatus?) {
+    func observeSentWindows(_ observe: @escaping @Sendable (UnsafeBufferPointer<Float>) -> Void) {
+        sentWindow = observe
+    }
+
+    init(
+        speech: DictationTranscriber, latest: LatestSpeechStatus,
+        status: @escaping @Sendable () async -> SpeechServiceStatus?,
+        route: @escaping @MainActor @Sendable (DictationLanguage) -> SpeechRoute
+    ) {
         self.speech = speech
+        self.latest = latest
         self.status = status
+        self.route = route
     }
 
     /// The app's speech client, finishing every session as a history pass.
-    static func live(_ client: SpeechServiceClient) -> DictationRetry {
+    static func live(
+        _ client: SpeechServiceClient, route: @escaping @MainActor @Sendable (DictationLanguage) -> SpeechRoute
+    ) -> DictationRetry {
         DictationRetry(
             speech: DictationTranscriber(
                 prewarm: { _, _ in },
@@ -37,7 +53,11 @@ actor DictationRetry {
                 append: { await client.appendAudio(sessionID: $0, samples: $1) },
                 finish: { try await client.finishSession(sessionID: $0, kind: .history) },
                 cancel: { await client.cancelSession(sessionID: $0) }),
-            status: { try? await client.prepare() })
+            latest: client.latest,
+            // `prepare()` starts the first load. It would also restart every missing or failed one, so a load that
+            // already runs is only read.
+            status: { try? await (client.latest.value == nil ? client.prepare() : client.status()) },
+            route: route)
     }
 
     /// The engines other than `current` that can serve `language` now, in `SpeechEngineID` order. Empty when the
@@ -52,54 +72,69 @@ actor DictationRetry {
         }
     }
 
-    /// The engine Automatic would use for `language` now; nil while none is ready or the service has not answered.
+    /// The engine launch recovery should wait for no longer: the one a pass in `language` gets now. Nil while none is
+    /// ready, the service has not answered, or only an engine that failed its check serves and its replacement loads.
     func automaticEngine(for language: DictationLanguage) async -> SpeechEngineID? {
-        await currentStatus()?.engine(for: language)
+        _ = await currentStatus()
+        let route = await route(language)
+        return route.engine == route.around ? nil : route.engine
     }
 
     /// False once the service answered and no model is loading: an engine missing now will not arrive by waiting.
-    func engineMayArrive() -> Bool {
-        cached.map(Self.isLoading) ?? true
-    }
-
-    /// A status the app read from the service for itself (launch, the status item), so no extra `prepare()` runs.
-    func noteStatus(_ status: SpeechServiceStatus) {
-        cached = status
+    func engineMayArrive() async -> Bool {
+        await latest.value?.isLoading ?? true
     }
 
     private func currentStatus() async -> SpeechServiceStatus? {
-        if let cached, !Self.isLoading(cached) { return cached }
-        if let fresh = await status() { cached = fresh }
-        return cached
+        let known = await latest.value
+        if let known, !known.isLoading { return known }
+        return await status() ?? known
     }
 
-    private static func isLoading(_ status: SpeechServiceStatus) -> Bool {
-        status.engines.values.contains(.loading)
-    }
-
-    /// Transcribes `samples` in `language` with `engine` (nil is Automatic), after any pass already running.
+    /// Transcribes `samples` in `language` with `engine`, after any pass already running. Nil is the engine dictation
+    /// would use for that language, never one whose failed check dictation goes around.
     func transcribe(
         samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
+    ) async -> Result<Transcript, Failure> {
+        await queued(frameCount: samples.count, window: { Array(samples[$0]) }, language: language, engine: engine)
+    }
+
+    /// Transcribes the recording the detail already holds, lending its windows instead of reading the store again
+    /// (add-transcript-player D9). Nil windows (the audio was unloaded meanwhile) end the pass as `noAudio`.
+    func transcribe(
+        audio: DecryptedAudio, language: DictationLanguage, engine: SpeechEngineID?
+    ) async -> Result<Transcript, Failure> {
+        await queued(
+            frameCount: audio.frameCount, window: { range in audio.withSamples(in: range) { Array($0) } },
+            language: language, engine: engine)
+    }
+
+    private func queued(
+        frameCount: Int, window: @escaping @Sendable (Range<Int>) -> [Float]?, language: DictationLanguage,
+        engine: SpeechEngineID?
     ) async -> Result<Transcript, Failure> {
         let previous = tail
         let pass = Task { () -> Result<Transcript, Failure> in
             await previous?.value
-            return await self.run(samples: samples, language: language, engine: engine)
+            return await self.run(frameCount: frameCount, window: window, language: language, engine: engine)
         }
         tail = Task { _ = await pass.value }
         return await pass.value
     }
 
     private func run(
-        samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
+        frameCount: Int, window: (Range<Int>) -> [Float]?, language: DictationLanguage, engine: SpeechEngineID?
     ) async -> Result<Transcript, Failure> {
         let label = engine?.rawValue ?? "auto"
-        guard !samples.isEmpty else { return failed(.noAudio, engine: label) }
+        guard frameCount > 0 else { return failed(.noAudio, engine: label) }
         let sessionID = UUID()
+        let preferred = if let engine { engine } else { await route(language).preferred }
         do {
             let started = try await speech.begin(
-                SpeechSessionRequest(sessionID: sessionID, language: language, kind: .history, preferredEngine: engine))
-            // The service falls back to Automatic when the chosen engine can no longer serve; that is not a retry.
+                SpeechSessionRequest(
+                    sessionID: sessionID, language: language, kind: .history, preferredEngine: preferred))
+            // The service falls back to Automatic when the engine the user picked can no longer serve; that is not a
+            // retry. With no pick, any engine that serves will do.
             if let engine, started != engine {
                 await speech.cancel(sessionID)
                 return failed(.engineUnavailable, engine: label)
@@ -108,9 +143,14 @@ actor DictationRetry {
             return failed(Self.failure(error), engine: label)
         }
         var start = 0
-        while start < samples.count {
-            let end = min(start + Self.chunkSamples, samples.count)
-            await speech.append(sessionID, Array(samples[start..<end]))
+        while start < frameCount {
+            let end = min(start + Self.chunkSamples, frameCount)
+            guard var chunk = window(start..<end) else {
+                await speech.cancel(sessionID)
+                return failed(.noAudio, engine: label)
+            }
+            await speech.append(sessionID, chunk)
+            chunk.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
             start = end
         }
         do {
@@ -119,6 +159,68 @@ actor DictationRetry {
             return .success(transcript)
         } catch {
             return failed(Self.failure(error), engine: label)
+        }
+    }
+
+    /// The word times of `audio` (add-transcript-player D4, D5): a `history` session that asks for `wordTimes`, after
+    /// any pass already running. It asks for the engine dictation would use for `language`, so it never goes to an
+    /// engine whose failed check dictation goes around (add-model-self-test D9); the one that wrote the text does not
+    /// matter (D4), and with no pick the service's own table decides.
+    /// Cancelling the calling task cancels the session, so the service runs no further window. Nil on any failure: the
+    /// transcript still shows, without following.
+    func wordTimes(audio: DecryptedAudio, language: DictationLanguage) async -> [TranscriptWord]? {
+        let previous = tail
+        let pass = Task { () -> [TranscriptWord]? in
+            await previous?.value
+            return await self.timingPass(audio: audio, language: language)
+        }
+        tail = Task { _ = await pass.value }
+        return await withTaskCancellationHandler {
+            await pass.value
+        } onCancel: {
+            pass.cancel()
+        }
+    }
+
+    private func timingPass(audio: DecryptedAudio, language: DictationLanguage) async -> [TranscriptWord]? {
+        guard !Task.isCancelled, audio.frameCount > 0 else { return nil }
+        let sessionID = UUID()
+        let preferred = await route(language).preferred
+        do {
+            _ = try await speech.begin(
+                SpeechSessionRequest(
+                    sessionID: sessionID, language: language, kind: .history, preferredEngine: preferred,
+                    wordTimes: true))
+        } catch {
+            return nil
+        }
+        let speech = speech
+        let sentWindow = sentWindow
+        return await withTaskCancellationHandler {
+            var start = 0
+            while start < audio.frameCount {
+                guard !Task.isCancelled else {
+                    await speech.cancel(sessionID)
+                    return nil
+                }
+                let end = min(start + Self.chunkSamples, audio.frameCount)
+                guard var chunk = audio.withSamples(in: start..<end, { Array($0) }) else {
+                    await speech.cancel(sessionID)
+                    return nil
+                }
+                await speech.append(sessionID, chunk)
+                // The client has encoded the window; this copy of decrypted audio is zeroed before it is freed.
+                chunk.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+                chunk.withUnsafeBufferPointer { sentWindow?($0) }
+                start = end
+            }
+            guard !Task.isCancelled else {
+                await speech.cancel(sessionID)
+                return nil
+            }
+            return try? await speech.finish(sessionID).words
+        } onCancel: {
+            Task { await speech.cancel(sessionID) }
         }
     }
 

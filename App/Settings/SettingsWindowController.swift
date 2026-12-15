@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
@@ -8,12 +9,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Dictionary, Snippets, Always-on, Notes, Models, Privacy, Advanced, About), opening
-/// on Dictation. Titled, closable, not resizable, full-size content, at the token size (wide enough for ten tabs,
-/// add-personalization D16, add-notes-editor D21). Each pane owns one scroll view (a grouped form, or the Dictionary
-/// and Snippets tables) and paints `ground` under the toolbar. Changes write settings at once; dictionary and snippet
-/// edits are journaled and undone through the window's undo manager. The Microphone meter runs its own capture only
-/// while the window is key, Microphone is allowed and no dictation runs.
+/// data today (General, Dictation, Dictionary, Snippets, Ask and Meetings with a library, Notes, Models, Privacy,
+/// Advanced, About), opening on Dictation. Titled with the selected pane's name, closable, not resizable, full-size
+/// content, at the token size (add-personalization D16, add-notes-editor D21). Each pane owns one scroll view (a
+/// grouped form, or the Dictionary and Snippets tables) and paints `ground` under the toolbar. Changes write settings
+/// at once; dictionary and snippet edits are journaled and undone through the window's undo manager. The Microphone
+/// meter runs its own capture only while the window is key and shows the Dictation pane (the only pane that draws
+/// it), Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
@@ -23,9 +25,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var personalization: PersonalizationSettings
         /// The dictionary and snippets once the library is open; nil before, or while it is locked.
         var personalStore: @MainActor () -> PersonalizationStore?
+        var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         /// The common-word answers for the Dictionary pane's sounds-like note (D5).
         var commonWords: SpellCheckerCommonWords
-        var alwaysOn: AlwaysOnSettings
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
         /// The notes preferences: Settings › Notes, Dictation's "Also add to Today" and Privacy's text services
@@ -36,6 +38,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// The Open Today shortcut's recorder.
         var openTodayRecorder: @MainActor () -> AnyView
         var network: ModelEgressSettings? = nil
+        /// Update checks; nil, or a controller without feed settings, hides the Updates rows.
+        var updates: UpdateController? = nil
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -45,23 +49,35 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var dictationRunning: @MainActor () -> Bool
         var inactiveSeconds: @MainActor () -> TimeInterval
         var environment: @MainActor () -> InputEnvironment
-        /// Asks the speech service for its status.
+        /// The speech service's latest status, whoever read it (observable through `LatestSpeechStatus`).
+        var speech: @MainActor () -> SpeechServiceStatus?
+        /// Asks the speech service for its status and starts any load not running yet (`prepare`).
         var fetchSpeech: @MainActor () async -> SpeechServiceStatus?
+        /// Reads the speech service's status without starting a load, to follow loads already running (`status`).
+        var readSpeech: @MainActor () async -> SpeechServiceStatus?
         /// Parakeet Ultra's download or verification runs (observable through `ResourceCoordinator`).
         var ultraDownloading: @MainActor () -> Bool
         var makeCapture: @MainActor () -> any MicrophoneCapturing
         var loginItem: LoginItem
         var recorder: @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
+        /// The recorded chords, for the Notch footers that name them.
+        var shortcuts: @MainActor () -> ShortcutLookup = { .fixed() }
         var openPane: @MainActor (SystemSettingsPane) -> Void
         var requestMicrophone: @MainActor () async -> Void
         var showDiagnostics: @MainActor () -> Void
         var downloadModels: @MainActor () -> Void
         /// Starts the download of one model, or its re-download through staging after a failed check.
         var downloadModel: @MainActor (ModelSpec.ID) -> Void
+        /// Deletes speech and cleanup models the owner removed and keeps them out of the next launch's resume
+        /// (`OnboardingInstalls.remove`).
+        var removeModels: @MainActor ([ModelSpec.ID]) -> Void
         var downloadChoice: DownloadChoice
         var coordinator: ResourceCoordinator?
+        /// Each model's check on this Mac (observable; add-model-self-test D8). Nil in a test host.
+        var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
         var copyReport: @MainActor () -> Void
@@ -70,6 +86,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Finds the "Keep my wording in" apps.
         var apps: AppLookup
         var lowPower: LowPowerState
+        /// Settings › Meetings and Privacy's meeting rows (add-meeting-capture D17); nil until the library opens
+        /// meetings, and in tests that do not need them.
+        var meetings: MeetingsSources? = nil
+        /// Opens the Keyboard Shortcuts window in front of Settings (add-onboarding-shortcuts D12).
+        var showKeyboardShortcuts: @MainActor () -> Void = {}
+    }
+
+    /// What Settings › Meetings reads and does.
+    struct MeetingsSources {
+        var settings: MeetingSettings
+        var retention: MeetingRetentionModel
+        var calendarAccess: @MainActor () -> CalendarAccess
+        var requestCalendar: @MainActor () async -> Void
+        /// Set Up Meetings… and Turn On: the first-use window from Settings.
+        var setUp: @MainActor () -> Void
+        var recorder: @MainActor () -> AnyView
+        var models: @MainActor () -> [MeetingModelRow]
+        var download: @MainActor (String) -> Void
     }
 
     struct Tab {
@@ -89,24 +123,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     ) -> NSWindow {
         let size = contentSize
         let tabs = SettingsTabViewController()
-        tabs.tabStyle = .toolbar
-        for pane in panes {
-            tabs.symbols[pane.label] = pane.symbol
-            tabs.addTabViewItem(item(pane.view, label: pane.label, symbol: pane.symbol, size: size))
-        }
-        tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        tabs.tabStyle = .toolbar
+        let selection = tabs.selection
+        for pane in panes {
+            tabs.symbols[pane.label] = pane.symbol
+            let content = window.contentWithToast(pane.view) { selection.label == pane.label }
+            tabs.addTabViewItem(item(content, label: pane.label, symbol: pane.symbol, size: size))
+        }
+        tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
         window.delegate = delegate
         window.toolbarStyle = .preference
         // Without it macOS 26 draws the preference toolbar over an opaque band with a hairline, whatever scrolls
         // below; with it the pane's ground runs under the toolbar and the tabs sit on glass (measured 2026-12-04).
         window.titlebarAppearsTransparent = true
         window.contentViewController = tabs
+        // VoiceOver, the Window menu and Mission Control name the window by the selected pane; the tabs keep it current.
+        window.title = tabs.selection.label ?? ""
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
         window.setContentSize(size)
@@ -138,17 +176,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var meterTask: Task<Void, Never>?
     private var captureEvents: Task<Void, Never>?
     private var speechTask: Task<Void, Never>?
+    /// Turns Copy Report's "Copied" back after a moment.
+    private var copiedTask: Task<Void, Never>?
     /// The device the meter captures from, so a change restarts it.
     private var meterDevice: String??
 
     /// How often the meter samples the capture's level.
     private static let meterInterval: Duration = .milliseconds(33)
+    /// The pane that draws the meter.
+    static let meterPane = "Dictation"
 
     init(sources: Sources) {
         self.sources = sources
         super.init()
         let coordinator = sources.coordinator
-        let live = live
         let boosting = ModelRegistry.parakeetCtc110m.id
         dictionary = DictionaryPaneModel(
             environment: DictionaryPaneModel.Environment(
@@ -156,22 +197,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 language: { sources.settings.language },
                 boosting: {
                     DictionaryPaneModel.boosting(
-                        readiness: coordinator?.readiness[boosting], service: live.speech?.boosting)
+                        readiness: coordinator?.readiness[boosting], service: sources.speech()?.boosting)
                 },
-                downloadBoosting: {
-                    switch coordinator?.readiness[boosting] {
-                    case .failed, .ready: _ = coordinator?.redownload(boosting)
-                    // A paused download resumes; a queued one stays in place (add-llm-service D12).
-                    case .missing, .queued, .paused, .downloading, .verifying, .none:
-                        _ = coordinator?.install(boosting)
-                    }
-                },
+                // A paused download resumes and a queued one stays in place behind the running one (D12, MODELS-8).
+                downloadBoosting: { coordinator?.requestDownload(boosting) },
                 cancelBoosting: { coordinator?.cancel(boosting) },
-                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) }))
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
+                postOutcome: sources.postPaneOutcome))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(
                 store: sources.personalStore,
-                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) }))
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) },
+                postOutcome: sources.postPaneOutcome))
         dictionary.undoManager = undoManager
         snippets.undoManager = undoManager
     }
@@ -189,7 +226,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window forward and, when `tab` names a pane, selects it.
-    func show(tab label: String?) {
+    func show(tab label: String?, selectingModel: ModelSpec.ID? = nil) {
+        live.selectedLanguageModel = selectingModel
         let window = window ?? makeLiveWindow()
         if let label, let tabs = window.contentViewController as? NSTabViewController,
             let index = tabs.tabViewItems.firstIndex(where: { $0.label == label })
@@ -198,6 +236,22 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    var selectedLanguageModel: ModelSpec.ID? { live.selectedLanguageModel }
+
+    /// Help › Acknowledgements: About, scrolled to its Acknowledgements section.
+    func showAcknowledgements() {
+        show(tab: "About")
+        live.acknowledgementsRequest += 1
+    }
+
+    /// The window is on screen showing the pane `label` (`NoticeCenter`'s suppression, improve-notch-island D16).
+    func showsTab(_ label: String) -> Bool {
+        guard let window, window.isVisible, let tabs = window.contentViewController as? NSTabViewController,
+            tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex)
+        else { return false }
+        return tabs.tabViewItems[tabs.selectedTabViewItemIndex].label == label
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
@@ -221,6 +275,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
+        if let meetings = sources.meetings { live.calendar = meetings.calendarAccess() }
         refreshSpeech()
         updateMeter()
     }
@@ -234,6 +289,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         dictionary.discardImport()
         snippets.discardImport()
         isKey = false
+        live.selectedLanguageModel = nil
         updateMeter()
         speechTask?.cancel()
         speechTask = nil
@@ -242,8 +298,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: Window
 
     private func makeLiveWindow() -> NSWindow {
-        let panes = [
-            Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
+        var panes = [
+            Tab(
+                label: "General", symbol: "gearshape",
+                view: AnyView(
+                    GeneralHost(
+                        live: live, settings: sources.settings, updates: sources.updates, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -251,22 +311,53 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 label: "Dictionary", symbol: "character.book.closed",
                 view: AnyView(DictionaryHost(model: dictionary))),
             Tab(label: "Snippets", symbol: "text.badge.plus", view: AnyView(SnippetsHost(model: snippets))),
-            Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
+        ]
+        if let meetings = sources.meetings {
+            panes.append(
+                Tab(
+                    label: "Meetings", symbol: "video",
+                    view: AnyView(MeetingsHost(live: live, sources: meetings, openPane: sources.openPane))))
+        }
+        panes += [
             Tab(label: "Notes", symbol: "note.text", view: AnyView(NotesHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
-            Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
-            Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
+            Tab(
+                label: "Advanced", symbol: "slider.horizontal.3",
+                view: AnyView(
+                    AdvancedHost(live: live, sources: sources, copyReport: { [weak self] in self?.copyReport() }))),
+            Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources, live: live))),
         ]
+        if let ask = sources.ask {
+            let host = AskSettingsHost(sources: ask, undoManager: undoManager)
+            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(host)), at: 4)
+        }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
         self.window = window
         live.environment = sources.environment()
         live.loginItem = sources.loginItem.status()
+        live.calendar = sources.meetings?.calendarAccess() ?? .notDetermined
         observeMeterConditions()
         observeDownloads()
         return window
     }
+
+    /// Advanced › Copy Report: copies the Diagnostics report, then the button reads "Copied" for a moment, as in
+    /// Diagnostics (issue #181).
+    func copyReport() {
+        sources.copyReport()
+        live.reportCopied = true
+        copiedTask?.cancel()
+        copiedTask = Task { [weak self] in
+            try? await Task.sleep(for: DiagnosticsViewState.copiedDuration)
+            guard !Task.isCancelled else { return }
+            self?.live.reportCopied = false
+        }
+    }
+
+    /// Copy Report's confirmation is showing (tests read it).
+    var reportCopied: Bool { live.reportCopied }
 
     private var generalActions: GeneralSettingsActions {
         GeneralSettingsActions(
@@ -276,7 +367,25 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 live.loginItem = sources.loginItem.status()
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
-            rerunSetup: { [weak self] in self?.sources.resetOnboarding() })
+            rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
+            setAutomaticUpdates: { [weak self] on in self?.sources.updates?.choose(on ? .automatic : .manual) },
+            checkForUpdates: { [weak self] in self?.sources.updates?.checkNow() },
+            openMenuBarSettings: {
+                if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
+            },
+            setShowAttention: { [settings = sources.settings] in settings.showAttentionNotices = $0 },
+            setShowBackground: { [settings = sources.settings] in settings.showBackgroundNotices = $0 },
+            setKeepNotices: { [settings = sources.settings] keep in
+                settings.keepNoticesOnScreen = KeepNoticesOnScreen(rawValue: keep.rawValue) ?? .standard
+            },
+            setAnnounceListening: { [settings = sources.settings] value in
+                settings.announceListening = AnnounceListening(rawValue: value.rawValue) ?? .headphonesElseTone
+            })
+    }
+
+    /// A recorded chord changed: the footers that name it read it again (chords are not observable).
+    func shortcutsChanged() {
+        live.shortcutsRevision += 1
     }
 
     var dictationActions: DictationSettingsActions {
@@ -299,6 +408,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             setShowHaloIn: { settings.showHaloIn = $0.rawValue },
             setShowLatency: { settings.showLatency = $0 },
             setShowLastDictation: { settings.showLastDictation = $0 },
+            setOpenNotch: { settings.notchOpenOn = NotchOpenOn(rawValue: $0.rawValue) ?? .hover },
+            setTrackpadFeedback: { settings.trackpadFeedback = $0 },
+            setShowRecentDictations: { settings.showRecentDictations = $0 },
             setCleanupEnabled: { cleanup.enabled = $0 },
             setCleanupStyle: { style in cleanup.style = CleanupStyle(rawValue: style.rawValue) ?? .standard },
             setCleanupLists: { cleanup.lists = $0 },
@@ -309,7 +421,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) },
             setLearn: { [weak self] in self?.sources.personalization.learn = $0 },
             setScreenNames: { [weak self] in self?.sources.personalization.screenNames = $0 },
-            setAlsoAddToToday: { [notes = sources.notes] in notes.dictationToToday = $0 })
+            setAlsoAddToToday: { [notes = sources.notes] in notes.dictationToToday = $0 },
+            showAllShortcuts: { [weak self] in self?.sources.showKeyboardShortcuts() })
     }
 
     /// "Add App…": a file panel limited to applications, starting in /Applications, as a sheet on the window. The
@@ -378,17 +491,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if environment != live.environment { live.environment = environment }
     }
 
-    /// Asks the speech service now, then once a second while Parakeet Ultra or S1-mini loads, or for up to 30 s while
-    /// the boosting model starts.
+    /// Asks the speech service now, then reads its status once a second while Parakeet Ultra or S1-mini loads, or for
+    /// up to 30 s while the boosting model starts. Only the first ask is `prepare`: it marks a model that is not
+    /// installed or failed loading again, so polling it would never end while the window is open and would restart a
+    /// failed load every second (QA DIAG-5).
     private func refreshSpeech() {
         guard speechTask == nil else { return }
         speechTask = Task { [weak self] in
             var boostingPolls = 0
+            var first = true
             while !Task.isCancelled {
-                guard let fetch = self?.sources.fetchSpeech else { return }
-                let status = await fetch()
+                guard let ask = first ? self?.sources.fetchSpeech : self?.sources.readSpeech else { return }
+                first = false
+                let status = await ask()
                 guard let self, !Task.isCancelled else { return }
-                if let status { live.speech = status }
                 let boosting = boostingStarting(status) && boostingPolls < 30
                 if boosting { boostingPolls += 1 }
                 guard status?.engines[.ultra] == .loading || status?.cleanup == .loading || boosting else { break }
@@ -423,9 +539,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Meter
 
-    /// The meter follows the window's key state, the Microphone grant, running dictations and the chosen device.
+    /// The meter follows the window's key state, the selected pane, the Microphone grant, running dictations and the
+    /// chosen device.
     private func observeMeterConditions() {
         withObservationTracking {
+            _ = tabs?.selection.label
             _ = sources.report().microphone
             _ = sources.dictationRunning()
             _ = sources.settings.microphone
@@ -437,8 +555,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private var tabs: SettingsTabViewController? {
+        window?.contentViewController as? SettingsTabViewController
+    }
+
+    /// Only the Dictation pane draws the meter, so About, Acknowledgements and the other panes never turn the
+    /// microphone on.
     private func updateMeter() {
-        let wanted = isKey && sources.report().microphone == .granted && !sources.dictationRunning()
+        let wanted =
+            isKey && tabs?.selection.label == Self.meterPane && sources.report().microphone == .granted
+            && !sources.dictationRunning()
         guard wanted else {
             stopMeter()
             return
@@ -497,21 +623,78 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// What the live window holds besides the observable sources: the devices, the speech status, the login item and the
-/// meter's level.
+/// What the live window holds besides the observable sources: the devices, the login item, the meter's level and the Acknowledgements requests.
 @Observable final class SettingsLive {
     var environment = InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
-    var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    var selectedLanguageModel: ModelSpec.ID?
+    /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
+    var acknowledgementsRequest = 0
+    /// Advanced's Copy Report just copied the report.
+    var reportCopied = false
+    /// Bumped when a recorded chord changes, so the panes that name a chord draw again.
+    var shortcutsRevision = 0
+    /// Calendar's authorization for Settings › Meetings, read when the window becomes key and after Allow.
+    var calendar = CalendarAccess.notDetermined
+}
+
+private struct MeetingsHost: View {
+    let live: SettingsLive
+    let sources: SettingsWindowController.MeetingsSources
+    let openPane: @MainActor (SystemSettingsPane) -> Void
+
+    var body: some View {
+        let settings = sources.settings
+        MeetingsSettingsView(
+            state: MeetingsPaneBuilder.state(settings: settings, calendar: live.calendar, models: sources.models()),
+            actions: MeetingsSettingsActions(
+                setAskWhenCallStarts: { settings.askWhenCallStarts = $0 },
+                setAutoStopSilence: { settings.autoStopSilence = $0 },
+                setConsentReminder: { settings.consentReminder = $0 },
+                meetingAudio: { action in
+                    switch action {
+                    case .openSettings: openPane(.systemAudio)
+                    case .turnOn, .allow: sources.setUp()
+                    }
+                },
+                calendar: { action in
+                    switch action {
+                    case .openSettings: openPane(.calendars)
+                    case .allow, .turnOn:
+                        Task {
+                            await sources.requestCalendar()
+                            live.calendar = sources.calendarAccess()
+                        }
+                    }
+                },
+                setUp: { sources.setUp() },
+                download: { sources.download($0) }),
+            recorder: sources.recorder)
+    }
 }
 
 private struct GeneralHost: View {
     let live: SettingsLive
+    let settings: DictationSettings
+    let updates: UpdateController?
     let actions: GeneralSettingsActions
 
     var body: some View {
-        GeneralSettingsView(state: GeneralSettingsViewState(loginItem: live.loginItem), actions: actions)
+        GeneralSettingsView(
+            state: GeneralSettingsViewState(
+                loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden,
+                notices: Self.notices(settings), updates: updates?.settingsState),
+            actions: actions)
+    }
+
+    /// The Notices rows from the stored settings (improve-notch-island D20).
+    static func notices(_ settings: DictationSettings) -> GeneralSettingsViewState.Notices {
+        GeneralSettingsViewState.Notices(
+            showAttention: settings.showAttentionNotices, showBackground: settings.showBackgroundNotices,
+            keep: GeneralSettingsViewState.KeepNotices(rawValue: settings.keepNoticesOnScreen.rawValue) ?? .standard,
+            announceListening: GeneralSettingsViewState.AnnounceListening(
+                rawValue: settings.announceListening.rawValue) ?? .headphonesElseTone)
     }
 }
 
@@ -525,11 +708,13 @@ private struct DictationHost: View {
             settings: sources.settings, personalization: sources.personalization, report: sources.report(),
             environment: live.environment,
             listener: sources.listener(), backgroundDelivery: sources.backgroundDelivery(),
-            inactiveSeconds: sources.inactiveSeconds(), speech: live.speech,
+            inactiveSeconds: sources.inactiveSeconds(), speech: sources.speech(),
             ultraDownloading: sources.ultraDownloading(),
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
-            lowPower: sources.lowPower.isOn)
+            lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
+            shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
+        let _ = live.shortcutsRevision
         var state = SettingsInputs.makeState(inputs)
         state.alsoAddToToday = sources.notes.dictationToToday
         return DictationSettingsView(
@@ -571,21 +756,6 @@ private struct SnippetsHost: View {
     }
 }
 
-private struct AlwaysOnHost: View {
-    let sources: SettingsWindowController.Sources
-
-    var body: some View {
-        AlwaysOnSettingsView(
-            state: AlwaysOnSettingsViewState(audioRetention: sources.alwaysOn.audioRetention.rawValue),
-            actions: AlwaysOnSettingsActions(
-                setAudioRetention: { id in
-                    if let value = AlwaysOnAudioRetention(rawValue: id) {
-                        sources.alwaysOn.audioRetention = value
-                    }
-                }))
-    }
-}
-
 private struct ModelsHost: View {
     let live: SettingsLive
     let sources: SettingsWindowController.Sources
@@ -593,21 +763,13 @@ private struct ModelsHost: View {
     var body: some View {
         ModelsSettingsView(
             state: ModelsPaneBuilder.state(
-                settings: sources.settings, speech: live.speech, coordinator: sources.coordinator,
-                choice: sources.downloadChoice, modelDownloadsOffline: sources.network?.isOffline ?? false),
+                settings: sources.settings, speech: sources.speech(), coordinator: sources.coordinator,
+                selfTests: sources.selfTests, choice: sources.downloadChoice,
+                modelDownloadsOffline: sources.network?.isOffline ?? false),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
-                download: { id in
-                    // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
-                    switch sources.coordinator?.readiness[id] {
-                    case .ready, .failed:
-                        _ = sources.coordinator?.redownload(id)
-                    case .queued, .paused:
-                        _ = sources.coordinator?.resume(id)
-                    case .missing, .downloading, .verifying, .none:
-                        _ = sources.coordinator?.install(id)
-                    }
-                },
+                // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
+                download: { sources.coordinator?.requestDownload($0) },
                 verify: { id in
                     let coordinator = sources.coordinator
                     Task { await coordinator?.verify(id) }
@@ -619,15 +781,19 @@ private struct ModelsHost: View {
                 },
                 remove: { id in
                     guard id != ModelRegistry.parakeetUltra.id, id != ModelRegistry.s1MiniQ4KM.id else { return }
-                    let coordinator = sources.coordinator
-                    Task { await coordinator?.remove(id) }
+                    sources.removeModels([id])
                 },
                 toggle: { sources.downloadChoice.toggle($0) },
-                downloadSelected: { sources.downloadModels() }),
+                downloadSelected: { sources.downloadModels() },
+                checkAgain: { sources.selfTests?.checkAgain($0) },
+                useFallback: { sources.selfTests?.useFallback(for: $0) }),
             languageModels: sources.languageModels.map {
-                LanguageModelFacts.live($0, resources: sources.coordinator).input
+                var input = LanguageModelFacts.live($0, resources: sources.coordinator).input
+                input.modelDownloadsOffline = sources.network?.isOffline ?? false
+                return input
             },
-            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator)
+            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator),
+            selectedLanguageModel: live.selectedLanguageModel
         )
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
@@ -635,8 +801,153 @@ private struct ModelsHost: View {
     }
 }
 
+struct AskSettingsHost: View {
+    struct Sources {
+        let settings: AskSettings
+        let store: LocalStore
+        let modelChoices: @MainActor () -> [AskSettingsView.ModelChoice]
+        let model: Binding<String?>
+        let getModel: @MainActor () -> Void
+        let shortcut: @MainActor () -> QuickAskShortcut?
+        let lookup: @MainActor () -> ShortcutLookup
+        /// Delete All Chats…, through Ask's runner so replies still writing stop first.
+        let deleteAll: @MainActor (_ erase: Bool, UndoManager) async throws -> Void
+        /// Keep chats deleted these chats, so the main window and Quick Ask let go of them.
+        let chatsExpired: @MainActor ([String]) async -> Void
+        var webSearch: AskWebProviderSettings? = nil
+        var now: @MainActor () -> Date = { Date() }
+    }
+
+    let sources: Sources
+    /// The Settings window's undo manager.
+    let undoManager: UndoManager
+    @State private var storage: String?
+    @State private var question: AskSettingsView.RetentionQuestion?
+    @State private var notice: String?
+
+    static func storageLine(_ bytes: Int64) -> String {
+        "Chats use \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this Mac"
+    }
+
+    /// The Model picker: "Same as main model" or "Automatic" first, a saved choice that can no longer answer (kept
+    /// visible and disabled), then every model that qualifies for Ask.
+    static func modelChoices(for coordinator: LanguageModelCoordinator) -> [AskSettingsView.ModelChoice] {
+        let qualified = coordinator.qualifiedAskModels
+        let saved = coordinator.askModelOverride
+        guard !qualified.isEmpty || saved != nil else { return [] }
+        let main = qualified.first { $0.id == coordinator.mainModelID }
+        let title =
+            main.map { "Same as main model (\($0.name))" }
+            ?? qualified.first.map { "Automatic (\($0.name))" } ?? "Automatic"
+        var choices: [AskSettingsView.ModelChoice] = [.init(id: nil, title: title)]
+        if let saved, !qualified.contains(where: { $0.id == saved.id }) {
+            let fallback = (main ?? qualified.first).map { " (using \($0.name))" } ?? ""
+            choices.append(.init(id: saved.id, title: "\(saved.name) unavailable\(fallback)", isAvailable: false))
+        }
+        choices += qualified.map { .init(id: $0.id, title: $0.name) }
+        return choices
+    }
+
+    private var webSearchSection: AnyView? {
+        sources.webSearch.map { AnyView(AskWebProviderSettingsSection(settings: $0)) }
+    }
+
+    /// Ask from any app: the Quick Ask chord's checkbox and recorder, with the refused sentence when macOS did not
+    /// accept the chord (add-ask D12).
+    @ViewBuilder private func shortcutRows(_ shortcut: QuickAskShortcut) -> some View {
+        Toggle(
+            "Ask from any app",
+            isOn: Binding(
+                get: { shortcut.state.seen && shortcut.state.checked },
+                set: { shortcut.rowSeen(checked: $0) }))
+        LabeledContent("Quick Ask shortcut") {
+            InAppShortcuts.recorder(.quickAsk) { shortcut.apply() }
+        }
+        if shortcut.quickAskChordRefused {
+            Text(Self.refusedLine(sources.lookup().menuKey(.quickAsk).map(AppDelegate.chordDisplay)))
+                .font(.footnote)
+        }
+    }
+
+    /// The sentence under the recorder when macOS did not accept the chord (add-ask D12).
+    static func refusedLine(_ chord: String?) -> String {
+        "macOS didn't accept \(chord ?? "that shortcut"). Record another shortcut."
+    }
+
+    private var keepChats: Binding<AskSettingsView.KeepChats> {
+        let settings = sources.settings
+        return Binding(
+            get: { settings.keepChats },
+            set: { choice in
+                // A longer window (or Forever) deletes nothing, so it applies at once; a shorter one asks first
+                // when it would delete chats now.
+                guard let days = choice.days, (settings.keepChats.days ?? .max) > days else {
+                    settings.keepChats = choice
+                    return
+                }
+                Task {
+                    let count = (try? await sources.store.askRetentionPreview(keepDays: days, at: sources.now())) ?? 0
+                    if count == 0 {
+                        settings.keepChats = choice
+                    } else {
+                        question = .init(choice: choice, count: count)
+                    }
+                }
+            })
+    }
+
+    private func answerRetention(_ confirmed: Bool) {
+        guard let pending = question else { return }
+        question = nil
+        guard confirmed else { return }
+        sources.settings.keepChats = pending.choice
+        Task {
+            let expired = (try? await sources.store.expireChats(keepDays: pending.choice.days, at: sources.now())) ?? []
+            await sources.chatsExpired(expired)
+            await refreshStorage()
+        }
+    }
+
+    private func deleteAll(erase: Bool) {
+        Task {
+            do {
+                try await sources.deleteAll(erase, undoManager)
+                notice = nil
+            } catch {
+                notice = "Couldn’t delete your chats. Try again."
+            }
+            await refreshStorage()
+        }
+    }
+
+    private func refreshStorage() async {
+        do {
+            let bytes = try await sources.store.askStorageBytes()
+            guard !Task.isCancelled else { return }
+            storage = Self.storageLine(bytes)
+        } catch {
+            guard !Task.isCancelled else { return }
+            storage = "Chat storage is unavailable."
+        }
+    }
+
+    var body: some View {
+        @Bindable var settings = sources.settings
+        let shortcut = sources.shortcut().map { AnyView(shortcutRows($0)) }
+        AskSettingsView(
+            modelChoices: sources.modelChoices(), model: sources.model, idleTimeout: $settings.idleTimeout,
+            keepChats: keepChats, retentionQuestion: question, storage: notice ?? storage, shortcut: shortcut,
+            webSearchSection: webSearchSection, getModel: sources.getModel,
+            answerRetention: { answerRetention($0) }, deleteAll: { deleteAll(erase: $0) }
+        )
+        .task { await refreshStorage() }
+    }
+}
+
 struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
+
+    private var askWebAvailable: Bool { sources.ask?.webSearch != nil }
 
     var offline: Binding<Bool>? {
         guard let network = sources.network else { return nil }
@@ -646,7 +957,8 @@ struct PrivacyHost: View {
     var body: some View {
         let history = sources.history
         let notes = sources.notes
-        var state = PrivacyPaneBuilder.state(sources.report(), history: history.state)
+        let meetings = sources.meetings?.retention
+        var state = PrivacyPaneBuilder.state(sources.report(), history: history.state, meetings: meetings?.state)
         state.textServicesAllowed = notes.textServicesAllowed
         return PrivacySettingsView(
             state: state,
@@ -661,10 +973,13 @@ struct PrivacyHost: View {
                 openPolicy: { sources.openLegal("privacy") },
                 openTerms: { sources.openLegal("terms") },
                 deleteModels: {
-                    // Every model Halo downloaded, the language models included (add-llm-service D16).
+                    // Every model Halo downloaded, the meeting models (add-meeting-capture D17) and the language
+                    // models (add-llm-service D16) included. The speech and cleanup models stay out of the next
+                    // launch's resume until downloaded again.
+                    sources.removeModels(ModelRegistry.all.map(\.id))
                     let coordinator = sources.coordinator
                     let llm = sources.languageModels
-                    let specs = ModelRegistry.all + (llm?.specs ?? [])
+                    let specs = ModelRegistry.meetings + (llm?.specs ?? [])
                     for spec in llm?.specs ?? [] { llm?.removing(spec.id) }
                     Task {
                         for spec in specs { await coordinator?.remove(spec.id) }
@@ -682,21 +997,34 @@ struct PrivacyHost: View {
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
                 deleteAllDictations: { Task { await history.deleteAll() } },
-                setTextServices: { notes.textServicesAllowed = $0 }),
-            offline: offline)
+                setTextServices: { notes.textServicesAllowed = $0 },
+                setMeetingAudio: { id in
+                    guard let choice = MeetingAudioRetention(rawValue: id) else { return }
+                    Task { await meetings?.set(choice, track: .me) }
+                },
+                setOthersMeetingAudio: { id in
+                    guard let choice = MeetingAudioRetention(rawValue: id) else { return }
+                    Task { await meetings?.set(choice, track: .others) }
+                },
+                confirmMeetingChange: { Task { await meetings?.confirm() } },
+                cancelMeetingChange: { meetings?.cancel() },
+                deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }),
+            offline: offline, askWebAvailable: askWebAvailable)
     }
 }
 
 private struct AdvancedHost: View {
+    let live: SettingsLive
     let sources: SettingsWindowController.Sources
+    let copyReport: @MainActor @Sendable () -> Void
 
     var body: some View {
         let history = sources.history
         AdvancedSettingsView(
-            state: AdvancedSettingsViewState(showFineness: history.showFineness),
+            state: AdvancedSettingsViewState(showFineness: history.showFineness, reportCopied: live.reportCopied),
             actions: AdvancedSettingsActions(
                 showDiagnostics: { sources.showDiagnostics() },
-                copyReport: { sources.copyReport() },
+                copyReport: copyReport,
                 resetSettings: { sources.resetSettings() },
                 setShowFineness: { history.setShowFineness($0) }))
     }
@@ -704,6 +1032,7 @@ private struct AdvancedHost: View {
 
 struct AboutHost: View {
     let sources: SettingsWindowController.Sources
+    var live: SettingsLive?
 
     var body: some View {
         AboutSettingsView(
@@ -711,7 +1040,7 @@ struct AboutHost: View {
                 languageModels: sources.languageModels.map { llm in
                     llm.specs.filter { llm.installedIDs.contains($0.id) }
                 } ?? []),
-            actions: actions)
+            actions: actions, acknowledgementsRequest: live?.acknowledgementsRequest ?? 0)
     }
 
     var actions: AboutSettingsActions {
@@ -722,7 +1051,13 @@ struct AboutHost: View {
             openIssues: { sources.openBrowser(Self.issues) },
             openLicense: { sources.openBrowser(Self.license) },
             openLicensing: { sources.openBrowser(Self.licensing) },
-            openCreditLicense: { sources.openLegal($0) })
+            openCreditLicense: { sources.openLegal($0) },
+            openThirdPartyNotices: AboutPaneBuilder.noticeAction("ThirdPartyNotices") { notices in
+                LegalWindowController.shared.showThirdPartyNotices(notices)
+            },
+            openSparkleNotice: AboutPaneBuilder.noticeAction("Sparkle-LICENSE") { notice in
+                LegalWindowController.shared.showSparkleNotice(notice)
+            })
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!

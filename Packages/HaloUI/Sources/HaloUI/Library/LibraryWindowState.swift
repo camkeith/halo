@@ -3,6 +3,7 @@ import Foundation
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
+    case askChatList
 }
 
 /// What the App may supply a view for (D3): an item, or a section's collection root. HaloUI never imports another
@@ -53,14 +54,18 @@ public struct HomeHeader: Equatable, Sendable {
     public static let instruction = "Hold to dictate in any app"
     public static let weekTitle = "This week"
 
-    /// The configured dictation key ("Fn").
-    public let keyName: String
+    /// The available dictation key. A nil value means the selected chord is reserved by VoiceOver.
+    public let keyName: String?
     /// "7 dictations · 1:51", the count and the total length spoken this week.
     public let week: String
     public let accessibilityLabel: String
 
+    public var instructionText: String {
+        keyName == nil ? EmptyStateCopy.voiceOverDictationInstruction : Self.instruction
+    }
+
     /// This calendar week's dictations among `dictations`, counted against `now`.
-    public init(keyName: String, dictations: [LibraryItem], calendar: Calendar, now: Date) {
+    public init(keyName: String?, dictations: [LibraryItem], calendar: Calendar, now: Date) {
         self.keyName = keyName
         let week = calendar.dateInterval(of: .weekOfYear, for: now)
         let thisWeek = dictations.filter { item in
@@ -69,21 +74,26 @@ public struct HomeHeader: Equatable, Sendable {
         let milliseconds = thisWeek.reduce(0) { $0 + ($1.audioMilliseconds ?? 0) }
         let count = ItemKind.dictation.count(thisWeek.count)
         self.week = count + " \u{00B7} " + DictationsViewState.duration(milliseconds)
+        let instruction =
+            keyName.map { "Hold \($0) to dictate in any app." }
+            ?? EmptyStateCopy.voiceOverDictationInstruction
         accessibilityLabel =
-            "Hold \(keyName) to dictate in any app. This week: \(count), "
+            "\(instruction) This week: \(count), "
             + DictationsViewState.spokenDuration(milliseconds) + " spoken."
     }
 }
 
-/// A trashed note as the Trash view lists it (mirrors `HaloData.TrashRow`).
-public struct LibraryTrashItem: Equatable, Sendable, Identifiable {
+/// A trashed item as the Trash view lists it (mirrors `HaloData.TrashRow`).
+public struct LibraryTrashItem: Equatable, Sendable {
     public var id: String
+    public var kind: ItemKind
     public var title: String
     public var trashedAt: Date
     public var eraseAt: Date
 
-    public init(id: String, title: String, trashedAt: Date, eraseAt: Date) {
+    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, kind: ItemKind = .note) {
         self.id = id
+        self.kind = kind
         self.title = title
         self.trashedAt = trashedAt
         self.eraseAt = eraseAt
@@ -101,31 +111,15 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
     public var id: Self { self }
 }
 
-/// A confirmation on the main window (D6, D13), or what an Undo could not do (D12).
+/// A confirmation on the main window (D6, D13).
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
-    case deleteNow(id: String)
+    case deleteNow(id: String, kind: ItemKind = .note)
     case emptyTrash
-    /// The store's reason the change can no longer be undone ("This change is too old to undo.").
-    case undoUnavailable(String)
-    /// Undo kept a field that changed after the change.
-    case undoKeptLaterChange
-    /// An Undo or Redo write failed, possibly after another member of the group committed.
-    case revertFailed(isRedo: Bool, hasInverse: Bool)
-    /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
-    /// sentence says why.
-    case changeNotMade(String)
-
+    /// Delete Immediately…: the open chat, without Trash.
+    case deleteChat(id: String, title: String)
     public var id: Self { self }
-
-    /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
-    public var isNotice: Bool {
-        switch self {
-        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade: true
-        case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
-        }
-    }
 }
 
 /// The words and buttons of a `LibraryAlert`. Undoable changes are not destructive-styled; Delete Now and Empty
@@ -144,22 +138,50 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case copyLastTranscript
     /// The switcher's create row: the note with this title, created when missing, opened (add-notes-editor D18).
     case createNote(title: String)
+    /// Record Meeting or Stop Recording Meeting, as Option-Cmd-R does (add-meeting-capture D18).
+    case toggleMeeting
+    case newChat
+    case quickAsk
+    case stopAllReplies
+    /// Open Ask with these words in the composer.
+    case ask(String)
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
 /// views change navigation, selection and the Lens through the binding and ask for store work through
 /// `LibraryActions`. Snapshots and tests build it directly with fixture data.
 public struct LibraryWindowState: Equatable, Sendable {
-    public var registry: LibrarySectionRegistry
-    public var snapshot: LibrarySnapshot
+    public var registry: LibrarySectionRegistry { didSet { refreshTimelineRail() } }
+    public var snapshot: LibrarySnapshot { didSet { refreshTimelineRail() } }
     public var trash: [LibraryTrashItem]
+    /// Number of Ask chats writing or waiting, supplied by the Ask owner.
+    public var askWorkingCount = 0
     public var load: LibraryLoadState
-    public var destination: LibraryDestination
+    /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
+    public var outOfSpace = false
+    public var destination: LibraryDestination {
+        didSet {
+            if destination != oldValue { resetTimelinePosition() }
+            refreshTimelineRail()
+        }
+    }
     /// The last mode per section; a missing entry is the section's default (D4).
     public var modes: [LibrarySection: LibraryViewMode]
-    public var lens: Lens
-    public var kinds: KindSelection
+    public var lens: Lens {
+        didSet {
+            if Self.railLens(lens) != Self.railLens(oldValue) { resetTimelinePosition() }
+            refreshTimelineRail()
+        }
+    }
+    public var kinds: KindSelection {
+        didSet {
+            if kinds != oldValue { resetTimelinePosition() }
+            refreshTimelineRail()
+        }
+    }
     public var path: [LibraryRoute]
+    /// The matched version when the top chat was opened from a search result. This is not a saved version selection.
+    public private(set) var askSearchVersionID: String?
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
     public var selection: Set<String>
     public var listSort: ListSort
@@ -173,19 +195,26 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// The open palette or switcher.
     public var overlay: CommandOverlayState.Mode?
     public var footer: LibraryFooter
-    /// The configured dictation key, as the status menu names it.
-    public var dictationKeyName: String
+    /// The key available for instruction, if VoiceOver does not reserve the configured chord.
+    public var dictationKeyName: String?
     /// Dictation text by id (cleaned, else raw) for the read-only item view.
     public var texts: [String: String]
     /// Row ids whose time glyph shows the copied checkmark right now.
     public var copied: Set<String>
     public var hasLastTranscript: Bool
     public var copyLastTranscriptHint: String?
+    /// The recorded Record Meeting chord as text ("⌥⌘R"), or nil when none is recorded.
+    public var recordMeetingHint: String? = nil
+    /// The registered Quick Ask chord, for the palette's Quick Ask row (nil while not registered).
+    public var quickAskHint: String?
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
-    public var calendar: Calendar
+    public var calendar: Calendar { didSet { refreshTimelineRail() } }
     /// A fixed instant for fixtures and tests; nil is the clock.
-    public var fixedNow: Date?
+    public var fixedNow: Date? { didSet { refreshTimelineRail() } }
+    /// The window's clock (improve-timeline D13): the App moves it at each minute, on a day or clock change and on
+    /// wake, so "Today", the now line and the gaps before it stay current. A stored value, so a tick notifies.
+    public var clock: Date { didSet { refreshTimelineRail() } }
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
     /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
@@ -196,7 +225,40 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// off).
     public var ownerRowDates: [LibrarySection: [Date]]
     /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
-    public var showFineness: Bool
+    public var showFineness: Bool { didSet { refreshTimelineRail() } }
+    /// How many items the Timeline rail holds (improve-timeline D3): one page, grown by `loadOlderTimeline()`.
+    public var timelinePageLimit: Int { didSet { refreshTimelineRail() } }
+    /// Incremented to ask the Timeline to scroll the now line to the center (D9).
+    public var scrollToNowRequest: Int
+    /// The rail entry at the top of the list when an item was opened, restored after Back (D2); nil opens at now.
+    public var timelineTopID: String?
+    /// Halo is listening (later, recording): the now line is gold-ink only while this is true (D4).
+    public var isLive: Bool
+    /// System Settings › Accessibility › Reduce Motion, set by the App (D8).
+    public var reduceMotion: Bool
+    /// Dictation ids that arrived live in the last reload and draw in with motion (D13).
+    public var arrivals: Set<String>
+    /// The newest `createdAt` the Timeline has drawn in this run; rows after it draw in on the next visit (D8).
+    public var railSeenThrough: Date?
+    /// The Timeline as a chronological rail, rebuilt only when its inputs change (D3).
+    public private(set) var timelineRail = TimelineRail()
+    /// Incremented on each rail rebuild, so tests can prove what does not rebuild it.
+    private(set) var railRevision = 0
+    private var railKey: RailKey?
+    private let timelineRowMemo = TimelineRowMemo()
+
+    /// Everything the rail is built from (D3). The query is left out: while it is set the results show instead.
+    private struct RailKey: Equatable, Sendable {
+        let snapshot: LibrarySnapshot
+        let registry: LibrarySectionRegistry
+        let destination: LibraryDestination
+        let lens: Lens
+        let kinds: Set<ItemKind>
+        let calendar: Calendar
+        let showFineness: Bool
+        let limit: Int
+        let now: Date
+    }
 
     public init(
         registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot = .empty,
@@ -206,11 +268,14 @@ public struct LibraryWindowState: Equatable, Sendable {
         selection: Set<String> = [], listSort: ListSort = ListSort(), calendarPeriod: CalendarGrid.Period = .month,
         search: SearchResultsState? = nil, searchHints: [String] = [], focusSearchRequest: Int = 0,
         overlay: CommandOverlayState.Mode? = nil, footer: LibraryFooter = LibraryFooter(),
-        dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
+        dictationKeyName: String? = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
         hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil, sheet: LibrarySheet? = nil,
         alert: LibraryAlert? = nil, calendar: Calendar = .current, fixedNow: Date? = nil,
         skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = [],
-        ownerRowDates: [LibrarySection: [Date]] = [:], showFineness: Bool = true
+        ownerRowDates: [LibrarySection: [Date]] = [:], showFineness: Bool = true,
+        timelinePageLimit: Int = TimelineRail.pageSize, scrollToNowRequest: Int = 0, timelineTopID: String? = nil,
+        isLive: Bool = false, reduceMotion: Bool = false, arrivals: Set<String> = [], railSeenThrough: Date? = nil,
+        clock: Date = Date()
     ) {
         self.registry = registry
         self.snapshot = snapshot
@@ -242,9 +307,18 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.ownedSections = ownedSections
         self.ownerRowDates = ownerRowDates
         self.showFineness = showFineness
+        self.timelinePageLimit = timelinePageLimit
+        self.scrollToNowRequest = scrollToNowRequest
+        self.timelineTopID = timelineTopID
+        self.isLive = isLive
+        self.reduceMotion = reduceMotion
+        self.arrivals = arrivals
+        self.railSeenThrough = railSeenThrough
+        self.clock = clock
+        refreshTimelineRail()
     }
 
-    public var now: Date { fixedNow ?? Date() }
+    public var now: Date { fixedNow ?? clock }
 
     public var section: LibrarySection { destination.section }
 
@@ -277,10 +351,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     public mutating func select(_ destination: LibraryDestination) {
         guard destination != self.destination else {
             path = []
+            askSearchVersionID = nil
             return
         }
         self.destination = destination
         path = []
+        askSearchVersionID = nil
         selection = []
         overlay = nil
     }
@@ -291,6 +367,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     public mutating func back() {
         guard !path.isEmpty else { return }
         path.removeLast()
+        askSearchVersionID = nil
     }
 
     /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
@@ -299,14 +376,24 @@ public struct LibraryWindowState: Equatable, Sendable {
         if case .item(let kind, _) = route, ownedSections.contains(kind.section),
             destination != .section(kind.section)
         {
+            // The rail position the view recorded before opening survives the section change (D2).
+            let top = timelineTopID
             select(.section(kind.section))
+            timelineTopID = top
         }
         path.append(route)
+        askSearchVersionID = nil
     }
 
-    /// Keep search results and eligible Home collections mounted underneath the detail.
+    /// Ask owns chat routes. Other search results and eligible Home collections stay mounted under the detail.
     mutating func openRow(_ route: LibraryRoute) {
         guard path.isEmpty else { return }
+        if showsSearchResults, case .item(.chat, let id) = route {
+            let versionID = search?.groups.first { $0.kind == .chat }?.rows.first { $0.itemID == id }?.versionID
+            open(route)
+            askSearchVersionID = versionID
+            return
+        }
         let keepsHome =
             if case .item(.dictation, _) = route { destination == .section(.home) && mode != .calendar } else { false }
         if isSearching || keepsHome {
@@ -337,6 +424,14 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
 
+    /// Home searches chats too when no specific kind is selected, without listing them on its Timeline.
+    public var searchKinds: Set<ItemKind> {
+        if section == .home, kinds.option(in: .home, registry: registry) == .all {
+            return registry.visibleKinds
+        }
+        return currentKinds
+    }
+
     public var content: CollectionContent {
         if case .tag = destination {
             // A tag lists only notes carrying it, so "no items" is the tag's empty state, not a filter.
@@ -363,11 +458,58 @@ public struct LibraryWindowState: Equatable, Sendable {
     public func body(elapsed: TimeInterval) -> LibraryBody {
         if load == .loading { return elapsed >= skeletonDelay ? .skeleton : .blank }
         return LibraryBody.resolve(
-            load: load, elapsed: elapsed, content: content, empty: emptyCopy, registry: registry)
+            load: load, elapsed: elapsed, content: content, empty: emptyCopy, registry: registry,
+            outOfSpace: outOfSpace)
     }
 
-    public var timelineDays: [TimelineDay] {
-        viewState.timeline(lens: effectiveLens, kinds: currentKinds, calendar: calendar, now: now)
+    // MARK: Timeline rail
+
+    /// The Lens as the rail reads it: the effective range and tags, without the query.
+    private static func railLens(_ lens: Lens) -> Lens {
+        var lens = lens
+        lens.query = ""
+        return lens
+    }
+
+    /// Rebuilds `timelineRail` when one of its inputs changed (D3); otherwise does nothing.
+    private mutating func refreshTimelineRail() {
+        let lens = Self.railLens(effectiveLens)
+        let key = RailKey(
+            snapshot: snapshot, registry: registry, destination: destination, lens: lens, kinds: currentKinds,
+            calendar: calendar, showFineness: showFineness, limit: timelinePageLimit, now: now)
+        guard key != railKey else { return }
+        railKey = key
+        timelineRail = viewState.rail(
+            lens: lens, kinds: key.kinds, calendar: calendar, now: now, limit: timelinePageLimit,
+            memo: timelineRowMemo)
+        railRevision += 1
+    }
+
+    /// A new section, Lens or kinds starts the rail at one page, opened at now.
+    private mutating func resetTimelinePosition() {
+        timelinePageLimit = TimelineRail.pageSize
+        timelineTopID = nil
+    }
+
+    /// Adds one page of older items to the rail when any remain (D3). The page grows from the rows shown, not from
+    /// the last limit: a page cut back to a whole day can already hold more rows than its limit, and growing the
+    /// limit alone could then land in that same day and add nothing.
+    public mutating func loadOlderTimeline() {
+        guard timelineRail.hasOlder else { return }
+        timelinePageLimit = max(timelinePageLimit, timelineRail.rowIDs.count) + TimelineRail.pageSize
+    }
+
+    /// Now, in the Lens bar and the palette: scrolls the now line back to the center (D9).
+    public mutating func scrollTimelineToNow() {
+        scrollToNowRequest += 1
+        timelineTopID = nil
+    }
+
+    /// The window draws a rail with the now line (D9): Timeline, not searching, a library-owned root with items,
+    /// and a Lens range that contains now. Otherwise neither Now nor Scroll to Now is offered.
+    public var timelineShowsNow: Bool {
+        mode == .timeline && !isSearching && !ownedSections.contains(section) && body(elapsed: .infinity) == .items
+            && timelineRail.containsNow
     }
 
     public var listRows: [ListRow] {
@@ -389,8 +531,27 @@ public struct LibraryWindowState: Equatable, Sendable {
             .map {
                 TrashRowState(
                     id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt, now: now,
-                    calendar: calendar)
+                    calendar: calendar, kind: $0.kind)
             }
+    }
+
+    /// Empty Trash erases every trashed note and chat (add-ask D58), so it is offered whenever Trash holds anything.
+    public var allowsEmptyTrash: Bool { !trash.isEmpty }
+
+    /// Trash counted by kind in sidebar order: "3 chats", "1 note and 2 chats", "2 chats, 1 note and 4 dictations".
+    var trashCount: String {
+        let parts = ItemKind.allCases.compactMap { kind -> String? in
+            let count = trash.filter { $0.kind == kind }.count
+            return count > 0 ? kind.count(count) : nil
+        }
+        guard let last = parts.last else { return "0 items" }
+        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    func restorableTrashRows(in selection: Set<String>) -> [TrashRowState] {
+        let rows = trashRows.filter { selection.contains($0.id) }
+        // A chat is put back alone; notes and meetings restore together (add-meeting-capture D16).
+        return rows.count == 1 || !rows.contains { $0.kind == .chat } ? rows : []
     }
 
     /// Home's header, on Home's unfiltered Timeline when it lists dictations; nil elsewhere, and while the Lens
@@ -425,7 +586,11 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
         guard count > 0 else { return "" }
-        if case .section(.trash) = destination { return ItemKind.note.count(count) }
+        if case .section(.trash) = destination {
+            let kinds = Set(trash.map(\.kind))
+            if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
+            return "\(count) \(count == 1 ? "item" : "items")"
+        }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
     }
@@ -444,7 +609,14 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The detail root draws the results: a query is active and the library could be read. A library that could not
     /// open shows why, with Try Again, even while a query is typed (D20).
-    public var showsSearchResults: Bool { isSearching && load != .unavailable }
+    public var showsSearchResults: Bool {
+        isSearching && load != .unavailable && !showsOwnedChat
+    }
+
+    var showsOwnedChat: Bool {
+        guard section == .ask, ownedSections.contains(.ask), case .item(.chat, _)? = path.last else { return false }
+        return true
+    }
 
     // MARK: Items and selection
 
@@ -471,10 +643,34 @@ public struct LibraryWindowState: Equatable, Sendable {
         }
     }
 
+    /// "3 notes", "1 meeting", or "4 items" when Trash holds both kinds.
+    static func trashCount(_ trash: [LibraryTrashItem]) -> String {
+        let kinds = Set(trash.map(\.kind))
+        if kinds.count == 1, let kind = kinds.first { return kind.count(trash.count) }
+        return "\(trash.count) \(trash.count == 1 ? "item" : "items")"
+    }
+
+    /// Kind-prefixed identifiers of selected Trash rows in display order.
+    public var selectedTrashIDs: [String] {
+        trashRows.filter { selection.contains($0.id) }.map(\.id)
+    }
+
     /// Selected note ids in row order (the organization actions, Notes only).
     public var selectedNoteIDs: [String] {
         orderedSelection.compactMap { route in
             guard case .item(.note, let id) = route else { return nil }
+            return id
+        }
+    }
+
+    /// The open chat takes precedence over a selection in the collection underneath it.
+    public var trashableChatIDs: [String] {
+        if let route = path.last {
+            if case .item(.chat, let id) = route { return [id] }
+            return []
+        }
+        return orderedSelection.compactMap { route in
+            guard case .item(.chat, let id) = route else { return nil }
             return id
         }
     }
@@ -488,7 +684,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         }
         switch mode {
         case .list: return listRows.map(\.id)
-        default: return timelineDays.flatMap { $0.rows.map(\.id) }
+        default: return timelineRail.rowIDs
         }
     }
 
@@ -535,7 +731,14 @@ public struct LibraryWindowState: Equatable, Sendable {
         PaletteContext(
             registry: registry, section: section, mode: mode, availableModes: availableModes,
             hasLastTranscript: hasLastTranscript,
-            copyLastTranscriptHint: copyLastTranscriptHint)
+            copyLastTranscriptHint: copyLastTranscriptHint, askWorking: askWorkingCount > 0,
+            quickAskHint: quickAskHint, canScrollToNow: timelineShowsNow, meetingOpen: meetingOpen,
+            recordMeetingHint: recordMeetingHint)
+    }
+
+    /// A meeting records or is paused: Record reads Stop Recording.
+    public var meetingOpen: Bool {
+        snapshot.meetings.contains { $0.meetingPhase == .recording || $0.meetingPhase == .paused }
     }
 
     /// Runs an overlay row's target. Window changes apply here; the App's part is returned. An item target pushes
@@ -553,9 +756,14 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .previousPeriod: stepCalendar(by: -1)
             case .nextPeriod: stepCalendar(by: 1)
             case .today: calendarToday()
+            case .scrollToNow: scrollTimelineToNow()
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
+            case .recordMeeting, .stopRecording: return .toggleMeeting
+            case .newChat: return .newChat
+            case .quickAsk: return .quickAsk
+            case .stopAllReplies: return .stopAllReplies
             }
         case .item(let kind, let id):
             open(.item(kind, id))
@@ -568,6 +776,8 @@ public struct LibraryWindowState: Equatable, Sendable {
             lens.query = text
         case .createNote(let title):
             return .createNote(title: title)
+        case .ask(let text):
+            return .ask(text)
         }
         return nil
     }
@@ -589,34 +799,32 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
                 confirm: "Remove", isDestructive: false)
-        case .deleteNow(let id):
-            let title = trash.first { $0.id == id }?.title ?? ""
+        case .deleteNow(let id, let kind):
+            let title = trash.first { $0.id == id && $0.kind == kind }?.title ?? ""
+            let message =
+                kind == .chat
+                ? "This deletes the chat, its messages, replies and unshared attachments. This can't be undone."
+                : "This can't be undone."
             return LibraryAlertCopy(
-                title: "Delete '\(title)' now?", message: "This can't be undone.", confirm: "Delete Now",
+                title: "Delete '\(title)' now?", message: message, confirm: "Delete Now",
                 isDestructive: true)
         case .emptyTrash:
+            let chats = trash.filter { $0.kind == .chat }.count
+            let lost =
+                switch chats {
+                case 0: ""
+                case 1: "This deletes the chat, its messages, replies and unshared attachments. "
+                default: "This deletes the chats, their messages, replies and unshared attachments. "
+                }
             return LibraryAlertCopy(
-                title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
+                title: "Erase \(trashCount) now?", message: lost + "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
-        case .undoUnavailable(let reason):
+        case .deleteChat(_, let title):
             return LibraryAlertCopy(
-                title: "Nothing was undone", message: reason, confirm: "OK", isDestructive: false)
-        case .undoKeptLaterChange:
-            return LibraryAlertCopy(
-                title: "Part of this change was kept",
-                message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
-                isDestructive: false)
-        case .revertFailed(let isRedo, let hasInverse):
-            let inverse = isRedo ? "Undo" : "Redo"
-            let message =
-                hasInverse
-                ? "\(inverse) is available for the steps Halo completed."
-                : "This attempt added no \(inverse) command."
-            return LibraryAlertCopy(
-                title: isRedo ? "Redo stopped" : "Undo stopped", message: message, confirm: "OK", isDestructive: false)
-        case .changeNotMade(let reason):
-            return LibraryAlertCopy(
-                title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)
+                title: "Delete “\(title)” immediately?",
+                message: "All messages, versions, replies, and attachments in this chat will be removed. "
+                    + "This cannot be undone.",
+                confirm: "Delete Immediately", isDestructive: true)
         }
     }
 }

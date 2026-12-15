@@ -12,10 +12,22 @@ public struct PaletteContext: Equatable, Sendable {
     public var copyLastTranscriptHint: String?
     /// True while the dictation controller holds a last transcript.
     public var hasLastTranscript: Bool
+    /// True while a meeting records or is paused: the palette offers Stop Recording Meeting.
+    public var meetingOpen: Bool
+    /// The recorded Record Meeting chord as text, or nil when nothing is recorded.
+    public var recordMeetingHint: String?
+    /// True while some Ask chat writes or waits, so Stop All can act (add-ask D16).
+    public var askWorking: Bool
+    /// The registered Quick Ask chord as text, or nil while it is not registered.
+    public var quickAskHint: String?
+    /// True when the window draws a Timeline rail with the now line (improve-timeline D9).
+    public var canScrollToNow: Bool
 
     public init(
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
-        availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil
+        availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false,
+        copyLastTranscriptHint: String? = nil, askWorking: Bool = false, quickAskHint: String? = nil,
+        canScrollToNow: Bool = false, meetingOpen: Bool = false, recordMeetingHint: String? = nil
     ) {
         self.registry = registry
         self.section = section
@@ -23,6 +35,11 @@ public struct PaletteContext: Equatable, Sendable {
         self.availableModes = availableModes ?? LibraryViewMode.modes(for: section)
         self.hasLastTranscript = hasLastTranscript
         self.copyLastTranscriptHint = copyLastTranscriptHint
+        self.meetingOpen = meetingOpen
+        self.recordMeetingHint = recordMeetingHint
+        self.askWorking = askWorking
+        self.quickAskHint = quickAskHint
+        self.canScrollToNow = canScrollToNow
     }
 }
 
@@ -38,9 +55,16 @@ public enum PaletteCommand: Hashable, Sendable {
     case previousPeriod
     case nextPeriod
     case today
+    /// Scrolls the Timeline rail back to the now line (improve-timeline D9). Not "Today", which is a Lens range.
+    case scrollToNow
     case openSettings
     case diagnostics
     case copyLastTranscript
+    case recordMeeting
+    case stopRecording
+    case newChat
+    case quickAsk
+    case stopAllReplies
 
     public var title: String {
         switch self {
@@ -52,9 +76,15 @@ public enum PaletteCommand: Hashable, Sendable {
         case .previousPeriod: "Previous Period"
         case .nextPeriod: "Next Period"
         case .today: "Today"
+        case .scrollToNow: "Scroll to Now"
         case .openSettings: "Open Settings"
         case .diagnostics: "Halo Diagnostics"
         case .copyLastTranscript: "Copy Last Transcript"
+        case .recordMeeting: "Record Meeting"
+        case .stopRecording: "Stop Recording Meeting"
+        case .newChat: "New Chat"
+        case .quickAsk: "Quick Ask"
+        case .stopAllReplies: "Stop All"
         }
     }
 
@@ -67,7 +97,11 @@ public enum PaletteCommand: Hashable, Sendable {
         case .searchLibrary: LibraryShortcuts.searchLibrary.display
         case .openSettings: LibraryShortcuts.settings.display
         case .copyLastTranscript: context.copyLastTranscriptHint
-        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .diagnostics: nil
+        case .recordMeeting, .stopRecording: context.recordMeetingHint
+        case .newChat: LibraryShortcuts.newAskChat.display
+        case .quickAsk: context.quickAskHint
+        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .scrollToNow, .diagnostics, .stopAllReplies:
+            nil
         }
     }
 
@@ -78,13 +112,21 @@ public enum PaletteCommand: Hashable, Sendable {
         let modes = context.availableModes
         if modes.count > 1 { commands += modes.map(PaletteCommand.viewAs) }
         commands.append(.searchLibrary)
+        if registry.shipped.contains(.meetings) {
+            commands.append(context.meetingOpen ? .stopRecording : .recordMeeting)
+        }
         if registry.shipped.contains(.trash) { commands.append(.showTrash) }
         if registry.shipped.contains(.folders) { commands.append(.newFolder) }
         if context.mode == .calendar && modes.contains(.calendar) {
             commands += [.previousPeriod, .nextPeriod, .today]
         }
+        if context.canScrollToNow { commands.append(.scrollToNow) }
         commands += [.openSettings, .diagnostics]
         if context.hasLastTranscript { commands.append(.copyLastTranscript) }
+        if registry.shipped.contains(.ask) {
+            commands += [.newChat, .quickAsk]
+            if context.askWorking { commands.append(.stopAllReplies) }
+        }
         return commands
     }
 }
@@ -100,6 +142,8 @@ public struct OverlayRow: Equatable, Sendable, Identifiable {
         case search(String)
         /// Creates a note with this title and opens it (add-notes-editor D18).
         case createNote(String)
+        /// Opens Ask with this text in the composer (add-ask D16), the palette's last row.
+        case ask(String)
     }
 
     public let target: Target
@@ -118,7 +162,7 @@ public struct OverlayCatalog: Sendable {
 
     public init(snapshot: LibrarySnapshot, registry: LibrarySectionRegistry) {
         // Dictations have no title; search finds them.
-        items = snapshot.items(of: registry.visibleKinds.subtracting([.dictation]))
+        items = snapshot.items(of: registry.kinds(in: .home).subtracting([.dictation]))
         folders = registry.shipped.contains(.folders) ? snapshot.folders : []
         tags = registry.shipped.contains(.tags) ? snapshot.tags : []
     }
@@ -153,7 +197,7 @@ public struct CommandOverlayState: Sendable {
     /// dictations alone, which have no title, typed words end in "Search for ...".
     public var prompt: String {
         guard mode == .palette else { return "Open a note, folder or tag" }
-        let titled = !context.registry.visibleKinds.subtracting([.dictation]).isEmpty
+        let titled = !context.registry.kinds(in: .home).subtracting([.dictation]).isEmpty
         return titled ? "Type a command or a title" : "Type a command or search"
     }
 
@@ -254,6 +298,12 @@ public struct CommandOverlayState: Sendable {
         }
         if mode == .palette && !query.isEmpty {
             rows.append(OverlayRow(target: .search(query), title: "Search for '\(query)'", secondary: nil, hint: nil))
+            if context.registry.shipped.contains(.ask) {
+                rows.append(
+                    OverlayRow(
+                        target: .ask(query), title: "Ask Halo \u{201C}\(query)\u{201D}", secondary: nil,
+                        hint: nil))
+            }
         }
         if createsNotes && !query.isEmpty && !noteTitleKeys.contains(TitleKey.make(query)) {
             rows.append(

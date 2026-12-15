@@ -1,13 +1,39 @@
 import AppKit
 import QuartzCore
 
-/// The live hourglass. Listening fills it from the bottom. Writing strokes one gold streak around the
+/// The live hourglass. Listening fills it from the bottom under a liquid edge that laps only while the level changes
+/// (`LiquidSurface`); every other state's edge is flat. Writing strokes one gold streak around the
 /// centerline. Ready fills the lower lobe and turns the ribbon halfway, once, while the fill mask stays
 /// upright. Paused freezes the mask and fades to ink-3. A notice is the still ink-3 ribbon with no gold. No shadow
 /// and no filter: gold is the ribbon, not a glow. A model with `reduceMotion` set gets per-state stills instead:
 /// the level steps without easing, writing is the full matte gold ribbon, ready plays no turn and paused does not fade.
+/// In rehearsal (the onboarding demo and practice, which do not listen) the same shapes and motion draw in
+/// `HourglassPalette.rehearsal`, never gold (add-onboarding-shortcuts D6).
 final class HourglassMarkView: NSView {
     var level: (@MainActor () -> Double)?
+    var meterActivity: NotchMeterActivity?
+    private var silence = SilencePause()
+    /// The undrawn ribbon's opacity while gold: the bar's token, or `island.ghostOpacity` on black
+    /// (improve-notch-island D11).
+    var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity {
+        didSet {
+            guard ghostOpacity != oldValue, ghost.animation(forKey: "opacity") == nil else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if ghost.opacity > 0 { ghost.opacity = Float(ghostOpacity) }
+            CATransaction.commit()
+        }
+    }
+    /// The ghost layer's current model opacity, for tests.
+    var ghostLayerOpacity: Float { ghost.opacity }
+    var rehearsal = false {
+        didSet {
+            guard rehearsal != oldValue else { return }
+            applyColors(gold: colorsAreGold)
+        }
+    }
+    private var palette: HourglassPalette { HourglassPalette.of(rehearsal: rehearsal) }
+
     /// The ribbon's height in points, centred in the bounds. Paths are rebuilt at this size, never scaled by a
     /// layer transform. Timings do not change with size.
     var ribbonHeight: CGFloat = HourglassSamples.canvas {
@@ -15,6 +41,7 @@ final class HourglassMarkView: NSView {
             guard ribbonHeight != oldValue else { return }
             applyGeometry()
             layoutLayers()
+            flatWaterline = nil
             setFill(fillFraction)
             if streakWanted {
                 stopStreak()
@@ -26,9 +53,18 @@ final class HourglassMarkView: NSView {
     /// True while the display link samples the level (listening only).
     var isSampling: Bool { link != nil }
     private var kind: FloatingBarKind?
+    private var warmingSince: TimeInterval?
     private var reduced = false
     /// The fill the level mask shows, kept so a new ribbon height can redraw it.
     private var fillFraction: CGFloat = 0
+    /// The fill's mean waterline in points from the bottom of the ribbon box.
+    var fillHeight: CGFloat { ribbonHeight * fillFraction }
+    /// The liquid edge. Only the display link steps it, so every frame the link does not drive is flat.
+    private(set) var surface = LiquidSurface()
+    /// The edge's sample points, reused every frame.
+    private var edgeSamples = LiquidSurface.sampleBuffer()
+    /// The waterline of the flat edge on screen, so an unchanged flat edge writes nothing. Nil while it is a wave.
+    private var flatWaterline: CGFloat?
     /// True while finalizing is still showing the listening ribbon, before the streak.
     private var holdingFill = false
     /// The ribbon height to keep during that hold.
@@ -44,7 +80,8 @@ final class HourglassMarkView: NSView {
     let ink = CAShapeLayer()
     /// Stays axis-aligned. Its mask is the lower-lobe window.
     private let goldWindow = CALayer()
-    let levelMask = CALayer()
+    /// Covers the whole ribbon box. The waterline is in its path.
+    let levelMask = CAShapeLayer()
     /// The gold ribbon, turned with `turn` and clipped by `levelMask`.
     private let goldTurn = CALayer()
     let gold = CAGradientLayer()
@@ -53,6 +90,9 @@ final class HourglassMarkView: NSView {
     private let streakMask = CAShapeLayer()
     let streaks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
     nonisolated(unsafe) private var link: CADisplayLink?
+    #if DEBUG
+        var hasRunningDisplayLink: Bool { link?.isPaused == false }
+    #endif
     private var colorsAreGold = true
     /// Kept when the view leaves its window, so the streak can resume without another model update.
     private var streakWanted = false
@@ -72,7 +112,7 @@ final class HourglassMarkView: NSView {
         layoutLayers()
         if holdingFill {
             setFill(heldFill)
-        } else if case .listening = kind {
+        } else if case .listening = kind, warmingSince == nil {
             setFillFromLevel()
         }
     }
@@ -101,7 +141,10 @@ final class HourglassMarkView: NSView {
         applyColors(gold: colorsAreGold)
     }
 
-    func apply(_ model: FloatingBarModel) {
+    func apply(_ model: FloatingBarModel, warmingSince: TimeInterval? = nil) {
+        // A meeting draws the Listening fill or the Paused freeze; its timer and level never restart the motion.
+        var model = model
+        model.kind = model.kind.glyphKind
         if host.bounds.isEmpty { layoutLayers() }
         let previous = kind
         let wasHolding = holdingFill
@@ -115,7 +158,14 @@ final class HourglassMarkView: NSView {
         holdingFill = hold
         kind = model.kind
         reduced = model.reduceMotion
-        guard previous != model.kind || wasReduced != reduced else {
+        let warmingChanged = self.warmingSince != warmingSince
+        self.warmingSince = warmingSince
+        if warmingChanged, warmingSince == nil {
+            levelMask.removeAnimation(forKey: "drawOn")
+            // A pause or release during warmup must not freeze the expanded warmup mask.
+            setFill(model.fill)
+        }
+        guard previous != model.kind || wasReduced != reduced || warmingChanged else {
             if case .listening = model.kind, hold != wasHolding {
                 if hold {
                     stopLink()
@@ -132,7 +182,11 @@ final class HourglassMarkView: NSView {
         }
         switch model.kind {
         case .listening:
-            showListening()
+            if let warmingSince {
+                showWarming(since: warmingSince)
+            } else {
+                showListening()
+            }
         case .writing where reduced:
             showReducedWriting()
         case .writing where model.showStreak:
@@ -143,9 +197,9 @@ final class HourglassMarkView: NSView {
             showReady()
         case .paused:
             showPaused(frozenFill: sampledFill ?? model.fill)
-        case .notice:
+        case .notice, .meetingNotice:
             showWriting(streak: false)
-        case .hidden:
+        case .hidden, .meeting:
             stopLink()
             streakWanted = false
             stopStreak()
@@ -154,7 +208,7 @@ final class HourglassMarkView: NSView {
 
     // MARK: States
 
-    private func showListening() {
+    private func showGoldRibbon() {
         streakWanted = false
         stopStreak()
         resetTurn()
@@ -163,11 +217,34 @@ final class HourglassMarkView: NSView {
         applyColors(gold: true)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        ghost.opacity = Float(ghostOpacity)
         gold.opacity = 1
         ink.opacity = 0
         goldWindow.isHidden = false
         CATransaction.commit()
+    }
+
+    private func showWarming(since start: TimeInterval) {
+        stopLink()
+        sampledFill = nil
+        showGoldRibbon()
+        // Grow the gold mask symmetrically from a visible waist on the first frame, without a meter link.
+        setFill(1)
+        let waist = 3 * scaleFactor
+        let draw = CABasicAnimation(keyPath: "path")
+        draw.fromValue = CGPath(
+            rect: CGRect(x: 0, y: (ribbonHeight - waist) / 2, width: ribbonHeight, height: waist), transform: nil)
+        draw.toValue = CGPath(rect: CGRect(x: 0, y: 0, width: ribbonHeight, height: ribbonHeight), transform: nil)
+        draw.beginTime = levelMask.convertTime(start, from: nil)
+        draw.duration = HaloTokens.Motion.drawOn
+        // Hold the final frame until Listening takes over; it removes this animation before metering.
+        draw.fillMode = .both
+        draw.isRemovedOnCompletion = false
+        levelMask.add(draw, forKey: "drawOn")
+    }
+
+    private func showListening() {
+        showGoldRibbon()
         if holdingFill {
             stopLink()
             setFill(heldFill)
@@ -222,7 +299,7 @@ final class HourglassMarkView: NSView {
         applyColors(gold: true)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        ghost.opacity = Float(ghostOpacity)
         gold.opacity = 1
         ink.opacity = 0
         goldWindow.isHidden = false
@@ -249,7 +326,7 @@ final class HourglassMarkView: NSView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             ghost.colors = [inkColor, inkColor]
-            ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+            ghost.opacity = Float(ghostOpacity)
             gold.colors = [inkColor, inkColor]
             gold.opacity = 1
             ink.opacity = 0
@@ -289,7 +366,9 @@ final class HourglassMarkView: NSView {
         gold.shadowOpacity = 0
         configureGradient(gold)
         goldWindow.mask = levelMask
-        levelMask.backgroundColor = NSColor.black.cgColor
+        levelMask.fillRule = .nonZero
+        levelMask.fillColor = NSColor.black.cgColor
+        levelMask.shadowOpacity = 0
         goldWindow.addSublayer(goldTurn)
         goldTurn.addSublayer(gold)
         host.addSublayer(goldWindow)
@@ -343,9 +422,9 @@ final class HourglassMarkView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         place(host, in: box)
-        for sub in [turn, ghost, ghostMask, ink, goldWindow, goldTurn, gold, goldMask, streakHost, streakMask]
-            + streaks
-        {
+        for sub in [
+            turn, ghost, ghostMask, ink, goldWindow, levelMask, goldTurn, gold, goldMask, streakHost, streakMask,
+        ] + streaks {
             place(sub, in: local)
         }
         root.masksToBounds = false
@@ -364,23 +443,21 @@ final class HourglassMarkView: NSView {
         gradient.endPoint = CGPoint(x: 0.5, y: 0)
     }
 
+    /// `gold` is the fill state (listening, ready); otherwise the writing body color. Rehearsal swaps the tokens.
     private func applyColors(gold useGold: Bool) {
-        let inkColor = resolve(HaloTokens.Color.ink3)
-        let colors = useGold ? markColors() : [inkColor, inkColor]
+        let palette = palette
+        let bodyColor = resolve(palette.body)
+        let colors = useGold ? palette.fill.map(resolve) : [bodyColor, bodyColor]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ghost.colors = colors
         gold.colors = colors
-        ink.fillColor = inkColor
-        let mark = resolve(HaloTokens.Color.markLight)
+        ink.fillColor = bodyColor
+        let streak = resolve(palette.streak)
         for shape in streaks {
-            shape.strokeColor = mark
+            shape.strokeColor = streak
         }
         CATransaction.commit()
-    }
-
-    private func markColors() -> [CGColor] {
-        [resolve(HaloTokens.Color.markLight), resolve(HaloTokens.Color.markShadow)]
     }
 
     private func resolve(_ token: ColorToken) -> CGColor {
@@ -392,29 +469,47 @@ final class HourglassMarkView: NSView {
         return color
     }
 
+    /// Fills to `fill` under a flat edge: every state but live listening.
     private func setFill(_ fill: CGFloat) {
         fillFraction = min(1, max(0, fill))
-        let height = ribbonHeight * fillFraction
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        levelMask.bounds = CGRect(x: 0, y: 0, width: ribbonHeight, height: height)
-        levelMask.position = CGPoint(x: ribbonHeight / 2, y: height / 2)
-        CATransaction.commit()
+        flattenEdge()
     }
 
-    private func setFillFromLevel() {
+    private func flattenEdge() {
+        surface.reset()
+        drawFill()
+    }
+
+    /// Follows the level. Only a display link frame passes its time and moves the surface; a layout pass redraws it.
+    private func setFillFromLevel(frame time: TimeInterval? = nil) {
         let reading = level?() ?? FloatingBarMotion.stoppedLevelDBFS
         // stop() and pauseInput() assign the floor at once. A live meter reaches empty through -60 first.
-        guard reading.isFinite, reading > FloatingBarMotion.stoppedLevelDBFS else { return }
-        let fill = FloatingBarReducer.fillFraction(reading)
-        sampledFill = fill
-        setFill(fill)
+        if reading.isFinite, reading > FloatingBarMotion.stoppedLevelDBFS {
+            fillFraction = FloatingBarReducer.fillFraction(reading)
+            sampledFill = fillFraction
+        }
+        // The held fill still steps the surface, so a wave never freezes under a stopped meter.
+        if let time, !reduced { surface.step(fill: fillFraction, at: time) }
+        drawFill()
+    }
+
+    private func drawFill() {
+        let waterline = fillHeight
+        let amplitude = surface.amplitude(waterline: waterline, ribbonHeight: ribbonHeight)
+        guard amplitude > 0 || flatWaterline != waterline else { return }
+        flatWaterline = amplitude > 0 ? nil : waterline
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        levelMask.path = LiquidSurface.path(
+            side: ribbonHeight, waterline: waterline, amplitude: amplitude, phase: surface.phase,
+            samples: &edgeSamples)
+        CATransaction.commit()
     }
 
     private func fadeFillsToInk() {
         let inkColor = resolve(HaloTokens.Color.ink3)
         colorsAreGold = false
-        fade(ghost, color: inkColor, opacity: Float(FloatingBarMotion.ghostOpacity))
+        fade(ghost, color: inkColor, opacity: Float(ghostOpacity))
         fade(gold, color: inkColor, opacity: 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -496,7 +591,7 @@ final class HourglassMarkView: NSView {
             (widths.1, head * 0.62, head * 0.28),
             (widths.2, head * 0.34, head * 0.55),
         ]
-        let mark = resolve(HaloTokens.Color.markLight)
+        let mark = resolve(palette.streak)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         streakHost.isHidden = false
@@ -539,17 +634,24 @@ final class HourglassMarkView: NSView {
         let link = displayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+        meterActivity?.onWake = { [weak self] in
+            guard let self, let link = self.link else { return }
+            self.silence = SilencePause()
+            link.isPaused = false
+        }
     }
 
     private func stopLink() {
         link?.invalidate()
         link = nil
+        silence = SilencePause()
+        flattenEdge()
     }
 
     /// The link keeps the view alive until `invalidate`. A link created before the view has a window
     /// is replaced once the view is on a display, so the callback follows that display.
     private func restoreMotion() {
-        if case .listening = kind, !holdingFill {
+        if case .listening = kind, warmingSince == nil, !holdingFill {
             stopLink()
             startLink()
         }
@@ -557,15 +659,63 @@ final class HourglassMarkView: NSView {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard case .listening = kind, !holdingFill else {
+        guard case .listening = kind, warmingSince == nil, !holdingFill else {
             stopLink()
             return
         }
-        setFillFromLevel()
+        sampleMeterFrame(at: link.timestamp)
+    }
+
+    func sampleMeterFrame(at time: TimeInterval) {
+        guard let link, !link.isPaused else { return }
+        setFillFromLevel(frame: time)
+        if let meterActivity {
+            // The capture gate's wake is independent of both display frames and the no-input cue.
+            silence.update(gateOpen: meterActivity.gateOpen(), gateOpened: false, now: time)
+            if silence.isPaused {
+                // The last frame before the pause stays on screen, so it is flat.
+                flattenEdge()
+                link.isPaused = true
+            }
+        }
     }
 
     private static func holdsListeningFill(_ model: FloatingBarModel) -> Bool {
         if case .listening = model.kind, model.finalizingSince != nil { return true }
         return false
+    }
+}
+
+/// The hourglass's colors (add-onboarding-shortcuts D6). Live: the matte gold two-stop fill and an ink-3 body with a
+/// gold streak. Rehearsal, for motion that is not listening: a graphite fill and a `border` body with an
+/// `on-graphite` streak (4.20:1 light, 4.84:1 dark, 6.26:1 and 3.17:1 with Increase Contrast, `rehearsal_streak_3`),
+/// so gold keeps meaning only that Halo is listening.
+struct HourglassPalette: Equatable {
+    /// The listening and ready fill, top stop first.
+    let fill: [ColorToken]
+    /// The writing ribbon.
+    let body: ColorToken
+    /// The writing figure-eight.
+    let streak: ColorToken
+
+    static let live = HourglassPalette(
+        fill: [HaloTokens.Color.markLight, HaloTokens.Color.markShadow], body: HaloTokens.Color.ink3,
+        streak: HaloTokens.Color.markLight)
+    static let rehearsal = HourglassPalette(
+        fill: [HaloTokens.Color.graphite, HaloTokens.Color.graphite], body: HaloTokens.Color.border,
+        streak: HaloTokens.Color.onGraphite)
+
+    static func of(rehearsal: Bool) -> HourglassPalette { rehearsal ? .rehearsal : .live }
+
+    /// The tint for a Reduce Motion still in rehearsal: the fill for listening and ready, the body for writing;
+    /// nil keeps the still's own colors (live, paused, notices).
+    func stillTint(for kind: FloatingBarKind) -> ColorToken? {
+        guard self == .rehearsal else { return nil }
+        switch kind {
+        case .listening, .ready: return fill[0]
+        case .writing: return body
+        // The rehearsal bar never shows a meeting (add-meeting-capture D15).
+        case .paused, .notice, .hidden, .meeting, .meetingNotice: return nil
+        }
     }
 }

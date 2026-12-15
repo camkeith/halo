@@ -32,8 +32,17 @@ public enum HaloFonts {
         }
     }
 
+    /// An AppKit font for a bundled face (Archivo, Martian Mono) at `size`, for AppKit text such as a menu item's
+    /// timer; system faces return the system font at that size.
+    public static func nsFont(_ style: TypeStyle, size: CGFloat) -> NSFont {
+        switch style.face {
+        case .archivo, .martianMono: ctFont(for: style, size: size) as NSFont
+        case .sfPro, .newYork: .systemFont(ofSize: size)
+        }
+    }
+
     /// A bundled face with both variation axes set; the files' default instances are not the ones we want.
-    static func ctFont(for style: TypeStyle) -> CTFont {
+    static func ctFont(for style: TypeStyle, size: CGFloat? = nil) -> CTFont {
         let wdthAxis = 0x7764_7468
         let wghtAxis = 0x7767_6874
         let attributes: [CFString: Any] = [
@@ -41,7 +50,7 @@ public enum HaloFonts {
             kCTFontVariationAttribute: [wdthAxis: style.wdth ?? 0, wghtAxis: style.wght ?? 0],
         ]
         let descriptor = CTFontDescriptorCreateWithAttributes(attributes as CFDictionary)
-        return CTFontCreateWithFontDescriptor(descriptor, style.size, nil)
+        return CTFontCreateWithFontDescriptor(descriptor, size ?? style.size, nil)
     }
 }
 

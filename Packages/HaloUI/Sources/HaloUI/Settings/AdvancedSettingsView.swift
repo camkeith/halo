@@ -1,28 +1,33 @@
 import SwiftUI
 
-/// What the Advanced pane shows besides its fixed rows: the fineness line switch (add-dictation-history D6).
+/// What the Advanced pane shows besides its fixed rows: the fineness line switch (add-dictation-history D6) and Copy
+/// Report's confirmation.
 public struct AdvancedSettingsViewState: Sendable, Equatable {
     public var showFineness: Bool
+    /// Copy Report just put the report on the clipboard; the button reads "Copied" for
+    /// `DiagnosticsViewState.copiedDuration`, as in Diagnostics.
+    public var reportCopied: Bool
 
-    public init(showFineness: Bool = true) {
+    public init(showFineness: Bool = true, reportCopied: Bool = false) {
         self.showFineness = showFineness
+        self.reportCopied = reportCopied
     }
+
+    public var copyReportTitle: String { reportCopied ? DiagnosticsViewState.copiedTitle : "Copy Report" }
 }
 
 /// Advanced: Diagnostics, Copy Report, what the logs contain, the fineness line, and reset of the settings that exist.
 public struct AdvancedSettingsView: View {
     public static let diagnosticsTitle = "Diagnostics"
     public static let openDiagnosticsTitle = "Open Diagnostics"
-    public static let copyReportTitle = "Copy Report"
     public static let logs =
         "Halo's logs stay on this Mac. They never contain what you said, what you wrote, or your clipboard."
     public static let dictationsTitle = "Dictations"
     public static let finenessTitle = "Show how much Halo changed"
     public static let finenessLine = "Shows \"96% your words, 4% cleaned up\" under each dictation."
-    public static let resetTitle = "Reset All Settings"
-    public static let resetConfirm =
-        "Reset dictation, dictation history and the speech engine choice to their defaults? Downloaded models "
-        + "stay, and Halo asks before deleting any dictation."
+    /// The same action as Privacy's, with the same name and question.
+    public static let resetTitle = PrivacySettingsViewState.resetSettingsTitle
+    public static let resetConfirm = PrivacySettingsViewState.resetSettingsConfirm
 
     private let state: AdvancedSettingsViewState
     private let actions: AdvancedSettingsActions
@@ -37,7 +42,7 @@ public struct AdvancedSettingsView: View {
         SettingsPane {
             Section {
                 Button(Self.openDiagnosticsTitle) { actions.showDiagnostics() }
-                Button(Self.copyReportTitle) { actions.copyReport() }
+                Button(state.copyReportTitle) { actions.copyReport() }
             } header: {
                 Text(Self.diagnosticsTitle)
             }
@@ -58,11 +63,15 @@ public struct AdvancedSettingsView: View {
                 Button(Self.resetTitle, role: .destructive) { confirmReset = true }
             }
         }
-        .confirmationDialog(Self.resetTitle, isPresented: $confirmReset, titleVisibility: .visible) {
-            Button(Self.resetTitle, role: .destructive) { actions.resetSettings() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(Self.resetConfirm)
+        // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119).
+        .sheet(isPresented: $confirmReset) {
+            HaloDestructiveConfirmation(
+                title: Self.resetTitle, message: Self.resetConfirm, confirmTitle: Self.resetTitle,
+                cancel: { confirmReset = false },
+                confirm: {
+                    actions.resetSettings()
+                    confirmReset = false
+                })
         }
     }
 }

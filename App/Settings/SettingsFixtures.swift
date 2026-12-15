@@ -20,11 +20,17 @@
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
             scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
-            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            general: GeneralSettingsViewState? = nil,
+            privacy: PrivacySettingsViewState? = nil, scrollPrivacyToMeetings: Bool = false,
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
-            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil,
+            meetings: MeetingsSettingsViewState = meetingsState(installed: false),
+            language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
+            scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
+            showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
+            acknowledgementsRequest: Int = 0,
             notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true
         ) -> NSWindow {
             var dictationState = SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US"))
@@ -38,37 +44,50 @@
                 },
                 appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
             let general = GeneralSettingsView(
-                state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+                state: general ?? GeneralSettingsViewState(loginItem: loginItem, updates: updates),
+                actions: GeneralSettingsActions())
             let dictionaryView = DictionarySettingsView(
                 state: dictionary, actions: DictionarySettingsActions(), opening: opening)
             let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
-            let alwaysOn = AlwaysOnSettingsView(
-                state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
-                actions: AlwaysOnSettingsActions())
-            let notes = NotesSettingsView(
+            let meetingsPane = MeetingsSettingsView(
+                state: meetings, actions: MeetingsSettingsActions(),
+                recorder: {
+                    AnyView(FixtureRecorder(text: SettingsInputs.shortcutText(.recordMeeting, lookup: shortcuts)))
+                })
+            // A check's track is drawn frozen at its first frame (add-model-self-test D15).
+            let notesPane = NotesSettingsView(
                 state: notes, actions: NotesSettingsActions(), recorder: { AnyView(FixtureRecorder(text: nil)) })
             let models = ModelsSettingsView(
                 state: models
                     ?? modelsState(
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
-                actions: ModelsSettingsActions(), languageModels: language?.input)
+                actions: ModelsSettingsActions(), languageModels: language?.input,
+                selectedLanguageModel: selectedLanguageModel, opening: modelsOpening
+            )
+            .environment(\.checkTrackFrozen, true)
             let privacy = PrivacySettingsView(
-                state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
+                state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false),
+                scrollToMeetings: scrollPrivacyToMeetings)
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
-            let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
-            let window = SettingsWindowController.makeWindow(tabs: [
+            var aboutActions = AboutSettingsActions(openThirdPartyNotices: {})
+            if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
+            let about = AboutSettingsView(
+                state: aboutState, actions: aboutActions, acknowledgementsRequest: acknowledgementsRequest)
+            var panes: [SettingsWindowController.Tab] = [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
                 .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
                 .init(label: "Snippets", symbol: "text.badge.plus", view: AnyView(snippetsView)),
-                .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
-                .init(label: "Notes", symbol: "note.text", view: AnyView(notes)),
+                .init(label: "Meetings", symbol: "video", view: AnyView(meetingsPane)),
+                .init(label: "Notes", symbol: "note.text", view: AnyView(notesPane)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
-            ])
+            ]
+            if let ask { panes.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 4) }
+            let window = SettingsWindowController.makeWindow(tabs: panes, selectedIndex: ask == nil ? 1 : 4)
             if startsAtBottom { scrollToEnd(window) }
             if let offset { scroll(window, to: offset) }
             return window
@@ -115,11 +134,157 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
+        /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
+        /// The Meetings pane at its model rows, or with `atTop` at its first rows (detection and auto-stop).
+        static func meetingsWindow(installed: Bool, atTop: Bool = false) -> NSWindow {
+            let window = SettingsFixtures.window(
+                dictation, startsAtBottom: !atTop, meetings: meetingsState(installed: installed))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
+            return window
+        }
+
+        /// General in a Distribution build with feed settings: the Updates rows, online or Offline (D6).
+        static func generalUpdatesWindow(offline: Bool) -> NSWindow {
+            let window = SettingsFixtures.window(dictation, updates: .init(automatic: !offline, offline: offline))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            scrollToEnd(window)
+            return window
+        }
+
+        /// General with the Notices rows changed from their defaults, or with Halo's menu bar icon behind the camera
+        /// (improve-notch-island D7, D20).
+        static func generalNoticesWindow(iconHidden: Bool = false) -> NSWindow {
+            let notices = GeneralSettingsViewState.Notices(
+                showAttention: true, showBackground: false, keep: .longer, announceListening: .always)
+            let general = GeneralSettingsViewState(
+                loginItem: .enabled, menuBarIconHidden: iconHidden,
+                notices: iconHidden ? GeneralSettingsViewState.Notices() : notices)
+            // The hidden-icon line is in the Menu bar section at the pane's end.
+            let window = SettingsFixtures.window(dictation, startsAtBottom: iconHidden, general: general)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            return window
+        }
+
+        /// Dictation scrolled to the Notch rows, with the two notch chords bound (D20). `historyOn` false is
+        /// Privacy keeping no dictations, which disables Show recent dictations.
+        static func notchWindow(historyOn: Bool = true) -> NSWindow {
+            window(notchInputs(historyOn: historyOn), shortcuts: notchShortcuts, startsAtBottom: true)
+        }
+
+        /// Dictation scrolled to the four notch shortcut rows (D20).
+        static func notchShortcutsWindow() -> NSWindow {
+            window(
+                notchInputs(historyOn: true), shortcuts: notchShortcuts,
+                scrollsTo: DictationSettingsViewState.Shortcut.showHaloControls.id)
+        }
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
-        static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
         static func notesWindow() -> NSWindow { paneWindow(5) }
+
+        /// Settings › Ask with no language model yet: Get Model…, defaults, web search None.
+        static func askDefaultsWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none))
+        }
+
+        /// Settings › Ask with models to choose from and the shortcut row.
+        static func askModelsWindow() -> NSWindow {
+            let choices: [AskSettingsView.ModelChoice] = [
+                .init(id: nil, title: "Same as main model (Qwen3.5 9B)"),
+                .init(id: "qwen35-4b", title: "Qwen3.5 4B"), .init(id: "qwen35-9b", title: "Qwen3.5 9B"),
+            ]
+            return window(dictation, ask: askPane(choices: choices, web: .none, shortcut: true))
+        }
+
+        /// Settings › Ask with SearXNG or Exa chosen, the leaves-this-Mac footer under them.
+        static func askWebWindow(_ provider: AskWebProviderSettings.Provider) -> NSWindow {
+            let window = window(dictation, ask: askPane(choices: [], web: provider))
+            scrollToEnd(window)
+            return window
+        }
+
+        /// macOS refused the Quick Ask chord: the sentence names it under the open recorder (add-ask D12).
+        static func askChordRefusedWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none, shortcut: true, refused: true))
+        }
+
+        /// Shortening Keep chats asks first with the count.
+        static func askRetentionWindow() -> NSWindow {
+            window(
+                dictation,
+                ask: askPane(
+                    choices: [], web: .none, keep: .ninetyDays,
+                    question: .init(choice: .ninetyDays, count: 12)))
+        }
+
+        static func askDeleteAllWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none, confirmsDeleteAll: true))
+        }
+
+        private final class FixtureCredentials: AskWebCredentialStore {
+            let saved: Bool
+            init(saved: Bool) { self.saved = saved }
+            func hasExaKey() throws -> Bool { saved }
+            func readExaKey() throws -> String? { saved ? "fixture" : nil }
+            func saveExaKey(_ key: String) throws {}
+            func removeExaKey() throws -> Bool { saved }
+        }
+
+        private static func askPane(
+            choices: [AskSettingsView.ModelChoice], web: AskWebProviderSettings.Provider, shortcut: Bool = false,
+            refused: Bool = false, keep: AskSettingsView.KeepChats = .forever,
+            question: AskSettingsView.RetentionQuestion? = nil, confirmsDeleteAll: Bool = false
+        ) -> AskSettingsView {
+            let suite = "halo-fixture-ask-web-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
+            defaults.removePersistentDomain(forName: suite)
+            let provider = AskWebProviderSettings(
+                defaults: defaults, credentials: FixtureCredentials(saved: web == .exa))
+            provider.select(web)
+            if web == .searxng { try? provider.saveInstance("https://search.example.org") }
+            let shortcutRows: AnyView? =
+                shortcut
+                ? AnyView(
+                    Group {
+                        Toggle("Ask from any app", isOn: .constant(true))
+                        LabeledContent("Quick Ask shortcut") { FixtureRecorder(text: refused ? "" : "⌃⌘K") }
+                        if refused {
+                            Text(AskSettingsHost.refusedLine("⌃⌘K")).font(.footnote)
+                        }
+                    }) : nil
+            return AskSettingsView(
+                modelChoices: choices, model: .constant(nil), idleTimeout: .constant(AskSettings.defaultIdleTimeout),
+                keepChats: .constant(keep), retentionQuestion: question,
+                storage: AskSettingsHost.storageLine(312_000_000), shortcut: shortcutRows,
+                webSearchSection: AnyView(AskWebProviderSettingsSection(settings: provider)), getModel: {},
+                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll)
+        }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(6, language: language, scrollTo: offset)
+        }
+
+        /// Settings › Meetings on a fresh defaults suite: the three switches on, Meeting audio and Calendar not set
+        /// up, and the two meeting models missing or installed (add-meeting-capture D17).
+        static func meetingsState(installed: Bool) -> MeetingsSettingsViewState {
+            let name = "halo-meetings-fixture"
+            let defaults = UserDefaults(suiteName: name)!
+            defaults.removePersistentDomain(forName: name)
+            let settings = MeetingSettings(defaults: defaults)
+            let models = ModelRegistry.meetings.map { spec in
+                MeetingModelRows.row(spec, readiness: installed ? .ready(URL(filePath: "/")) : .missing)
+            }
+            return MeetingsPaneBuilder.state(settings: settings, calendar: .notDetermined, models: models)
+        }
+
+        static func askGetModelWindow() -> NSWindow {
+            var facts = LanguageModelFixtures.none
+            facts.offerEnabled = false
+            let window = SettingsFixtures.window(dictation, language: facts, selectedLanguageModel: facts.tierDefaultID)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
+            return window
+        }
+
+        /// Models in a check state (add-model-self-test D8), scrolled `down` points when the row is below the fold.
+        static func modelsWindow(_ state: ModelsSettingsViewState, down: CGFloat? = nil) -> NSWindow {
+            paneWindow(6, models: state, down: down)
         }
         static func privacyWindow() -> NSWindow { paneWindow(7) }
         static func advancedWindow() -> NSWindow { paneWindow(8) }
@@ -129,6 +294,13 @@
         static func aboutCreditsWindow() -> NSWindow { paneWindow(9, startsAtBottom: true) }
         /// About scrolled so the License section and both of its buttons are in frame (add-license D8).
         static func aboutLicenseWindow() -> NSWindow { paneWindow(9, down: 300) }
+        /// About as Help › Acknowledgements opens it: scrolled to the Acknowledgements section by the pane itself.
+        static func aboutAcknowledgementsWindow() -> NSWindow { paneWindow(9, acknowledgementsRequest: 1) }
+
+        static func aboutSparkleNoticeWindow() -> NSWindow {
+            let window = SettingsFixtures.window(dictation, startsAtBottom: true, showsSparkleNotice: true)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 9
+            return window
 
         /// Dictation scrolled to No text field and its "Also add to Today" row (add-notes-editor D17).
         static func dictationTodayWindow() -> NSWindow {
@@ -144,6 +316,27 @@
             return paneWindow(7, privacy: state)
         }
 
+        /// Privacy's Meetings rows at their default retention windows, or the separate Shorten confirmation.
+        static func privacyMeetingsWindow(shortening: Bool) -> NSWindow {
+            var state = privacyState
+            if shortening {
+                state.meetings = PrivacySettingsViewState.Meetings(
+                    keepAudio: MeetingAudioRetention.sevenDays.rawValue,
+                    confirmation: PrivacySettingsViewState.shortenMeetingAudio(
+                        count: 3, window: MeetingAudioRetention.sevenDays.title))
+            } else {
+                state.meetings = .defaults
+            }
+            let window = SettingsFixtures.window(dictation, privacy: state, scrollPrivacyToMeetings: !shortening)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 7
+            return window
+        }
+
+        /// Advanced just after Copy Report: the button reads "Copied" (issue #181).
+        static func advancedCopiedWindow() -> NSWindow {
+            paneWindow(8, advanced: AdvancedSettingsViewState(reportCopied: true))
+        }
+
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
             paneWindow(8, advanced: AdvancedSettingsViewState(showFineness: false))
@@ -155,11 +348,15 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil, startsAtBottom: Bool = false,
-            down: CGFloat? = nil, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
+            down: CGFloat? = nil, language: LanguageModelFacts? = nil,
+            modelsOpening: ModelsSettingsView.Opening? = nil, scrollTo offset: CGFloat? = nil,
+            acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let window = SettingsFixtures.window(
                 dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
-                opening: opening, editor: editor, models: models, language: language, scrollTo: offset)
+                opening: opening, editor: editor, models: models, meetings: meetingsState(installed: false),
+                language: language, modelsOpening: modelsOpening, scrollTo: offset,
+                acknowledgementsRequest: acknowledgementsRequest)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
             return window
@@ -194,6 +391,30 @@
             return paneWindow(6, models: state, down: installed ? 380 : 300)
         }
 
+        /// Remove on the installed word-boosting model, the pane's confirmation for a speech or cleanup model.
+        static func modelsRemoveSpeechWindow() -> NSWindow {
+            let state = ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .ready)))
+            return paneWindow(6, models: state, modelsOpening: .remove(ModelRegistry.parakeetCtc110m.id))
+        }
+
+        /// Remove… or Discard on a language model.
+        static func modelsWindow(
+            language: LanguageModelFacts, opening: ModelsSettingsView.Opening
+        ) -> NSWindow {
+            paneWindow(6, language: language, modelsOpening: opening)
+        }
+
+        /// Models with Parakeet Ultra failing its check and the English fallback paused on a nearly full disk, each
+        /// row saying what happened with its repair buttons (QA MODELS-2).
+        static func modelsRepairWindow() -> NSWindow {
+            var input = modelsInput(boosting: boostingModel(phase: .missing))
+            input.freeBytes = 200_000_000
+            input.models[0].phase = .failed(ModelStoreFailure.integrity(.checksumMismatch(path: "model")).sentence)
+            input.models[1].phase = .partial(stagedBytes: 300_000_000)
+            input.models[1].checked = true
+            return paneWindow(6, models: ModelsSettingsViewState.make(input), down: 120)
+        }
+
         /// Privacy at its end: the personalization line and the text services row under What leaves this Mac
         /// (add-notes-editor D19).
         static func privacyBottomWindow() -> NSWindow { paneWindow(7, startsAtBottom: true) }
@@ -203,40 +424,121 @@
             ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .missing)))
         }
 
+        /// Parakeet Ultra's check runs (since 7 s ago); S1-mini waits for its turn.
+        static var modelsChecking: ModelsSettingsViewState {
+            checkedModels(ultra: .checking(since: Date() - 7), s1Mini: .queued)
+        }
+
+        /// Parakeet Ultra couldn't start and nothing later passed: the sentence, Check Again and "Use Apple Speech".
+        /// A failed load leaves Ultra out of the routing table, so Automatic's English line names Apple Speech.
+        static var modelsCheckFailed: ModelsSettingsViewState {
+            checkedModels(ultra: ultraFailed(.loadFailed, route: .offer(.appleSpeech)), routedName: "Apple Speech")
+        }
+
+        /// S1-mini waits for its check while Parakeet Ultra's runs; scrolled to the Cleanup section.
+        static var modelsCleanupQueued: ModelsSettingsViewState {
+            checkedModels(ultra: .checking(since: Date() - 7), s1Mini: .queued)
+        }
+
+        /// S1-mini didn't pass its check: the sentence, Check Again, and dictation on Halo's rules.
+        static var modelsCleanupCheckFailed: ModelsSettingsViewState {
+            let spec = ModelRegistry.s1MiniQ4KM
+            let sentence = LedgerRow.checkSentence(
+                name: spec.displayName, failure: .cleanupFailed, cleanup: true, route: .none)
+            return checkedModels(s1Mini: .failed(sentence, fallbackTitle: nil, fallbackChecking: nil))
+        }
+
+        /// How far down the Models pane its Cleanup section starts, past This Mac and the four Speech rows.
+        static let cleanupSectionOffset: CGFloat = 620
+
+        /// "Use Apple Speech" was pressed and its check runs on Ultra's failed row.
+        static var modelsFallbackChecking: ModelsSettingsViewState {
+            checkedModels(
+                ultra: ultraFailed(
+                    .transcriptMismatch, route: .fallbackChecking(engine: .appleSpeech, since: Date() - 7)))
+        }
+
+        /// Parakeet Ultra didn't pass and Parakeet v2 did, so Automatic routes English to v2 (D9).
+        static var modelsFallbackPassed: ModelsSettingsViewState {
+            checkedModels(
+                ultra: ultraFailed(.transcriptMismatch, route: .routed(engine: .parakeetV2, seconds: 0.09)),
+                v2: (.ready, .passed(seconds: 0.09)), routedAround: true)
+        }
+
+        /// A failed Ultra check as `ModelsPaneBuilder.check` maps it: the ledger's sentence and the route's button.
+        private static func ultraFailed(_ failure: ModelSelfTestFailure, route: CheckRoute) -> ModelsSettingsInput.Check
+        {
+            let spec = ModelRegistry.parakeetUltra
+            return .failed(
+                LedgerRow.checkSentence(name: spec.displayName, failure: failure, cleanup: false, route: route),
+                fallbackTitle: route.offerTitle, fallbackChecking: route.fallbackSince)
+        }
+
         /// The Models pane on a Mac with `memoryBytes` (add-llm-service D16), the word-boosting model not downloaded.
         static func modelsState(chip: String, memoryBytes: UInt64) -> ModelsSettingsViewState {
             ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: .missing), chip: chip, memoryBytes: memoryBytes))
         }
 
+        /// Every model ready and checked on this Mac (add-model-self-test D8), with `ultra`, `v2` and `s1Mini` changed.
+        private static func checkedModels(
+            ultra: ModelsSettingsInput.Check = .passed(seconds: 0.07),
+            v2: (phase: ModelsSettingsInput.Phase, check: ModelsSettingsInput.Check) = (.missing, .none),
+            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false,
+            routedName: String? = nil
+        ) -> ModelsSettingsViewState {
+            ModelsSettingsViewState.make(
+                modelsInput(
+                    boosting: boostingModel(phase: .missing), ultra: ultra, v2: v2, s1Mini: s1Mini,
+                    routedAround: routedAround, routedName: routedName))
+        }
+
+        /// The Models pane on this M4 Max with Automatic and English. `routedAround` sends English to Parakeet v2
+        /// around a failed Parakeet Ultra.
         private static func modelsInput(
-            boosting: ModelsSettingsInput.Model, chip: String = "Apple M4 Max", memoryBytes: UInt64 = 51_539_607_552
+            boosting: ModelsSettingsInput.Model, chip: String = "Apple M4 Max", memoryBytes: UInt64 = 51_539_607_552,
+            ultra: ModelsSettingsInput.Check = .passed(seconds: 0.07),
+            v2: (phase: ModelsSettingsInput.Phase, check: ModelsSettingsInput.Check) = (.missing, .none),
+            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false,
+            routedName: String? = nil
         ) -> ModelsSettingsInput {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
-                phase: ModelsSettingsInput.Phase, checked: Bool = true
+                phase: ModelsSettingsInput.Phase, checked: Bool = true, check: ModelsSettingsInput.Check
             ) -> ModelsSettingsInput.Model {
                 ModelsSettingsInput.Model(
                     id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
                     revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
-                    inUse: inUse, phase: phase, checked: checked)
+                    inUse: inUse, phase: phase, checked: checked, check: check)
             }
+            func failed(_ check: ModelsSettingsInput.Check) -> Bool {
+                if case .failed = check { return true }
+                return false
+            }
+            let ultraName = ModelRegistry.parakeetUltra.displayName
+            let v2Name = ModelRegistry.parakeetV2.displayName
+            let routed = routedName ?? (routedAround ? v2Name : ultraName)
+            let ultraID = ModelRegistry.parakeetUltra.id
+            let s1ID = ModelRegistry.s1MiniQ4KM.id
             return ModelsSettingsInput(
                 chip: chip, memoryBytes: memoryBytes, freeBytes: 120_400_000_000,
                 choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
-                routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
+                routedName: routed, appleLanguageNames: ["English", "French", "German"],
                 models: [
                     model(
                         ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
-                        required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
+                        required: ModelsPaneBuilder.requiredReason(ultraID, checkFailed: failed(ultra)),
+                        inUse: routed == ultraName, phase: .ready, check: ultra),
                     model(
                         ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
-                        inUse: false, phase: .missing, checked: false),
+                        inUse: routed == v2Name, phase: v2.phase, checked: v2.phase == .ready, check: v2.check),
                     model(
                         ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
-                        required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
+                        required: ModelsPaneBuilder.requiredReason(s1ID, checkFailed: failed(s1Mini)), inUse: false,
+                        phase: .ready, check: s1Mini),
                     boosting,
-                ])
+                ],
+                routedAroundName: routedAround ? ultraName : nil)
         }
 
         /// The word-boosting model's row as Settings › Models builds it (add-personalization D16).
@@ -356,13 +658,6 @@
             return state
         }
 
-        static var dictionaryImportRefusedState: DictionarySettingsViewState {
-            var state = dictionaryState
-            state.importRefusal = ImportRefusal(
-                message: ImportResult.Refusal.unsupportedFormat.message(for: .dictionary))
-            return state
-        }
-
         /// The sheet editing a snippet with a variable, its preview on the fixed day.
         static var snippetEditor: SnippetEditorState {
             snippetEditor(id: "4", trigger: "booked", expansion: "Booked for {date} at {time}. Reply here: {clipboard}")
@@ -371,6 +666,11 @@
         /// A new snippet whose trigger another snippet uses.
         static var snippetDuplicateEditor: SnippetEditorState {
             snippetEditor(id: nil, trigger: "My Address", expansion: "1 Harbour Street")
+        }
+
+        /// A new snippet whose trigger is a typed shortcut, refused because its punctuation is not spoken.
+        static var snippetTypedShortcutEditor: SnippetEditorState {
+            snippetEditor(id: nil, trigger: ";email", expansion: "sam@example.com")
         }
 
         /// A new snippet one character over the limit.
@@ -430,6 +730,16 @@
             .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
             .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
             .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+            .recordMeeting: MenuKeyEquivalent(keyEquivalent: "r", modifierMask: [.option, .command]),
+        ])
+
+        /// The defaults with Show Halo Controls (⌃⇧⌘N) and Hide While Presenting (⌃⇧⌘H) bound, as they ship.
+        static let notchShortcuts = ShortcutLookup.fixed(menuKeys: [
+            .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
+            .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
+            .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+            .showHaloControls: MenuKeyEquivalent(keyEquivalent: "n", modifierMask: [.control, .shift, .command]),
+            .hideWhilePresenting: MenuKeyEquivalent(keyEquivalent: "h", modifierMask: [.control, .shift, .command]),
         ])
 
         /// The defaults with a Teach Halo chord recorded (add-personalization D13).
@@ -507,6 +817,14 @@
                 backgroundDelivery: .seen, speech: readySpeech, level: -24, apps: apps, cleanupModel: s1Ready)
         }
 
+        /// Everything granted, with the notch chords bound and the recent dictations shelf turned on.
+        static func notchInputs(historyOn: Bool) -> SettingsInputs {
+            SettingsInputs(
+                settings: settings { $0.showRecentDictations = true }, report: OnboardingFixtures.granted,
+                environment: environment, backgroundDelivery: .seen, speech: readySpeech, level: -24, apps: apps,
+                cleanupModel: s1Ready, historyOn: historyOn, shortcuts: notchShortcuts)
+        }
+
         /// Right Command tapped, Control and Option on, German, the Shure microphone, recorded chords.
         static var dictationCustom: SettingsInputs {
             let settings = settings {
@@ -520,6 +838,15 @@
             return SettingsInputs(
                 settings: settings, report: OnboardingFixtures.granted, environment: environment,
                 backgroundDelivery: .seen, speech: readySpeech, level: -18, apps: apps, cleanupModel: s1Ready)
+        }
+
+        /// Control and Option as the dictation key (add-onboarding-shortcuts D2): the fallback toggle is hidden and
+        /// the behavior picker names the keys.
+        static var dictationControlOption: SettingsInputs {
+            SettingsInputs(
+                settings: settings { $0.key = .controlOption }, report: OnboardingFixtures.granted,
+                environment: environment, backgroundDelivery: .seen, speech: readySpeech, level: -24, apps: apps,
+                cleanupModel: s1Ready)
         }
 
         /// Every Status row that can show together: Input Monitoring off on 27.3, Microphone not allowed, chosen apps
@@ -890,24 +1217,16 @@
             return contentWindow(view, size: CatalogListView.size, title: LanguageModelsViewState.catalogTitle)
         }
 
-        /// Remove... on the main model, as the pane's confirmation presents it (an alert).
+        /// Remove… on the main model.
         static func removeWindow() -> NSWindow {
             var facts = installed
             facts.specs = ModelRegistry.languageModels
-            let state = LanguageModelsViewState.make(facts.input)
-            let confirm = state.rows.first { $0.id == large.id }?.confirmRemove
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = confirm?.title ?? ""
-            alert.informativeText = confirm?.message ?? ""
-            alert.addButton(withTitle: confirm?.confirm ?? "Remove").hasDestructiveAction = true
-            alert.addButton(withTitle: LanguageModelsViewState.cancelTitle)
-            alert.layout()
-            alerts.append(alert)
-            return alert.window
+            return SettingsFixtures.modelsWindow(language: facts, opening: .removeLanguageModel(large.id))
         }
 
-        /// Keeps each alert alive while the snapshot run holds its window.
-        private static var alerts: [NSAlert] = []
+        /// Discard on the paused Qwen3-8B download.
+        static func discardWindow() -> NSWindow {
+            SettingsFixtures.modelsWindow(language: downloading, opening: .discard(eight.id))
+        }
     }
 #endif

@@ -3,7 +3,7 @@ import Foundation
 /// The onboarding steps (design.md D4, D12). Welcome and Complete are unnumbered. A later change adds a step as
 /// one case, one view and one line in the App's flow.
 public enum OnboardingStep: String, Sendable, Equatable, CaseIterable, Codable {
-    case welcome, microphone, typing, hotkey, tryIt, anywhere, complete
+    case welcome, microphone, typing, hotkey, tryIt, shortcuts, anywhere, complete
 }
 
 /// A permission step's state (DESIGN.md "Row states", design.md D5).
@@ -54,17 +54,27 @@ public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
     }
 }
 
-/// Why Try it waits for the speech engine, from the ledger (design.md D10 "Readiness").
-public enum WaitReason: String, Sendable, Equatable, CaseIterable {
-    case notDownloaded, downloading, loading, downloadFailed, engineFailed
+/// Why Try it waits for the speech engine, from the ledger (design.md D10 "Readiness"). `engine` is the display
+/// name of the engine Try it will use, so the line matches its ledger row (add-model-self-test D9).
+public enum WaitReason: Sendable, Equatable {
+    /// How the engine's check failed: `couldNotStart` for a load failure or timeout, `didNotPass` for the rest.
+    public enum Failure: Sendable, Equatable, CaseIterable {
+        case couldNotStart, didNotPass
+    }
+
+    case notDownloaded, downloading
+    case loading(engine: String)
+    case downloadFailed
+    case engineFailed(engine: String, failure: Failure)
 
     public var line: String {
         switch self {
         case .notDownloaded: "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."
         case .downloading: "Waiting for the speech model to finish downloading."
-        case .loading: "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."
+        case .loading(let engine): "\(engine) is starting on this Mac. The first start takes up to a minute."
         case .downloadFailed: "The speech model didn't download. Try Again starts the download again."
-        case .engineFailed: "Parakeet Ultra couldn't start."
+        case .engineFailed(let engine, .couldNotStart): "\(engine) couldn't start on this Mac."
+        case .engineFailed(let engine, .didNotPass): "\(engine) didn't pass its check on this Mac."
         }
     }
 }
@@ -79,8 +89,8 @@ public enum TryPhase: Sendable, Equatable {
     /// `level` in dBFS, `elapsed` in seconds.
     case listening(level: Double, elapsed: Double, handsFree: Bool)
     case writing
-    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra;
-    /// `spoken` the words as spoken when cleanup changed them, shown under the result (add-dictation-cleanup D15).
+    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` while
+    /// Ultra loads; `spoken` the words as spoken when cleanup changed them, shown under the result (add-dictation-cleanup D15).
     case result(text: String, hallmark: String, caption: String?, spoken: String? = nil)
     /// One of the three message lines below.
     case message(String)
@@ -146,7 +156,7 @@ public enum AnywhereMessage: Sendable, Equatable {
                 + "clipboard."
         case .ownWindow:
             "That was Halo's own window. Switch to another app, click into a text field, then hold \(key)."
-        case .secureField: "That's a password field, so Halo didn't type there."
+        case .secureField: "That's a password field, so Halo didn't type your words there or keep them."
         case .couldNotType: "Halo couldn't type there, so it copied your words. Press ⌘V to paste."
         case .appNotAllowed(let app):
             "\(app) isn't one of the apps Halo may type into, so Halo copied your words. Press ⌘V to paste."
@@ -156,7 +166,7 @@ public enum AnywhereMessage: Sendable, Equatable {
         case .focusChanged: "Not inserted: you switched apps. Use Paste Last Transcript."
         case .pausedTooLong: "Paused too long, so not inserted. Use Paste Last Transcript."
         case .interrupted: "Interrupted by sleep. Use Paste Last Transcript."
-        case .pasteboardRejected: FloatingBarNotice.pasteboardRejected.message
+        case .pasteboardRejected: "Couldn't write to the clipboard. Use Paste Last Transcript."
         case .microphoneUnavailable: "Microphone unavailable."
         case .noEngine: "The speech model isn't ready yet."
         }
@@ -179,19 +189,27 @@ public struct AnywherePanelContent: Sendable, Equatable {
     public static let backToHaloTitle = "Back to Halo"
 }
 
-/// One model on the plate's ledger (design.md D8).
+/// One model on the plate's ledger (design.md D8; the check states are add-model-self-test D8).
 public struct LedgerRow: Sendable, Equatable, Identifiable {
     public enum Phase: Sendable, Equatable {
         case notDownloaded(totalBytes: Int64)
+        /// The download is queued.
         case queued(totalBytes: Int64)
         case downloading(completed: Int64, total: Int64, bytesPerSecond: Double?, secondsLeft: Double?)
         case verifying
-        case loading
+        /// Verified, waiting for its check on this Mac.
+        case checkQueued
+        /// The check's own work began at `since`.
+        case checking(since: Date)
         case ready(hallmark: String)
+        /// The download failed: Try Again downloads again.
         case failed(message: String)
+        /// The files are verified but the model did not pass its check: Check Again, and the fallback button when
+        /// `fallbackTitle` is set. `fallbackChecking` is when the fallback's own check began, while it runs.
+        case checkFailed(message: String, fallbackTitle: String?, fallbackChecking: Date?)
     }
 
-    /// The model id, passed back to `retryModel` and `toggleModel`.
+    /// The model id, passed back to `retryModel`, `toggleModel`, `checkModelAgain` and `useFallback`.
     public var id: String
     public var name: String
     public var phase: Phase
@@ -199,13 +217,73 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
     public var role: String
     /// Whether this not-yet-downloaded model is in the checklist selection.
     public var checked: Bool
+    /// Seconds a passed check measured on this Mac; nil when nothing was measured.
+    public var seconds: Double?
+    /// The check timed the cleanup model's answer rather than end of speech to text.
+    public var cleanup: Bool
+    /// The row keeps its sentence but shows no Check Again or fallback button, because the step's own buttons
+    /// offer them (Try it while it waits on this row's failed check).
+    public var actionsHidden = false
 
-    public init(id: String, name: String, phase: Phase, role: String = "", checked: Bool = true) {
+    public init(
+        id: String, name: String, phase: Phase, role: String = "", checked: Bool = true, seconds: Double? = nil,
+        cleanup: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.phase = phase
         self.role = role
         self.checked = checked
+        self.seconds = seconds
+        self.cleanup = cleanup
+    }
+
+    /// "0.07 s": the measured time of a ready row.
+    public var measured: String? {
+        guard case .ready = phase, let seconds else { return nil }
+        return ModelCheckCopy.seconds(seconds)
+    }
+
+    /// The help tag of a ready row with a measured time.
+    public var help: String? {
+        guard case .ready = phase, let seconds else { return nil }
+        return ModelCheckCopy.passedHelp(seconds: seconds, cleanup: cleanup)
+    }
+
+    /// When the row draws the check track: its own check, or its fallback's while that runs.
+    public var checkingSince: Date? {
+        switch phase {
+        case .checking(let since): since
+        case .checkFailed(_, _, let fallback?): fallback
+        default: nil
+        }
+    }
+
+    /// The control on the row's trailing side: a failed download offers Try Again (download again), a failed
+    /// check offers Check Again and never Try Again, and a model on this Mac offers removal, with the check glyph
+    /// once it is ready.
+    public enum Control: Sendable, Equatable {
+        case none, tryAgain, checkAgain
+        /// The glyph says where the model stands: the ready check only once its check passed, the pending glyph while
+        /// it waits or is checked.
+        case remove(HealthStatus)
+    }
+
+    public var control: Control {
+        if actionsHidden { return .none }
+        return switch phase {
+        case .failed: .tryAgain
+        case .checkFailed: .checkAgain
+        case .ready: .remove(.ready)
+        case .checkQueued, .checking: .remove(.pending)
+        case .notDownloaded, .queued, .downloading, .verifying: .none
+        }
+    }
+
+    /// The fallback button's title, while no fallback check is running.
+    public var fallbackTitle: String? {
+        guard !actionsHidden, case .checkFailed(_, let title?, nil) = phase else { return nil }
+        return title
     }
 
     /// A checkbox row: the model is not downloaded yet, so the list button is its only download control.
@@ -235,15 +313,16 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
             ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
     }
 
-    /// The Martian Mono status line; nil when the row shows a hallmark or a failure sentence instead.
+    /// The Martian Mono status line: "ready · 0.07 s" (or "ready") over the hallmark; nil while a check is queued
+    /// or running (the track and the timer show it) and when the row shows a failure sentence instead.
     public var statusText: String? {
         switch phase {
         case .notDownloaded(let total), .queued(let total): Self.megabytes(total)
         case .downloading(let completed, let total, _, _):
             "\(String(format: "%.1f", Double(completed) / 1_000_000)) / \(Self.megabytes(total))"
         case .verifying: "verifying SHA-256"
-        case .loading: "loading"
-        case .ready, .failed: nil
+        case .ready: measured.map { "ready · \($0)" } ?? "ready"
+        case .checkQueued, .checking, .failed, .checkFailed: nil
         }
     }
 
@@ -267,25 +346,30 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
         case .queued(let total): "Queued, \(Self.megabytes(total))"
         case .downloading: [statusText, rateText].compactMap { $0 }.joined(separator: ", ")
         case .verifying: "Verifying SHA-256"
-        case .loading: "Loading"
-        case .ready(let hallmark): hallmark
+        case .checkQueued: ModelCheckCopy.waiting
+        case .checking: ModelCheckCopy.checking
+        case .ready(let hallmark): help ?? hallmark
         case .failed(let message): message
+        case .checkFailed(let message, _, _): message
         }
     }
 
-    /// The files are on this Mac: verified, or the engine is starting from those files.
+    /// The files are on this Mac: verified, waiting for or in their check, or ready.
     public var isDownloaded: Bool {
         switch phase {
-        case .ready, .loading: true
+        case .ready, .checkQueued, .checking, .checkFailed: true
         default: false
         }
     }
 
-    /// Posted when the row changes to it: download completion and failures.
+    /// The icon-only remove control's tooltip; the ellipsis says a confirmation follows.
+    public var removeHelp: String { "Remove \(name)\u{2026}" }
+
+    /// Posted when the row changes to it: completion, a passed check and failures.
     public var announcement: String? {
         switch phase {
         case .ready: "\(name) is ready."
-        case .failed(let message): message
+        case .failed(let message), .checkFailed(let message, _, _): message
         default: nil
         }
     }
@@ -300,6 +384,8 @@ public struct CompletionRow: Sendable, Equatable, Identifiable {
         case hallmark
         /// A measured figure in Martian Mono.
         case figure
+        /// The "Your shortcuts" block (add-onboarding-shortcuts D9); the status and value are the key listener's.
+        case shortcuts(HealthStatus)
     }
 
     public var name: String
@@ -330,6 +416,9 @@ public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
     case getStarted, downloadLater, allowMicrophone, waitingForMacOS, `continue`, openSoundSettings
     case openSystemSettings, notNow, allowAllApps, keepChosenApps, quitAndReopen, skip, tryAgain, openHalo
     case holdToTalk, openKeyboardSettings, downloadModels, openPracticeNote, allowTyping
+    /// Try it's engine failed its check (add-model-self-test D9). `useFallback` shows the fallback's own title
+    /// ("Use Apple Speech") through `primaryTitle`.
+    case checkAgain, useFallback
 
     public var title: String {
         switch self {
@@ -352,6 +441,8 @@ public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
         case .downloadModels: "Download Models"
         case .openPracticeNote: "Open a Practice Note"
         case .allowTyping: "Allow Typing"
+        case .checkAgain: ModelCheckCopy.checkAgainTitle
+        case .useFallback: "Use Another Engine"
         }
     }
 }
@@ -389,8 +480,10 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var anywherePhase: AnywherePhase
     /// A dictation typed or copied on the Any app step, so its primary is Continue.
     public var anywhereDone: Bool
-    /// The dictation key's name ("Fn", "Right Option", "Right Command").
+    /// The name of the key Halo tells the user to press (add-onboarding-shortcuts D20): "Fn", "Right Option",
+    /// "Right Command" or "Control and Option".
     public var dictationKey: String
+    public var dictationKeyBlockedByVoiceOver: Bool
     /// The Microphone step's picker (add-dictation D12); no devices hides it.
     public var microphoneChoice: MicrophoneChoice
     public var ledger: [LedgerRow]
@@ -404,6 +497,10 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var guideLines: [String]
     /// The mark's one turn on the window's first appearance in a process (design.md D9).
     public var animateTurn: Bool
+    /// The Shortcuts step (add-onboarding-shortcuts D1); nil on the other steps.
+    public var shortcuts: ShortcutsStepState?
+    /// The sheet Complete's "Your shortcuts" block reads (add-onboarding-shortcuts D9).
+    public var completionSheet: ShortcutSheet?
 
     public init(
         currentStep: OnboardingStep,
@@ -425,6 +522,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         anywherePhase: AnywherePhase = .ready,
         anywhereDone: Bool = false,
         dictationKey: String = "Fn",
+        dictationKeyBlockedByVoiceOver: Bool = false,
         microphoneChoice: MicrophoneChoice = MicrophoneChoice(),
         ledger: [LedgerRow] = [],
         modelDownloadsOffline: Bool = false,
@@ -432,7 +530,9 @@ public struct OnboardingViewState: Sendable, Equatable {
         memoryKnown: Bool = true,
         completion: [CompletionRow] = [],
         guideLines: [String] = [],
-        animateTurn: Bool = false
+        animateTurn: Bool = false,
+        shortcuts: ShortcutsStepState? = nil,
+        completionSheet: ShortcutSheet? = nil
     ) {
         self.currentStep = currentStep
         self.numberedSteps = numberedSteps
@@ -453,6 +553,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.anywherePhase = anywherePhase
         self.anywhereDone = anywhereDone
         self.dictationKey = dictationKey
+        self.dictationKeyBlockedByVoiceOver = dictationKeyBlockedByVoiceOver
         self.microphoneChoice = microphoneChoice
         self.ledger = ledger
         self.modelDownloadsOffline = modelDownloadsOffline
@@ -461,6 +562,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.completion = completion
         self.guideLines = guideLines
         self.animateTurn = animateTurn
+        self.shortcuts = shortcuts
+        self.completionSheet = completionSheet
     }
 
     // MARK: Step index
@@ -473,6 +576,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .typing: typingListName
         case .hotkey: "Input Monitoring"
         case .tryIt: "Try it"
+        case .shortcuts: "Shortcuts"
         case .anywhere: "Any app"
         case .complete: "Complete"
         }
@@ -515,8 +619,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     // MARK: Copy (design.md D13)
 
     private var microphoneDoesLine: String {
-        "Halo listens only when you ask it to: while you hold its key, test it here, or record a meeting. "
-            + "The audio stays on this Mac."
+        "Halo listens only when you ask it to: while you hold its key or test it here. The audio stays on this Mac."
     }
 
     private var microphoneShowsProof: Bool {
@@ -524,19 +627,26 @@ public struct OnboardingViewState: Sendable, Equatable {
     }
 
     /// The hotkey step's and the Any app step's privacy line while the idle listener sees modifier changes only
-    /// (add-dictation D3, D12, D14).
-    public static let modifiersOnlyLine =
-        "When you're not dictating, Halo sees only modifier keys like Fn, never the letters you type."
+    /// (add-dictation D3, D12, D14), naming Fn.
+    public static let modifiersOnlyLine = modifiersOnlyLine(key: "Fn")
 
-    /// "<Key>" in the Any app copy: "Control and Option" while the Globe key does something and the key is Fn,
-    /// as Try it (add-dictation D14).
-    public var keyName: String {
-        globeKey != .doNothing && dictationKey == "Fn" ? "Control and Option" : dictationKey
+    /// The privacy line with the dictation key as its example (add-onboarding-shortcuts D19).
+    public static func modifiersOnlyLine(key: String) -> String {
+        "When you're not dictating, Halo sees only modifier keys like \(key), never the letters you type."
     }
+
+    /// The already-resolved key name. Globe advice does not change which key Halo tells the user to press.
+    public var keyName: String { dictationKey }
 
     /// "Fn key", or "Control and Option keys".
     private var keyNoun: String {
         keyName == "Control and Option" ? "Control and Option keys" : "\(keyName) key"
+    }
+
+    /// The hotkey step's object (add-onboarding-shortcuts D19): "the Right Option key", or "Control and Option".
+    private var hotkeyObject: String {
+        if dictationKeyBlockedByVoiceOver { return "dictation shortcuts" }
+        return keyName == "Control and Option" ? keyName : "the \(keyName) key"
     }
 
     public var headline: String {
@@ -561,18 +671,25 @@ public struct OnboardingViewState: Sendable, Equatable {
             default: return "Let Halo type for you."
             }
         case .hotkey:
-            return permission == .granted ? "Halo can notice the Fn key." : "Let Halo notice the Fn key."
+            return permission == .granted ? "Halo can notice \(hotkeyObject)." : "Let Halo notice \(hotkeyObject)."
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
-            return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
+            if case .waitingForModel(.engineFailed) = tryPhase { return "The speech model needs another try." }
+            if dictationKeyBlockedByVoiceOver { return "Try dictation here." }
+            return "Hold \(keyName) and say hello."
+        case .shortcuts:
+            return "Your shortcuts."
         case .anywhere:
             switch anywherePhase {
             case .typed(let app, _, _): return "Typed into \(app)."
             case .copied(let app): return "Copied for \(app)."
-            case .hotkeyOff: return "Let Halo notice the \(keyNoun)."
+            case .hotkeyOff:
+                return dictationKeyBlockedByVoiceOver
+                    ? "Let Halo notice dictation shortcuts." : "Let Halo notice the \(keyNoun)."
             case .notNoticed: return "Halo didn't notice the \(keyNoun)."
             case .microphoneNeeded: return "Halo can't hear you yet."
+            case .ready where dictationKeyBlockedByVoiceOver: return "VoiceOver uses Control and Option."
             case .ready, .listening, .writing, .message, .waitingForModel: return "Now try it in any app."
             }
         case .complete:
@@ -609,9 +726,12 @@ public struct OnboardingViewState: Sendable, Equatable {
             }
         case .hotkey:
             if permission == .granted { return nil }
+            if dictationKeyBlockedByVoiceOver {
+                return "Input Monitoring lets Halo listen for dictation shortcuts. VoiceOver uses Control and Option."
+            }
             return protectionOverride
-                ? "Input Monitoring lets Halo start dictation when you hold Fn in any app."
-                : "Typing is off, so Halo needs Input Monitoring to notice when you hold Fn in other apps."
+                ? "Input Monitoring lets Halo start dictation when you hold \(keyName) in any app."
+                : "Typing is off, so Halo needs Input Monitoring to notice when you hold \(keyName) in other apps."
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return "Try it records a few seconds on this Mac, so it needs the microphone."
@@ -619,10 +739,18 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .waitingForModel(let reason): return reason.line
             case .message(let message): return message
             case .result: return nil
+            case .ready where dictationKeyBlockedByVoiceOver:
+                return "VoiceOver uses Control and Option. Activate Hold to Talk to start, then activate Stop."
             case .ready, .listening, .writing: return "Halo writes what you say right here, on this Mac, and times it."
             }
+        case .shortcuts:
+            return nil
         case .anywhere:
             switch anywherePhase {
+            case .ready where dictationKeyBlockedByVoiceOver:
+                return anywhereDone
+                    ? "Choose another key in Halo Settings › Dictation."
+                    : "Skip this test and choose another key in Halo Settings › Dictation."
             case .ready:
                 return
                     "Click into a text field in another app, like Notes or Mail. Hold \(keyName), speak, and let go. "
@@ -633,11 +761,18 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .copied:
                 return "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them."
             case .message(let message): return message.text(key: keyName)
-            case .hotkeyOff, .notNoticed: return "To start dictation in other apps, Halo needs Input Monitoring."
+            case .hotkeyOff, .notNoticed:
+                if dictationKeyBlockedByVoiceOver {
+                    return "Halo needs Input Monitoring to listen for shortcuts. VoiceOver uses Control and Option."
+                }
+                return "To start dictation in other apps, Halo needs Input Monitoring."
             case .microphoneNeeded: return "To type what you say in other apps, Halo needs the microphone."
             case .waitingForModel(let reason): return reason.line
             }
         case .complete:
+            if dictationKeyBlockedByVoiceOver {
+                return "VoiceOver uses Control and Option. Choose another key in Halo Settings › Dictation."
+            }
             return "Here's what's set up on this Mac. Diagnostics shows each of these and how to fix it."
         }
     }
@@ -646,8 +781,16 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var doesLine: String? {
         switch currentStep {
         case .welcome:
-            return "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. "
-                + "Setup continues while they download."
+            // The checked selection, so unchecking a model changes the figure; nothing to say when none is checked
+            // or every model is already on this Mac.
+            let chosen = checkedDownloadBytes
+            guard !chosen.isEmpty else { return nil }
+            let size = ModelDownloadCopy.size(chosen.reduce(0, +))
+            return chosen.count == 1
+                ? "Get Started downloads the checked model (\(size), once) from Hugging Face. Setup continues while "
+                    + "it downloads."
+                : "Get Started downloads the checked models (\(size), once) from Hugging Face. Setup continues "
+                    + "while they download."
         case .microphone:
             return permission == .granted ? nil : microphoneDoesLine
         case .typing:
@@ -659,21 +802,26 @@ public struct OnboardingViewState: Sendable, Equatable {
                     + "or what you type."
             }
         case .hotkey:
-            return permission == .granted ? nil : Self.modifiersOnlyLine
+            guard permission != .granted, !dictationKeyBlockedByVoiceOver else { return nil }
+            return Self.modifiersOnlyLine(key: keyName)
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return microphoneDoesLine
+            case .ready where dictationKeyBlockedByVoiceOver: return nil
             case .ready:
-                return globeKey == .doNothing
-                    ? "No Fn key? Hold Control and Option. Or click the button to start and click again to stop."
-                    : "Or click the button to start and click again to stop."
+                // The key is chosen on the next step (add-onboarding-shortcuts D1); Try it uses the stored one.
+                return "Or click the button to start and click again to stop."
             default: return nil
             }
+        case .shortcuts:
+            return nil
         case .anywhere:
             switch anywherePhase {
+            case .ready where dictationKeyBlockedByVoiceOver: return nil
             case .ready:
                 return "Halo types only while you hold its key, into the field you're in. It never records your screen."
-            case .hotkeyOff, .notNoticed: return Self.modifiersOnlyLine
+            case .hotkeyOff, .notNoticed:
+                return dictationKeyBlockedByVoiceOver ? nil : Self.modifiersOnlyLine(key: keyName)
             case .microphoneNeeded: return microphoneDoesLine
             default: return nil
             }
@@ -709,6 +857,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         guard globeKey != .doNothing else { return nil }
         switch currentStep {
         case .tryIt:
+            guard dictationKey == "Fn" else { return nil }
             switch tryPhase {
             case .ready, .waitingForModel, .message: return globeKey.advice
             default: return nil
@@ -778,7 +927,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .hotkeyOff, .notNoticed: return "Input Monitoring"
             default: return nil
             }
-        case .welcome, .complete: return nil
+        case .welcome, .shortcuts, .complete: return nil
         }
     }
 
@@ -837,11 +986,14 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch tryPhase {
             case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
             case .noInputDevice: return .openSoundSettings
-            case .waitingForModel(.engineFailed), .waitingForModel(.downloadFailed), .message: return .tryAgain
+            case .waitingForModel(.engineFailed): return tryFallback == nil ? .checkAgain : .useFallback
+            case .waitingForModel(.downloadFailed), .message: return .tryAgain
             case .waitingForModel(.notDownloaded): return .downloadModels
             case .result: return .continue
             case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
             }
+        case .shortcuts:
+            return .continue
         case .anywhere:
             switch anywherePhase {
             case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
@@ -873,7 +1025,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var secondaryButtons: [OnboardingButton] {
         switch currentStep {
         case .welcome:
-            return [.downloadLater]
+            // With nothing checked to download, Download Later would do the same as Get Started.
+            return checkedDownloadBytes.isEmpty ? [] : [.downloadLater]
         case .microphone:
             switch permission {
             case .waiting: return []
@@ -895,11 +1048,14 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch tryPhase {
             case .listening, .writing: return []
             case .result: return [.tryAgain]
+            case .waitingForModel(.engineFailed) where tryFallback != nil: return [.skip, .checkAgain]
             default: return [.skip]
             }
+        case .shortcuts:
+            return []
         case .anywhere:
             switch anywherePhase {
-            case .ready: return [.openPracticeNote]
+            case .ready: return dictationKeyBlockedByVoiceOver ? [] : [.openPracticeNote]
             case .listening, .writing, .waitingForModel(.loading), .waitingForModel(.downloading): return []
             case .typed, .message: return [.tryAgain]
             case .copied: return [.allowTyping]
@@ -924,7 +1080,29 @@ public struct OnboardingViewState: Sendable, Equatable {
         switch primaryButton {
         case .holdToTalk: holdToTalkTitle
         case .downloadModels: selectedDownloadTitle
+        case .useFallback: tryFallback?.fallbackTitle
         default: primaryButton?.title
+        }
+    }
+
+    /// The ledger row whose fallback Try it offers: the row of the engine Try it waits on, when its check failed
+    /// and a fallback button is offered (add-model-self-test D9). Its fallback is then Try it's primary action.
+    public var tryFallback: LedgerRow? {
+        guard currentStep == .tryIt, case .waitingForModel(.engineFailed(let engine, _)) = tryPhase else { return nil }
+        return ledger.first { $0.name == engine && $0.fallbackTitle != nil }
+    }
+
+    /// The ledger as the plate draws it. While Try it waits on a failed check, its footer offers Check Again and the
+    /// fallback, so that row keeps its sentence and drops its own buttons: each action shows once.
+    public var plateLedger: [LedgerRow] {
+        guard currentStep == .tryIt, case .waitingForModel(.engineFailed(let engine, _)) = tryPhase else {
+            return ledger
+        }
+        return ledger.map { row in
+            guard row.name == engine, case .checkFailed = row.phase else { return row }
+            var row = row
+            row.actionsHidden = true
+            return row
         }
     }
 
@@ -949,6 +1127,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         guard checked == recommended else { return nil }
         // Fixtures with no checklist and no tier ids do not invent a recommendation.
         guard !boxes.isEmpty || !recommendedIDs.isEmpty else { return nil }
+        // Every model is already on this Mac, so there is nothing to recommend.
+        guard ledger.contains(where: { !$0.isDownloaded }) else { return nil }
         return memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine
     }
 
@@ -976,12 +1156,16 @@ public struct OnboardingViewState: Sendable, Equatable {
     }
 
     private var selectedDownloadTitle: String {
-        let chosen = ledger.filter { $0.showsCheckbox && $0.checked }
-        let bytes = chosen.reduce(Int64(0)) { total, row in
-            guard case .notDownloaded(let size) = row.phase else { return total }
-            return total + size
+        let chosen = checkedDownloadBytes
+        return ModelDownloadCopy.title(count: chosen.count, bytes: chosen.reduce(0, +))
+    }
+
+    /// The size of each checked model that is not downloaded yet.
+    private var checkedDownloadBytes: [Int64] {
+        ledger.compactMap { row in
+            guard row.checked, case .notDownloaded(let size) = row.phase else { return nil }
+            return size
         }
-        return ModelDownloadCopy.title(count: chosen.count, bytes: bytes)
     }
 
     // MARK: Announcements (design.md D14)
@@ -1053,7 +1237,12 @@ public struct OnboardingActions: Sendable {
     public var toggleRecording: @MainActor @Sendable () -> Void
     public var cancelRecording: @MainActor @Sendable () -> Void
     public var tryAgain: @MainActor @Sendable () -> Void
+    /// A ledger row's Try Again after a failed download: downloads the model again.
     public var retryModel: @MainActor @Sendable (String) -> Void
+    /// A ledger row's Check Again after a failed check (add-model-self-test D8).
+    public var checkModelAgain: @MainActor @Sendable (String) -> Void
+    /// The fallback button of the failed model with this id (add-model-self-test D9).
+    public var useFallback: @MainActor @Sendable (String) -> Void
     /// Confirmed removal of a downloaded model.
     public var removeModel: @MainActor @Sendable (String) -> Void
     /// The checklist and Try it's download primary. Downloads only the checked models.
@@ -1066,6 +1255,8 @@ public struct OnboardingActions: Sendable {
     /// Welcome's Terms and Privacy Policy, both opened inside Halo.
     public var openTerms: @MainActor @Sendable () -> Void
     public var openPrivacy: @MainActor @Sendable () -> Void
+    /// The Shortcuts step and Complete's Keyboard Shortcuts button (add-onboarding-shortcuts D17).
+    public var shortcuts: ShortcutsStepActions
     /// The live level in dBFS for the plate's mark, read on its display link (onboarding-live-mark D9).
     public var level: (@MainActor @Sendable () -> Double)?
 
@@ -1083,6 +1274,8 @@ public struct OnboardingActions: Sendable {
         cancelRecording: @escaping @MainActor @Sendable () -> Void = {},
         tryAgain: @escaping @MainActor @Sendable () -> Void = {},
         retryModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        checkModelAgain: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        useFallback: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         removeModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadModels: @escaping @MainActor @Sendable () -> Void = {},
         toggleModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -1090,7 +1283,8 @@ public struct OnboardingActions: Sendable {
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
         openPrivacy: @escaping @MainActor @Sendable () -> Void = {},
-        level: (@MainActor @Sendable () -> Double)? = nil
+        level: (@MainActor @Sendable () -> Double)? = nil,
+        shortcuts: ShortcutsStepActions = ShortcutsStepActions()
     ) {
         self.primary = primary
         self.secondary = secondary
@@ -1105,6 +1299,8 @@ public struct OnboardingActions: Sendable {
         self.cancelRecording = cancelRecording
         self.tryAgain = tryAgain
         self.retryModel = retryModel
+        self.checkModelAgain = checkModelAgain
+        self.useFallback = useFallback
         self.removeModel = removeModel
         self.downloadModels = downloadModels
         self.toggleModel = toggleModel
@@ -1112,18 +1308,22 @@ public struct OnboardingActions: Sendable {
         self.setMicrophone = setMicrophone
         self.openTerms = openTerms
         self.openPrivacy = openPrivacy
+        self.shortcuts = shortcuts
         self.level = level
     }
 
     /// Runs a button's action: named buttons run their own action, the rest the step's primary or secondary.
-    @MainActor public func perform(_ button: OnboardingButton, asPrimary: Bool) {
+    /// Try it's Check Again runs `tryAgain`, which checks the engine Try it waits on again; `useFallback` needs
+    /// the failed model's id (`OnboardingViewState.tryFallback`).
+    @MainActor public func perform(_ button: OnboardingButton, asPrimary: Bool, modelID: String? = nil) {
         switch button {
         case .notNow, .skip: notNow()
         case .keepChosenApps: keepChosenApps()
         case .quitAndReopen: quitAndReopen()
         case .openSoundSettings: openSoundSettings()
         case .openKeyboardSettings: openKeyboardSettings()
-        case .tryAgain: tryAgain()
+        case .tryAgain, .checkAgain: tryAgain()
+        case .useFallback: if let modelID { useFallback(modelID) }
         case .holdToTalk: toggleRecording()
         case .downloadModels: downloadModels()
         case .waitingForMacOS: break

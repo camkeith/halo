@@ -72,8 +72,9 @@ import Testing
                 "Hold Fn and say hello.", "Hold to Talk"
             ),
             (
-                state(.tryIt) { $0.tryPhase = .waitingForModel(.engineFailed) }, "Hold Fn and say hello.",
-                "Try Again"
+                state(.tryIt) {
+                    $0.tryPhase = .waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))
+                }, "The speech model needs another try.", "Check Again"
             ),
             (
                 state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }, "Hold Fn and say hello.",
@@ -115,14 +116,14 @@ import Testing
                 + "leaves without asking."
         )
         #expect(
-            state(.welcome).doesLine
-                == "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. Setup "
-                + "continues while they download."
+            state(.welcome) { $0.ledger = Self.firstRunLedger }.doesLine
+                == "Get Started downloads the checked models (1.1 GB, once) from Hugging Face. Setup continues "
+                + "while they download."
         )
-        #expect(state(.welcome).secondaryButtons.map(\.title) == ["Download Later"])
+        #expect(state(.welcome) { $0.ledger = Self.firstRunLedger }.secondaryButtons.map(\.title) == ["Download Later"])
         #expect(
             state(.microphone).doesLine
-                == "Halo listens only when you ask it to: while you hold its key, test it here, or record a meeting. "
+                == "Halo listens only when you ask it to: while you hold its key or test it here. "
                 + "The audio stays on this Mac."
         )
         #expect(
@@ -182,17 +183,17 @@ import Testing
                 == "The speech model didn't download. Try Again starts the download again."
         )
         #expect(
-            state(.tryIt) { $0.tryPhase = .waitingForModel(.loading) }.paragraph
+            state(.tryIt) { $0.tryPhase = .waitingForModel(.loading(engine: "Parakeet Ultra")) }.paragraph
                 == "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."
         )
         #expect(state(.tryIt) { $0.tryPhase = .result(text: "a", hallmark: "h", caption: nil) }.paragraph == nil)
     }
 
-    @Test func globeHeadlineSwitch() {
+    @Test func globeAdviceDoesNotReplaceInstructedFn() {
         #expect(state(.tryIt) { $0.globeKey = .doNothing }.headline == "Hold Fn and say hello.")
         #expect(state(.tryIt) { $0.globeKey = .doNothing }.globeLine == nil)
         for key in GlobeKey.allCases where key != .doNothing {
-            #expect(state(.tryIt) { $0.globeKey = key }.headline == "Hold Control and Option and say hello.")
+            #expect(state(.tryIt) { $0.globeKey = key }.headline == "Hold Fn and say hello.")
             #expect(state(.tryIt) { $0.globeKey = key }.inlineButton == .openKeyboardSettings)
         }
         #expect(
@@ -203,6 +204,27 @@ import Testing
             state(.tryIt) { $0.globeKey = .emojiAndSymbols }.globeLine
                 == "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo."
         )
+    }
+
+    /// Try it uses the resolved key name. Globe advice applies only when the instructed key is Fn.
+    @Test func tryItNamesTheKey() {
+        func tryIt(_ key: String, globe: GlobeKey = .doNothing) -> OnboardingViewState {
+            state(.tryIt) {
+                $0.dictationKey = key
+                $0.globeKey = globe
+            }
+        }
+        #expect(tryIt("Fn").headline == "Hold Fn and say hello.")
+        #expect(tryIt("Right Option").headline == "Hold Right Option and say hello.")
+        #expect(tryIt("Right Command").headline == "Hold Right Command and say hello.")
+        #expect(tryIt("Control and Option").headline == "Hold Control and Option and say hello.")
+        #expect(
+            tryIt("Control and Option", globe: .emojiAndSymbols).headline == "Hold Control and Option and say hello.")
+        #expect(tryIt("Control and Option", globe: .emojiAndSymbols).globeLine == nil)
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).headline == "Hold Right Option and say hello.")
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).globeLine == nil)
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).inlineButton == nil)
+        #expect(tryIt("Fn").doesLine == "Or click the button to start and click again to stop.")
     }
 
     @Test func microphoneProof() {
@@ -333,9 +355,82 @@ import Testing
         #expect(unknown.recommendationLine == "A model recommendation is unavailable on this Mac.")
     }
 
+    /// Parakeet Ultra and S1-mini checked, Parakeet TDT v2 not: the first-run checklist.
+    private static let firstRunLedger = [
+        LedgerRow(
+            id: "parakeet-ultra-coreml", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000),
+            role: "Dictation", checked: true),
+        LedgerRow(
+            id: "s1-mini-q4km", name: "S1-mini", phase: .notDownloaded(totalBytes: 484_200_000), role: "Cleanup",
+            checked: true),
+        LedgerRow(
+            id: "parakeet-tdt-v2-coreml", name: "Parakeet TDT v2", phase: .notDownloaded(totalBytes: 100),
+            role: "English fallback", checked: false),
+    ]
+
+    /// QA onb-4: Welcome states the checked download, and says nothing about one when every model is on this Mac.
+    @Test func welcomeFollowsTheLedger() {
+        let recommended: Set<String> = ["parakeet-ultra-coreml", "s1-mini-q4km"]
+        var oneChecked = Self.firstRunLedger
+        oneChecked[1].checked = false
+        let one = state(.welcome) { $0.ledger = oneChecked }
+        #expect(
+            one.doesLine
+                == "Get Started downloads the checked model (632.2 MB, once) from Hugging Face. Setup continues "
+                + "while it downloads.")
+        #expect(one.secondaryButtons == [.downloadLater])
+
+        var noneChecked = Self.firstRunLedger
+        noneChecked[0].checked = false
+        noneChecked[1].checked = false
+        let none = state(.welcome) { $0.ledger = noneChecked }
+        #expect(none.doesLine == nil)
+        #expect(none.secondaryButtons.isEmpty)
+        #expect(none.primaryTitle == "Get Started")
+
+        let installed = Self.firstRunLedger.map {
+            LedgerRow(id: $0.id, name: $0.name, phase: .ready(hallmark: "on this Mac · SHA-256 315ba01f"))
+        }
+        let ready = state(.welcome) {
+            $0.ledger = installed
+            $0.recommendedIDs = recommended
+        }
+        #expect(ready.doesLine == nil)
+        #expect(ready.secondaryButtons.isEmpty)
+        #expect(ready.recommendationLine == nil)
+        #expect(ready.primaryTitle == "Get Started")
+
+        var loading = installed
+        loading[0].phase = .checkQueued
+        let loadingState = state(.tryIt) {
+            $0.ledger = loading
+            $0.recommendedIDs = recommended
+        }
+        #expect(loadingState.recommendationLine == nil)
+
+        var downloading = installed
+        downloading[1].phase = .queued(totalBytes: 484_200_000)
+        let downloadingState = state(.microphone) {
+            $0.ledger = downloading
+            $0.recommendedIDs = recommended
+        }
+        #expect(downloadingState.recommendationLine == "Recommended for this Mac.")
+    }
+
+    /// QA onb-7: a model that is still checked does not show the ready check, and the icon-only remove control has a tooltip.
+    @Test func removalControlShowsTheRowsStateAndNamesItsAction() {
+        let ready = LedgerRow(id: "u", name: "Parakeet Ultra", phase: .ready(hallmark: "sha"))
+        let queued = LedgerRow(id: "u", name: "Parakeet Ultra", phase: .checkQueued)
+        #expect(ready.control == .remove(.ready))
+        #expect(queued.control == .remove(.pending))
+        #expect(LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 1)).control == .none)
+        #expect(ready.removeHelp == "Remove Parakeet Ultra\u{2026}")
+    }
+
     @Test func downloadedLedgerRowsOfferRemoval() {
         #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .ready(hallmark: "sha")).isDownloaded)
-        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .loading).isDownloaded)
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .checking(since: .now)).isDownloaded)
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .checkQueued).isDownloaded)
         #expect(!LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 1)).isDownloaded)
         #expect(
             !LedgerRow(
@@ -413,7 +508,7 @@ import Testing
         #expect(downloading.rateText == "38.2 MB/s · 0:05 left")
         #expect(LedgerRow(id: "u", name: "U", phase: .notDownloaded(totalBytes: 632_100_000)).statusText == "632.1 MB")
         #expect(LedgerRow(id: "u", name: "U", phase: .verifying).statusText == "verifying SHA-256")
-        #expect(LedgerRow(id: "u", name: "U", phase: .loading).statusText == "loading")
+        #expect(LedgerRow(id: "u", name: "U", phase: .checking(since: .now)).statusText == nil)
         #expect(LedgerRow.duration(3725) == "1:02:05")
         #expect(LedgerRow(id: "u", name: "S1-mini", phase: .ready(hallmark: "h")).announcement == "S1-mini is ready.")
     }
@@ -438,6 +533,35 @@ import Testing
         #expect(state(.hotkey) { $0.permission = .stale }.doesLine == line)
         #expect(state(.hotkey, protectionOverride: true) { $0.permission = .stale }.doesLine == line)
         #expect(OnboardingViewState.modifiersOnlyLine == line)
+    }
+
+    /// The hotkey step names the key Halo tells the user to press (add-onboarding-shortcuts D19).
+    @Test func hotkeyStepNamesTheKey() {
+        func hotkey(_ key: String, granted: Bool = false, globe: GlobeKey = .doNothing) -> OnboardingViewState {
+            state(.hotkey, protectionOverride: true) {
+                $0.dictationKey = key
+                $0.globeKey = globe
+                if granted { $0.permission = .granted }
+            }
+        }
+        #expect(hotkey("Fn").headline == "Let Halo notice the Fn key.")
+        #expect(hotkey("Fn", granted: true).headline == "Halo can notice the Fn key.")
+        #expect(hotkey("Right Option").headline == "Let Halo notice the Right Option key.")
+        #expect(hotkey("Right Option", granted: true).headline == "Halo can notice the Right Option key.")
+        #expect(hotkey("Control and Option").headline == "Let Halo notice Control and Option.")
+        #expect(hotkey("Control and Option", granted: true).headline == "Halo can notice Control and Option.")
+        #expect(hotkey("Fn", globe: .emojiAndSymbols).headline == "Let Halo notice the Fn key.")
+        #expect(
+            hotkey("Right Option").doesLine
+                == "When you're not dictating, Halo sees only modifier keys like Right Option, never the letters you "
+                + "type.")
+        #expect(
+            hotkey("Control and Option").doesLine
+                == "When you're not dictating, Halo sees only modifier keys like Control and Option, never the "
+                + "letters you type.")
+        #expect(
+            hotkey("Right Option").paragraph
+                == "Input Monitoring lets Halo start dictation when you hold Right Option in any app.")
     }
 
     /// Every Any app phase's headline, primary and secondary titles and announcement (add-dictation D12, D14).
@@ -472,19 +596,31 @@ import Testing
             ),
             (any(.notNoticed), "Halo didn't notice the Fn key.", "Open System Settings", [.skip]),
             (
-                any(.notNoticed, globe: .emojiAndSymbols), "Halo didn't notice the Control and Option keys.",
+                any(.notNoticed, globe: .emojiAndSymbols), "Halo didn't notice the Fn key.", "Open System Settings",
+                [.skip]
+            ),
+            (
+                any(.notNoticed, globe: .emojiAndSymbols, key: "Control and Option"),
+                "Halo didn't notice the Control and Option keys.",
                 "Open System Settings", [.skip]
             ),
             (any(.microphoneNeeded(denied: false)), "Halo can't hear you yet.", "Allow Microphone", [.skip]),
             (any(.microphoneNeeded(denied: true)), "Halo can't hear you yet.", "Open System Settings", [.skip]),
-            (any(.waitingForModel(.loading)), "Now try it in any app.", "Skip", []),
-            (any(.waitingForModel(.engineFailed)), "Now try it in any app.", "Try Again", [.skip]),
+            (any(.waitingForModel(.loading(engine: "Parakeet Ultra"))), "Now try it in any app.", "Skip", []),
+            (
+                any(.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))),
+                "Now try it in any app.", "Try Again", [.skip]
+            ),
         ]
         for (state, headline, primary, secondary) in cases {
             #expect(state.headline == headline, "\(state.anywherePhase)")
             #expect(state.primaryTitle == primary, "\(state.anywherePhase)")
             #expect(state.secondaryButtons == secondary, "\(state.anywherePhase)")
         }
+        #expect(
+            any(.ready, globe: .emojiAndSymbols).paragraph
+                == "Click into a text field in another app, like Notes or Mail. Hold Fn, speak, and let go. "
+                + "Halo types your words there.")
         #expect(OnboardingButton.openPracticeNote.title == "Open a Practice Note")
         #expect(OnboardingButton.allowTyping.title == "Allow Typing")
         #expect(any(.listening(app: "Notes", elapsed: 2.4)).paragraph == "Let go when you're done.")
@@ -515,7 +651,7 @@ import Testing
             #expect(state(.anywhere) { $0.anywherePhase = phase }.announcement == nil)
         }
         let message = state(.anywhere) { $0.anywherePhase = .message(.secureField) }
-        #expect(message.announcement == "That's a password field, so Halo didn't type there.")
+        #expect(message.announcement == "That's a password field, so Halo didn't type your words there or keep them.")
         let off = state(.anywhere) { $0.anywherePhase = .hotkeyOff }
         #expect(off.permissionName == "Input Monitoring")
         #expect(off.permissionValue == "Not allowed yet")
@@ -549,7 +685,7 @@ import Testing
                 == AnywherePanelContent(
                     line: "That was Halo's own window. Switch to another app, click into a text field, then hold Fn."))
         #expect(panel(.hotkeyOff) == nil)
-        #expect(panel(.waitingForModel(.loading)) == nil)
+        #expect(panel(.waitingForModel(.loading(engine: "Parakeet Ultra"))) == nil)
         #expect(state(.tryIt).anywherePanel == nil)
         #expect(AnywherePanelContent.backToHaloTitle == "Back to Halo")
     }
@@ -587,7 +723,10 @@ import Testing
 
     /// No shipped string is a TODO, and the trust copy never says "nothing you say leaves" (DESIGN.md).
     @Test func noPlaceholderOrOverPromise() {
-        var all: [String] = OnboardingButton.allCases.map(\.title) + WaitReason.allCases.map(\.line)
+        let reasons: [WaitReason] =
+            [.notDownloaded, .downloading, .loading(engine: "Parakeet Ultra"), .downloadFailed]
+            + WaitReason.Failure.allCases.map { .engineFailed(engine: "Parakeet Ultra", failure: $0) }
+        var all: [String] = OnboardingButton.allCases.map(\.title) + reasons.map(\.line)
         all += [TryPhase.tooShortMessage, TryPhase.silenceMessage, TryPhase.failureMessage]
         let phases: [TryPhase] = [
             .microphoneNeeded(denied: false), .microphoneNeeded(denied: true), .noInputDevice, .ready, .writing,
@@ -657,13 +796,25 @@ import Testing
     }
 
     @Test func footer() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
+        var us = Calendar(identifier: .gregorian)
+        us.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        us.locale = Locale(identifier: "en_US")
+        var gb = us
+        gb.locale = Locale(identifier: "en_GB")
         let date = try #require(
-            calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 2, second: 31)))
+            us.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 2, second: 31)))
+        let morning = try #require(
+            us.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 6, minute: 2, second: 31)))
         let state = DiagnosticsViewState(sections: [], checkedAt: date)
-        #expect(state.checkedAtText == "Checked at 14:02:31")
+        // The Mac's hour cycle and locale, never a hard-coded 24-hour pattern or a padded 12-hour hour.
+        #expect(state.checkedAtText(calendar: us) == "Checked at 2:02:31 PM")
+        #expect(state.checkedAtText(calendar: gb) == "Checked at 14:02:31")
+        let early = DiagnosticsViewState(sections: [], checkedAt: morning)
+        #expect(early.checkedAtText(calendar: us) == "Checked at 6:02:31 AM")
+        #expect(early.checkedAtText(calendar: gb) == "Checked at 06:02:31")
         #expect(state.copyReportTitle == "Copy Report")
+        // Copy Report confirms on its own button (QA DIAG-9).
+        #expect(DiagnosticsViewState(sections: [], checkedAt: date, copied: true).copyReportTitle == "Copied")
         #expect(DiagnosticsViewState.sectionTitles == ["Permissions", "Keyboard", "Models and speech", "System"])
     }
 }

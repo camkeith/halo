@@ -29,8 +29,8 @@ import Testing
         let view = plateView(level: -12)
         defer { view.apply(.hidden) }
         view.apply(model(.listening(labeled: false), level: -12))
-        #expect(view.levelMask.bounds.width == 75)
-        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-12) * 75) < 0.01)
+        #expect(view.levelMask.bounds == CGRect(x: 0, y: 0, width: 75, height: 75))
+        #expect(abs(view.fillHeight - FloatingBarReducer.fillFraction(-12) * 75) < 0.01)
     }
 
     @Test func streakWidthsScale() {
@@ -52,8 +52,8 @@ import Testing
         #expect(try #require(view.ink.path).boundingBox == HourglassPath.ribbon().boundingBox)
         view.apply(model(.listening(labeled: true), level: -12))
         #expect(close(view.host.frame, CGRect(x: 5, y: 5, width: 18, height: 18)))
-        #expect(view.levelMask.bounds.width == 18)
-        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-12) * 18) < 0.0001)
+        #expect(view.levelMask.bounds == CGRect(x: 0, y: 0, width: 18, height: 18))
+        #expect(abs(view.fillHeight - FloatingBarReducer.fillFraction(-12) * 18) < 0.0001)
         view.apply(FloatingBarModel(kind: .writing(labeled: true), showStreak: true, startedAt: t0))
         #expect(view.streaks.map(\.lineWidth) == [2.4, 1.4, 0.7])
     }
@@ -63,7 +63,7 @@ import Testing
     @Test func failedAttemptShowsNoGold() {
         let view = plateView(level: -12)
         view.apply(model(.listening(labeled: false), level: -12))
-        view.apply(FloatingBarModel(kind: .notice(.transcriptionFailed)))
+        view.apply(FloatingBarModel(kind: .notice(NoticeCatalog.d11())))
         #expect(view.ghost.opacity == 0)
         #expect(view.gold.opacity == 0)
         #expect(view.ink.opacity == 1)
@@ -79,10 +79,10 @@ import Testing
         defer { view.apply(.hidden) }
         view.apply(model(.listening(labeled: false), level: -24, reduceMotion: true))
         view.layout()
-        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-24) * 75) < 0.01)
+        #expect(abs(view.fillHeight - FloatingBarReducer.fillFraction(-24) * 75) < 0.01)
         level.value = -8
         view.layout()
-        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-8) * 75) < 0.01)
+        #expect(abs(view.fillHeight - FloatingBarReducer.fillFraction(-8) * 75) < 0.01)
         #expect((view.levelMask.animationKeys() ?? []).isEmpty)
         #expect(view.isSampling)
     }
@@ -97,7 +97,7 @@ import Testing
         listening.finalizingSince = t0
         view.apply(listening)
         view.layout()
-        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-24) * 75) < 0.01)
+        #expect(abs(view.fillHeight - FloatingBarReducer.fillFraction(-24) * 75) < 0.01)
     }
 
     @Test func reducedWritingIsTheGoldRibbon() {
@@ -105,7 +105,7 @@ import Testing
         view.apply(model(.listening(labeled: false), level: -12, reduceMotion: true))
         view.apply(FloatingBarModel(kind: .writing(labeled: false), reduceMotion: true, startedAt: t0))
         #expect(view.gold.opacity == 1)
-        #expect(view.levelMask.bounds.height == 75)
+        #expect(view.fillHeight == 75)
         #expect(view.ghost.opacity == 0)
         #expect(view.ink.opacity == 0)
         #expect(view.streaks.allSatisfy { $0.animation(forKey: "dash") == nil })
@@ -116,7 +116,7 @@ import Testing
         let writing = plateView()
         writing.apply(FloatingBarModel(kind: .writing(labeled: false), reduceMotion: true, startedAt: t0))
         let failed = plateView()
-        failed.apply(FloatingBarModel(kind: .notice(.transcriptionFailed), reduceMotion: true))
+        failed.apply(FloatingBarModel(kind: .notice(NoticeCatalog.d11()), reduceMotion: true))
         #expect(writing.gold.opacity == 1)
         #expect(failed.gold.opacity == 0)
     }
@@ -130,7 +130,7 @@ import Testing
                 startedAt: t0))
         #expect(layers(in: view).allSatisfy { $0.animation(forKey: "turn") == nil })
         #expect(layers(in: view).allSatisfy { CATransform3DIsIdentity($0.transform) })
-        #expect(abs(view.levelMask.bounds.height - FloatingBarMotion.lowerLobeFraction * 75) < 0.01)
+        #expect(abs(view.fillHeight - FloatingBarMotion.lowerLobeFraction * 75) < 0.01)
     }
 
     @Test func reducedPausedHasNoFade() {
@@ -143,7 +143,7 @@ import Testing
         }
         let ink = inkColor(for: view)
         #expect((view.gold.colors as? [CGColor]) == [ink, ink])
-        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-18) * 75) < 0.01)
+        #expect(abs(view.fillHeight - FloatingBarReducer.fillFraction(-18) * 75) < 0.01)
     }
 
     /// A view built while paused (a Reduce Motion change mid-pause, the family window) shows the frozen meter.
@@ -152,7 +152,7 @@ import Testing
         let view = plateView()
         view.apply(
             FloatingBarModel(kind: .paused(labeled: false), fill: 0.4, reduceMotion: reduceMotion, startedAt: t0))
-        #expect(abs(view.levelMask.bounds.height - 0.4 * 75) < 0.01)
+        #expect(abs(view.fillHeight - 0.4 * 75) < 0.01)
     }
 
     @Test(arguments: [false, true])
@@ -164,7 +164,7 @@ import Testing
                 kind: .ready(labeled: false), fill: FloatingBarMotion.lowerLobeFraction, reduceMotion: reduceMotion,
                 startedAt: t0),
             FloatingBarModel(kind: .paused(labeled: false), reduceMotion: reduceMotion, startedAt: t0),
-            FloatingBarModel(kind: .notice(.transcriptionFailed), reduceMotion: reduceMotion),
+            FloatingBarModel(kind: .notice(NoticeCatalog.d11()), reduceMotion: reduceMotion),
         ]
         for other in others {
             let view = plateView(level: -12)
@@ -210,7 +210,7 @@ import Testing
         hosting.layoutSubtreeIfNeeded()
         let mark = try #require(find(HourglassMarkView.self, in: hosting))
         #expect(mark.level?() == -24)
-        #expect(abs(mark.levelMask.bounds.height - FloatingBarMotion.lowerLobeFraction * plate) < 0.01)
+        #expect(abs(mark.fillHeight - FloatingBarMotion.lowerLobeFraction * plate) < 0.01)
         // The turn animation is retained on completion, so comparing it needs no timing control.
         let turn = mark.turn.animation(forKey: "turn")
         if reduceMotion {

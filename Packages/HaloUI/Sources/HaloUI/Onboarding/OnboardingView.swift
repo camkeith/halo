@@ -107,8 +107,13 @@ private struct OnboardingColumn: View {
         case .microphone: MicrophoneStepBody(state: state, actions: actions)
         case .typing, .hotkey: PermissionStepBody(state: state, actions: actions)
         case .tryIt: TryItStepBody(state: state, actions: actions)
+        case .shortcuts:
+            if let step = state.shortcuts { ShortcutsStepBody(step: step, actions: actions.shortcuts) }
         case .anywhere: AnywhereStepBody(state: state, actions: actions)
-        case .complete: CompleteStepBody(rows: state.completion)
+        case .complete:
+            CompleteStepBody(
+                rows: state.completion, summary: state.shortcutsSummary,
+                showKeyboardShortcuts: actions.shortcuts.showKeyboardShortcuts)
         }
     }
 }
@@ -132,7 +137,7 @@ private struct ActionsRow: View {
                         title: title, value: state.holdToTalkValue, enabled: state.primaryEnabled,
                         listening: state.isListening, actions: actions)
                 } else {
-                    Button(title) { actions.perform(primary, asPrimary: true) }
+                    Button(title) { actions.perform(primary, asPrimary: true, modelID: state.tryFallback?.id) }
                         .buttonStyle(HaloButtonStyle(.primary, size: .large))
                         .keyboardShortcut(.defaultAction)
                         .disabled(!state.primaryEnabled)

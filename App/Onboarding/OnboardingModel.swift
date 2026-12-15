@@ -4,6 +4,7 @@ import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
+import SwiftUI
 
 @MainActor protocol OnboardingMicrophoneCapture: MicrophoneCapturing {
     var inputSample: CaptureInputSample? { get }
@@ -12,9 +13,9 @@ import Observation
 extension CaptureClient: OnboardingMicrophoneCapture {}
 
 /// The onboarding flow's live state (design.md D5, D8, D10, D12): which step shows, the permission requests, live
-/// grant detection with the injected delays, the microphone proof, the model downloads and the ledger, Parakeet
-/// Ultra's engine readiness, Try it, skips and progress. Everything that touches the system is injected, so tests
-/// drive it with fakes. The view state comes from the pure `makeState`.
+/// grant detection with the injected delays, the microphone proof, the model downloads and the ledger with each
+/// model's check on this Mac (add-model-self-test D1, D8), Try it, skips and progress. Everything that touches the
+/// system is injected, so tests drive it with fakes. The view state comes from the pure `makeState`.
 @MainActor @Observable final class OnboardingModel {
     private(set) var step: OnboardingStep
     private var skipped: Set<OnboardingStep>
@@ -33,21 +34,31 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     private var removedModels: Set<ModelSpec.ID> = []
     /// One rate meter per downloading model (D8).
     private var meters: [ModelSpec.ID: DownloadMeter] = [:]
-    private var ultraEngine = EngineReadiness.loading
-    /// The speech service's latest `prepare()` answer; nil until it answers.
-    private var speechStatus: SpeechServiceStatus?
-    /// A removed Parakeet Ultra was asked for again while its files were still ready. Polling waits until
-    /// readiness leaves `.ready`, so the row does not flip to loading over the copy being deleted.
-    @ObservationIgnored private var pollUltraAfterRemoval = false
     /// The local transcription test (D10); created at the end of `init` because it reads the model.
     @ObservationIgnored private(set) var tryIt: TryItSession!
     /// The Any app step (add-dictation D12); created at the end of `init` because it reads the model.
     @ObservationIgnored private(set) var anywhere: AnywhereStep!
+    /// The Shortcuts step's practice and demonstration (add-onboarding-shortcuts D5, D6).
+    @ObservationIgnored private(set) var practice: ShortcutPractice!
+    /// The Shortcuts step's chord conflicts, read on entry, on activation and after a recorder change (D7).
+    private var shortcutConflicts: [ShortcutAction: ShortcutConflict] = [:]
+    /// VoiceOver, read while setup is visible (add-onboarding-shortcuts D7).
+    private var voiceOver = false
+    /// The action whose recorder is open on the Shortcuts step (D8).
+    private var recording: ShortcutAction?
+    /// Bumped when a recorder saves: recorded shortcuts are not observable, so the sheet re-reads them (D12).
+    private var shortcutsTick = 0
     /// The input devices for the Microphone step's picker, read on each check (add-dictation D12).
     private var environment: InputEnvironment
 
     /// Runs when the user presses Open Halo on Complete, after `onboarding.completed` is stored.
     @ObservationIgnored var onComplete: () -> Void = {}
+    /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D9, D12).
+    @ObservationIgnored var onShowKeyboardShortcuts: () -> Void = {}
+    /// A recorder on the Shortcuts step saved a chord, so the App's other shortcut surfaces refresh (D12).
+    @ObservationIgnored var onShortcutsChanged: () -> Void = {}
+    /// Gives the open recorder keyboard focus, so Change starts recording at once (D8); the window sets it.
+    @ObservationIgnored var focusRecorder: @MainActor () -> Void = {}
 
     @ObservationIgnored private let progress: OnboardingProgress
     @ObservationIgnored private let monitor: HealthMonitor
@@ -59,7 +70,12 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Bumped when a check changes so the plate re-reads the selection.
     private var selectionTick = 0
     private var installer: any ModelInstalling { installs.installer }
-    @ObservationIgnored private let prepare: @Sendable () async throws -> SpeechServiceStatus
+    /// The app's one model checker: each model's check, the speech status poll and the route around a failed
+    /// engine (add-model-self-test D1, D9).
+    @ObservationIgnored private let selfTests: ModelSelfTests
+    /// Reports Try it's busy changes to the checks, which wait while it records or transcribes (D7).
+    @ObservationIgnored private var tryItBusyChanges: AsyncStream<Bool>.Continuation?
+    @ObservationIgnored private var tryItWasBusy = false
     @ObservationIgnored private let dictation: OnboardingDictation
     @ObservationIgnored private let practiceNote: PracticeNote
     /// Try it stores it as the dictation language on entry when none is stored (add-dictation D12).
@@ -70,8 +86,6 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored private let staleDelay: Duration
     /// How often the meter samples the capture's level.
     @ObservationIgnored private let meterInterval: Duration
-    @ObservationIgnored private let enginePollInterval: Duration
-    @ObservationIgnored private let engineTimeout: Duration
 
     /// Time since the window first opened, for the step log (D12); nil until then.
     @ObservationIgnored private var elapsed: (() -> Duration)?
@@ -96,13 +110,20 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
     @ObservationIgnored private var staleTask: Task<Void, Never>?
-    @ObservationIgnored private var enginePoll: Task<Void, Never>?
     @ObservationIgnored private var engineReadyLogged = false
+    /// Reads the speech status while Try it or Any app waits for its engine to load (add-model-self-test D1).
+    @ObservationIgnored private var statusPoll: Task<Void, Never>?
+    @ObservationIgnored private let statusInterval: Duration
     @ObservationIgnored private var activationObservers: [any NSObjectProtocol] = []
     /// The Any app panel is up (add-dictation D12); a pane's guide replaces it.
     @ObservationIgnored private var anywherePanel: AnywherePanelContent?
     /// Ends an earlier panel watch when the step is entered again.
     @ObservationIgnored private var panelWatch = 0
+    /// The Shortcuts step's local key monitor and its window observers (D3, D8).
+    @ObservationIgnored private var practiceMonitor: Any?
+    @ObservationIgnored private var practiceObservers: [any NSObjectProtocol] = []
+    /// Toggle, Paste Last and Copy Last are off while the Shortcuts step shows (D4).
+    @ObservationIgnored private var shortcutsSuspended = false
 
     /// `monitor` holds the probes and the 500 ms poll interval, so onboarding, Diagnostics and the status item share
     /// one report (D11). The step starts at the saved one, moved forward when the flow no longer has it.
@@ -113,7 +134,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         guide: GuidePresenter,
         makeCapture: @escaping () -> any OnboardingMicrophoneCapture,
         installs: OnboardingInstalls,
-        prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+        selfTests: ModelSelfTests,
         transcriber: DictationTranscriber,
         dictation: OnboardingDictation,
         practiceNote: PracticeNote,
@@ -125,8 +146,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         advanceDelay: Duration = .milliseconds(600),
         staleDelay: Duration = .seconds(3),
         meterInterval: Duration = .milliseconds(33),
-        enginePollInterval: Duration = .seconds(1),
-        engineTimeout: Duration = .seconds(180),
+        statusInterval: Duration = .seconds(1),
         memoryBytes: UInt64? = HardwareMemory.bytes,
         choice: DownloadChoice? = nil
     ) {
@@ -137,7 +157,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         self.makeCapture = makeCapture
         self.installs = installs
         self.choice = choice ?? DownloadChoice(progress: progress, memoryBytes: memoryBytes)
-        self.prepare = prepare
+        self.selfTests = selfTests
         self.dictation = dictation
         self.practiceNote = practiceNote
         self.defaultLanguage = defaultLanguage
@@ -147,8 +167,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         self.advanceDelay = advanceDelay
         self.staleDelay = staleDelay
         self.meterInterval = meterInterval
-        self.enginePollInterval = enginePollInterval
-        self.engineTimeout = engineTimeout
+        self.statusInterval = statusInterval
         uptime = clock.stopwatch()
         skipped = progress.skipped
         consent = progress.downloadConsent
@@ -158,17 +177,32 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         tryIt = TryItSession(
             capture: { [weak self] in self?.capture }, transcriber: transcriber,
             conditions: { [weak self] in
-                self?.tryItConditions ?? TryItConditions(microphone: .notDetermined, status: nil, wait: .loading)
+                self?.tryItConditions
+                    ?? TryItConditions(
+                        microphone: .notDetermined, status: nil,
+                        wait: .loading(engine: ModelRegistry.parakeetUltra.displayName))
             },
             settings: dictation.settings,
             cleanup: TryItCleanup(
                 settings: dictation.cleanupSettings, cleaner: dictation.cleaner, lowPower: dictation.lowPower),
-            clock: clock)
+            preferredEngine: { [selfTests, settings = dictation.settings] in
+                selfTests.preferredEngine(pin: settings.speechPin)
+            },
+            clock: clock, voiceOver: dictation.voiceOver)
         anywhere = AnywhereStep(
             source: dictation.source, clock: clock, now: now, ownPID: ownPID,
             hotkeyReady: { [weak monitor] in monitor?.report.hotkeyReady ?? false })
+        practice = ShortcutPractice(
+            settings: dictation.settings, lookup: dictation.lookup(), voiceOver: dictation.voiceOver,
+            reduceMotion: dictation.reduceMotion(), clock: clock, date: now)
         watchReport()
         watchReadiness()
+        watchChecks()
+        let (busyChanges, busyContinuation) = AsyncStream.makeStream(of: Bool.self)
+        tryItBusyChanges = busyContinuation
+        selfTests.bindTryIt(
+            QuietGate(isHeld: { [weak self] in self?.tryIt.isBusy ?? false }, heldChanges: busyChanges))
+        watchTryItBusy()
         let center = NotificationCenter.default
         activationObservers = [
             center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
@@ -182,8 +216,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
 
     isolated deinit {
         for observer in activationObservers { NotificationCenter.default.removeObserver(observer) }
-        for task in [meterTask, eventsTask, advanceTask, staleTask, enginePoll] { task?.cancel() }
+        for task in [meterTask, eventsTask, advanceTask, staleTask, statusPoll] { task?.cancel() }
+        tryItBusyChanges?.finish()
         capture?.stop()
+        removePracticeMonitor()
     }
 
     // MARK: View
@@ -195,10 +231,29 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
-            dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
-            microphoneName: dictation.settings.microphoneName, ledger: ledger,
-            modelDownloadsOffline: installs.isOffline,
-            recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
+            dictationKey: dictation.settings.instructedKey(globeActs: globeActs),
+            voiceOver: voiceOver, environment: environment,
+            microphone: dictation.settings.microphone, microphoneName: dictation.settings.microphoneName,
+            ledger: ledger, routedAround: routedAround, modelDownloadsOffline: installs.isOffline,
+            recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true,
+            sheet: sheet, shortcuts: step == .shortcuts ? shortcutsInputs : nil)
+    }
+
+    /// The Globe key does something other than Do Nothing.
+    private var globeActs: Bool { monitor.report.globe != .doNothing }
+
+    /// The shortcut sheet for the instructed key (add-onboarding-shortcuts D10).
+    private var sheet: ShortcutSheet {
+        _ = shortcutsTick
+        return ShortcutSheetInputs.make(
+            settings: dictation.settings, globeActs: globeActs, lookup: dictation.lookup(), registry: .shipping)
+    }
+
+    private var shortcutsInputs: ShortcutsInputs {
+        ShortcutsInputs(
+            selectedKey: dictation.settings.key, keysDown: practice.keysDown, chordsDown: practice.chordsDown,
+            practiced: practice.practiced, emphasized: practice.emphasized, conflicts: shortcutConflicts,
+            voiceOver: voiceOver, recording: recording, demo: practice.demo, bar: practice.bar)
     }
 
     /// Why no engine serves the dictation language for the Any app step; nil when one does.
@@ -207,24 +262,100 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         return conditions.status?.canServe(dictation.settings.language) == true ? nil : conditions.wait
     }
 
-    /// The plate's ledger, one row per model first run offers (not the word boosting model, add-personalization D6).
+    /// The plate's ledger, one row per model first run offers (not the word boosting model, add-personalization D6),
+    /// with its check (add-model-self-test D8).
     private var ledger: [LedgerRow] {
         _ = selectionTick
+        let pin = dictation.settings.speechPin
         return DownloadChoice.firstRunModels.map { spec in
             LedgerRow.make(
                 spec: spec, readiness: installer.readiness[spec.id], consent: consented(spec.id),
-                meter: meters[spec.id], engine: ultraEngine, checked: choice.contains(spec.id),
-                withheld: removedModels.contains(spec.id))
+                meter: meters[spec.id], check: selfTests.checks[spec.id],
+                route: selfTests.route(for: spec.id, pin: pin),
+                checked: choice.contains(spec.id), withheld: removedModels.contains(spec.id))
         }
     }
 
-    /// What Try it needs to record: the Microphone, an engine for the language, and the ledger's reason to wait.
+    /// The engine dictation uses in place of each failed speech model it routes around, for Complete (D8).
+    private var routedAround: [String: String] {
+        let pin = dictation.settings.speechPin
+        var names: [String: String] = [:]
+        for spec in ModelRegistry.all {
+            if let name = selfTests.route(for: spec.id, pin: pin).routedName { names[spec.id] = name }
+        }
+        return names
+    }
+
+    /// The engine Try it records with and waits on (add-model-self-test D9): the one `SpeechRoute` asks for (the
+    /// user's choice, or the way around a failed check), else a model on this Mac or still on its way (the choice, then
+    /// Parakeet Ultra, then Parakeet TDT v2 for English), else the engine that serves dictation now. With none, the
+    /// model whose download stopped, which Try Again starts again, or Parakeet Ultra, which Try it offers to download.
+    private var routedEngine: SpeechEngineID {
+        let language = step == .anywhere ? dictation.settings.language : tryIt.language
+        let pin = dictation.settings.speechPin
+        let route = selfTests.speechRoute(pin: pin)
+        if let preferred = route.preferred,
+            selfTests.speechStatus != nil || preferred == .appleSpeech || arriving(preferred)
+        {
+            return preferred
+        }
+        var models: [SpeechEngineID] = []
+        if language.isUltraLanguage { models.append(.ultra) }
+        if language == .en { models.append(.parakeetV2) }
+        // A chosen model still on its way has no engine in the service yet; Try it waits for it unless it failed.
+        if let pin, models.contains(pin), arriving(pin),
+            selfTests.checks[ModelSelfTests.modelID(for: pin)]?.isFailed != true
+        {
+            return pin
+        }
+        return models.first(where: arriving) ?? route.engine ?? models.first(where: stopped) ?? models.first
+            ?? .appleSpeech
+    }
+
+    /// Whether `engine`'s model is on this Mac or on its way: installing, queued, or chosen for the download the user
+    /// agreed to. Before the store answers, a model the speech service knows counts.
+    private func arriving(_ engine: SpeechEngineID) -> Bool {
+        let id = ModelSelfTests.modelID(for: engine)
+        switch installer.readiness[id] {
+        case .ready?, .downloading?, .verifying?, .queued?: return true
+        case .paused?, .failed?: return false
+        case .missing?: return consented(id) && choice.contains(id)
+        case nil:
+            if let state = selfTests.speechStatus?.engines[engine], state != .notInstalled { return true }
+            return consented(id) && choice.contains(id)
+        }
+    }
+
+    /// A download that failed or was paused: nothing brings the model here until the user acts.
+    private func stopped(_ engine: SpeechEngineID) -> Bool {
+        switch installer.readiness[ModelSelfTests.modelID(for: engine)] {
+        case .paused?, .failed?: true
+        default: false
+        }
+    }
+
+    /// What Try it needs to record: the Microphone, an engine for the language, and the routed engine's reason to
+    /// wait. Apple Speech is no download; it is checked only as a fallback, so an unchecked Apple Speech serves.
     private var tryItConditions: TryItConditions {
-        TryItConditions(
-            microphone: monitor.report.microphone, status: speechStatus,
-            wait: WaitReason.from(
-                ultra: installer.readiness[ModelRegistry.parakeetUltra.id],
-                consent: consented(ModelRegistry.parakeetUltra.id), engine: ultraEngine))
+        let engine = routedEngine
+        let id = ModelSelfTests.modelID(for: engine)
+        let check = selfTests.checks[id]
+        let wait: WaitReason
+        let checked: Bool
+        if engine == .appleSpeech {
+            wait = WaitReason.from(engine: engine.displayName, check: check)
+            checked = check == nil || check?.isPassed == true
+        } else {
+            wait = WaitReason.from(
+                readiness: installer.readiness[id], consent: consented(id), engine: engine.displayName, check: check)
+            checked = check?.isPassed == true
+        }
+        // While that engine loads, the service may still hand a session to an engine that failed its check.
+        let now = selfTests.speechRoute(pin: dictation.settings.speechPin).engine
+        let nowFailed = if let now, case .failed? = selfTests.speechChecks[now] { true } else { false }
+        return TryItConditions(
+            microphone: monitor.report.microphone, status: selfTests.speechStatus, engine: engine, wait: wait,
+            engineChecked: checked && !nowFailed)
     }
 
     var state: OnboardingViewState { Self.makeState(inputs) }
@@ -244,19 +375,41 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             cancelRecording: { [weak self] in self?.tryIt.cancel() },
             tryAgain: { [weak self] in self?.tryAgain() },
             retryModel: { [weak self] in self?.retryModel($0) },
+            checkModelAgain: { [weak self] in self?.selfTests.checkAgain($0) },
+            useFallback: { [weak self] in self?.selfTests.useFallback(for: $0) },
             removeModel: { [weak self] in self?.removeModel($0) },
             downloadModels: { [weak self] in self?.downloadModels() },
             toggleModel: { [weak self] id in self?.toggleModel(id) },
             setLanguage: { [weak self] code in
-                if let language = DictationLanguage(rawValue: code) { self?.tryIt.language = language }
+                guard let self, let language = DictationLanguage(rawValue: code) else { return }
+                tryIt.language = language
+                pollSpeechStatus()
             },
             setMicrophone: { [weak self] uid in self?.setMicrophone(uid) },
             openTerms: { [weak self] in self?.effects.openLegal("terms") },
             openPrivacy: { [weak self] in self?.effects.openLegal("privacy") },
             // The plate's live mark reads the step's capture each frame; Try it records from it too
             // (onboarding-live-mark D9).
-            level: { [weak self] in self?.capture?.level ?? MicrophoneCapture.floor }
+            level: { [weak self] in self?.capture?.level ?? MicrophoneCapture.floor },
+            shortcuts: shortcutsActions
         )
+    }
+
+    private var shortcutsActions: ShortcutsStepActions {
+        ShortcutsStepActions(
+            chooseKey: { [weak self] key in
+                if let key = DictationKey(rawValue: key.rawValue) { self?.chooseKey(key) }
+            },
+            replay: { [weak self] in self?.practice.playDemo() },
+            openKeyboardSettings: { [weak self] in self?.openWithGuide(.keyboard) },
+            useControlOption: { [weak self] in self?.chooseKey(.controlOption) },
+            change: { [weak self] id in self?.change(id) },
+            showKeyboardShortcuts: { [weak self] in self?.onShowKeyboardShortcuts() },
+            level: { [weak self] in self?.practice.level() ?? FloatingBarMotion.stoppedLevelDBFS },
+            recorder: { [weak self] id in
+                guard let self, let action = ShortcutAction(rawValue: id) else { return AnyView(EmptyView()) }
+                return dictation.recorder(action) { [weak self] in self?.recorderChanged() }
+            })
     }
 
     // MARK: Window
@@ -300,13 +453,12 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     }
 
     /// Download in the ledger after Download Later (or on Try it), and Settings' Download Models. Stores consent
-    /// and installs the checked models. A removed model that is still checked comes back (D8).
-    func downloadModels() {
-        let ids = choice.installOrder
+    /// and installs the checked models. A removed model that is still checked comes back (D8). The ledger
+    /// downloads only the first-run models it shows; Settings passes its whole checked selection.
+    func downloadModels(_ selection: [String]? = nil) {
+        let ids = selection ?? choice.firstRunOrder
         guard installs.download(ids) else { return }
         consent = true
-        let ultra = ModelRegistry.parakeetUltra.id
-        if ids.contains(ultra), removedModels.contains(ultra) { noteUltraWillReturn() }
         removedModels.subtract(ids)
     }
 
@@ -316,26 +468,11 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     }
 
     /// Confirmed removal of a downloaded model. The files go and the row returns to not downloaded, including
-    /// while those files are still ready. Parakeet Ultra's engine poll stops without switching the row to loading.
+    /// while those files are still ready; the checks forget the model once its files are gone (D6).
     private func removeModel(_ id: ModelSpec.ID) {
         removedModels.insert(id)
         installs.skip(id)
-        if id == ModelRegistry.parakeetUltra.id {
-            enginePoll?.cancel()
-            enginePoll = nil
-        }
         Task { await installer.remove(id) }
-    }
-
-    /// The next ready copy of Parakeet Ultra should be polled. Setting `.loading` while the old files are still
-    /// ready would show "loading" until the deletion finishes, with no poll running.
-    private func noteUltraWillReturn() {
-        let ultra = ModelRegistry.parakeetUltra.id
-        if case .ready = installer.readiness[ultra] {
-            pollUltraAfterRemoval = true
-            return
-        }
-        ultraEngine = .loading
     }
 
     /// Consent for `id`, unless the user removed it and has not asked for it again.
@@ -343,19 +480,14 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         consent && !installs.isPaused && !removedModels.contains(id)
     }
 
-    /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
-    /// Parakeet Ultra couldn't start (D8).
+    /// Try Again on a ledger row after a store failure: the install again (D8). A failed check has Check Again.
     private func retryModel(_ id: ModelSpec.ID) {
-        if case .failed = installer.readiness[id] {
-            guard installs.retry(id) else { return }
-            if removedModels.remove(id) != nil, id == ModelRegistry.parakeetUltra.id { noteUltraWillReturn() }
-        } else if id == ModelRegistry.parakeetUltra.id, ultraEngine == .failed {
-            pollEngine()
-        }
+        guard case .failed = installer.readiness[id], installs.retry(id) else { return }
+        removedModels.remove(id)
     }
 
-    /// Try it's Try Again: polls the engine again when it couldn't start, installs Parakeet Ultra again when its
-    /// download failed, else returns to ready (D10).
+    /// Try it's Try Again and Check Again: checks the routed engine again when it failed its check, installs it
+    /// again when its download failed, else returns to ready (D10, add-model-self-test D9).
     private func tryAgain() {
         let phase: TryPhase
         if step == .anywhere {
@@ -365,8 +497,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             phase = tryIt.phase
         }
         switch phase {
-        case .waitingForModel(.engineFailed): pollEngine()
-        case .waitingForModel(.downloadFailed): retryModel(ModelRegistry.parakeetUltra.id)
+        case .waitingForModel(.engineFailed): selfTests.checkAgain(ModelSelfTests.modelID(for: routedEngine))
+        case .waitingForModel(.downloadFailed): retryModel(ModelSelfTests.modelID(for: routedEngine))
         default: tryIt.reset()
         }
     }
@@ -382,7 +514,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         }
     }
 
-    /// Feeds each download's meter, and starts polling Parakeet Ultra's engine once its install is ready.
+    /// Feeds each download's meter.
     private func readinessChanged() {
         let readiness = installer.readiness
         let now = instant()
@@ -393,63 +525,65 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
                 meters[spec.id] = nil
             }
         }
-        let ultra = ModelRegistry.parakeetUltra.id
-        let ultraReady: Bool
-        if case .ready = readiness[ultra] { ultraReady = true } else { ultraReady = false }
-        if pollUltraAfterRemoval, !removedModels.contains(ultra), !ultraReady {
-            pollUltraAfterRemoval = false
-            ultraEngine = .loading
-        }
-        if ultraReady, ultraEngine == .loading, enginePoll == nil, !removedModels.contains(ultra) {
-            pollEngine()
+    }
+
+    /// Logs once when the engine Try it routes to passes its check (the engine poll lives in `ModelSelfTests`).
+    /// The observation ends after the line.
+    private func watchChecks() {
+        withObservationTracking {
+            checksChanged()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchChecks() }
         }
     }
 
-    /// Calls `prepare()` every `enginePollInterval` until Parakeet Ultra reads ready or failed, for at most
-    /// `engineTimeout`; failing or timing out shows "Parakeet Ultra couldn't start." with Try Again.
-    private func pollEngine() {
-        enginePoll?.cancel()
-        ultraEngine = .loading
-        enginePoll = Task { [weak self, clock, prepare, enginePollInterval, engineTimeout] in
-            let elapsed = clock.stopwatch()
-            while !Task.isCancelled {
-                let status = try? await prepare()
-                guard !Task.isCancelled, let self else { return }
-                if let status { speechStatus = status }
-                switch status?.engines[.ultra] {
-                case .ready?:
-                    return engineBecameReady()
-                case .failed?:
-                    return engineFailed()
-                default:
-                    if elapsed() >= engineTimeout { return engineFailed() }
-                }
-                try? await clock.sleep(for: enginePollInterval)
-            }
-        }
-    }
-
-    private func engineBecameReady() {
-        ultraEngine = .ready
-        enginePoll = nil
-        guard !engineReadyLogged else { return }
+    private func checksChanged() {
+        guard !engineReadyLogged, selfTests.checks[ModelSelfTests.modelID(for: routedEngine)]?.isPassed == true
+        else { return }
         engineReadyLogged = true
         let seconds = elapsed.map { Self.seconds($0()) } ?? 0
         HaloLog.app.notice("onboarding engine=ready at_s=\(String(format: "%.1f", seconds), privacy: .public)")
     }
 
-    private func engineFailed() {
-        ultraEngine = .failed
-        enginePoll = nil
+    /// Tells the checks each time Try it starts or stops recording or transcribing (D7).
+    private func watchTryItBusy() {
+        let busy = withObservationTracking {
+            tryIt.isBusy
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchTryItBusy() }
+        }
+        guard busy != tryItWasBusy else { return }
+        tryItWasBusy = busy
+        tryItBusyChanges?.yield(busy)
     }
 
-    /// One `prepare()` for Try it's languages, unless the engine polling is already asking.
+    /// One status read for Try it's languages; it starts no load (add-model-self-test D1).
     private func refreshSpeechStatus() {
-        guard enginePoll == nil else { return }
-        Task { [weak self, prepare] in
-            guard let status = try? await prepare() else { return }
-            self?.speechStatus = status
+        selfTests.refreshStatus()
+    }
+
+    /// Reads the status now and, while Try it or Any app shows and its engine cannot take the language yet, once a
+    /// second, so an engine that finishes loading after a relaunch is seen without leaving the step. It starts no
+    /// load, stops at a failed engine (its check says so), and stops when the step ends.
+    private func pollSpeechStatus() {
+        statusPoll?.cancel()
+        statusPoll = Task { [weak self, clock, statusInterval] in
+            while await self?.readStatusAndWait() == true {
+                try? await clock.sleep(for: statusInterval)
+            }
         }
+    }
+
+    private func readStatusAndWait() async -> Bool {
+        await selfTests.readStatus()
+        guard !Task.isCancelled, step == .tryIt || step == .anywhere else { return false }
+        guard let status = selfTests.speechStatus else { return true }
+        let engine = routedEngine
+        if case .failed = status.engines[engine] { return false }
+        let language = step == .anywhere ? dictation.settings.language : tryIt.language
+        return !SpeechServiceStatus.canServe(
+            engine, language: language, ultra: status.engines[.ultra] ?? .notInstalled,
+            v2: status.engines[.parakeetV2] ?? .notInstalled, appleLanguages: Set(status.appleLanguages))
     }
 
     // MARK: Steps
@@ -504,24 +638,28 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// advance for a step that is already granted.
     private func startStep() {
         guard visible else { return }
+        refreshVoiceOver()
         switch step {
-        case .microphone, .typing, .hotkey, .tryIt, .anywhere:
+        case .microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere:
             if liveToken == nil { liveToken = monitor.beginLive() }
             monitor.refresh()
         case .welcome, .complete:
             break
         }
         granted = isGranted(step)
-        // Try it's own test owns Fn while it shows, so global dictation waits (add-dictation D12).
-        dictation.setSuspended(step == .tryIt)
+        // Try it's own test and the Shortcuts step's practice own the dictation key while they show, so global
+        // dictation waits (add-dictation D12, add-onboarding-shortcuts D4).
+        dictation.setSuspended([.tryIt, .shortcuts].contains(step))
         if step == .tryIt {
             if !dictation.settings.hasStoredLanguage { dictation.settings.language = defaultLanguage }
+            storeStartingKey()
             tryIt.installKeyMonitor()
-            refreshSpeechStatus()
+            pollSpeechStatus()
         }
+        if step == .shortcuts { enterShortcuts() }
         if step == .anywhere {
             anywhere.enter(active: effects.isActive())
-            refreshSpeechStatus()
+            pollSpeechStatus()
             watchAnywherePanel()
         }
         guard granted else { return }
@@ -535,10 +673,13 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     private func stopStep() {
         advanceTask?.cancel()
         advanceTask = nil
+        statusPoll?.cancel()
+        statusPoll = nil
         staleTask?.cancel()
         staleTask = nil
         stopCapture()
         tryIt.removeKeyMonitor()
+        leaveShortcuts()
         dictation.setSuspended(false)
         anywhere.leave()
         panelWatch += 1
@@ -553,7 +694,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         case .microphone, .tryIt: report.microphone == .granted
         case .typing: report.scope == .full
         case .hotkey: report.hotkeyReady
-        case .welcome, .anywhere, .complete: false
+        case .welcome, .shortcuts, .anywhere, .complete: false
         }
     }
 
@@ -625,7 +766,13 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Halo came back. After it opened the typing or Input Monitoring pane, a check still off `staleDelay` later
     /// offers Quit and Reopen (D5 "Known caches"). The Microphone check is live, so it never does.
     func applicationDidBecomeActive() {
+        refreshVoiceOver()
         activityChanged()
+        if visible, step == .shortcuts {
+            // The Globe key, VoiceOver or another app's chord may have changed while Halo was away (D7).
+            monitor.refresh()
+            readShortcutConditions()
+        }
         guard visible, awaitingReturn, step == .typing || step == .hotkey else { return }
         awaitingReturn = false
         let from = step
@@ -709,6 +856,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             } else {
                 requestInputMonitoring()
             }
+        case .shortcuts:
+            advance()
         case .anywhere:
             switch state.anywherePhase {
             case .microphoneNeeded(let denied): denied ? openWithGuide(.microphone) : requestMicrophone()
@@ -731,7 +880,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         case .hotkey: openWithGuide(.inputMonitoring)
         case .anywhere:
             if case .copied = state.anywherePhase { openWithGuide(.typing) } else { practiceNote.create() }
-        case .tryIt, .complete: break
+        case .tryIt, .shortcuts, .complete: break
         }
     }
 
@@ -786,6 +935,178 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         guide.show(pane, monitor.report.regime, lines)
         effects.openPane(pane)
         if pane == .typing || pane == .inputMonitoring { awaitingReturn = true }
+    }
+
+    // MARK: Shortcuts step (add-onboarding-shortcuts D3 to D8, D20)
+
+    /// On a first run, before Try it uses a key: Control and Option when the Globe key acts or no keyboard with Fn
+    /// is attached, Fn otherwise. Never replaces a stored key (D20).
+    private func storeStartingKey() {
+        let settings = dictation.settings
+        guard !settings.hasStoredKey else { return }
+        let hasFnKeyboard = dictation.hasFnKeyboard()
+        let key = DictationKey.starting(globeActs: globeActs, hasFnKeyboard: hasFnKeyboard)
+        settings.key = key
+        let reason = globeActs ? "globe" : hasFnKeyboard == false ? "noFnKeyboard" : "default"
+        HaloLog.app.notice(
+            "onboarding starting key=\(key.rawValue, privacy: .public) reason=\(reason, privacy: .public)")
+    }
+
+    /// Global shortcuts step aside (D4), the conflicts are read with them off (D7), the practice takes the
+    /// window's keys (D3) and the demonstration plays (D6).
+    private func enterShortcuts() {
+        if !shortcutsSuspended {
+            dictation.suspendShortcuts(true)
+            shortcutsSuspended = true
+        }
+        practice.reduceMotion = dictation.reduceMotion()
+        practice.reload(lookup: dictation.lookup(), settings: dictation.settings)
+        readShortcutConditions()
+        installPracticeMonitor()
+        practice.playDemo()
+    }
+
+    /// Every way off the step: the monitor goes, the practice ends and the shortcuts come back (D4).
+    private func leaveShortcuts() {
+        removePracticeMonitor()
+        practice.stop()
+        recording = nil
+        guard shortcutsSuspended else { return }
+        shortcutsSuspended = false
+        dictation.suspendShortcuts(false)
+    }
+
+    func refreshVoiceOver() {
+        voiceOver = dictation.voiceOver()
+    }
+
+    /// Reads VoiceOver and the chord conflicts again, logging each conflict the step now shows (D7, D16).
+    private func readShortcutConditions() {
+        refreshVoiceOver()
+        let conflicts = dictation.shortcutConflicts()
+        if conflicts != shortcutConflicts { shortcutConflicts = conflicts }
+        practice.reload(lookup: dictation.lookup(), settings: dictation.settings)
+        logKeyConflict()
+        for action in ShortcutAction.allCases {
+            if let conflict = shortcutConflicts[action] {
+                logConflict(kind: conflict.rawValue, action: action.rawValue)
+            }
+        }
+    }
+
+    /// The chosen key's conflict, if any: the Globe key for Fn, VoiceOver for Control and Option (D7).
+    private func logKeyConflict() {
+        let key = dictation.settings.key
+        if key == .fn, globeActs { logConflict(kind: "globe", action: "key") }
+        if key == .controlOption, voiceOver { logConflict(kind: "voiceover", action: "key") }
+    }
+
+    private func logConflict(kind: String, action: String) {
+        HaloLog.app.notice(
+            "onboarding shortcuts conflict kind=\(kind, privacy: .public) action=\(action, privacy: .public)")
+    }
+
+    /// A card, or Use Control and Option: stores the key at once (D3).
+    private func chooseKey(_ key: DictationKey) {
+        let settings = dictation.settings
+        guard settings.key != key else { return }
+        settings.key = key
+        HaloLog.app.notice("onboarding shortcuts key=\(key.rawValue, privacy: .public)")
+        practice.reload(lookup: dictation.lookup(), settings: settings)
+        logKeyConflict()
+    }
+
+    /// Change on a row: its recorder replaces the caps and takes focus (D8).
+    private func change(_ id: String) {
+        guard let action = ShortcutAction(rawValue: id) else { return }
+        recording = action
+        focusRecorder()
+    }
+
+    /// A recorder saved a chord. While the step shows its shortcuts stay off, the sheet and the practice read the
+    /// new chord and the conflicts are read again; the row returns to caps (D4, D8).
+    func recorderChanged() {
+        shortcutsTick += 1
+        onShortcutsChanged()
+        guard step == .shortcuts, visible else { return }
+        dictation.suspendShortcuts(true)
+        shortcutsSuspended = true
+        recording = nil
+        readShortcutConditions()
+    }
+
+    /// Where a key event of the step's monitor counts (D3).
+    enum PracticeGate: Equatable {
+        /// Another window is key, or the event has no window: ignored.
+        case elsewhere
+        /// A recorder or another field is editing: passed through untouched.
+        case editing
+        case practice
+
+        @MainActor static func of(_ window: NSWindow?) -> PracticeGate {
+            guard let window, window.isKeyWindow, window.identifier == OnboardingWindowController.identifier else {
+                return .elsewhere
+            }
+            let responder = window.firstResponder
+            if let text = responder as? NSTextView, text.isFieldEditor { return .editing }
+            if responder is NSSearchField { return .editing }
+            return .practice
+        }
+    }
+
+    /// One key event of the Shortcuts step; returns whether it is consumed (a matched practice chord, D5). An event
+    /// that counts after a recorder stopped editing returns its row to caps (D8).
+    func practiceKey(_ read: PracticeKeyReader, gate: PracticeGate) -> Bool {
+        guard step == .shortcuts, gate == .practice else { return false }
+        if recording != nil { recording = nil }
+        return practice.handle(read)
+    }
+
+    private func installPracticeMonitor() {
+        guard practiceMonitor == nil else { return }
+        practiceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) {
+            [weak self] event in
+            let consumed = MainActor.assumeIsolated {
+                guard let self, let read = PracticeKeyReader(event) else { return false }
+                return self.practiceKey(read, gate: .of(event.window))
+            }
+            return consumed ? nil : event
+        }
+        let center = NotificationCenter.default
+        practiceObservers = [
+            // A recorder stopped editing: by the next turn a restart has editing active again (KeyboardShortcuts
+            // restarts it internally), while a real end has removed the field editor (D8).
+            center.addObserver(forName: NSControl.textDidEndEditingNotification, object: nil, queue: .main) {
+                [weak self] note in
+                // Delivered on the main queue, so the object never leaves the main thread.
+                nonisolated(unsafe) let object = note.object
+                MainActor.assumeIsolated {
+                    let window = (object as? NSView)?.window
+                    guard window?.identifier == OnboardingWindowController.identifier else { return }
+                    Task { @MainActor [weak self, weak window] in
+                        if PracticeGate.of(window) != .editing { self?.recording = nil }
+                    }
+                }
+            },
+            // Keys held while the window loses key would never come up here.
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) {
+                [weak self] note in
+                nonisolated(unsafe) let object = note.object
+                MainActor.assumeIsolated {
+                    guard (object as? NSWindow)?.identifier == OnboardingWindowController.identifier else {
+                        return
+                    }
+                    self?.practice.stop()
+                }
+            },
+        ]
+    }
+
+    private func removePracticeMonitor() {
+        if let practiceMonitor { NSEvent.removeMonitor(practiceMonitor) }
+        practiceMonitor = nil
+        for observer in practiceObservers { NotificationCenter.default.removeObserver(observer) }
+        practiceObservers = []
     }
 
     // MARK: Microphone proof (D10)

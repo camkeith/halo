@@ -11,6 +11,8 @@ public struct LibraryActions {
     public var openModelSettings: @MainActor () -> Void
     /// The empty states' "Dictation Settings…": Settings › Dictation.
     public var openDictationSettings: @MainActor () -> Void
+    /// The Meetings empty state's Record Now: starts a meeting (add-meeting-capture D16).
+    public var recordMeeting: @MainActor () -> Void
     /// A palette command only the App can carry out.
     public var command: @MainActor (LibraryAppCommand) -> Void
     /// New Note: "Untitled" in the folder, opened with its title selected (add-notes-editor D18).
@@ -25,16 +27,19 @@ public struct LibraryActions {
     public var deleteFolder: @MainActor (_ id: String) -> Void
     public var renameTag: @MainActor (_ id: String, _ path: String) -> Void
     public var deleteTag: @MainActor (_ id: String) -> Void
-    /// Trash (D13).
+    /// Trash (D13). Restore and Delete Now take kind-qualified Trash row IDs.
     public var restore: @MainActor ([String]) -> Void
     public var deleteNow: @MainActor (String) -> Void
     public var emptyTrash: @MainActor () -> Void
+    /// Erases a chat that is not in Trash, after Delete Immediately… was confirmed (add-ask D14).
+    public var deleteChat: @MainActor (_ id: String) -> Void
 
     public init(
         copyDictations: @escaping @MainActor ([String]) -> Void = { _ in },
         tryAgain: @escaping @MainActor () -> Void = {},
         openModelSettings: @escaping @MainActor () -> Void = {},
         openDictationSettings: @escaping @MainActor () -> Void = {},
+        recordMeeting: @escaping @MainActor () -> Void = {},
         command: @escaping @MainActor (LibraryAppCommand) -> Void = { _ in },
         newNote: @escaping @MainActor (String?) -> Void = { _ in },
         moveToTrash: @escaping @MainActor ([String]) -> Void = { _ in },
@@ -48,12 +53,14 @@ public struct LibraryActions {
         deleteTag: @escaping @MainActor (String) -> Void = { _ in },
         restore: @escaping @MainActor ([String]) -> Void = { _ in },
         deleteNow: @escaping @MainActor (String) -> Void = { _ in },
-        emptyTrash: @escaping @MainActor () -> Void = {}
+        emptyTrash: @escaping @MainActor () -> Void = {},
+        deleteChat: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.copyDictations = copyDictations
         self.tryAgain = tryAgain
         self.openModelSettings = openModelSettings
         self.openDictationSettings = openDictationSettings
+        self.recordMeeting = recordMeeting
         self.command = command
         self.newNote = newNote
         self.moveToTrash = moveToTrash
@@ -68,6 +75,7 @@ public struct LibraryActions {
         self.restore = restore
         self.deleteNow = deleteNow
         self.emptyTrash = emptyTrash
+        self.deleteChat = deleteChat
     }
 
     /// Does nothing: snapshots and previews.

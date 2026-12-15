@@ -82,13 +82,31 @@ public enum LibraryShortcuts {
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
     public static let back = KeyChord("[", .command)
+    public static let askAboutThis = KeyChord("j", .command)
+    public static let copyAnswer = KeyChord("c", [.shift, .command])
+    public static let newAskChat = KeyChord("n", [.option, .command])
+    /// Ask › Attach Files… and Stop Reply, in the main window; Quick Ask handles the same chords in its panel.
+    public static let attachAskFiles = KeyChord("a", [.shift, .command])
+    public static let stopAskReply = KeyChord(".", .command)
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
+    public static let deleteChatImmediately = KeyChord(KeyChord.deleteKey, [.option, .command])
     public static let copy = KeyChord("c", .command)
     public static let settings = KeyChord(",", .command)
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12).
+    public static let keyboardShortcuts = KeyChord("/", .command)
     /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
     /// Selection for Find does not hold the chord here.
     public static let correctDictation = KeyChord("e", .command)
+
+    /// The Controls menu (add-transcript-player D13). The skips take Option-Command because Command-arrows are
+    /// add-time-views'. Play or Pause has no menu chord: Space stays with the views (the list, the reading text and
+    /// the focused contour), because a bare Space key equivalent would take the key from a focused button and the
+    /// view-scope Space is reserved for Quick Look.
+    public static let skipBack = KeyChord(KeyChord.leftArrow, [.option, .command])
+    public static let skipForward = KeyChord(KeyChord.rightArrow, [.option, .command])
+    public static let slower = KeyChord("[", [])
+    public static let faster = KeyChord("]", [])
 
     /// Command-1 to Command-9.
     public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
@@ -127,9 +145,27 @@ public enum LibraryShortcuts {
         add(back, "Back", owner, .bound)
         add(copy, "Copy", owner, .bound)
         add(correctDictation, "Correct Dictation", "add-personalization", .bound)
+        add(skipBack, "Skip Back 5 Seconds", "add-transcript-player", .bound)
+        add(skipForward, "Skip Forward 5 Seconds", "add-transcript-player", .bound)
+        add(slower, "Slower", "add-transcript-player", .bound)
+        add(faster, "Faster", "add-transcript-player", .bound)
         let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
         add(openQuickly, "Open Quickly", owner, notes)
-        add(moveToTrash, "Move to Trash", owner, notes)
+        add(moveToTrash, "Move to Trash", owner, registry.showsMoveToTrash ? .bound : .reserved)
+        add(keyboardShortcuts, "Keyboard Shortcuts", "add-onboarding-shortcuts", .bound)
+
+        // add-agent and add-graph-ask-link extend Ask About This to items and selections.
+        let askOwner = "add-ask"
+        let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
+        add(askAboutThis, "Ask About This", askOwner, ask)
+        add(newAskChat, "New Chat", askOwner, ask)
+        add(deleteChatImmediately, "Delete Immediately", askOwner, ask)
+        add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
+        add(attachAskFiles, "Attach Files", askOwner, ask)
+        add(stopAskReply, "Stop Reply", askOwner, ask)
+        add(copyAnswer, "Copy Answer", askOwner, ask)
+        add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, .reserved)
+        add(KeyChord(KeyChord.downArrow, .command), "Jump to Latest", askOwner, ask, .view)
 
         // The note editor's menu items (add-notes-editor D11, D14, D16, D18). Edit › Find's items send the text
         // view's find bar actions: a list's ⌘F, with no text view to answer, still focuses the toolbar search (D14).
@@ -172,11 +208,15 @@ public enum LibraryShortcuts {
         add(KeyChord("v", .command), "Paste", "macOS", .system)
         add(KeyChord("a", .command), "Select All", "macOS", .system)
 
-        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation).
+        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation and
+        // improve-notch-island).
         add(KeyChord(KeyChord.space, [.control, .shift]), "Pause or Resume Dictation", "add-dictation", .global)
         add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
         add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
         add(KeyChord("r", [.option, .command]), "Start or Stop Recording", "add-meeting-capture", .global)
+        add(KeyChord("k", [.control, .command]), "Quick Ask", askOwner, .global)
+        add(KeyChord("n", [.control, .shift, .command]), "Show Halo Controls", "improve-notch-island", .global)
+        add(KeyChord("h", [.control, .shift, .command]), "Hide While Presenting", "improve-notch-island", .global)
 
         // Reserved by planned changes (synthesis 5.5).
         add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)
@@ -190,7 +230,6 @@ public enum LibraryShortcuts {
         add(KeyChord("2", .control), "Summary Tab", "add-meeting-notes", .reserved)
         add(KeyChord("3", .control), "Transcript Tab", "add-meeting-notes", .reserved)
         add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Regenerate Summary", "add-meeting-notes", .reserved)
-        add(KeyChord("j", .command), "Ask", "add-agent", .reserved)
 
         // Keys handled inside views, never menu items.
         add(KeyChord(KeyChord.upArrow, []), "Previous Row", owner, .bound, .view)

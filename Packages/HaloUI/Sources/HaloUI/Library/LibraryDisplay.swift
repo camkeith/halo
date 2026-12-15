@@ -1,17 +1,23 @@
 import Foundation
 
-/// One Trash row (design.md D13): the title, "Trashed <date>" and when Halo erases the note. The erase instant is
+/// One Trash row: the title, kind, "Trashed <date>" and when Halo erases the item. The erase instant is
 /// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
 /// it are SF Pro.
 public struct TrashRowState: Equatable, Sendable, Identifiable {
-    public let id: String
+    public let itemID: String
+    public let kind: ItemKind
+    public var id: String { LibraryWindowState.rowID(kind, itemID) }
     public let title: String
     /// The trash date alone ("12/03/2026").
     public let trashedDate: String
     public let erasedText: String
 
-    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar) {
-        self.id = id
+    public init(
+        id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
+        kind: ItemKind = .note
+    ) {
+        itemID = id
+        self.kind = kind
         self.title = title
         trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
         let remaining = eraseAt.timeIntervalSince(now)
@@ -26,7 +32,9 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     /// "Trashed 12/03/2026".
     public var trashedText: String { "Trashed " + trashedDate }
 
-    public var accessibilityLabel: String { "\(title), \(trashedText), \(erasedText)" }
+    public var accessibilityLabel: String {
+        "\(title), \(kind.title), \(trashedText), \(erasedText)"
+    }
 }
 
 /// One search hit as the window receives it (mirrors `HaloData.SearchHit`). The excerpt marks matches with
@@ -37,13 +45,16 @@ public struct SearchHitValue: Equatable, Sendable {
     public let title: String
     public let createdAt: Date
     public let excerpt: String?
+    public let versionID: String?
 
-    public init(id: String, kind: ItemKind, title: String, createdAt: Date, excerpt: String?) {
+    public init(id: String, kind: ItemKind, title: String, createdAt: Date, excerpt: String?, versionID: String? = nil)
+    {
         self.id = id
         self.kind = kind
         self.title = title
         self.createdAt = createdAt
         self.excerpt = excerpt
+        self.versionID = versionID
     }
 }
 
@@ -102,6 +113,7 @@ public struct SearchResultRow: Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public let time: String
     public let excerpt: [ExcerptRun]?
+    public let versionID: String?
     public let accessibilityLabel: String
 }
 
@@ -163,6 +175,7 @@ public struct SearchResultsState: Equatable, Sendable {
                     return SearchResultRow(
                         id: "\(hit.kind.rawValue):\(hit.id)", itemID: hit.id, kind: hit.kind, title: hit.title,
                         createdAt: hit.createdAt, time: time, excerpt: hit.excerpt.map(Excerpt.runs),
+                        versionID: hit.versionID,
                         accessibilityLabel: LibraryViewState.rowLabel(time: time, title: hit.title, kind: hit.kind))
                 }
                 let capped =
@@ -243,12 +256,15 @@ public struct EmptyStateCopy: Equatable, Sendable {
         case tryAgain
         /// Creates "Untitled" and opens it with its title selected (add-notes-editor D18).
         case newNote
+        /// Starts a meeting, as Option-Cmd-R does (add-meeting-capture D16).
+        case recordMeeting
 
         public var title: String {
             switch self {
             case .dictationSettings: "Dictation Settings…"
             case .tryAgain: "Try Again"
             case .newNote: "New Note"
+            case .recordMeeting: "Record Now"
             }
         }
     }
@@ -257,8 +273,11 @@ public struct EmptyStateCopy: Equatable, Sendable {
     public let sentence: String
     public let action: Action?
 
-    /// A section with no items at all. `keyName` is the configured dictation key ("Fn", "Right Option").
-    public static func section(_ section: LibrarySection, registry: LibrarySectionRegistry, keyName: String)
+    static let voiceOverDictationInstruction =
+        "VoiceOver uses Control and Option. Choose another key in Dictation Settings."
+
+    /// A section with no items at all. A nil key means the selected chord is reserved by VoiceOver.
+    public static func section(_ section: LibrarySection, registry: LibrarySectionRegistry, keyName: String?)
         -> EmptyStateCopy
     {
         let dictationAction: Action? = registry.visibleKinds.contains(.dictation) ? .dictationSettings : nil
@@ -267,19 +286,25 @@ public struct EmptyStateCopy: Equatable, Sendable {
             return dictations(keyName: keyName)
         case .meetings:
             return EmptyStateCopy(
-                title: "No meetings yet", sentence: "Meetings you record on this Mac appear here.", action: nil)
+                title: "Your next call lands here",
+                sentence: "Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records.",
+                action: .recordMeeting)
         case .notes:
             return EmptyStateCopy(
                 title: "No notes yet", sentence: "Notes you write stay on this Mac, encrypted, with their history.",
                 action: .newNote)
         case .trash:
+            let kinds = [ItemKind.note, .meeting].filter(registry.visibleKinds.contains)
+            let names = kinds.isEmpty ? "Notes" : list(kinds.map(\.plural))
             return EmptyStateCopy(
-                title: "Trash is empty", sentence: "Notes you delete stay here for 30 days, then Halo erases them.",
+                title: "Trash is empty",
+                sentence: names.prefix(1).uppercased() + names.dropFirst()
+                    + " you delete stay here for 30 days, then Halo erases them.",
                 action: nil)
         default:
             // With only dictations, Home is where a new user lands: say how to dictate, as Dictations does.
-            if registry.visibleKinds == [.dictation] { return dictations(keyName: keyName) }
-            let kinds = registry.visibleKinds.sorted()
+            if registry.kinds(in: .home) == [.dictation] { return dictations(keyName: keyName) }
+            let kinds = registry.kinds(in: .home).sorted()
             let verb = kinds == [.meeting] ? "record" : kinds.contains(.meeting) ? "make or record" : "make"
             let names = list(kinds.map(\.plural))
             return EmptyStateCopy(
@@ -290,9 +315,9 @@ public struct EmptyStateCopy: Equatable, Sendable {
     }
 
     /// No dictations: how to make one, with the key that starts it.
-    static func dictations(keyName: String) -> EmptyStateCopy {
-        EmptyStateCopy(
-            title: "No dictations yet", sentence: "Hold \(keyName) in any app and speak.", action: .dictationSettings)
+    static func dictations(keyName: String?) -> EmptyStateCopy {
+        let sentence = keyName.map { "Hold \($0) in any app and speak." } ?? voiceOverDictationInstruction
+        return EmptyStateCopy(title: "No dictations yet", sentence: sentence, action: .dictationSettings)
     }
 
     /// A folder with no notes.
@@ -305,13 +330,21 @@ public struct EmptyStateCopy: Equatable, Sendable {
         EmptyStateCopy(title: "Nothing tagged #\(path)", sentence: "Notes you tag #\(path) appear here.", action: nil)
     }
 
-    /// The library could not be opened or read (D20). Named from the visible kinds.
-    public static func unavailable(registry: LibrarySectionRegistry) -> EmptyStateCopy {
+    /// The library could not be opened or read (D20). Named from the visible kinds. `outOfSpace` says the Mac's disk
+    /// is nearly full, the likely cause, and what to do (QA RES-3).
+    public static func unavailable(registry: LibrarySectionRegistry, outOfSpace: Bool = false) -> EmptyStateCopy {
         let kinds = registry.visibleKinds.sorted().map(\.plural)
         let names = kinds.isEmpty ? "notes" : list(kinds)
-        return EmptyStateCopy(
-            title: "Couldn't open your library", sentence: "Your \(names) are still on this Mac.", action: .tryAgain)
+        let kept = "Your \(names) are still on this Mac."
+        guard outOfSpace else { return EmptyStateCopy(title: unavailableTitle, sentence: kept, action: .tryAgain) }
+        return EmptyStateCopy(title: outOfSpaceTitle, sentence: "\(kept) \(outOfSpaceAdvice)", action: .tryAgain)
     }
+
+    /// The library could not be opened.
+    public static let unavailableTitle = "Couldn't open your library"
+    /// The library could not be opened and the Mac's disk is nearly full.
+    public static let outOfSpaceTitle = "Your Mac is out of space"
+    public static let outOfSpaceAdvice = "Free up some space, then try again."
 
     /// "a", "a and b", "a, b and c".
     static func list(_ words: [String]) -> String {
@@ -333,11 +366,11 @@ public enum LibraryBody: Equatable, Sendable {
 
     public static func resolve(
         load: LibraryLoadState, elapsed: TimeInterval, content: CollectionContent, empty: EmptyStateCopy,
-        registry: LibrarySectionRegistry
+        registry: LibrarySectionRegistry, outOfSpace: Bool = false
     ) -> LibraryBody {
         switch load {
         case .loading: return load.showsSkeleton(elapsed: elapsed) ? .skeleton : .blank
-        case .unavailable: return .unavailable(.unavailable(registry: registry))
+        case .unavailable: return .unavailable(.unavailable(registry: registry, outOfSpace: outOfSpace))
         case .ready:
             switch content {
             case .items: return .items

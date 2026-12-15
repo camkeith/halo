@@ -18,12 +18,28 @@ public enum DictationLanguage: String, Codable, CaseIterable, Sendable {
 public enum SpeechAudioFormat {
     public static let sampleRate = 16_000
 
+    /// Little-endian Float32 bytes in memory that is zeroed when the last copy is freed, so audio sent to a
+    /// service (a dictation, or a recording decrypted for a timing pass) leaves no plain bytes behind
+    /// (add-transcript-player D9).
     public static func data(from samples: [Float]) -> Data {
-        var data = Data(capacity: samples.count * 4)
-        for sample in samples {
-            withUnsafeBytes(of: sample.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+        data(from: samples, released: nil)
+    }
+
+    /// `released` sees the bytes after zeroing, just before they are freed (tests).
+    static func data(from samples: [Float], released: (@Sendable (UnsafeRawBufferPointer) -> Void)?) -> Data {
+        let count = samples.count * 4
+        guard count > 0 else { return Data() }
+        let bytes = UnsafeMutableRawPointer.allocate(byteCount: count, alignment: 4)
+        for (index, sample) in samples.enumerated() {
+            bytes.storeBytes(of: sample.bitPattern.littleEndian, toByteOffset: index * 4, as: UInt32.self)
         }
-        return data
+        return Data(
+            bytesNoCopy: bytes, count: count,
+            deallocator: .custom { pointer, length in
+                _ = memset_s(pointer, length, 0, length)
+                released?(UnsafeRawBufferPointer(start: pointer, count: length))
+                pointer.deallocate()
+            })
     }
 
     /// Throws `invalidAudio` when the byte count is not a multiple of 4.
@@ -50,7 +66,7 @@ public enum SpeechEngineState: Codable, Sendable, Equatable {
     case failed(description: String)
 }
 
-/// The reply to `prepare`.
+/// The reply to `prepare` and `status`.
 public struct SpeechServiceStatus: Codable, Sendable, Equatable {
     public var engines: [SpeechEngineID: SpeechEngineState]
     public var appleLanguages: [DictationLanguage]
@@ -141,6 +157,9 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
 
     /// Whether a session in `language` would start now (add-permissions-onboarding D3).
     public func canServe(_ language: DictationLanguage) -> Bool { engine(for: language) != nil }
+
+    /// A speech engine is loading.
+    public var isLoading: Bool { engines.values.contains(.loading) }
 }
 
 /// Which client owns a speech session. Dictation and always-on may run together; each kind has at most one open
@@ -151,6 +170,26 @@ public enum SpeechSessionKind: String, Codable, Sendable, Equatable {
     /// A retry or crash-recovery pass over stored audio (add-dictation-history D9). It has its own slot, so it never
     /// replaces a live dictation and the next key press never cancels it.
     case history
+    /// A model self-test over the fixed sample sentence (add-model-self-test D5). It has its own slot, so it never
+    /// replaces a dictation or a history pass, and its time stays out of `endOfSpeechToText` and `historyPass`.
+    case selfTest
+    /// Live captions and speech flags for one meeting track (add-meeting-capture D7, D9). Each track has its own
+    /// session, so two may be open at once; replies come from `appendAudioForUpdate`.
+    case meetingLive
+    /// The post-meeting batch pass over one stored track (add-meeting-capture D11); finished with
+    /// `finishMeetingSession`.
+    case meetingRepass
+}
+
+/// A span of a session's timeline in milliseconds, start inclusive, end exclusive (add-meeting-capture D7).
+public struct MeetingTimeRange: Codable, Sendable, Equatable {
+    public var startMilliseconds: Int
+    public var endMilliseconds: Int
+
+    public init(startMilliseconds: Int, endMilliseconds: Int) {
+        self.startMilliseconds = startMilliseconds
+        self.endMilliseconds = endMilliseconds
+    }
 }
 
 /// The argument of `beginSession`.
@@ -161,15 +200,33 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
     public var kind: SpeechSessionKind
     /// Nil is Automatic. A pin the service cannot serve falls back to the automatic table.
     public var preferredEngine: SpeechEngineID?
+    /// The meeting track of a `meetingLive` or `meetingRepass` session; nil for other kinds.
+    public var track: MeetingTrack?
+    /// True when a repass of the Me track receives the Others track through `appendMeetingReference` for echo
+    /// removal (add-meeting-capture D10).
+    public var echoReference: Bool?
+    /// The Me track's spans captured on speakers, which the repass runs through echo removal.
+    public var speakerRanges: [MeetingTimeRange]?
+    /// The spans where bleed gating was on; the repass transcribes only speech windows inside them.
+    public var gatedRanges: [MeetingTimeRange]?
+    /// Asks a `history` session for word times (add-transcript-player D4). The service ignores it on `dictation` and
+    /// `alwaysOn` sessions, so their path and reply never change. An older payload without it decodes as false.
+    public var wordTimes: Bool
 
     public init(
         sessionID: UUID, language: DictationLanguage, kind: SpeechSessionKind = .dictation,
-        preferredEngine: SpeechEngineID? = nil
+        preferredEngine: SpeechEngineID? = nil, wordTimes: Bool = false, track: MeetingTrack? = nil,
+        echoReference: Bool? = nil, speakerRanges: [MeetingTimeRange]? = nil, gatedRanges: [MeetingTimeRange]? = nil
     ) {
         self.sessionID = sessionID
         self.language = language
         self.kind = kind
         self.preferredEngine = preferredEngine
+        self.track = track
+        self.echoReference = echoReference
+        self.speakerRanges = speakerRanges
+        self.gatedRanges = gatedRanges
+        self.wordTimes = wordTimes
     }
 
     public init(from decoder: Decoder) throws {
@@ -178,6 +235,25 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
         language = try container.decode(DictationLanguage.self, forKey: .language)
         kind = try container.decodeIfPresent(SpeechSessionKind.self, forKey: .kind) ?? .dictation
         preferredEngine = try container.decodeIfPresent(SpeechEngineID.self, forKey: .preferredEngine)
+        track = try container.decodeIfPresent(MeetingTrack.self, forKey: .track)
+        echoReference = try container.decodeIfPresent(Bool.self, forKey: .echoReference)
+        speakerRanges = try container.decodeIfPresent([MeetingTimeRange].self, forKey: .speakerRanges)
+        gatedRanges = try container.decodeIfPresent([MeetingTimeRange].self, forKey: .gatedRanges)
+        wordTimes = try container.decodeIfPresent(Bool.self, forKey: .wordTimes) ?? false
+    }
+}
+
+/// One recognized word with its time in the recording (add-transcript-player D4). Only a `history` session that
+/// asked for `wordTimes` returns these; they carry the words the transcript text already exposes and never reach a log.
+public struct TranscriptWord: Codable, Sendable, Equatable, Hashable {
+    public var text: String
+    public var startMilliseconds: Int
+    public var endMilliseconds: Int
+
+    public init(text: String, startMilliseconds: Int, endMilliseconds: Int) {
+        self.text = text
+        self.startMilliseconds = startMilliseconds
+        self.endMilliseconds = endMilliseconds
     }
 }
 
@@ -214,10 +290,14 @@ public struct Transcript: Codable, Sendable, Equatable {
     /// What word boosting changed; nil when the session had no boost vocabulary or an older service replied (the
     /// synthesized decoder reads an optional with `decodeIfPresent`).
     public var boostReplacements: [BoostReplacement]?
+    /// The timed words of a `history` session that asked for `wordTimes` (add-transcript-player D4); nil otherwise,
+    /// and nil from an older service.
+    public var words: [TranscriptWord]?
 
     public init(
         text: String, engine: SpeechEngineID, language: DictationLanguage, mode: TranscriptionMode,
-        audioMilliseconds: Int, decodeMilliseconds: Int, boostReplacements: [BoostReplacement]? = nil
+        audioMilliseconds: Int, decodeMilliseconds: Int, boostReplacements: [BoostReplacement]? = nil,
+        words: [TranscriptWord]? = nil
     ) {
         self.text = text
         self.engine = engine
@@ -226,6 +306,7 @@ public struct Transcript: Codable, Sendable, Equatable {
         self.audioMilliseconds = audioMilliseconds
         self.decodeMilliseconds = decodeMilliseconds
         self.boostReplacements = boostReplacements
+        self.words = words
     }
 }
 
@@ -244,6 +325,83 @@ public struct BoostVocabularyRequest: Codable, Sendable, Equatable {
 public enum TranscriptionOutcome: Codable, Sendable, Equatable {
     case transcribed(Transcript)
     case failed(SpeechServiceError)
+}
+
+/// One transcribed stretch of a meeting track, with times on the session timeline (add-meeting-capture D7). Live
+/// updates carry confirmed segments; a `MeetingTranscript` carries the final ones. `gated` marks text transcribed only
+/// from voice-detected windows because bleed gating was on.
+public struct LiveTranscriptSegment: Codable, Sendable, Equatable {
+    public var startMilliseconds: Int
+    public var endMilliseconds: Int
+    public var text: String
+    public var gated: Bool
+
+    public init(startMilliseconds: Int, endMilliseconds: Int, text: String, gated: Bool = false) {
+        self.startMilliseconds = startMilliseconds
+        self.endMilliseconds = endMilliseconds
+        self.text = text
+        self.gated = gated
+    }
+}
+
+/// The reply to `appendAudioForUpdate` for a live session: segments confirmed since the last reply, the current
+/// volatile tail (shown, never stored), and one speech flag per 256 ms voice-detector window completed since the last
+/// reply (empty when the detector is not installed).
+public struct LiveTranscriptUpdate: Codable, Sendable, Equatable {
+    public var confirmed: [LiveTranscriptSegment]
+    public var volatile: String
+    public var speech: [Bool]
+
+    public init(confirmed: [LiveTranscriptSegment], volatile: String, speech: [Bool]) {
+        self.confirmed = confirmed
+        self.volatile = volatile
+        self.speech = speech
+    }
+}
+
+/// The reply to `appendAudioForUpdate`.
+public enum LiveUpdateOutcome: Codable, Sendable, Equatable {
+    case updated(LiveTranscriptUpdate)
+    case failed(SpeechServiceError)
+}
+
+/// What `finishMeetingSession` returns: a repass session's final segments, or a live session's last window.
+/// `echoNotRemoved` is true when a repass asked for echo removal and the canceller was not installed.
+public struct MeetingTranscript: Codable, Sendable, Equatable {
+    public var segments: [LiveTranscriptSegment]
+    public var engine: SpeechEngineID
+    public var audioMilliseconds: Int
+    public var decodeMilliseconds: Int
+    public var echoNotRemoved: Bool
+
+    public init(
+        segments: [LiveTranscriptSegment], engine: SpeechEngineID, audioMilliseconds: Int, decodeMilliseconds: Int,
+        echoNotRemoved: Bool = false
+    ) {
+        self.segments = segments
+        self.engine = engine
+        self.audioMilliseconds = audioMilliseconds
+        self.decodeMilliseconds = decodeMilliseconds
+        self.echoNotRemoved = echoNotRemoved
+    }
+}
+
+/// A failed meeting pass: the service error and how far into the track the pass got, which the meeting stores as
+/// `final_stopped_ms` (add-meeting-capture D11).
+public struct MeetingPassFailure: Error, Codable, Sendable, Equatable {
+    public var error: SpeechServiceError
+    public var stoppedMilliseconds: Int
+
+    public init(error: SpeechServiceError, stoppedMilliseconds: Int) {
+        self.error = error
+        self.stoppedMilliseconds = stoppedMilliseconds
+    }
+}
+
+/// The reply to `finishMeetingSession`.
+public enum MeetingTranscriptOutcome: Codable, Sendable, Equatable {
+    case transcribed(MeetingTranscript)
+    case failed(MeetingPassFailure)
 }
 
 /// Failures the speech service reports in a reply.
@@ -272,12 +430,20 @@ extension SpeechServiceStatus: SpeechJSONMessage {}
 extension SpeechSessionRequest: SpeechJSONMessage {}
 extension SessionStartOutcome: SpeechJSONMessage {}
 extension TranscriptionOutcome: SpeechJSONMessage {}
+extension LiveTranscriptUpdate: SpeechJSONMessage {}
+extension LiveUpdateOutcome: SpeechJSONMessage {}
+extension MeetingTranscript: SpeechJSONMessage {}
+extension MeetingTranscriptOutcome: SpeechJSONMessage {}
 extension BoostVocabularyRequest: SpeechJSONMessage {}
 
 /// The speech service's interface (add-speech-service D2). It inherits `ping`, so the launch diagnostic still works.
 @objc(HaloSpeechServiceXPC) public protocol HaloSpeechServiceXPC: HaloServiceXPC {
     /// Starts loading what is not loaded yet; replies `SpeechServiceStatus` at once.
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void)
+    /// Replies `SpeechServiceStatus`, the same payload as `prepare`, and starts nothing: a model that is not
+    /// installed or failed keeps that state, where `prepare` would mark it loading again (QA DIAG-5,
+    /// add-model-self-test D2 step 2).
+    func status(withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way. `language` is a `DictationLanguage` raw value. `preferredEngine` is a `SpeechEngineID` raw value,
     /// or empty for Automatic.
     func prewarm(language: String, preferredEngine: String)
@@ -289,6 +455,17 @@ extension BoostVocabularyRequest: SpeechJSONMessage {}
     func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way.
     func cancelSession(sessionID: String)
+    /// Appends `SpeechAudioFormat` PCM to a live session and replies `LiveUpdateOutcome`; routed by the session's
+    /// kind (add-meeting-capture D7). The app calls it once a second per track, so the reply is the caption pull.
+    func appendAudioForUpdate(sessionID: String, samples: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way: Others-track PCM for a `meetingRepass` session opened with `echoReference`, aligned sample for sample
+    /// with the Me samples sent through `appendAudio`.
+    func appendMeetingReference(sessionID: String, samples: Data)
+    /// One way: turns bleed gating of a live Me session on or off.
+    func setMeetingGate(sessionID: String, on: Bool)
+    /// Ends a meeting session and replies `MeetingTranscriptOutcome`: a repass's final segments, or a live session's
+    /// remaining window.
+    func finishMeetingSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way; `request` is a `BoostVocabularyRequest`. Ignored for an unknown or finishing session.
     func setVocabulary(_ request: Data)
     /// One way: loads the boosting model when `enabled` (the user has a dictionary), unloads it otherwise.

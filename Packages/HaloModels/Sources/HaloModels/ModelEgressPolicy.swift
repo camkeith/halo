@@ -100,6 +100,15 @@ public final class ModelEgressPolicy: Sendable {
         try state.withLock { try $0.check(permit) }
     }
 
+    /// Order a synchronous commit against Offline revocation. False means the commit did not run.
+    public func commitIfAdmitted(_ permit: Permit, _ commit: () throws -> Void) rethrows -> Bool {
+        try state.withLock { state in
+            guard !Task.isCancelled, (try? state.check(permit)) != nil else { return false }
+            try commit()
+            return true
+        }
+    }
+
     /// Order the one staging rename against Offline revocation. Preparation and verification run outside the lock.
     func commitPromotion(_ permit: Permit, rename: () throws -> Void) throws {
         try state.withLock { state in

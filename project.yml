@@ -2,6 +2,11 @@
 # except its Package.resolved.
 name: Halo
 
+configs:
+  Debug: debug
+  Release: release
+  Distribution: release
+
 settings:
   base:
     ARCHS: arm64
@@ -15,7 +20,7 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: ""
-    MARKETING_VERSION: 0.1.0
+    MARKETING_VERSION: 0.0.1
     CURRENT_PROJECT_VERSION: 1
     HALO_BUNDLE_ID: io.github.camkeith.halo
   configs:
@@ -26,6 +31,10 @@ settings:
     # Xcode injects get-task-allow by default; Release signatures carry only the entitlements files (D10).
     Release:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+    Distribution:
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      CODE_SIGN_IDENTITY: Developer ID Application
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HALO_DISTRIBUTION
 
 packages:
   HaloCore:
@@ -42,9 +51,12 @@ packages:
     path: Packages/HaloData
   HaloNotes:
     path: Packages/HaloNotes
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 
-targets:
-  Halo:
+targetTemplates:
+  HaloApplication:
     type: application
     platform: macOS
     sources:
@@ -73,12 +85,14 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID)
-        # Only the Add to Halo Dictionary Service (add-personalization D13); the other keys are generated.
+        # The Add to Halo Dictionary Service (add-personalization D13) and NSAudioCaptureUsageDescription
+        # (add-meeting-capture D3) live in App/Info.plist; the other keys are generated.
         INFOPLIST_FILE: App/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Halo turns your speech into text on this Mac."
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Halo names meetings from your calendar and stops recording when the event ends. Your calendar stays on this Mac."
         ASSETCATALOG_COMPILER_APPICON_NAME: Halo
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
@@ -91,6 +105,28 @@ targets:
           CODE_SIGN_ENTITLEMENTS: App/Halo-Debug.entitlements
         Release:
           CODE_SIGN_ENTITLEMENTS: App/Halo.entitlements
+        Distribution:
+          CODE_SIGN_ENTITLEMENTS: App/Halo.entitlements
+
+targets:
+  Halo:
+    templates: [HaloApplication]
+
+  HaloDistribution:
+    templates: [HaloApplication]
+    productName: Halo
+    sources:
+      - path: docs/third-party/Sparkle-LICENSE.txt
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: Halo
+    dependencies:
+      - package: Sparkle
+        link: true
+        # Xcode embeds the linked binary framework. The explicit XcodeGen copy phase
+        # looks for a bare Sparkle product that the binary package never creates.
+        embed: false
 
   HaloSpeech:
     type: xpc-service
@@ -135,6 +171,14 @@ targets:
     sources:
       - path: AppTests
         type: syncedFolder
+      # Run the same anonymous-peer fixtures in the actual Halo test host without shipping test code.
+      - path: Packages/HaloCore/Tests/HaloCoreTests
+        includes:
+          - PeerSigningPolicyTests.swift
+          - SpeechServiceClientTests.swift
+          - LLMServiceClientTests.swift
+          - LLMContractTests.swift
+          - TestListeners.swift
     dependencies:
       - target: Halo
       # Built and importable, not linked: symbols come from the Halo test host (D3, build review B2).
@@ -155,6 +199,8 @@ targets:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo
         BUNDLE_LOADER: $(TEST_HOST)
         GENERATE_INFOPLIST_FILE: YES
+        # XCTest creates it on the main thread when it loads the bundle, before the first test (fix-key-window-tests D1).
+        INFOPLIST_KEY_NSPrincipalClass: HaloTestHostFocus
         PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID).tests
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
 
@@ -163,6 +209,10 @@ schemes:
     build:
       targets:
         Halo: all
+    profile:
+      config: Release
+    archive:
+      config: Release
     test:
       targets:
         - HaloAppTests
@@ -178,3 +228,10 @@ schemes:
       environmentVariables:
         HF_TOKEN: halo-test-token
         HF_ENDPOINT: https://example.invalid
+
+  Distribution:
+    build:
+      targets:
+        HaloDistribution: [archive]
+    archive:
+      config: Distribution

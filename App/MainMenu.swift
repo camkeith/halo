@@ -5,7 +5,22 @@ import HaloUI
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
-    static func make(registry: LibrarySectionRegistry = .shipping) -> NSMenu {
+    /// AppKit adds Start Dictation (Apple's dictation) and Emoji & Symbols to the Edit menu as the app launches. Halo
+    /// is the dictation app, so Apple's item would offer a second dictation beside Halo's own (QA DIAG-14); the
+    /// registered default turns it off before AppKit builds the menu. Nothing is written to the defaults domain.
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [disabledDictationKey: true])
+    }
+
+    static let disabledDictationKey = "NSDisabledDictationMenuItem"
+
+    /// `checksForUpdates` adds Check for Updates…, only in a build that can update (add-release-pipeline D6).
+    static func make(registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry, checksForUpdates: Bool = false)
+        -> NSMenu
+    {
+        // Halo's windows never use tabs, so AppKit must not add Show Tab Bar, Show All Tabs, the tab items and Merge
+        // All Windows to the View and Window menus (QA round 1 F5: no dead controls).
+        NSWindow.allowsAutomaticWindowTabbing = false
         let windowMenu = menu(
             "Window",
             [
@@ -18,6 +33,10 @@ enum MainMenu {
         let helpMenu = menu(
             "Help",
             [
+                // One sheet of the user's actual keys (add-onboarding-shortcuts D12).
+                chordItem(
+                    "Keyboard Shortcuts", #selector(AppDelegate.showKeyboardShortcuts(_:)),
+                    LibraryShortcuts.keyboardShortcuts),
                 item("Halo Diagnostics", #selector(AppDelegate.showDiagnostics(_:))),
                 item("Privacy Policy", #selector(AppDelegate.showPrivacyPolicy(_:))),
                 item("Terms of Service", #selector(AppDelegate.showTerms(_:))),
@@ -26,13 +45,15 @@ enum MainMenu {
         NSApp.helpMenu = helpMenu
 
         let mainMenu = NSMenu()
-        // The File menu holds only note commands, so it exists only when Notes ship.
+        // The Format menu holds only note commands, so it exists only when Notes ship.
         let notes = registry.showsNoteActions
-        let fileMenu = notes ? [Self.fileMenu()] : []
+        let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
         let formatMenu = notes ? [Self.formatMenu()] : []
-        for submenu in [appMenu()] + fileMenu + [editMenu(notes: notes)] + formatMenu
-            + [viewMenu(registry: registry), windowMenu, helpMenu]
-        {
+        let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
+        let menus =
+            [appMenu(checksForUpdates: checksForUpdates)] + fileMenu + [editMenu(notes: notes)] + formatMenu
+            + [viewMenu(registry: registry)] + askMenus + [controlsMenu(), windowMenu, helpMenu]
+        for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
@@ -40,14 +61,35 @@ enum MainMenu {
         return mainMenu
     }
 
-    private static func appMenu() -> NSMenu {
+    private static func askMenu() -> NSMenu {
         menu(
-            "Halo",
+            "Ask",
             [
-                item("About Halo", #selector(AppDelegate.showAbout(_:))),
+                chordItem("Ask About This", #selector(AppDelegate.askAboutThis(_:)), LibraryShortcuts.askAboutThis),
+                chordItem("New Chat", #selector(AppDelegate.newAskChat(_:)), LibraryShortcuts.newAskChat),
+                chordItem(
+                    "Attach Files…", #selector(MainWindowController.attachAskFiles(_:)),
+                    LibraryShortcuts.attachAskFiles),
+                chordItem(
+                    "Copy Answer", #selector(MainWindowController.copyAskAnswer(_:)), LibraryShortcuts.copyAnswer),
+                chordItem(
+                    "Stop Reply", #selector(MainWindowController.stopAskReply(_:)), LibraryShortcuts.stopAskReply),
+                item("Stop All", #selector(AppDelegate.stopAllAskReplies(_:))),
+            ])
+    }
+
+    private static func appMenu(checksForUpdates: Bool) -> NSMenu {
+        let updates = checksForUpdates ? [item(UpdateCopy.menuTitle, #selector(AppDelegate.checkForUpdates(_:)))] : []
+        return menu(
+            "Halo",
+            [item("About Halo", #selector(AppDelegate.showAbout(_:)))] + updates + [
                 .separator(),
                 // Opens the Settings window (add-dictation D11).
                 item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
+                .separator(),
+                // Record Meeting or Stop Recording Meeting (add-meeting-capture D18). Its chord is a global hotkey,
+                // so the item carries none; the palette and the status menu show it.
+                item("Record Meeting", #selector(AppDelegate.toggleMeetingRecording(_:))),
                 .separator(),
                 item("Hide Halo", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -136,10 +178,10 @@ enum MainMenu {
             ])
     }
 
-    private static func fileMenu() -> NSMenu {
-        menu(
-            "File",
-            [
+    private static func fileMenu(registry: LibrarySectionRegistry) -> NSMenu {
+        var items: [NSMenuItem] = []
+        if registry.showsNoteActions {
+            items += [
                 chordItem("New Note", #selector(AppDelegate.newNote(_:)), NoteShortcuts.newNote),
                 chordItem("Today", #selector(AppDelegate.openTodayNote(_:)), NoteShortcuts.today),
                 item("New Note from Template\u{2026}", #selector(AppDelegate.newNoteFromTemplate(_:))),
@@ -152,9 +194,18 @@ enum MainMenu {
                     "Save Version\u{2026}", #selector(MainWindowController.saveNoteVersion(_:)),
                     NoteShortcuts.saveVersion),
                 .separator(),
+            ]
+        }
+        items.append(
+            chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
+        )
+        if registry.shipped.contains(.ask) {
+            items.append(
                 chordItem(
-                    "Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash),
-            ])
+                    "Delete Immediately…", #selector(MainWindowController.deleteChatImmediately(_:)),
+                    LibraryShortcuts.deleteChatImmediately))
+        }
+        return menu("File", items)
     }
 
     /// The visible primary sections with Command-digits by position, the modes some visible section offers, Back and
@@ -199,6 +250,29 @@ enum MainMenu {
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]
         return menu("View", items)
+    }
+
+    /// Playback (add-transcript-player D13), between View and Window as media apps have it. The main window answers
+    /// these; an item is enabled only while a playable dictation is shown or selected and no text is being edited, so
+    /// a disabled item leaves Space and the brackets to the focused view.
+    private static func controlsMenu() -> NSMenu {
+        menu(
+            "Controls",
+            [
+                item("Play or Pause", #selector(MainWindowController.togglePlayback(_:))),
+                .separator(),
+                chordItem(
+                    "Skip Back 5 Seconds", #selector(MainWindowController.skipBackPlayback(_:)),
+                    LibraryShortcuts.skipBack),
+                chordItem(
+                    "Skip Forward 5 Seconds", #selector(MainWindowController.skipForwardPlayback(_:)),
+                    LibraryShortcuts.skipForward),
+                .separator(),
+                chordItem("Slower", #selector(MainWindowController.slowerPlayback(_:)), LibraryShortcuts.slower),
+                chordItem("Faster", #selector(MainWindowController.fasterPlayback(_:)), LibraryShortcuts.faster),
+                .separator(),
+                item("Jump to Playing", #selector(DictationDetailScrollView.jumpToPlaying(_:))),
+            ])
     }
 
     private static func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {

@@ -141,6 +141,6 @@ public struct KindSelection: Equatable, Sendable {
     /// The menu: All kinds, then each visible kind in sidebar order. Empty when the menu is not shown (D2).
     public static func options(registry: LibrarySectionRegistry) -> [KindOption] {
         guard registry.showsKindsMenu else { return [] }
-        return [.all] + registry.visibleKinds.sorted().map(KindOption.kind)
+        return [.all] + registry.kinds(in: .home).sorted().map(KindOption.kind)
     }
 }

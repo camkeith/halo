@@ -46,10 +46,9 @@ public enum DictationItemOutcome: Equatable, Sendable {
 /// What happened to a dictation's audio.
 public enum DictationAudio: Equatable, Sendable {
     case available
-    /// Deleted by the audio window; the words name the window ("7 days", "24 hours").
-    case deletedAfter(String)
-    /// Deleted when the dictation was transcribed ("Until transcribed").
-    case deletedWhenTranscribed
+    /// Deleted by an audio window. The window that deleted it is not kept, and the setting may have changed since,
+    /// so no window is named.
+    case deleted
     /// Recovery found a damaged frame before the last one.
     case unreadable
 }
@@ -187,8 +186,6 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var transcription: DictationTranscription
     /// True while Copy shows its confirmation after a successful write.
     public var copied: Bool
-    /// True after a delete of this dictation failed.
-    public var deleteFailed: Bool
     /// The text saved by Correct… or a replacement's Undo; it wins over the cleaned and raw text (D23).
     public var correctedText: String?
     /// The stored replacements, undone ones included.
@@ -199,6 +196,8 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var confirmingRetry: Bool
     /// Correct… was chosen from a menu for this dictation: the detail opens its sheet once (D11).
     public var opensCorrect = false
+    /// The transcript player (add-transcript-player D7); nil hides the row.
+    public var player: TranscriptPlayerState?
 
     public init(
         id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
@@ -208,9 +207,11 @@ public struct DictationDetailInput: Equatable, Sendable {
         previousEngine: String? = nil, audio: DictationAudio = .available,
         retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
-        deleteFailed: Bool = false, correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
-        learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false
+        correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
+        learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false,
+        player: TranscriptPlayerState? = nil
     ) {
+        self.player = player
         self.id = id
         self.createdAt = createdAt
         self.rawText = rawText
@@ -234,7 +235,6 @@ public struct DictationDetailInput: Equatable, Sendable {
         self.playbackPosition = playbackPosition
         self.transcription = transcription
         self.copied = copied
-        self.deleteFailed = deleteFailed
         self.correctedText = correctedText
         self.replacements = replacements
         self.learned = learned
@@ -254,6 +254,10 @@ public enum DictationsAvailability: Equatable, Sendable {
     case historyOff
     /// The encrypted library is not open (R3).
     case libraryLocked
+    /// The encrypted library is not open and its disk is nearly full (QA RES-3).
+    case libraryOutOfSpace
+    /// The library is open but its dictations could not be read; Try Again reads them again (QA F12).
+    case unavailable
 }
 
 /// Formatting context: tests pass fixed values; the App passes the user's.
@@ -304,20 +308,46 @@ public enum DictationMarker: Equatable, Sendable {
 }
 
 /// A ledger row's trailing column (DESIGN.md: the duration and the summary state on the right): a dictation's
-/// length over its marker, or its fineness when no marker applies. One builder for the Dictations list, Home,
-/// folders, tags and search, so the same dictation reads the same everywhere.
+/// length over its marker, or its fineness when no marker applies; a meeting's duration over its phase. One builder
+/// for the Dictations list, Home, folders, tags and search, so the same item reads the same everywhere.
 public struct DictationLedger: Equatable, Sendable {
     /// "0:12".
     public let length: String?
     public let marker: DictationMarker?
     /// "96% your words": only below 1000, only when no marker applies and fineness is shown.
     public let fineness: String?
+    /// A meeting's phase: recording draws the solid gold dot; writing is the Writing motion in the row's slot.
+    public let phase: MeetingPhase?
 
-    /// An empty column, for items that are not dictations.
+    /// An empty column, for notes.
     public init() {
         length = nil
         marker = nil
         fineness = nil
+        phase = nil
+    }
+
+    /// A meeting's column: its duration ("42:10"), over its phase while it records, waits for its final transcript,
+    /// or after that pass stopped.
+    public init(meetingMilliseconds: Int?, phase: MeetingPhase?) {
+        // "42:10" under an hour, "1:02:03" from an hour on.
+        length = meetingMilliseconds.map {
+            $0 < 3_600_000 ? DictationsViewState.duration($0) : TimerFormat.meeting($0 / 1_000)
+        }
+        marker = nil
+        fineness = nil
+        self.phase = phase == .done ? nil : phase
+    }
+
+    /// The phase in words, for the column and VoiceOver.
+    public static func words(for phase: MeetingPhase) -> String? {
+        switch phase {
+        case .recording: "Recording"
+        case .paused: "Paused"
+        case .writing: "Writing transcript"
+        case .failed: "Transcription stopped"
+        case .done: nil
+        }
     }
 
     public init(
@@ -329,12 +359,15 @@ public struct DictationLedger: Equatable, Sendable {
         self.marker = marker
         self.fineness =
             if marker == nil, showFineness, let fineness, fineness.perMille < 1000 { fineness.compactLine } else { nil }
+        phase = nil
     }
 
-    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil }
+    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil && phase == nil }
 
-    /// The column in words, for one-line forms and VoiceOver: the length, then the marker or the fineness.
-    public var words: [String] { [length, marker?.title, fineness].compactMap { $0 } }
+    /// The column in words, for one-line forms and VoiceOver: the length, then the marker, fineness or phase.
+    public var words: [String] {
+        [length, marker?.title, fineness, phase.flatMap(Self.words(for:))].compactMap { $0 }
+    }
 }
 
 /// One row menu entry, built from the same rules as the detail controls.
@@ -489,6 +522,8 @@ public struct DictationDetailState: Equatable, Sendable {
     public let retryConfirmation: String?
     /// Correct… was chosen from a menu: the detail opens its sheet and says so with `correctOpened`.
     public var opensCorrect = false
+    /// The transcript player row between the header and the text (add-transcript-player D11); nil without audio.
+    public var player: TranscriptPlayerState?
 
     /// The retry control's title: "Retry with <name>" for one engine, "Retry" for a menu.
     public var retryTitle: String? {
@@ -500,21 +535,27 @@ public struct DictationDetailState: Equatable, Sendable {
 /// What the section shows instead of, or above, the list.
 public enum DictationsEmptyKind: Equatable, Sendable {
     case none
-    /// The chord's spoken name ("Fn", "Control and Option") and the keep window ("30 days"); nil window is Forever.
-    case empty(chord: String, windowWords: String?)
+    /// A nil chord means VoiceOver uses the selected shortcut. A nil keep window means Forever.
+    case empty(chord: String?, windowWords: String?)
     case historyOff
     /// The list shows, under `DictationsCopy.historyOffLine`.
     case historyOffWithRecovered
     case libraryLocked
+    case libraryOutOfSpace
     case loading
+    /// The list could not be read: why, with Try Again, as the library says it (add-library-views D20).
+    case unavailable
 
-    public enum Action: Equatable, Sendable { case openPrivacySettings, openDiagnostics }
+    /// Try Again opens the library again when it is not open (QA RES-1), or reads the list again when the library
+    /// is open but the list could not be read (QA F12).
+    public enum Action: Equatable, Sendable { case openPrivacySettings, openDictationSettings, tryAgain }
 
     public var title: String? {
         switch self {
         case .empty: "No dictations yet"
         case .historyOff: "History is off"
-        case .libraryLocked: "The library is locked."
+        case .libraryLocked, .unavailable: EmptyStateCopy.unavailableTitle
+        case .libraryOutOfSpace: EmptyStateCopy.outOfSpaceTitle
         case .none, .historyOffWithRecovered, .loading: nil
         }
     }
@@ -525,19 +566,24 @@ public enum DictationsEmptyKind: Equatable, Sendable {
             let kept =
                 window.map { "Each dictation is kept here, encrypted, for \($0)." }
                 ?? "Each dictation is kept here, encrypted, until you delete it."
-            return "Hold \(chord) in any app and speak. \(kept)"
+            if let chord { return "Hold \(chord) in any app and speak. \(kept)" }
+            return "VoiceOver uses Control and Option. Choose another dictation key in Settings. \(kept)"
         case .historyOff: return "Halo doesn't keep dictations. Turn history on in Settings \u{203A} Privacy."
         case .libraryLocked:
-            return "Halo can't open its encrypted library on this Mac, so dictations aren't being kept."
+            return "Your dictations are still on this Mac. New dictations aren't kept until it opens."
+        case .libraryOutOfSpace:
+            return "Your dictations are still on this Mac. \(EmptyStateCopy.outOfSpaceAdvice)"
         case .historyOffWithRecovered: return DictationsCopy.historyOffLine
+        case .unavailable: return "Your dictations are still on this Mac."
         case .none, .loading: return nil
         }
     }
 
     public var action: Action? {
         switch self {
+        case .empty(chord: nil, windowWords: _): .openDictationSettings
         case .empty, .historyOff, .historyOffWithRecovered: .openPrivacySettings
-        case .libraryLocked: .openDiagnostics
+        case .libraryLocked, .libraryOutOfSpace, .unavailable: .tryAgain
         case .none, .loading: nil
         }
     }
@@ -545,7 +591,8 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     public var actionTitle: String? {
         switch action {
         case .openPrivacySettings: "Open Privacy Settings"
-        case .openDiagnostics: "Open Diagnostics"
+        case .openDictationSettings: "Open Dictation Settings"
+        case .tryAgain: EmptyStateCopy.Action.tryAgain.title
         case nil: nil
         }
     }
@@ -562,7 +609,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     /// takes the whole content area instead of a narrow list column beside an empty detail.
     public var fillsSection: Bool {
         switch self {
-        case .empty, .historyOff, .libraryLocked: true
+        case .empty, .historyOff, .libraryLocked, .libraryOutOfSpace, .unavailable: true
         default: false
         }
     }
@@ -587,7 +634,7 @@ public enum DictationsCopy {
     public static let copy = "Copy"
     public static let copied = "Copied"
     public static let confirmationDuration: Duration = .seconds(2)
-    public static let deleteFailed = "Couldn't delete this dictation. It is still on this Mac."
+    public static let deleteCleanupIncomplete = "Removed from Dictations, but Halo couldn't finish erasing the data."
     public static let transcribed = "Transcribed"
     public static let correct = "Correct\u{2026}"
     public static let correctTitle = "Correct Dictation"
@@ -667,8 +714,7 @@ public enum DictationsCopy {
 
     public static func audioDeleted(_ audio: DictationAudio) -> String? {
         switch audio {
-        case .deletedAfter(let window): "Audio deleted after \(window). The text stays."
-        case .deletedWhenTranscribed: "Audio deleted after transcription. The text stays."
+        case .deleted: "Audio deleted. The text stays."
         case .available, .unreadable: nil
         }
     }
@@ -739,12 +785,14 @@ public struct DictationsViewState: Equatable, Sendable {
     /// whose results replace this root while a query is active (add-library-views D18).
     public static func build(
         rows: [DictationRowInput], selection: String?, detail: DictationDetailInput?,
-        availability: DictationsAvailability = .ready, chord: String = "Fn", keepWindow: String? = "30 days",
+        availability: DictationsAvailability = .ready, chord: String? = "Fn", keepWindow: String? = "30 days",
         showFineness: Bool = true, clock: DictationsClock, copiedID: String? = nil, copiedIDs: Set<String> = []
     ) -> DictationsViewState {
         let emptyKind: DictationsEmptyKind
         switch availability {
         case .libraryLocked: emptyKind = .libraryLocked
+        case .libraryOutOfSpace: emptyKind = .libraryOutOfSpace
+        case .unavailable: emptyKind = .unavailable
         case .loading: emptyKind = .loading
         case .historyOff where rows.isEmpty: emptyKind = .historyOff
         case .ready where rows.isEmpty: emptyKind = .empty(chord: chord, windowWords: keepWindow)
@@ -881,15 +929,20 @@ public struct DictationsViewState: Equatable, Sendable {
                 DictationRestoreState(
                     title: DictationsCopy.restorePrevious, help: "Brings back the \($0) transcript.")
             } : nil
-        var failure: String?
-        if case .failed(let engine) = input.transcription { failure = DictationsCopy.retryFailed(engine: engine) }
-        if input.deleteFailed { failure = DictationsCopy.deleteFailed }
+        let failure: String? =
+            if case .failed(let engine) = input.transcription {
+                DictationsCopy.retryFailed(engine: engine)
+            } else {
+                nil
+            }
         var notices: [String] = []
         if input.audio == .unreadable {
             notices.append(DictationsCopy.audioUnreadable)
         } else {
             if !done { notices.append(DictationsCopy.untranscribed) }
-            if let deleted = DictationsCopy.audioDeleted(input.audio) { notices.append(deleted) }
+            if let deleted = DictationsCopy.audioDeleted(input.audio) {
+                notices.append(deleted)
+            }
         }
         let corrected = input.correctedText != nil
         if done, differs, input.aiEditUndone, !corrected, input.isLastTranscript {
@@ -915,7 +968,8 @@ public struct DictationsViewState: Equatable, Sendable {
             learnedLine: done ? DictationsCopy.learnedLine(input.learned) : nil,
             learnedPairs: input.learned.count > 1 ? input.learned.map(DictationsCopy.willWrite) : [],
             retryConfirmation: input.confirmingRetry && corrected ? DictationsCopy.retryReplacesCorrection : nil,
-            opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty)
+            opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty,
+            player: readable ? input.player : nil)
     }
 
     /// Each live replacement found in the shown text by its occurrence, in text order; a replacement whose words are
@@ -941,7 +995,7 @@ public struct DictationsViewState: Equatable, Sendable {
     }
 
     /// The `occurrence`-th non-overlapping literal match of `target`, counted as the library counts them.
-    static func occurrence(_ occurrence: Int, of target: String, in text: String) -> Range<String.Index>? {
+    public static func occurrence(_ occurrence: Int, of target: String, in text: String) -> Range<String.Index>? {
         guard !target.isEmpty, occurrence >= 0 else { return nil }
         var start = text.startIndex
         var seen = 0
@@ -981,7 +1035,7 @@ public struct DictationsViewState: Equatable, Sendable {
         return date.formatted(style)
     }
 
-    /// The library's time ("14:02", "02:02 PM"), so the Dictations list, Home and the detail agree
+    /// The library's time ("14:02", "2:02 PM"), so the Dictations list, Home and the detail agree
     /// (`LibraryFormat.time`).
     static func time(_ date: Date, clock: DictationsClock) -> String {
         LibraryFormat.time(date, calendar: clock.calendar)
@@ -1034,7 +1088,10 @@ public struct DictationsActions: Sendable {
     public var toggleAIEdit: @MainActor @Sendable (String) -> Void
     public var restorePrevious: @MainActor @Sendable (String) -> Void
     public var openPrivacySettings: @MainActor @Sendable () -> Void
-    public var openDiagnostics: @MainActor @Sendable () -> Void
+    public var openDictationSettings: @MainActor @Sendable () -> Void
+    /// Opens the library again after it failed to open (QA RES-1), or reads the list again after it could not be
+    /// read (QA F12).
+    public var tryAgain: @MainActor @Sendable () -> Void
     /// Dictation id and the replacement's ordinal (add-personalization D10).
     public var undoReplacement: @MainActor @Sendable (String, Int) -> Void
     public var undoAllReplacements: @MainActor @Sendable (String) -> Void
@@ -1050,6 +1107,10 @@ public struct DictationsActions: Sendable {
     public var requestCorrect: @MainActor @Sendable (String) -> Void
     /// The detail opened the sheet a menu asked for.
     public var correctOpened: @MainActor @Sendable () -> Void
+    /// The transcript player's actions (add-transcript-player D11).
+    public var player = TranscriptPlayerActions()
+    /// The app's player, read by the player row once per frame while playing.
+    public var playbackSource: @MainActor @Sendable () -> (any TranscriptPlaybackSource)? = { nil }
 
     public init(
         select: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
@@ -1063,7 +1124,8 @@ public struct DictationsActions: Sendable {
         toggleAIEdit: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         restorePrevious: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         openPrivacySettings: @escaping @MainActor @Sendable () -> Void = {},
-        openDiagnostics: @escaping @MainActor @Sendable () -> Void = {},
+        openDictationSettings: @escaping @MainActor @Sendable () -> Void = {},
+        tryAgain: @escaping @MainActor @Sendable () -> Void = {},
         undoReplacement: @escaping @MainActor @Sendable (String, Int) -> Void = { _, _ in },
         undoAllReplacements: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         addToDictionary: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
@@ -1084,7 +1146,8 @@ public struct DictationsActions: Sendable {
         self.toggleAIEdit = toggleAIEdit
         self.restorePrevious = restorePrevious
         self.openPrivacySettings = openPrivacySettings
-        self.openDiagnostics = openDiagnostics
+        self.openDictationSettings = openDictationSettings
+        self.tryAgain = tryAgain
         self.undoReplacement = undoReplacement
         self.undoAllReplacements = undoAllReplacements
         self.addToDictionary = addToDictionary

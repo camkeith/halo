@@ -96,6 +96,36 @@ import Testing
         #expect(quiet.visibleLabel == nil)
     }
 
+    @Test func writingSaysWhyAfterAMacOSUpdateOnlyAfterOneSecond() {
+        var model = step(.listening(labeled: false), level: -12)
+        model = FloatingBarReducer.step(model, input(.finalizing, level: -40, at: t0, gettingReady: true))
+        model = FloatingBarReducer.step(
+            model, input(.finalizing, level: -40, at: t0.addingTimeInterval(0.5), gettingReady: true))
+        #expect(model.kind == .writing(labeled: false))
+        #expect(model.writingNote == nil)
+        #expect(model.visibleLabel == nil)
+        #expect(model.size.width == FloatingBarFrame.narrowWidth)
+        model = FloatingBarReducer.step(
+            model, input(.finalizing, level: -40, at: t0.addingTimeInterval(1), gettingReady: true))
+        #expect(model.writingNote == .afterMacOSUpdate)
+        #expect(model.visibleLabel == "Getting ready after the macOS update")
+        #expect(model.accessibilityLabel == "Writing. Getting ready after the macOS update")
+        #expect(model.size == CGSize(width: FloatingBarFrame.noticeSize.width, height: FloatingBarFrame.barHeight))
+        #expect(!model.usesNarrowWidth)
+        model = FloatingBarReducer.step(model, input(.inserted, level: -40, at: t0.addingTimeInterval(1.2)))
+        #expect(model.writingNote == nil)
+        #expect(model.accessibilityLabel == "Text inserted")
+    }
+
+    @Test func writingStaysQuietWithoutTheRecompile() {
+        var model = step(.listening(labeled: true), level: -12)
+        model = FloatingBarReducer.step(model, input(.finalizing, level: -40, at: t0))
+        model = FloatingBarReducer.step(model, input(.finalizing, level: -40, at: t0.addingTimeInterval(3)))
+        #expect(model.writingNote == nil)
+        #expect(model.visibleLabel == "Writing")
+        #expect(model.accessibilityLabel == "Writing")
+    }
+
     @Test func readyFillsTheLowerLobe() {
         var model = step(.listening(labeled: true), level: -18)
         model = FloatingBarReducer.step(model, input(.inserted, level: -18, at: t0.addingTimeInterval(1)))
@@ -133,100 +163,63 @@ import Testing
         #expect(model.kind == .hidden)
         #expect(model.showStreak == false)
 
-        let named = FloatingBarNotice.copiedInstead(appName: "Notes")
-        #expect(named.message == "Couldn't type into Notes. Copied instead.")
-        #expect(named.detail == "Press \u{2318}V to paste.")
-        let generic = FloatingBarNotice.copiedInstead(appName: nil)
-        #expect(generic.message == "Copied. Press \u{2318}V to paste.")
-        #expect(generic.detail == nil)
-        #expect(FloatingBarNotice.microphoneUnavailable.message == "Microphone unavailable.")
-        #expect(FloatingBarNotice.transcriptionFailed.status == .problem)
-        #expect(FloatingBarNotice.noTextField(savedTo: .dictations).status == .info)
-        let notice = FloatingBarReducer.step(model, input(.failed(.microphoneUnavailable), level: -80, at: t0))
-        #expect(notice.kind == .notice(.microphoneUnavailable))
-        #expect(notice.size == CGSize(width: 320, height: 56))
-        #expect(notice.accessibilityLabel == "Microphone unavailable.")
+        let microphone = NoticeCatalog.b2(device: "MacBook Pro Microphone")
+        let notice = FloatingBarReducer.step(model, input(.notice(microphone), level: -80, at: t0))
+        #expect(notice.kind == .notice(microphone))
+        #expect(notice.notice == microphone)
+        #expect(notice.size.width == 320)
+        #expect((56...96).contains(notice.size.height))
+        #expect(notice.accessibilityLabel == "Microphone unavailable. MacBook Pro Microphone stopped.")
     }
 
-    /// add-dictation-history D13: the no-field notice says where the words went, and offers Open only when the
-    /// dictation was kept.
+    /// improve-notch-island D16: the bar draws the catalog's notice with the notch's words.
+    @Test func heardNothingUsesTheNotchWords() {
+        let heardNothing = NoticeCatalog.d12()
+        let model = FloatingBarReducer.step(.hidden, input(.notice(heardNothing), level: -80, at: t0))
+        #expect(model.notice?.title == "Halo heard nothing.")
+        #expect(model.accessibilityLabel.hasPrefix("Halo heard nothing."))
+        #expect(model.notice == heardNothing)
+    }
+
+    /// improve-notch-island D16: the long app name is never cut; the card grows instead (at most two lines each).
+    @Test func longAppNoticeIsNotTruncated() {
+        let notice = NoticeCatalog.d5(app: "Microsoft Word")
+        let lines = FloatingBarFrame.noticeLines(for: notice)
+        #expect(lines.title <= 2)
+        #expect(lines.detail <= 2)
+        let height = FloatingBarFrame.noticeHeight(for: notice)
+        let needed = CGFloat(lines.title) * 16 + 2 + CGFloat(lines.detail) * 15 + 2 + 14 + 16
+        #expect(height >= needed)
+        #expect(height <= FloatingBarFrame.noticeMaxHeight)
+        #expect(FloatingBarModel(kind: .notice(notice)).size == CGSize(width: 320, height: height))
+    }
+
+    /// add-dictation-history D13: the no-field notice says where the words went, and offers Open in Dictations
+    /// only when the dictation was kept.
     @Test func noTextFieldNamesWhereTheWordsWent() {
-        let saved = FloatingBarNotice.noTextField(savedTo: .dictations)
-        #expect(saved.message == "No text field. Saved to Dictations.")
-        #expect(saved.actionTitle == "Open")
-        #expect(saved.status == .info)
-        let copied = FloatingBarNotice.noTextField(savedTo: [])
-        #expect(copied.message == "No text field. Copied instead.")
-        #expect(copied.actionTitle == nil)
-        #expect(FloatingBarNotice.microphoneUnavailable.actionTitle == nil)
-        let model = FloatingBarReducer.step(.hidden, input(.failed(saved), level: -80, at: t0))
+        let saved = NoticeCatalog.d2()
+        #expect(saved.title == "No text field.")
+        #expect(saved.detail == "Saved to Dictations.")
+        #expect(saved.action?.verb == "Open in Dictations")
+        let copied = NoticeCatalog.d3()
+        #expect(copied.detail == "Copied. Press \u{2318}V to paste.")
+        #expect(copied.action == nil)
+        let model = FloatingBarReducer.step(.hidden, input(.notice(saved), level: -80, at: t0))
         #expect(model.kind == .notice(saved))
         #expect(model.accessibilityLabel == "No text field. Saved to Dictations.")
     }
 
-    /// add-dictation-history D4: launch recovery's one notice, singular and plural, with Open.
+    /// add-dictation-history D4: launch recovery's one notice, singular and plural, with Open in Dictations.
     @Test func recoveredNoticeCountsAndOpens() {
-        let one = FloatingBarNotice.recovered(count: 1)
-        #expect(one.message == "Recovered 1 dictation.")
-        #expect(one.actionTitle == "Open")
-        #expect(one.status == .info)
-        let three = FloatingBarNotice.recovered(count: 3)
-        #expect(three.message == "Recovered 3 dictations.")
-        #expect(three.actionTitle == "Open")
+        let one = NoticeCatalog.l1(count: 1)
+        #expect(one.title == "Recovered 1 dictation.")
+        #expect(one.action?.verb == "Open in Dictations")
+        let three = NoticeCatalog.l1(count: 3)
+        #expect(three.title == "Recovered 3 dictations.")
         #expect(three.detail == nil)
-        for notice in [one, three, .noTextField(savedTo: .dictations), .noTextField(savedTo: [])] {
-            #expect(!notice.message.contains("\u{2014}"))
+        for notice in [one, three, NoticeCatalog.d2(), NoticeCatalog.d3()] {
+            #expect(!notice.title.contains("\u{2014}"))
         }
-    }
-
-    /// add-personalization D12, D13, D17: what learning and Teach Halo did, each an info notice; learned offers Undo,
-    /// the clipboard confirmation offers Add and Cancel, and the three Teach Halo hints have no action.
-    @Test func personalizationNoticesSayWhatHaloLearned() {
-        let aliased = FloatingBarNotice.learned(term: "Siobhan", alias: "Shivon")
-        #expect(aliased.message == "Halo will write \u{201C}Siobhan\u{201D} for \u{201C}Shivon\u{201D}.")
-        #expect(aliased.actionTitle == "Undo")
-        #expect(aliased.cancelTitle == nil)
-        let added = FloatingBarNotice.learned(term: "pgvector", alias: nil)
-        #expect(added.message == "Added \u{201C}pgvector\u{201D} to your dictionary.")
-        #expect(added.actionTitle == "Undo")
-        let confirm = FloatingBarNotice.teachHaloConfirm(text: "Siobhan")
-        #expect(confirm.message == "Add \u{201C}Siobhan\u{201D} to your dictionary?")
-        #expect(confirm.actionTitle == "Add")
-        #expect(confirm.cancelTitle == "Cancel")
-        #expect(FloatingBarNotice.teachHaloNeedsSelection.message == "Select a word, then use Teach Halo.")
-        #expect(FloatingBarNotice.teachHaloNeedsCopy.message == "Copy the word, then use Teach Halo.")
-        #expect(
-            FloatingBarNotice.teachHaloTooLong.message == "Teach Halo works on a word or a name, up to three words.")
-        #expect(
-            FloatingBarNotice.teachHaloKnown(term: "Siobhan").message
-                == "\u{201C}Siobhan\u{201D} is already in your dictionary.")
-        #expect(
-            FloatingBarNotice.teachHaloLocked.message == "Halo's library is locked, so it can't add words right now.")
-        #expect(FloatingBarNotice.teachHaloFailed.message == "Couldn't add that word to your dictionary.")
-        #expect(FloatingBarNotice.teachHaloLocked.status == .attention)
-        #expect(FloatingBarNotice.teachHaloFailed.status == .problem)
-        for notice in [FloatingBarNotice.teachHaloKnown(term: "Siobhan"), .teachHaloLocked, .teachHaloFailed] {
-            #expect(notice.actionTitle == nil)
-            #expect(notice.cancelTitle == nil)
-        }
-        let hints: [FloatingBarNotice] = [
-            .teachHaloNeedsSelection, .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown(term: "Siobhan"),
-        ]
-        for notice in hints {
-            #expect(notice.actionTitle == nil)
-            #expect(notice.cancelTitle == nil)
-        }
-        for notice in hints + [aliased, added, confirm] {
-            #expect(notice.status == .info)
-            #expect(notice.detail == nil)
-            #expect(!notice.message.contains("\u{2014}"))
-        }
-        #expect(aliased.actionHint != nil)
-        #expect(confirm.actionHint != nil)
-        let model = FloatingBarReducer.step(.hidden, input(.failed(aliased), level: -80, at: t0))
-        #expect(model.kind == .notice(aliased))
-        #expect(model.size == CGSize(width: 320, height: 56))
-        #expect(model.accessibilityLabel == aliased.message)
     }
 
     @Test func hideLastsUntilTheNextSession() {
@@ -271,10 +264,35 @@ import Testing
         #expect(FloatingBarFrame.edgeMargin == 12)
     }
 
+    /// Icon-only bar controls carry a tag naming the action and its shortcut (QA F12).
+    @Test func iconButtonTagsNameTheActionAndShortcut() {
+        let listening = FloatingBarModel(kind: .listening(labeled: true))
+        #expect(listening.pauseHelp(shortcut: "⌃⇧Space") == "Pause dictation (⌃⇧Space)")
+        #expect(listening.pauseHelp(shortcut: nil) == "Pause dictation")
+        let paused = FloatingBarModel(kind: .paused(labeled: true))
+        #expect(paused.pauseHelp(shortcut: "⌃⇧Space") == "Resume dictation (⌃⇧Space)")
+        #expect(!listening.hideHelp.isEmpty)
+    }
+
+    /// A labeled bar widens when its timer reads h:mm:ss, so neither the label nor the timer is cut (QA F14).
+    @Test func labeledBarWidensPastAnHour() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let model = FloatingBarModel(kind: .listening(labeled: true), startedAt: start)
+        #expect(model.size(at: start.addingTimeInterval(3_599)).width == FloatingBarFrame.labeledWidth)
+        #expect(model.size(at: start.addingTimeInterval(3_600)).width == FloatingBarFrame.labeledHourWidth)
+        let paused = FloatingBarModel(kind: .paused(labeled: true), startedAt: start, frozenElapsed: 3_725)
+        #expect(paused.size(at: start).width == FloatingBarFrame.labeledHourWidth)
+        let narrow = FloatingBarModel(kind: .listening(labeled: false), startedAt: start)
+        #expect(narrow.size(at: start.addingTimeInterval(4_000)).width == FloatingBarFrame.narrowWidth)
+    }
+
     @Test func timerTextPadsSeconds() {
         #expect(FloatingBarReducer.timerText(0) == "0:00")
         #expect(FloatingBarReducer.timerText(5) == "0:05")
         #expect(FloatingBarReducer.timerText(65) == "1:05")
+        #expect(FloatingBarReducer.timerText(3_599) == "59:59")
+        #expect(FloatingBarReducer.timerText(62 * 60 + 10) == "1:02:10")
+        #expect(FloatingBarReducer.timerText(3_600 + 5) == "1:00:05")
     }
 
     @Test func writingHoldKeepsTheRibbonWhenCaptureStops() {
@@ -343,7 +361,7 @@ import Testing
             #expect(anim?.keyPath == "transform")
             #expect(abs(atan2(layer.transform.m12, layer.transform.m11) - .pi) < 0.01)
         }
-        let masked = layers(in: view) { $0.mask?.backgroundColor != nil }
+        let masked = layers(in: view) { $0.mask === view.levelMask }
         #expect(masked.count == 1)
         #expect(CATransform3DIsIdentity(masked[0].transform))
         #expect(rotatingAncestor(of: masked[0]) == false)
@@ -385,6 +403,64 @@ import Testing
         }
     }
 
+    @Test func rehearsalDrawsGraphiteBorderAndOnGraphiteWithoutGold() {
+        let rehearsal = HourglassPalette.rehearsal
+        #expect(rehearsal.fill == [HaloTokens.Color.graphite, HaloTokens.Color.graphite])
+        #expect(rehearsal.body == HaloTokens.Color.border)
+        #expect(rehearsal.streak == HaloTokens.Color.onGraphite)
+        let gold = [
+            HaloTokens.Color.markLight, HaloTokens.Color.markShadow,
+            HaloTokens.Color.goldInk, HaloTokens.Color.goldWash,
+        ]
+        #expect(!(rehearsal.fill + [rehearsal.body, rehearsal.streak]).contains { gold.contains($0) })
+        #expect(HourglassPalette.of(rehearsal: true) == rehearsal)
+        #expect(rehearsal.stillTint(for: .listening(labeled: false)) == HaloTokens.Color.graphite)
+        #expect(rehearsal.stillTint(for: .ready(labeled: false)) == HaloTokens.Color.graphite)
+        #expect(rehearsal.stillTint(for: .writing(labeled: false)) == HaloTokens.Color.border)
+        #expect(rehearsal.stillTint(for: .paused(labeled: false)) == nil)
+    }
+
+    @Test func liveStyleIsUnchanged() {
+        let live = HourglassPalette.live
+        #expect(HourglassPalette.of(rehearsal: false) == live)
+        #expect(live.fill == [HaloTokens.Color.markLight, HaloTokens.Color.markShadow])
+        #expect(live.body == HaloTokens.Color.ink3)
+        #expect(live.streak == HaloTokens.Color.markLight)
+        #expect(live.stillTint(for: .listening(labeled: true)) == nil)
+        #expect(live.stillTint(for: .writing(labeled: true)) == nil)
+        #expect(HourglassMarkView(frame: .zero).rehearsal == false)
+    }
+
+    @Test func rehearsalViewTakesTheRehearsalColors() {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        view.appearance = NSAppearance(named: .aqua)
+        view.level = { -12 }
+        view.rehearsal = true
+        view.apply(FloatingBarModel(kind: .listening(labeled: true), fill: 0.5, startedAt: t0))
+        let gradients = layers(in: view).compactMap { $0 as? CAGradientLayer }
+        #expect(gradients.count == 2)
+        for gradient in gradients {
+            let colors = (gradient.colors as? [CGColor]) ?? []
+            #expect(colors.map(rgb) == [HaloTokens.Color.graphite.light, HaloTokens.Color.graphite.light])
+        }
+        view.apply(FloatingBarModel(kind: .writing(labeled: true), fill: 0.5, showStreak: true, startedAt: t0))
+        let shapes = layers(in: view).compactMap { $0 as? CAShapeLayer }
+        let body = shapes.compactMap(\.fillColor)
+        #expect(body.map(rgb) == [HaloTokens.Color.border.light])
+        let strokes = shapes.filter { $0.animation(forKey: "dash") != nil }
+        #expect(strokes.count == 3)
+        #expect(strokes.compactMap(\.strokeColor).allSatisfy { rgb($0) == HaloTokens.Color.onGraphite.light })
+    }
+
+    @Test(arguments: [
+        NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+    ])
+    func rehearsalStreakMeetsNonTextContrast(appearance: NSAppearance.Name) {
+        let streak = IslandContrast.channels(HaloTokens.Color.onGraphite.value(for: appearance))
+        let border = IslandContrast.channels(HaloTokens.Color.border.value(for: appearance))
+        #expect(IslandContrast.ratio(streak, border) >= 3)
+    }
+
     @Test(arguments: [
         (FloatingBarKind.listening(labeled: true), true),
         (.writing(labeled: false), false),
@@ -397,12 +473,20 @@ import Testing
         let other = try #require(FloatingBarGlyph.image(for: kind, dark: !dark))
         #expect(FloatingBarGlyph.name(for: kind, dark: dark) != FloatingBarGlyph.name(for: kind, dark: !dark))
         #expect(other.size.width > 0)
-        #expect(FloatingBarGlyph.name(for: .notice(.microphoneUnavailable), dark: true) == nil)
+        #expect(FloatingBarGlyph.name(for: .notice(NoticeCatalog.d12()), dark: true) == nil)
     }
 
-    private func ribbonFill(of view: NSView) -> CGFloat {
-        guard let mask = layers(in: view, where: { $0.mask?.backgroundColor != nil }).first?.mask else { return -1 }
-        return mask.bounds.height / HourglassSamples.canvas
+    private func rgb(_ color: CGColor) -> UInt32 {
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+            let converted = color.converted(to: srgb, intent: .defaultIntent, options: nil),
+            let parts = converted.components, parts.count >= 3
+        else { return .max }
+        func byte(_ value: CGFloat) -> UInt32 { UInt32((value * 255).rounded()) }
+        return byte(parts[0]) << 16 | byte(parts[1]) << 8 | byte(parts[2])
+    }
+
+    private func ribbonFill(of view: HourglassMarkView) -> CGFloat {
+        view.fillHeight / HourglassSamples.canvas
     }
 
     private func rotatingAncestor(of layer: CALayer) -> Bool {
@@ -424,6 +508,126 @@ import Testing
         return found
     }
 
+    // MARK: Meeting mode (add-meeting-capture D15)
+
+    @Test func meetingTimerReadsHoursMinutesAndSeconds() {
+        let state = MeetingBarState.recording(elapsed: 3_723.6, level: -30)
+        #expect(state.timerText == "1:02:03")
+        #expect(MeetingBarState.paused(elapsed: 724).timerText == "0:12:04")
+        let model = FloatingBarReducer.meeting(.hidden, state, reduceMotion: false)
+        #expect(model.size == CGSize(width: 300, height: 36))
+        #expect(model.visibleLabel == "Recording")
+        #expect(model.accessibilityLabel == "Recording meeting")
+        #expect(model.pauseAccessibilityLabel == "Pause recording")
+        #expect(MeetingBarState.stopAccessibilityLabel == "Stop recording")
+        #expect(!model.showsTimer(at: t0))
+        #expect(!model.showsHide(hovering: true))
+    }
+
+    @Test func meetingFillIsTheDictationFillForTheSameLevel() {
+        // -24 dBFS fills 0.6 of the ribbon.
+        let meeting = FloatingBarReducer.meeting(.hidden, .recording(elapsed: 5, level: -24), reduceMotion: false)
+        let dictation = step(.listening(labeled: true), level: -24)
+        #expect(abs(meeting.fill - 0.6) < 0.000_001)
+        #expect(meeting.fill == dictation.fill)
+        #expect(meeting.kind.glyphKind == dictation.kind)
+        #expect(FloatingBarGlyph.name(for: meeting.kind, dark: true) == "halo-listening")
+
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        let level = LevelBox(-24)
+        view.level = { level.value }
+        view.apply(meeting)
+        view.layout()
+        #expect(abs(ribbonFill(of: view) - 0.6) < 0.001)
+        level.value = -12
+        view.layout()
+        #expect(abs(ribbonFill(of: view) - FloatingBarReducer.fillFraction(-12)) < 0.001)
+    }
+
+    @Test func pausedMeetingFreezesTheGlyphInInkThree() {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        let level = LevelBox(-24)
+        view.level = { level.value }
+        var model = FloatingBarReducer.meeting(.hidden, .recording(elapsed: 60, level: -24), reduceMotion: false)
+        view.apply(model)
+        view.layout()
+        let fill = ribbonFill(of: view)
+        model = FloatingBarReducer.meeting(model, .paused(elapsed: 61), reduceMotion: false)
+        level.value = -3
+        view.apply(model)
+        view.layout()
+        #expect(abs(ribbonFill(of: view) - fill) < 0.001)
+        #expect(model.fill == fill)
+        #expect(model.visibleLabel == "Paused")
+        #expect(model.accessibilityLabel == "Meeting paused")
+        #expect(model.pauseAccessibilityLabel == "Resume recording")
+        #expect(MeetingBarState.paused(elapsed: 61).dotToken == HaloTokens.Color.ink3)
+        #expect(model.kind.glyphKind == .paused(labeled: true))
+        #expect(FloatingBarGlyph.name(for: model.kind, dark: false) == "halo-paused-on-light")
+    }
+
+    @Test func recordingDotIsTheGoldListeningTokenAndNeverMoves() {
+        let tokens = [
+            MeetingBarState.recording(elapsed: 0, level: -60), .recording(elapsed: 1, level: -6),
+            .recording(elapsed: 3_600, level: 0),
+        ].map(\.dotToken)
+        #expect(tokens.allSatisfy { $0 == HaloTokens.Color.goldInk })
+        #expect(MeetingBarState.dotSize == 8)
+        // No dot state depends on time or level, so nothing about it can pulse.
+        #expect(Set(tokens.map(\.light)).count == 1)
+    }
+
+    @Test func everyMeetingNoticeHasItsTextAndButtons() {
+        let cases: [(MeetingNotice, String, [MeetingNoticeAction])] = [
+            (.offer(appName: "Zoom"), "Zoom is using your mic.", [.record, .notNow]),
+            (.stopped(.callEnded, nobodySpoke: false), "Recording stopped: the call ended.", [.resume]),
+            (
+                .stopped(.calendarEnded, nobodySpoke: false), "Recording stopped: the calendar event ended.",
+                [.resume]
+            ),
+            (.stopped(.silence, nobodySpoke: false), "Recording stopped: 15 minutes without speech.", [.resume]),
+            (.stopped(.silence, nobodySpoke: true), "Recording stopped: no one spoke.", [.resume, .delete]),
+            (.stopped(.sleep, nobodySpoke: false), "Recording stopped: your Mac went to sleep.", [.resume]),
+            (.stopped(.diskFull, nobodySpoke: false), "Recording stopped: your Mac is almost out of space.", [.open]),
+            (.stopped(.saveFailed, nobodySpoke: false), "Recording stopped: Halo couldn't save the audio.", [.open]),
+            (.othersSilent, "Halo can't hear the call.", [.openSettings]),
+            (.othersUnavailable, "Halo lost the call audio. Your side is still recording.", []),
+            (.consentReminder, "Let everyone know you're recording.", [.copyMessage]),
+            (.recovered(count: 1), "Recovered 1 meeting.", [.open]),
+            (.recovered(count: 2), "Recovered 2 meetings.", [.open]),
+            (.diskLow(freeBytes: 1_560_000_000), "Only 1.5 GB free. Halo stops recording at 1 GB.", []),
+            (.diskTooLow, "Not enough space to record. Free up space and try again.", []),
+            (.presentingHint(chord: "\u{2325}\u{2318}H"), "Presenting? \u{2325}\u{2318}H hides this bar.", []),
+            (.presentingHint(chord: nil), "Presenting? Hide this bar from the Halo menu.", []),
+        ]
+        for (notice, text, actions) in cases {
+            #expect(notice.message == text)
+            #expect(notice.actions == actions)
+            let model = FloatingBarModel(kind: .meetingNotice(notice))
+            #expect(model.size == FloatingBarFrame.meetingNoticeSize)
+            #expect(model.accessibilityLabel == notice.accessibilityLabel)
+            #expect(model.notice == nil)
+            #expect(!text.contains("\u{2014}"))
+            #expect(notice.showsRecordingDot == (notice == .consentReminder))
+        }
+        let all: [MeetingNoticeAction] = [.record, .notNow, .resume, .delete, .open, .openSettings, .copyMessage]
+        #expect(
+            all.map(\.rawValue) == ["Record", "Not now", "Resume", "Delete", "Open", "Open Settings", "Copy Message"])
+        #expect(MeetingNotice.offer(appName: "Zoom").duration == 20)
+        #expect(MeetingNotice.consentReminder.duration == 6)
+        #expect(MeetingNotice.stopped(.callEnded, nobodySpoke: false).duration == 120)
+        #expect(MeetingNotice.othersSilent.status == .problem)
+    }
+
+    @Test func consentReminderCarriesTheDotAndRecording() {
+        let notice = MeetingNotice.consentReminder
+        #expect(notice.showsRecordingDot)
+        #expect(notice.accessibilityLabel == "Recording. Let everyone know you're recording.")
+        #expect(MeetingNotice.consentMessage == "I'm recording this call on my Mac for my notes.")
+        #expect(!MeetingNotice.offer(appName: "Zoom").showsRecordingDot)
+        #expect(MeetingNotice.offer(appName: "Zoom").accessibilityLabel == "Zoom is using your mic.")
+    }
+
     private func step(
         _ kind: FloatingBarInput.Kind, level: Double, at date: Date? = nil, reduceMotion: Bool = false
     ) -> FloatingBarModel {
@@ -431,8 +635,10 @@ import Testing
     }
 
     private func input(
-        _ kind: FloatingBarInput.Kind, level: Double, reduceMotion: Bool = false, at date: Date
+        _ kind: FloatingBarInput.Kind, level: Double, reduceMotion: Bool = false, at date: Date,
+        gettingReady: Bool = false
     ) -> FloatingBarInput {
-        FloatingBarInput(kind: kind, levelDBFS: level, reduceMotion: reduceMotion, at: date)
+        FloatingBarInput(
+            kind: kind, levelDBFS: level, reduceMotion: reduceMotion, at: date, gettingReady: gettingReady)
     }
 }

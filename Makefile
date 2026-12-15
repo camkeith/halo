@@ -4,11 +4,11 @@ XCODE_VERSION ?= $(shell cat .xcode-version)
 PYTHON ?= /usr/bin/python3
 XCODEGEN := .tools/xcodegen/bin/xcodegen
 CONFIG ?= Debug
+SCHEME ?= Halo
 # Extra xcodebuild build settings, for example an optimized Debug build for latency measurement; CI never sets it.
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
-
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
 	-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
@@ -27,7 +27,12 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check \
+	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
+	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
+	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
+	notices notices-check release-notices release-dmg-rehearsal \
+	release-archive release-export release-local
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -54,12 +59,19 @@ generate:
 	fi
 
 # Creates or updates the pins; every other xcodebuild call resolves only from Package.resolved.
-resolve clean:
-	$(PYTHON) -I Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)"
+# Sparkle's public binary download must not prompt for Keychain access in the headless lane.
+resolve:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py resolve "$(CONFIG)" "$(DERIVED)" -scheme "$(SCHEME)" \
+		$(if $(filter Distribution,$(SCHEME)),-packageAuthorizationProvider netrc)
 
-# The driver verifies the pinned MLX sources and keeps signer cleanup and build outputs under one lock.
+clean:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py clean "$(CONFIG)" "$(DERIVED)"
+
 build test test-tsan:
-	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
+	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
+
+test-mlx-preparation:
+	$(PYTHON) -I -B Scripts/test-prepare-mlx-build.py
 
 run: build
 	open $(APP)
@@ -69,6 +81,7 @@ smoke:
 	Scripts/smoke-check.sh $(APP) $(CONFIG)
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
+# ONLY=<prefix>[,<prefix>...] renders only the entries whose name starts with one of the prefixes (issue #170).
 # Launched through LaunchServices so the app is activated and its windows are key; `open` hides the exit status,
 # so the recipe checks the app's own output instead. One run at a time on this Mac: a run in another worktree waits
 # for the lock rather than taking activation from this one (add-notes-editor D25).
@@ -76,18 +89,97 @@ snapshots:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: snapshots are Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@$(MAKE) --no-print-directory build
 	rm -rf build/snapshots build/snapshots.log
-	/usr/bin/lockf -k /tmp/halo-snapshots.lock open -W -n $(APP) --stdout "$(CURDIR)/build/snapshots.log" --args -HaloSnapshotWindows "$(CURDIR)/build/snapshots"
+	/usr/bin/lockf -k /tmp/halo-snapshots.lock open -W -n $(APP) --stdout "$(CURDIR)/build/snapshots.log" --args -HaloSnapshotWindows "$(CURDIR)/build/snapshots" \
+		$(if $(ONLY),-HaloSnapshotOnly '$(ONLY)')
 	@cat build/snapshots.log
 	@grep -qx 'snapshot done' build/snapshots.log || { echo "error: the snapshot run failed" >&2; exit 1; }
 	@if grep -q 'key=false' build/snapshots.log; then \
 		echo "error: a window was not key, so its glass and selection are the inactive look; run again without switching apps" >&2; exit 1; fi
 	ls -1 build/snapshots
 
-test-mlx-preparation:
-	$(PYTHON) -I Scripts/test-prepare-mlx-build.py
-
 test-core:
-	swift test --package-path Packages/HaloCore
+	swift test --package-path Packages/HaloCore $(if $(SWIFT_TEST_JOBS),--jobs $(SWIFT_TEST_JOBS))
+
+# Headless release fixture suites, selected by name (add-release-pipeline task 1.0).
+release-fixtures:
+	$(PYTHON) -I -B Scripts/release_fixtures.py "$$SUITE"
+
+# Source and synthetic policy checks only (keychain uses a throwaway identity in a temporary keychain). Built
+# products, mounts and hosted peers are separate lanes.
+release-fixtures-ci:
+	$(PYTHON) -I -B Scripts/release_fixtures.py harness
+	$(PYTHON) -I -B Scripts/release_fixtures.py distribution-graph
+	$(PYTHON) -I -B Scripts/release_fixtures.py lane-policy
+	$(PYTHON) -I -B Scripts/release_fixtures.py location-confinement
+	$(PYTHON) -I -B Scripts/release_fixtures.py keychain
+
+# Explicit network warmup, separate from the offline lane. Stages archives only.
+release-stage-pins:
+	$(PYTHON) -I -B Scripts/release_stage_pins.py
+
+# Offline preflight and layout fixture; never signs, launches or promotes an app.
+release-preflight release-offline:
+	$(PYTHON) -I -B Scripts/release_preflight.py $@
+
+# Credential-free rehearsals (never promotable): a third-party notices draft from Package.resolved and the
+# bundled sources for counsel, and an unsigned UDZO image of RELEASE_APP read back mounted into REHEARSAL_DIR.
+# notices writes the copy every build bundles (App/Resources/Legal/ThirdPartyNotices.txt, About opens it) and
+# notices-check compares it with the locked sources. Both read the package checkouts that a build resolved.
+notices notices-check release-notices release-dmg-rehearsal:
+	$(PYTHON) -I -B Scripts/release_rehearsal.py $@
+
+# Owner-authorized packaging of a signed export only. No publication.
+release-app-notary release-dmg release-verify:
+	@$(PYTHON) -I -B Scripts/release_package.py $@
+
+# Signing and export stay closed until 7.1. Verify mode only inspects an existing app.
+release-archive release-export:
+	@if [ "$@" != release-export ] || [ "$${MODE:-}" != verify ]; then \
+		echo "$@: requires the owner-authorized release preflight (task 7.1)" >&2; exit 1; \
+	fi; \
+	: "$${RELEASE_DIR:?RELEASE_DIR is required}" "$${TEAM_ID:?TEAM_ID is required}" \
+		"$${RELEASE_FEED_URL:?RELEASE_FEED_URL is required}" "$${RELEASE_PUBLIC_ED_KEY:?RELEASE_PUBLIC_ED_KEY is required}"; \
+	$(PYTHON) -I -B Scripts/release_export.py --app="$$RELEASE_DIR/Halo.app" --team="$$TEAM_ID" \
+		--feed-url="$$RELEASE_FEED_URL" --public-ed-key="$$RELEASE_PUBLIC_ED_KEY"
+
+# Explicit acceptance selectors; live drivers require separate authorization and setup.
+release-acceptance:
+	@$(PYTHON) -I -B Scripts/release_acceptance.py
+
+# Read-only binding verification. Live approval sources are not registered yet.
+release-verify-approval:
+	@$(PYTHON) -I -B Scripts/release_approval.py
+
+# Synthetic admission or in-memory promotion rehearsal. No remote publication.
+release-promote:
+	@$(PYTHON) -I -B Scripts/release_promotion.py
+
+# Assemble a local draft or sign it with public fixture trust, never production.
+release-feed-draft:
+	@$(PYTHON) -I -B Scripts/release_feed.py
+
+# Reserve and print a local non-promotable candidate plan only.
+release-plan:
+	@$(PYTHON) -I -B Scripts/release_plan.py
+
+# An unsigned layout fixture only. Never launch, export or promote this archive.
+# Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.
+# Set the shipping condition at the same scope so it reaches HaloCore, not just the project targets.
+LANE_DERIVED := build/release-lanes/DerivedData
+LANE_ARCHIVE := build/release-lanes/Distribution.xcarchive
+release-lane-archive:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-archive Distribution "$(LANE_DERIVED)" -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
+		-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(LANE_DERIVED)" \
+		-archivePath "$(LANE_ARCHIVE)" -packageAuthorizationProvider netrc \
+		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+
+# Fresh unsigned layout product for the current clean commit, with no launch or promotion.
+release-lane-evidence:
+	$(PYTHON) -I -B Scripts/release_lane_evidence.py "$$LANE"
+
+# Unlike build, this never invokes the development signing identity lookup.
+release-lane-build:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
@@ -270,7 +362,9 @@ lint:
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
 	$(PYTHON) -I -S Scripts/design-contrast/check.py > /dev/null || status=1; \
 	Scripts/lint-guards.sh || status=1; \
+	$(PYTHON) -I Scripts/release_storage_lint.py || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
+	$(PYTHON) -I -B Scripts/release_rehearsal.py notices-lint || status=1; \
 	exit $$status
 
 format:
@@ -330,3 +424,14 @@ dev-signing:
 
 dev-signing-remove:
 	Scripts/dev-signing.sh remove
+
+# Lead only: a Release build, its smoke checks (ad hoc, before signing), then Developer ID signing, notarization and
+# stapling of the app and a DMG under build/release-local/. Publishes nothing; the only upload is Apple's notary
+# service. TEAM_ID, SIGN_IDENTITY and NOTARY_PROFILE (a notarytool keychain profile) have no defaults.
+release-local:
+	@test -n "$(TEAM_ID)" && test -n "$(SIGN_IDENTITY)" && test -n "$(NOTARY_PROFILE)" || \
+		{ echo "error: set TEAM_ID, SIGN_IDENTITY and NOTARY_PROFILE" >&2; exit 2; }
+	$(MAKE) --no-print-directory build CONFIG=Release
+	$(MAKE) --no-print-directory smoke CONFIG=Release
+	TEAM_ID='$(TEAM_ID)' SIGN_IDENTITY='$(SIGN_IDENTITY)' NOTARY_PROFILE='$(NOTARY_PROFILE)' \
+		Scripts/release-local.sh $(DERIVED)/Build/Products/Release/Halo.app build/release-local

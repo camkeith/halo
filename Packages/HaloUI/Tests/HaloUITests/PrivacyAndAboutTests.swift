@@ -43,6 +43,7 @@ import Testing
     @MainActor @Test func aboutNamesHaloLicenseAndTheCorrectedAcknowledgements() {
         #expect(AboutSettingsView.copyrightLine == "Copyright 2026 CSK Venture Holdings, Inc.")
         let line = AboutSettingsView.licenseLine
+        #expect(line.contains("CSK Venture Holdings, Inc., a Delaware corporation"))
         #expect(line.contains("PolyForm Small Business License 1.0.0"))
         #expect(line.contains("fewer than 100"))
         #expect(line.contains("1,000,000 USD (2019)"))
@@ -65,6 +66,10 @@ import Testing
         #expect(detail("EventSource")?.hasPrefix("MIT") == true)
         #expect(detail("Swift Numerics")?.hasPrefix("Apache License 2.0") == true)
         #expect(Set(software.map(\.id)).count == software.count)
+        // Sparkle ships only in the Distribution app; About lists it beside its bundled notice.
+        #expect(detail("Sparkle") == nil)
+        #expect(AboutSettingsViewState.sparkle.detail.hasPrefix("MIT"))
+        #expect(!software.map(\.id).contains(AboutSettingsViewState.sparkle.id))
     }
 
     @Test func generalStatesAppearanceAndTheMenuBarWithoutAControlForEither() {

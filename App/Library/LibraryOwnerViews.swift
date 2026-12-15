@@ -4,27 +4,39 @@ import SwiftUI
 /// The main window's owner seam (design.md D3, D18): another change returns its view for an item or a section root
 /// here, so HaloUI never imports its types. Nil keeps the built-in view. `add-dictation-history` owns the Dictations
 /// section root (its list) and the dictation item view (its detail), pushed onto the window's navigation stack.
+/// `add-meeting-capture` owns the meeting item view (its page, D16) once the library opens meetings; the Meetings
+/// section root is the library's own list.
 enum LibraryOwnerViews {
+    /// A window with no library (a test host's own launch) has no Ask, which needs the library for its chats.
+    nonisolated static let liveRegistry = LibrarySectionRegistry(
+        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
+
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
     static let sections: Set<LibrarySection> = [.dictations]
 
-    /// The live owners. Without a Dictations model (a test host, a snapshot run) the Dictations references keep the
-    /// built-in view; a note opens once `notes` has a context (the library opened, add-notes-editor D18).
+    /// Missing owners leave their references to the built-in view; a note opens once `notes` has a context (the
+    /// library opened, add-notes-editor D18).
     static func make(
-        library: LibraryWindowModel, dictations: DictationsModel?,
+        library: LibraryWindowModel, dictations: DictationsModel?, ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil }
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
-        let dictationActions = dictations.map { model in Self.actions(library: library, dictations: model) }
+        let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
-        return { ref in
+        return { [weak library] ref in
             switch ref {
+            case .section(.ask):
+                guard let ask, let library else { return nil }
+                return AnyView(AskOwnerView(session: ask, library: library, dictations: dictations))
             case .section(.dictations):
-                guard let dictations, let dictationActions else { return nil }
-                return AnyView(
-                    DictationsSectionRoot(model: dictations, actions: dictationActions, focusSearch: focusSearch))
+                guard let dictations, let actions else { return nil }
+                return AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
             case .item(.dictation, let id):
-                guard let dictations, let dictationActions else { return nil }
-                return AnyView(DictationItemRoot(model: dictations, id: id, actions: dictationActions))
+                guard let dictations, let actions else { return nil }
+                return AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+            case .item(.meeting, let id):
+                // Read at each call: the context arrives when the library opens, after the window may exist.
+                guard let library, let context = library.meetingPages else { return nil }
+                return AnyView(MeetingItemRoot(id: id, context: context, library: library))
             case .item(.note, let id):
                 guard let context = notes() else { return nil }
                 return AnyView(NoteItemView(host: context.makeHost(noteID: id)).id(id))
@@ -34,14 +46,21 @@ enum LibraryOwnerViews {
         }
     }
 
-    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store.
-    static func fixed(_ state: DictationsViewState) -> @MainActor (LibraryItemRef) -> AnyView? {
+    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store. `deleting` opens
+    /// the list's Delete confirmation for that dictation. `meeting` is the page drawn for any meeting item.
+    static func fixed(
+        _ state: DictationsViewState, actions: DictationsActions = DictationsActions(), deleting: String? = nil,
+        meeting: MeetingViewState? = nil, dialog: MeetingViewDialog? = nil
+    ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in
             switch ref {
             case .section(.dictations):
-                AnyView(DictationListView(state: state, actions: DictationsActions(), focusSearch: {}))
+                AnyView(
+                    DictationListView(state: state, actions: actions, focusSearch: {}, deleting: deleting))
             case .item(.dictation, let id):
-                AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil))
+                AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil, actions: actions))
+            case .item(.meeting, _):
+                meeting.map { AnyView(MeetingView(state: $0, actions: MeetingViewActions(), dialog: dialog)) }
             default:
                 nil
             }
@@ -69,6 +88,27 @@ enum LibraryOwnerViews {
                 nil
             }
         return id.flatMap { dictations.canCorrect(id: $0) ? $0 : nil }
+    }
+
+    /// The dictation the Controls menu plays (add-transcript-player D13): the shown detail's, or the one selected in
+    /// Dictations; nil elsewhere and when its audio is gone. The List, the Calendar and search results select in the
+    /// library's state, history's own list in its model.
+    static func playableDictation(library: LibraryWindowModel, dictations: DictationsModel?) -> String? {
+        guard let dictations, library.state.overlay == nil else { return nil }
+        let state = library.state
+        let id: String? =
+            if case .item(.dictation, let item)? = state.path.last {
+                item
+            } else if !state.path.isEmpty || state.destination != .section(.dictations) {
+                nil
+            } else if state.mode == .timeline, !state.showsSearchResults {
+                dictations.selection
+            } else if case .item(.dictation, let item)? = state.orderedSelection.first, state.selection.count == 1 {
+                item
+            } else {
+                nil
+            }
+        return id.flatMap { dictations.canPlay(id: $0) ? $0 : nil }
     }
 
     /// The model's actions, with Open pushing the detail and a successful Delete popping the deleted dictation's
@@ -138,5 +178,47 @@ struct DictationDetailColumn: View {
             }
         }
         .navigationTitle(ItemKind.dictation.title)
+    }
+}
+
+/// One meeting's page, pushed over the Meetings list (add-meeting-capture D16). It reads the meeting while shown,
+/// puts renames on the window's undo stack, and leaves the stack when the meeting moves to Trash.
+private struct MeetingItemRoot: View {
+    let library: LibraryWindowModel
+    @State private var model: MeetingPageModel
+    @Environment(\.undoManager) private var undoManager
+
+    init(id: String, context: MeetingPageContext, library: LibraryWindowModel) {
+        self.library = library
+        _model = State(initialValue: MeetingPageModel(id: id, context: context))
+    }
+
+    var body: some View {
+        Group {
+            if let state = model.state {
+                MeetingItemColumn(state: state, actions: model.actions)
+            } else {
+                // Before the first read: the page's ground in its own scroll view, so the column never shows a band.
+                ScrollView { Color.clear }
+                    .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onAppear {
+            model.undoManager = undoManager
+            model.connectDeletion(to: library)
+            model.start()
+        }
+        .onDisappear { model.stop() }
+    }
+}
+
+/// The meeting page as an item column: its own scroll view, with the ground under the sidebar and the toolbar.
+struct MeetingItemColumn: View {
+    let state: MeetingViewState
+    let actions: MeetingViewActions
+
+    var body: some View {
+        MeetingView(state: state, actions: actions)
     }
 }

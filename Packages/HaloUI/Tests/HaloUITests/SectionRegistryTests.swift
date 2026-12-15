@@ -20,16 +20,21 @@ import Testing
     /// Notes ships with its library group (add-notes-editor D18).
     @Test func shippingOrderAndDigits() {
         let shipping = LibrarySectionRegistry.shipping
-        #expect(shipping == fixture)
-        #expect(shipping.visibleSections == [.home, .notes, .dictations, .folders, .tags, .trash])
+        // Ask ships with add-ask, Meetings with add-meeting-capture, and Notes with its library group (add-notes-editor
+        // D18). Trash is in the library group, with no digit, and the live sidebar shows it only while it holds something.
+        #expect(shipping.visibleSections == [.home, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
-        #expect(shipping.primaryShortcutDigit(for: .notes) == 2)
-        #expect(shipping.primaryShortcutDigit(for: .dictations) == 3)
-        #expect(shipping.section(forDigit: 1) == .home)
-        #expect(shipping.section(forDigit: 2) == .notes)
-        #expect(shipping.section(forDigit: 3) == .dictations)
-        for digit in 4...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(shipping.primaryShortcutDigit(for: .ask) == 2)
+        #expect(shipping.primaryShortcutDigit(for: .notes) == 3)
+        #expect(shipping.primaryShortcutDigit(for: .meetings) == 4)
+        #expect(shipping.primaryShortcutDigit(for: .dictations) == 5)
         #expect(shipping.primaryShortcutDigit(for: .trash) == nil)
+        #expect(shipping.section(forDigit: 1) == .home)
+        #expect(shipping.section(forDigit: 2) == .ask)
+        #expect(shipping.section(forDigit: 3) == .notes)
+        #expect(shipping.section(forDigit: 4) == .meetings)
+        #expect(shipping.section(forDigit: 5) == .dictations)
+        for digit in 6...9 { #expect(shipping.section(forDigit: digit) == nil) }
     }
 
     @Test func dictationsOnlyOrderAndDigits() {
@@ -39,6 +44,22 @@ import Testing
         #expect(registry.section(forDigit: 2) == .dictations)
         for digit in 3...9 { #expect(registry.section(forDigit: digit) == nil) }
         #expect(registry.primaryShortcutDigit(for: .notes) == nil)
+    }
+
+    @Test func askRegistersChatRoutesWithoutPuttingChatsOnHome() {
+        let chat = ItemKind(rawValue: "chat")
+        #expect(chat?.section == .ask)
+        #expect(chat?.plural == "chats")
+        #expect(LibrarySection.ask.itemKind == chat)
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .ask).map(\.rawValue) == ["chat"])
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.meeting, .dictation])
+    }
+
+    @Test func trashVisibilityFollowsThePassedCount() {
+        for registry in [LibrarySectionRegistry.shipping, fixture] {
+            #expect(!registry.visibleSections(in: .library, trashCount: 0).contains(.trash))
+            #expect(registry.visibleSections(in: .library, trashCount: 1).contains(.trash))
+        }
     }
 
     @Test func allNineFollowSynthesis55() {
@@ -63,12 +84,15 @@ import Testing
     }
 
     @Test func noteKindOnlyWithNotes() {
-        #expect(LibrarySectionRegistry.shipping.visibleKinds == [.note, .dictation])
+        #expect(
+            Set(LibrarySectionRegistry.shipping.visibleKinds.map(\.rawValue)) == ["note", "meeting", "dictation", "chat"])
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.note, .meeting, .dictation])
         #expect(LibrarySectionRegistry.shipping.kinds(in: .notes) == [.note])
         let dictationsOnly = LibraryTestSupport.dictationsOnly
         #expect(dictationsOnly.visibleKinds == [.dictation])
         #expect(dictationsOnly.kinds(in: .home) == [.dictation])
         #expect(dictationsOnly.kinds(in: .notes).isEmpty)
+        #expect(fixture.visibleKinds == [.note, .dictation])
     }
 
     @Test func homeWithNoVisibleKindIsHidden() {
@@ -77,7 +101,18 @@ import Testing
     }
 
     @Test func controlFlagsFollowTheRegistry() {
+        let shipping = LibrarySectionRegistry.shipping
+        #expect(shipping.showsNoteActions)
+        #expect(shipping.showsTagLens(hasTags: true))
+        // Notes, meetings and dictations all ship, so Home has a kinds menu and a section's search can widen.
+        #expect(shipping.showsKindsMenu)
+        #expect(shipping.widerScopeAddsKinds(from: .dictations))
+        #expect(!shipping.widerScopeAddsKinds(from: .home))
+        // Deleted notes, meetings and chats wait in Trash, so the shipping window loads it; a build with none does not.
+        #expect(shipping.keepsTrash)
+        #expect(LibrarySectionRegistry(shipped: [.home, .meetings]).keepsTrash)
         let dictationsOnly = LibraryTestSupport.dictationsOnly
+        #expect(!dictationsOnly.keepsTrash)
         #expect(!dictationsOnly.showsNoteActions)
         #expect(!dictationsOnly.showsTagLens(hasTags: true))
         #expect(!dictationsOnly.showsKindsMenu)

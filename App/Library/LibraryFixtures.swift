@@ -6,7 +6,8 @@
 
     /// Fixed library states for whole-window snapshots and hosted tests (add-library-views D15): a fixed instant,
     /// time zone and locale, 30 items across three kinds with distinct dictation text, two nested folders, a
-    /// three-level tag tree and four trashed notes. Windows built from it show this data only, never the user's.
+    /// three-level tag tree, four trashed notes and two trashed meetings. Windows built from it show this data only,
+    /// never the user's.
     enum LibraryFixtures {
         /// 2026-12-04T15:00:00Z: Friday 4 December, 7:00 in Los Angeles.
         static let now = Date(timeIntervalSince1970: 1_796_396_400)
@@ -18,11 +19,12 @@
             return calendar
         }()
 
-        /// Every section this change can show: what `add-notes-editor` turns on.
-        static let registry = LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash])
+        /// Every section this change can show: what `add-notes-editor` turns on, with Meetings.
+        static let registry = LibrarySectionRegistry(
+            shipped: [.home, .notes, .meetings, .dictations, .folders, .tags, .trash])
 
-        /// What users get in this build: Home and Dictations.
-        static let shipping = LibrarySectionRegistry.shipping
+        /// What users get in this build: Home, Meetings and Dictations (Ask needs a library, which fixtures have not).
+        static let shipping = LibraryOwnerViews.liveRegistry
 
         static let folders = [
             LibraryFolder(id: "folder-work", parentID: nil, name: "Work", noteCount: 4),
@@ -41,7 +43,10 @@
 
         static let snapshot = LibrarySnapshot(
             meetings: meetingSeeds.map { seed in
-                LibraryItem(id: seed.id, title: seed.title, createdAt: seed.at, kind: .meeting)
+                let facts = meetingFacts[seed.id]
+                return LibraryItem(
+                    id: seed.id, title: seed.title, createdAt: seed.at, kind: .meeting, appName: facts?.app,
+                    audioMilliseconds: facts?.ms, meetingPhase: facts?.phase, inPerson: facts?.app == nil)
             },
             notes: noteSeeds.map { seed in
                 LibraryItem(
@@ -58,6 +63,14 @@
             },
             folders: folders, tags: tags)
 
+        /// Each sample meeting's call app (nil in person), duration and phase.
+        private static let meetingFacts: [String: (app: String?, ms: Int, phase: MeetingPhase)] = [
+            "meeting-1": ("Zoom", 2_530_000, .done),
+            "meeting-2": ("Microsoft Teams", 3_482_000, .failed(stoppedMilliseconds: 1_122_000)),
+            "meeting-3": (nil, 1_540_000, .done),
+            "meeting-4": ("Zoom", 3_723_000, .done),
+        ]
+
         /// The apps the sample dictations were spoken into.
         private static let fixtureApps = ["Mail", "Notes", "Slack", "Messages", "Safari"]
 
@@ -71,6 +84,8 @@
             trashed("trash-2", "Scratch ideas", day: -1, hour: 9, minute: 5),
             trashed("trash-3", "Draft announcement", day: -10, hour: 11, minute: 40),
             trashed("trash-4", "Untitled", day: -25, hour: 14, minute: 0),
+            trashed("trash-meeting-1", "Vendor call", day: -2, hour: 11, minute: 10, kind: .meeting),
+            trashed("trash-meeting-2", "Meeting", day: -12, hour: 15, minute: 45, kind: .meeting),
         ]
 
         /// A ready window state on `destination` in `mode`, with the fixture library and the footer naming the
@@ -81,7 +96,9 @@
             mode: LibraryViewMode = .timeline, period: CalendarGrid.Period = .month
         ) -> LibraryWindowState {
             var state = LibraryWindowState(
-                registry: registry, snapshot: snapshot, trash: registry.showsNoteActions ? trash : [],
+                registry: registry, snapshot: snapshot,
+                trash: registry.keepsTrash
+                    ? trash.filter { registry.visibleKinds.contains($0.kind) } : [],
                 destination: destination, modes: [destination.section: mode], calendarPeriod: period,
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,
@@ -125,6 +142,31 @@
         @MainActor static func emptyLibrary(_ section: LibrarySection) -> LibraryWindowState {
             var state = shipped(.section(section))
             state.snapshot = .empty
+            state.recordMeetingHint = "⌥⌘R"
+            return state
+        }
+
+        /// Meetings while a call records: the now line and the recording row's gold dot, a meeting writing its final
+        /// transcript, and the earlier meetings with their source, duration and state.
+        @MainActor static var meetingsRecording: LibraryWindowState {
+            var state = shipped(.section(.meetings))
+            state.recordMeetingHint = "⌥⌘R"
+            state.snapshot.meetings.insert(
+                contentsOf: [
+                    LibraryItem(
+                        id: "meeting-live", title: "Weekly sync", createdAt: local(day: 0, hour: 6, minute: 48),
+                        kind: .meeting, appName: "Zoom", meetingPhase: .recording),
+                    LibraryItem(
+                        id: "meeting-writing", title: "Meeting", createdAt: local(day: 0, hour: 6, minute: 2),
+                        kind: .meeting, appName: "Slack", audioMilliseconds: 1_204_000, meetingPhase: .writing),
+                ], at: 0)
+            return state
+        }
+
+        /// `state` with Control and Option chosen while VoiceOver runs: Home names no key and says why (issue #134).
+        @MainActor static func voiceOver(_ state: LibraryWindowState) -> LibraryWindowState {
+            var state = state
+            state.dictationKeyName = nil
             return state
         }
 
@@ -132,6 +174,13 @@
             var state = shipped()
             state.snapshot = .empty
             state.load = load
+            return state
+        }
+
+        /// The library could not open on a nearly full disk (QA RES-3).
+        @MainActor static var outOfSpace: LibraryWindowState {
+            var state = load(.unavailable)
+            state.outOfSpace = true
             return state
         }
 
@@ -252,6 +301,212 @@
             seed.text.split(separator: "\n").first.map(String.init) ?? "Dictation"
         }
 
+        // MARK: The Timeline rail (improve-timeline D14)
+
+        /// 14:18 on Friday 4 December 2026 in Los Angeles, the mockup's "now" (`light-07-window.png`).
+        static let railNowDate = local(day: 0, hour: 14, minute: 18)
+
+        /// Home in the shipping build at 14:18: dictations over five days ending today, 13 of them on Wednesday,
+        /// three hours between two of today's, and four last week. Already seen, so nothing draws in.
+        @MainActor static var railNow: LibraryWindowState {
+            railState(shipped(), dictations: railSeeds)
+        }
+
+        /// `railNow` with Wednesday's 11:04 row at the top, so Wednesday's header has scrolled away and is pinned.
+        @MainActor static var railPast: LibraryWindowState {
+            var state = railNow
+            state.timelineTopID = "dictation:rail-wed-6"
+            return state
+        }
+
+        /// Two dictations today, 3.5 hours apart.
+        @MainActor static var railGap: LibraryWindowState {
+            railState(
+                shipped(),
+                dictations: [
+                    railDictation("gap-1", "Push the release review to after lunch.", day: 0, hour: 9, minute: 0),
+                    railDictation(
+                        "gap-2",
+                        "Lunch ran long, so the release review starts at one instead; move the pricing walkthrough to "
+                            + "Thursday morning and ask Ana to send the updated deck to the whole team before then.",
+                        day: 0, hour: 12, minute: 30),
+                ])
+        }
+
+        /// One dictation today.
+        @MainActor static var railSingle: LibraryWindowState {
+            railState(
+                shipped(),
+                dictations: [
+                    railDictation(
+                        "single", "Thanks for the notes, I'll fold them into the draft tonight.", day: 0, hour: 13,
+                        minute: 42)
+                ])
+        }
+
+        /// Dictations yesterday and earlier only: today's header and the now line with nothing above them today.
+        @MainActor static var railTodayEmpty: LibraryWindowState {
+            let today = calendar.startOfDay(for: railNowDate)
+            return railState(shipped(), dictations: railSeeds.filter { $0.createdAt < today })
+        }
+
+        /// `railNow` while Halo listens: the now line is gold-ink.
+        @MainActor static var railListening: LibraryWindowState {
+            var state = railNow
+            state.isLive = true
+            return state
+        }
+
+        /// The fixture registry plus Meetings (what `add-meeting-capture` turns on), with notes and meetings among
+        /// the dictations: dot, square and ring.
+        @MainActor static var railKinds: LibraryWindowState {
+            railState(
+                state(
+                    registry: LibrarySectionRegistry(
+                        shipped: [.home, .notes, .meetings, .dictations, .folders, .tags, .trash])),
+                dictations: railSeeds,
+                notes: [
+                    LibraryItem(
+                        id: "rail-note-1", title: "Release checklist", createdAt: local(day: 0, hour: 10, minute: 30),
+                        kind: .note, folderID: "folder-work"),
+                    LibraryItem(
+                        id: "rail-note-2", title: "Pricing tiers draft", createdAt: local(day: -1, hour: 13, minute: 0),
+                        kind: .note, tagIDs: ["tag-pricing"]),
+                ],
+                meetings: [
+                    LibraryItem(
+                        id: "rail-meeting-1", title: "Design review", createdAt: local(day: 0, hour: 13, minute: 0),
+                        kind: .meeting),
+                    LibraryItem(
+                        id: "rail-meeting-2", title: "Northwind kickoff",
+                        createdAt: local(day: -1, hour: 9, minute: 15),
+                        kind: .meeting),
+                ])
+        }
+
+        /// `railNow` with today's 09:12 row selected and the list focused.
+        @MainActor static var railSelected: LibraryWindowState {
+            var state = railNow
+            state.selection = ["dictation:rail-today-2"]
+            return state
+        }
+
+        /// `railNow` with a custom Lens range that ended last week: its newest rows at the bottom, no now line.
+        @MainActor static var railPastRange: LibraryWindowState {
+            var state = railNow
+            state.lens.range = DateInterval(
+                start: calendar.startOfDay(for: local(day: -11, hour: 12, minute: 0)),
+                end: calendar.startOfDay(for: local(day: -6, hour: 12, minute: 0)))
+            return state
+        }
+
+        /// Calendar, Week, on the week that spans two months (29 November to 5 December 2026 in `en_US`, whose weeks
+        /// start on Sunday): the longest header title.
+        @MainActor static var calendarWeekSpan: LibraryWindowState {
+            var state = shipped(mode: .calendar, period: .week)
+            state.lens.range = calendar.dateInterval(of: .weekOfYear, for: now)
+            state.railSeenThrough = snapshot.dictations.map(\.createdAt).max()
+            return state
+        }
+
+        /// `base` at 14:18 with these items, already seen through the newest one.
+        @MainActor private static func railState(
+            _ base: LibraryWindowState, dictations: [HaloUI.LibraryItem], notes: [HaloUI.LibraryItem] = [],
+            meetings: [HaloUI.LibraryItem] = []
+        ) -> LibraryWindowState {
+            var state = base
+            state.snapshot = LibrarySnapshot(
+                meetings: meetings, notes: notes, dictations: dictations, folders: base.snapshot.folders,
+                tags: base.snapshot.tags)
+            state.fixedNow = railNowDate
+            state.railSeenThrough = (meetings + notes + dictations).map(\.createdAt).max()
+            return state
+        }
+
+        private static func railDictation(_ id: String, _ text: String, day: Int, hour: Int, minute: Int)
+            -> HaloUI.LibraryItem
+        {
+            LibraryItem(
+                id: "rail-\(id)", title: "Dictation", createdAt: local(day: day, hour: hour, minute: minute),
+                kind: .dictation, preview: text, appName: fixtureApps[text.count % fixtureApps.count],
+                audioMilliseconds: 2_000 + text.count * 70, fineness: text.count % 3 == 1 ? cleanedUp : nil)
+        }
+
+        private static let railSeeds: [HaloUI.LibraryItem] = [
+            railDictation(
+                "week-1", "Confirm the offsite headcount with the venue by Wednesday.", day: -10, hour: 10, minute: 0),
+            railDictation(
+                "week-2", "Draft the agenda for the planning day and share it with Jordan.", day: -10, hour: 15,
+                minute: 30),
+            railDictation(
+                "week-3", "Order the replacement charger for the conference room display.", day: -8, hour: 9, minute: 45
+            ),
+            railDictation(
+                "week-4", "Remind everyone the office is closed on Thursday and Friday.", day: -7, hour: 16, minute: 10),
+            railDictation(
+                "mon-1", "Start the week by clearing the review queue before standup.", day: -4, hour: 10, minute: 15),
+            railDictation(
+                "mon-2", "Ask finance when the new expense policy takes effect.", day: -4, hour: 11, minute: 30),
+            railDictation(
+                "tue-1", "The staging build fails only when the cache is cold.", day: -3, hour: 9, minute: 20),
+            railDictation(
+                "tue-2", "Tell Priya the contract redlines are ready for her pass.", day: -3, hour: 13, minute: 10),
+            railDictation("tue-3", "Pick up the prescription on the way home tonight.", day: -3, hour: 16, minute: 45),
+            railDictation(
+                "wed-1", "Morning plan: interviews at ten, then the pricing review.", day: -2, hour: 8, minute: 10),
+            railDictation("wed-2", "Send Ana the updated screenshots for the press kit.", day: -2, hour: 8, minute: 42),
+            railDictation(
+                "wed-3", "The second candidate had the clearest answer on tradeoffs.", day: -2, hour: 9, minute: 15),
+            railDictation(
+                "wed-4", "Book a room for Friday's design critique, ideally the corner one.", day: -2, hour: 9,
+                minute: 58),
+            railDictation(
+                "wed-5", "Pricing review: keep three tiers and drop the annual-only plan.", day: -2, hour: 10,
+                minute: 30),
+            railDictation(
+                "wed-6", "Ask Marcus whether the team plan needs a seat minimum.", day: -2, hour: 11, minute: 4),
+            railDictation(
+                "wed-7", "Lunch order for the team: two vegetarian, one without nuts.", day: -2, hour: 11, minute: 50),
+            railDictation(
+                "wed-8", "Reply to the recruiter that Tuesday afternoon works for the panel.", day: -2, hour: 12,
+                minute: 35),
+            railDictation(
+                "wed-9", "The onboarding copy should say what happens to audio, plainly.", day: -2, hour: 13, minute: 20
+            ),
+            railDictation(
+                "wed-10", "File the bug about the export dialog losing the chosen folder.", day: -2, hour: 14, minute: 5
+            ),
+            railDictation(
+                "wed-11", "Thank the support team for turning the backlog around this week.", day: -2, hour: 14,
+                minute: 50),
+            railDictation("wed-12", "Move the one-on-one with Sam to Thursday morning.", day: -2, hour: 15, minute: 40),
+            railDictation(
+                "wed-13", "Wrap-up: interviews done, pricing settled, two bugs filed.", day: -2, hour: 16, minute: 25),
+            railDictation(
+                "thu-1", "Check the travel booking for next month's customer visit.", day: -1, hour: 8, minute: 30),
+            railDictation(
+                "thu-2", "Sam wants to own the migration; pair him with Ana for the first week.", day: -1, hour: 10,
+                minute: 2),
+            railDictation(
+                "thu-3", "Forward the signed order form to legal and finance.", day: -1, hour: 11, minute: 45),
+            railDictation(
+                "thu-4", "The demo build is ready; record the walkthrough tomorrow.", day: -1, hour: 15, minute: 20),
+            railDictation(
+                "thu-5", "Water the plants and take the recycling out tonight.", day: -1, hour: 17, minute: 5),
+            railDictation(
+                "today-1", "Record the demo walkthrough before the office fills up.", day: 0, hour: 8, minute: 5),
+            railDictation(
+                "today-2", "Send the pricing deck to Ana before the call and copy Marcus.", day: 0, hour: 9, minute: 12),
+            railDictation(
+                "today-3", "Move the weekly sync to 10:30 so it misses the school run.", day: 0, hour: 9, minute: 40),
+            railDictation(
+                "today-4", "Notes from the design review: tighten the empty states first.", day: 0, hour: 12, minute: 55
+            ),
+            railDictation(
+                "today-5", "Draft reply to Priya: yes to Thursday, I'll bring the budget.", day: 0, hour: 13, minute: 48
+            ),
+        ]
+
         // MARK: Sheets, the Custom popover and alerts as their own windows (D15)
 
         @MainActor static var customRange: NSWindow {
@@ -296,13 +551,20 @@
             panel(RenameTagSheet(tags: tags, id: "tag-launch", initial: "review") { _ in }, title: "Rename Tag")
         }
 
-        /// The confirmation as `MainWindowView` words it, in an `NSAlert`'s own window.
+        /// Trash asking before Empty Trash, in the window's own destructive confirmation.
+        @MainActor static var emptyingTrash: LibraryWindowState {
+            var state = state(destination: .section(.trash))
+            state.alert = .emptyTrash
+            return state
+        }
+
+        /// An undoable confirmation as `MainWindowView` words it, in an `NSAlert`'s own window.
         @MainActor static func alert(_ alert: LibraryAlert) -> NSWindow {
             let copy = state().copy(for: alert)
             let panel = NSAlert()
             panel.messageText = copy.title
             panel.informativeText = copy.message ?? ""
-            panel.addButton(withTitle: copy.confirm).hasDestructiveAction = copy.isDestructive
+            panel.addButton(withTitle: copy.confirm)
             panel.addButton(withTitle: "Cancel")
             panel.layout()
             return panel.window
@@ -361,12 +623,13 @@
                 folder: folder, tags: tags)
         }
 
-        private static func trashed(_ id: String, _ title: String, day: Int, hour: Int, minute: Int)
-            -> LibraryTrashItem
-        {
+        private static func trashed(
+            _ id: String, _ title: String, day: Int, hour: Int, minute: Int, kind: ItemKind = .note
+        ) -> LibraryTrashItem {
             let trashedAt = local(day: day, hour: hour, minute: minute)
             return LibraryTrashItem(
-                id: id, title: title, trashedAt: trashedAt, eraseAt: trashedAt.addingTimeInterval(30 * 86_400))
+                id: id, title: title, trashedAt: trashedAt, eraseAt: trashedAt.addingTimeInterval(30 * 86_400),
+                kind: kind)
         }
 
         private static let dictationSeeds: [Seed] = [

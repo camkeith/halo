@@ -1,8 +1,10 @@
+import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import HaloCore
 import HaloPlatform
+import OSLog
 import Testing
 
 /// The whole pipeline with fakes for every seam (add-dictation design.md D17): no real tap, microphone, pasteboard,
@@ -46,6 +48,16 @@ struct DictationControllerTests {
 
     // MARK: Signals and states
 
+    @Test func recordMeetingShortcutGoesToTheMeetingHandlerEvenWhenSuspended() {
+        var presses = 0
+        controller.onRecordMeeting = { presses += 1 }
+        controller.shortcutPressed(.recordMeeting)
+        controller.suspended = true
+        controller.shortcutPressed(.recordMeeting)
+        #expect(presses == 2)
+        #expect(controller.state == .idle)
+    }
+
     @Test func cancelFromMenuEndsTheSession() async {
         controller.startListening()
         rig.fnDown()
@@ -73,6 +85,30 @@ struct DictationControllerTests {
         #expect(rig.world.snapshot.value.value == "Hi hello there")
         #expect(controller.lastOutcome == .inserted(.verified))
         #expect(controller.lastTranscript?.text == "hello there")
+    }
+
+    @Test func lateSubscriberReplaysOnlyUnsettledKeyDownsBeforeLiveSignals() async throws {
+        let original = SignalLog(controller.signals())
+        controller.startFromMenu()
+        controller.stop()
+        controller.cancelFromMenu()  // Settled, even if delivery is still winding down.
+
+        controller.startFromMenu()
+        controller.stop()  // Finalizing while the next session listens.
+        controller.startFromMenu()
+        let capture = SignalLog(controller.signals(replayingUnsettled: true))
+        let liveOnly = SignalLog(controller.signals())
+        // Both settles are published before either new subscriber has a turn to read.
+        controller.cancelFromMenu()
+        controller.cancelFromMenu()
+
+        try #require(
+            await eventually {
+                original.settled.count == 3 && capture.settled.count == 2 && liveOnly.settled.count == 2
+            })
+        #expect(original.keyDowns.count == 3)
+        #expect(capture.signals == Array(original.signals.dropFirst(2)))
+        #expect(liveOnly.signals == Array(original.signals.suffix(2)))
     }
 
     @Test func fiveSessionsGiveFivePairsToTwoSubscribers() async {
@@ -275,6 +311,27 @@ struct DictationControllerTests {
         #expect(rig.speech.log.contains("prewarm de"))
     }
 
+    @Test func `injected preferredEngine reaches beginSession`() async {
+        final class Choice { var engine: SpeechEngineID? = .parakeetV2 }
+        let choice = Choice()
+        let rig = DictationRig(preferredEngine: { choice.engine })
+        rig.settings.speechPin = .ultra
+        let log = SignalLog(rig.controller.signals())
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { rig.speech.requests.count == 1 })
+        #expect(rig.speech.requests.first?.preferredEngine == .parakeetV2)
+        #expect(rig.speech.prewarmEngines.first == .some(.parakeetV2))
+        #expect(await eventually { log.settled.count == 1 })
+        rig.advance(.seconds(2))
+        choice.engine = nil
+        await dictate(rig)
+        #expect(await eventually { rig.speech.requests.count == 2 })
+        #expect(rig.speech.requests.last?.preferredEngine == nil)
+        // The rig's seams are unowned: let the session settle before the rig goes away.
+        #expect(await eventually { log.settled.count == 2 })
+    }
+
     @Test func suspendedIgnoresKeysAndRegistersNothing() async {
         let log = SignalLog(controller.signals())
         controller.startListening()
@@ -309,6 +366,26 @@ struct DictationControllerTests {
         #expect(await rig.waitFor(isListening(.pushToTalk)))
         // Right Command never registers Fn + Space.
         #expect(!rig.hotkeys.registered.contains(.fnSpace))
+    }
+
+    /// Control and Option as the key (add-onboarding-shortcuts D2): the chord held 800 ms runs a push-to-talk
+    /// session that finishes, with the fallback setting off and Fn ignored.
+    @Test func controlOptionKeyRunsAPushToTalkSession() async {
+        rig.settings.controlOption = false
+        rig.settings.key = .controlOption
+        controller.startListening()
+        rig.fnDown()
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(controller.state == .idle)
+        rig.controlOptionDown()
+        #expect(await rig.waitFor(isListening(.pushToTalk)))
+        #expect(!rig.hotkeys.registered.contains(.fnSpace))
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(800))
+        rig.controlOptionUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(controller.lastOutcome == .inserted(.verified))
     }
 
     @Test func fnSpaceLocksHandsFreeWhileFnIsHeld() async {
@@ -540,20 +617,84 @@ struct DictationControllerTests {
         #expect(await rig.waitForListening())
         controller.shortcutPressed(.toggleDictation)
         #expect(await rig.waitFor { $0 == .failed(.copiedInstead(.typingOff, appName: "Notes")) })
+        // On headphones (the rig's route) "Listening" is spoken; a key-down within 3 s of an announcement
+        // interrupts it with a single space (improve-notch-island D18).
         #expect(
             rig.announcements == [
-                "Listening", "Listening", "Dictation paused", "Text inserted into Notes", "Listening",
-                "Couldn't type here. Copied instead.",
+                "Listening", " ", "Listening", "Dictation paused", "Inserted into Notes", " ", "Listening",
             ])
+        #expect(rig.tones == 0)
     }
 
-    @Test func clipboardRejectionAnnouncesFailureAndKeepsTheTranscriptForPasteLast() async throws {
+    @Test func onSpeakersVoiceOverHearsATone() async {
+        rig.headphones = false
+        rig.voiceOver = true
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(rig.tones == 1)
+        #expect(rig.announcements.isEmpty)
+        controller.cancelFromMenu()
+        #expect(await rig.waitForIdle())
+        #expect(rig.announcements == ["Dictation cancelled"])
+    }
+
+    @Test func aRetriedTranscriptReplacesOnlyItsOwnFailedTranscription() async throws {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        let stale = LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false, sessionID: UUID())
+        #expect(!controller.adoptRetriedTranscript(stale))
+        #expect(controller.lastTranscript == nil)
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == words)
+        #expect(controller.lastOutcome == nil)
+        // Once the failure is no longer the last outcome, a later retry changes nothing.
+        #expect(!controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == words)
+    }
+
+    @Test func anActiveDictationPreventsAdoptingThePreviousFailure() async throws {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        #expect(controller.canFinishRetry(sessionID: session))
+
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+        #expect(!controller.canFinishRetry(sessionID: session))
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(!controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == nil)
+        controller.cancelFromMenu()
+        rig.fnUp()
+        #expect(await rig.waitForIdle())
+    }
+
+    /// The failure is spoken by its toast (add-app-notification-toasts), not by the controller; each rejection,
+    /// including an identical Paste Last retry, gets a fresh rejection ID the toast observes.
+    @Test func clipboardRejectionKeepsTheTranscriptAndMarksEveryAttempt() async throws {
         rig.scope = .notGranted
         rig.pasteboard.rejectsPlainWrites = true
         controller.startListening()
         await dictate()
         #expect(await rig.waitFor { $0 == .failed(.notInserted(.pasteboardRejected, appName: "Notes")) })
-        #expect(rig.announcements == ["Listening", "Couldn't write to the clipboard. Use Paste Last Transcript."])
+        #expect(!rig.announcements.contains { $0.contains("clipboard") })
+        #expect(controller.lastOutcomeSessionID != nil)
         #expect(controller.lastTranscript?.text == "hello there")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
@@ -563,10 +704,8 @@ struct DictationControllerTests {
         #expect(await eventually { controller.pasteboardRejectionID != firstFailure })
         let retryFailure = try #require(controller.pasteboardRejectionID)
         #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
-        #expect(
-            rig.announcements.suffix(2).allSatisfy {
-                $0 == "Couldn't write to the clipboard. Use Paste Last Transcript."
-            })
+        // No dictation session owns a Paste Last outcome.
+        #expect(controller.lastOutcomeSessionID == nil)
         #expect(rig.world.snapshot.events.isEmpty)
 
         rig.scope = .full
@@ -614,6 +753,41 @@ struct DictationControllerTests {
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
         controller.copyLast()
         #expect(rig.world.snapshot.clip == .plain("hello there"))
+        #expect(rig.announcements.last == "Copied")
+    }
+
+    /// QA F4: a Copy Last the clipboard refused says so, as a refused Paste Last does, and never says "Copied".
+    @Test func aRejectedCopyLastShowsTheClipboardNotice() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        rig.pasteboard.rejectsPlainWrites = true
+        controller.copyLast()
+        #expect(controller.state == .failed(.notInserted(.pasteboardRejected, appName: nil)))
+        #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: nil)))
+        #expect(controller.pasteboardRejectionID != nil)
+        // The app posts the clipboard toast for the new rejection ID, and the toast carries the announcement
+        // (add-app-notification-toasts); the controller never says "Copied" for it.
+        #expect(!rig.announcements.contains("Copied"))
+    }
+
+    /// QA F1: dictation and Paste Last into Halo's own field never reach the AX client, whose queue would run AppKit
+    /// off the main thread; the field's text view takes the words on the main actor.
+    @Test func dictatingAndPastingIntoHalosOwnFieldNeverUsesAX() async {
+        let view = NSTextView()
+        rig.ownTextView = view
+        rig.frontmost = DictationRig.halo
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
+        #expect(view.string == "hello there")
+        controller.pasteLast()
+        #expect(await eventually { view.string == "hello therehello there" })
+        #expect(rig.ax.targetReads == 0)
+        #expect(rig.ax.contextReads.isEmpty)
+        #expect(rig.world.snapshot.axWrites == 0)
+        #expect(rig.world.snapshot.events.isEmpty)
+        #expect(rig.world.snapshot.clip == .user)
     }
 
     // MARK: Cleanup (add-dictation-cleanup D5, D9)
@@ -665,14 +839,25 @@ struct DictationControllerTests {
     @MainActor final class HistoryTexts {
         var texts: [(id: UUID, text: DictationHistoryText)] = []
         var settled: [DictationOutcome] = []
+        /// Session ids in `began` order.
+        var began: [UUID] = []
+        /// Audio chunks handed over.
+        var audio = 0
+        /// Session ids in `discarded` order.
+        var discarded: [UUID] = []
+        /// Session ids in `untranscribed` order.
+        var untranscribed: [UUID] = []
 
+        /// Weak: the controller's capture tee can still hand over audio after a test has returned.
         var sink: DictationHistorySink {
             DictationHistorySink(
-                willCapture: {}, began: { _ in }, audio: { _, _ in },
-                // Weak: a session can settle after its test returned and freed this log.
+                willCapture: {}, began: { [weak self] start in self?.began.append(start.id) },
+                audio: { [weak self] _, _ in self?.audio += 1 },
+                // Weak: a test can end while the controller still settles its last dictation.
                 transcribed: { [weak self] id, text in self?.texts.append((id, text)) },
                 settled: { [weak self] _, outcome in self?.settled.append(outcome) },
-                untranscribed: { _ in }, discarded: { _ in })
+                untranscribed: { [weak self] id in self?.untranscribed.append(id) },
+                discarded: { [weak self] id in self?.discarded.append(id) })
         }
     }
 
@@ -747,10 +932,15 @@ struct DictationControllerTests {
 
     /// Holds the clock until the hung model request is in flight, then passes its deadline and grace.
     private func passTheCleanupDeadline() async -> Bool {
+        await passTheCleanupDeadline(rig)
+    }
+
+    /// The same on another rig.
+    private func passTheCleanupDeadline(_ rig: DictationRig) async -> Bool {
         guard await eventually({ rig.cleanup.calls == 1 }) else { return false }
         return await eventually {
             rig.advance(.milliseconds(50))
-            return rig.cleanup.calls == 1 && controller.lastOutcome != nil
+            return rig.cleanup.calls == 1 && rig.controller.lastOutcome != nil
         }
     }
 
@@ -987,6 +1177,489 @@ struct DictationControllerTests {
             mode: .pushToTalk, outcome: ("failed", "nothingHeard"), insertion: nil, engine: nil, audioMilliseconds: 0,
             endToInsertMilliseconds: nil, pauses: 0)
         #expect(none.contains("cleanup=none cleanupReason=none cleanupTrip=none cleanupMs=none boosted=0"))
+    }
+
+    // MARK: Secure field at release (fix-secure-field-history)
+
+    private static let refusedInNotes = DictationOutcome.failed(.notInserted(.secureField, appName: "Notes"))
+    private static let refusedState = DictationState.failed(.notInserted(.secureField, appName: "Notes"))
+
+    /// Holds Fn in the ordinary Notes field, waits until the key-down read has seen it, moves the focus to a password
+    /// field in Notes and releases Fn.
+    private func dictateTowardAPasswordField(_ rig: DictationRig) async {
+        let reads = rig.ax.targetReads
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(
+            await eventually { rig.ax.targetReads == reads + 1 && rig.controller.target?.app == DictationRig.notes })
+        rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+    }
+
+    /// Inserts "first note" into Notes and waits until the controller is idle again.
+    private func dictateFirstNote(_ rig: DictationRig) async -> UUID? {
+        rig.speech.setText("first note", forSession: 1)
+        await dictate(rig)
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { rig.clock.sleepers == 1 })
+        rig.advance(.seconds(2))
+        #expect(await rig.waitForIdle())
+        #expect(rig.controller.lastTranscript?.text == "first note")
+        return rig.controller.lastTranscript?.sessionID
+    }
+
+    /// Halo's log lines since `start`, read again off the main actor and the cooperative pool (a read takes about
+    /// two seconds) until `done` holds or 60 s pass; the unified log can trail the process by a moment.
+    private nonisolated static func logLines(since start: Date, until done: @Sendable ([String]) -> Bool) async
+        -> [String]
+    {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while true {
+            // A dispatch thread, not the cooperative pool: the read blocks for its whole length.
+            let lines = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async { continuation.resume(returning: readLog(since: start)) }
+            }
+            if done(lines) || ContinuousClock.now >= deadline { return lines }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    /// Filters in Swift: an `NSPredicate` on the subsystem makes the read many times slower.
+    private nonisolated static func readLog(since start: Date) -> [String] {
+        guard let store = try? OSLogStore(scope: .currentProcessIdentifier),
+            let entries = try? store.getEntries(at: store.position(date: start))
+        else { return [] }
+        return entries.compactMap { entry in
+            guard let log = entry as? OSLogEntryLog, log.subsystem == HaloLog.subsystem else { return nil }
+            return log.composedMessage
+        }
+    }
+
+    /// A done line for a release-time refusal of `audioMs` milliseconds of audio.
+    private nonisolated static func isRefusalDoneLine(_ line: String, audioMs: Int) -> Bool {
+        line.hasPrefix("dictation done mode=pushToTalk outcome=notInserted reason=secureField route=none")
+            && line.contains(" audioMs=\(audioMs) ") && line.contains(" cleanup=none ")
+    }
+
+    @Test func secureFieldAtReleaseKeepsNothing() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        await dictateTowardAPasswordField(rig)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.began.count == 1)
+        #expect(history.discarded == history.began)
+        #expect(history.audio > 0)
+        #expect(history.texts.isEmpty)
+        #expect(history.settled.isEmpty)
+        #expect(rig.cleanup.requests.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.clip == .user)
+        // With no last transcript, Paste Last queues nothing and Copy Last copies nothing.
+        rig.controller.shortcutPressed(.pasteLastTranscript)
+        rig.controller.shortcutPressed(.copyLastTranscript)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.clip == .user)
+    }
+
+    @Test func aRefusedDictationLeavesThePreviousLastTranscript() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        let first = await dictateFirstNote(rig)
+        rig.speech.setText("secret words", forSession: 2)
+        await dictateTowardAPasswordField(rig)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.discarded == [history.began.last])
+        #expect(history.texts.map(\.id) == [first])
+        #expect(rig.controller.lastTranscript?.text == "first note")
+        #expect(rig.controller.lastTranscript?.sessionID == first)
+        #expect(rig.controller.lastTranscript?.cancelled == false)
+        rig.controller.copyLast()
+        #expect(rig.world.snapshot.clip == .plain("first note"))
+    }
+
+    @Test(arguments: [false, true])
+    func aBlankDictationAtAPasswordFieldIsRefused(lateEsc: Bool) async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        _ = await dictateFirstNote(rig)
+        let previous = rig.controller.lastTranscript
+        let requests = rig.cleanup.requests.count
+        let log = SignalLog(rig.controller.signals())
+        rig.speech.setText(" \n\t", forSession: 2)
+        rig.speech.holdFinish()
+        await dictateTowardAPasswordField(rig)
+        #expect(await eventually { rig.speech.count("finishStart 2") == 1 && history.discarded.count == 1 })
+        if lateEsc { rig.escape() }
+        rig.speech.releaseFinish()
+
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        let outcomes: [DictationOutcome] = lateEsc ? [.cancelled, Self.refusedInNotes] : [Self.refusedInNotes]
+        #expect(await eventually { log.settled.map(\.outcome) == outcomes })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(history.discarded == [history.began.last])
+        #expect(history.texts.map(\.id) == [previous?.sessionID])
+        #expect(rig.cleanup.requests.count == requests)
+        #expect(rig.controller.lastTranscript == previous)
+    }
+
+    @Test func handsFreeEndingInAPasswordFieldIsRefusedNotHeld() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.ax.targetReads == 1 && rig.controller.target?.app == DictationRig.notes })
+        rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(rig.cleanup.requests.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// (a) Another element, a password field, takes focus during the model request; (b) the same field turns secure
+    /// in place (the rig's Notes focus is token 1).
+    @Test(arguments: [UInt64(2), 1])
+    func aFieldThatTurnsSecureDuringCleanupIsRefused(token: UInt64) async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.ax.setFocus(focus(.native, token: token, secure: true), pid: DictationRig.notes.pid)
+        #expect(await passTheCleanupDeadline(rig))
+        #expect(rig.cleanup.requests.count == 1)
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    @Test func secureFieldRefusalLogsNoText() async {
+        let started = Date()
+        let marker = "zirconquill\(UInt32.random(in: 100_000...999_999))"
+        rig.speech.setDefaultText(marker)
+        // 13 chunks of 100 ms: an audio length no other test uses.
+        rig.microphone.chunks = 13
+        controller.startListening()
+        await dictateTowardAPasswordField(rig)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        let lines = await Self.logLines(since: started) {
+            $0.contains { Self.isRefusalDoneLine($0, audioMs: 1_300) }
+        }
+        #expect(lines.contains { Self.isRefusalDoneLine($0, audioMs: 1_300) })
+        #expect(!lines.contains { $0.contains(marker) })
+        #expect(!lines.contains { $0.contains("Notes") })
+    }
+
+    @Test func aLateEscDuringARefusalKeepsThePreviousTranscript() async {
+        let started = Date()
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        let first = await dictateFirstNote(rig)
+        let log = SignalLog(rig.controller.signals())
+        // 17 chunks of 100 ms: an audio length no other test uses.
+        rig.microphone.chunks = 17
+        let reads = rig.ax.targetReads
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.ax.targetReads == reads + 1 })
+        rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        // The release read is in flight.
+        #expect(await eventually { rig.ax.targetReads == reads + 2 })
+        rig.escape()
+        rig.ax.release()
+        #expect(await eventually { history.discarded.count == 1 })
+        let lines = await Self.logLines(since: started) {
+            $0.contains { Self.isRefusalDoneLine($0, audioMs: 1_700) }
+        }
+        #expect(lines.contains { Self.isRefusalDoneLine($0, audioMs: 1_700) })
+        #expect(!lines.contains { $0.contains("audioMs=1700 ") && $0.contains("outcome=cancelled") })
+        // The Esc settled the session as cancelled first; the refusal replaces it.
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled, Self.refusedInNotes] })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(history.discarded == [history.began.last])
+        #expect(history.texts.map(\.id) == [first])
+        #expect(rig.controller.lastTranscript?.text == "first note")
+        #expect(rig.controller.lastTranscript?.cancelled == false)
+        #expect(rig.controller.lastTranscript?.sessionID == first)
+        #expect(rig.world.snapshot.value.value == "Hi first note")
+    }
+
+    @Test func aSecureKeyDownReadThatReturnsAfterReleaseIsRefused() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { rig.ax.targetReads == 1 })
+        rig.ax.setFocus(focus(.native, token: 2), pid: DictationRig.notes.pid)
+        rig.ax.release()
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(rig.cleanup.requests.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// Esc while listening finishes the words in the background; a key-down read that answers a password field only
+    /// then keeps nothing.
+    @Test func aSecureKeyDownReadThatReturnsAfterEscKeepsNothing() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { rig.ax.targetReads == 1 })
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(await eventually { rig.speech.count("finish ") == 1 })
+        rig.ax.release()
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(history.settled.isEmpty)
+        #expect(rig.cleanup.requests.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// An Esc while the words are still being transcribed comes before the release read; the read still runs, so a
+    /// dictation that ends in a password field is refused, not cleaned and kept as a cancelled transcript.
+    @Test func anEscBeforeTheReleaseReadStillRefusesAPasswordField() async {
+        let started = Date()
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        let first = await dictateFirstNote(rig)
+        let requests = rig.cleanup.requests.count
+        let log = SignalLog(rig.controller.signals())
+        rig.speech.setText("secret words", forSession: 2)
+        // 19 chunks of 100 ms: an audio length no other test uses.
+        rig.microphone.chunks = 19
+        rig.speech.holdFinish()
+        await dictateTowardAPasswordField(rig)
+        #expect(await eventually { rig.speech.count("finishStart 2") == 1 })
+        rig.escape()
+        rig.speech.releaseFinish()
+        #expect(await eventually { history.discarded.count == 1 })
+        let lines = await Self.logLines(since: started) {
+            $0.contains { Self.isRefusalDoneLine($0, audioMs: 1_900) }
+        }
+        #expect(lines.contains { Self.isRefusalDoneLine($0, audioMs: 1_900) })
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled, Self.refusedInNotes] })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(history.discarded == [history.began.last])
+        #expect(history.texts.map(\.id) == [first])
+        #expect(rig.cleanup.requests.count == requests)
+        #expect(rig.learnedPairs.isEmpty)
+        #expect(rig.controller.lastTranscript?.text == "first note")
+        #expect(rig.controller.lastTranscript?.cancelled == false)
+        #expect(rig.controller.lastTranscript?.sessionID == first)
+        #expect(rig.world.snapshot.value.value == "Hi first note")
+    }
+
+    /// The focus moves to a password field while a hands-free dictation listens, and Esc comes before it is stopped:
+    /// the focus at the Esc refuses the words while they are still being transcribed, and a transcription that then
+    /// fails keeps no audio either (D15).
+    @Test(arguments: [false, true])
+    func anEscWhileListeningAtAPasswordFieldKeepsNothing(transcriptionFails: Bool) async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        let first = await dictateFirstNote(rig)
+        let requests = rig.cleanup.requests.count
+        let log = SignalLog(rig.controller.signals())
+        rig.speech.setText("secret words", forSession: 2)
+        if transcriptionFails { rig.speech.holdBegin() } else { rig.speech.holdFinish() }
+        let reads = rig.ax.targetReads
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { rig.ax.targetReads == reads + 1 })
+        rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
+        rig.advance(.seconds(3))
+        rig.escape()
+        // Discarded and refused while the words are still being transcribed.
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled, Self.refusedInNotes] })
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        if transcriptionFails {
+            #expect(await eventually { rig.speech.beginsWaiting == 1 })
+            rig.speech.releaseBegin(throwing: .noEngine(.en))
+        } else {
+            #expect(await eventually { rig.speech.count("finishStart 2") == 1 })
+            rig.speech.releaseFinish()
+            #expect(await eventually { rig.speech.count("finish ") == 2 })
+        }
+        // The next dictation waits for this one's transcription, so nothing of it can still be on its way.
+        rig.ax.setFocus(focus(.native, token: 3), pid: DictationRig.notes.pid)
+        rig.speech.setText("next note", forSession: 3)
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { rig.ax.targetReads == reads + 3 })
+        #expect(rig.controller.lastTranscript?.text == "first note")
+        #expect(rig.controller.lastTranscript?.cancelled == false)
+        #expect(rig.controller.lastTranscript?.sessionID == first)
+        rig.controller.shortcutPressed(.toggleDictation)
+        // A speech service without an engine fails the next dictation too, which keeps its own audio.
+        #expect(await eventually { history.texts.count + history.untranscribed.count == 2 })
+        #expect(
+            history.texts.map(\.text.transcript.text)
+                == (transcriptionFails ? ["first note"] : ["first note", "next note"]))
+        #expect(history.discarded == [history.began[1]])
+        #expect(history.untranscribed == (transcriptionFails ? [history.began[2]] : []))
+        #expect(rig.cleanup.requests.count <= requests + 1)
+        #expect(rig.learnedPairs.isEmpty)
+    }
+
+    /// The journal of a dictation released into a password field is discarded at key release, while the words are
+    /// still being transcribed, so a quit or crash meanwhile leaves nothing for recovery (D7).
+    @Test func aPasswordFieldAtReleaseIsDiscardedBeforeTranscriptionEnds() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.holdFinish()
+        rig.controller.startListening()
+        await dictateTowardAPasswordField(rig)
+        #expect(await eventually { rig.speech.count("finishStart 1") == 1 })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.discarded == history.began)
+        #expect(rig.controller.lastOutcome == nil)
+        rig.speech.releaseFinish()
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(history.discarded.count == 1)
+        #expect(history.texts.isEmpty)
+        #expect(rig.cleanup.requests.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// The focus moves to an ordinary field in Mail during the model request, so push-to-talk cleans again for Mail;
+    /// a password field in Mail during that second request refuses the words.
+    @Test func aPasswordFieldDuringTheSecondCleanupIsRefused() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.frontmost = DictationRig.mail
+        #expect(
+            await eventually {
+                rig.advance(.milliseconds(50))
+                return rig.cleanup.calls == 2
+            })
+        rig.ax.setFocus(focus(.native, token: 8, window: 200, secure: true), pid: DictationRig.mail.pid)
+        #expect(
+            await eventually {
+                rig.advance(.milliseconds(50))
+                return rig.controller.lastOutcome != nil
+            })
+        #expect(rig.cleanup.requests.count == 2)
+        #expect(rig.controller.lastOutcome == .failed(.notInserted(.secureField, appName: "Mail")))
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// The key-down read answers a password field only after release, and the speech service has no engine: the
+    /// journaled audio is discarded, never kept to transcribe later.
+    @Test func aSecureKeyDownReadWithAFailedTranscriptionKeepsNoAudio() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.microphone.chunks = 20
+        rig.speech.holdBegin()
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { history.audio == 20 && rig.speech.beginsWaiting == 1 && rig.ax.targetReads == 1 })
+        rig.speech.releaseBegin(throwing: .noEngine(.en))
+        rig.controller.shortcutPressed(.toggleDictation)
+        rig.ax.setFocus(focus(.native, token: 2), pid: DictationRig.notes.pid)
+        rig.ax.release()
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.untranscribed.isEmpty)
+        #expect(history.texts.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+    }
+
+    /// Halo's own window takes the words where its focus is when they are written, so a password field focused after
+    /// the release reads (key-down, the release check and delivery's read) is refused before history and Paste Last
+    /// get them (D14).
+    @Test func aPasswordFieldFocusedInHaloAfterTheReleaseReadsIsRefused() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        let view = NSTextView()
+        let field = NSSecureTextField()
+        let editor = OwnWindowInsertionTests.fieldEditor(editing: field)
+        rig.ownTextView = view
+        rig.nextOwnTextView = (3, editor)
+        rig.frontmost = DictationRig.halo
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: "Halo")) })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(rig.ownTextView === editor)
+        #expect(history.discarded == history.began)
+        #expect(history.texts.isEmpty)
+        #expect(history.settled.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(view.string.isEmpty)
+        #expect(editor.string.isEmpty)
+        #expect(rig.world.snapshot.clip == .user)
+    }
+
+    /// The same after Esc while listening: the background finish fails, and the late secure read keeps no audio.
+    @Test func aSecureKeyDownReadWithAFailedTranscriptionAfterEscKeepsNoAudio() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.microphone.chunks = 20
+        rig.speech.holdBegin()
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { history.audio == 20 && rig.speech.beginsWaiting == 1 && rig.ax.targetReads == 1 })
+        rig.advance(.seconds(3))
+        rig.escape()
+        rig.speech.releaseBegin(throwing: .noEngine(.en))
+        rig.ax.release()
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.untranscribed.isEmpty)
+        #expect(history.texts.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
     }
 }
 

@@ -68,7 +68,24 @@ import Testing
         let about = AboutPaneBuilder.state(version: "0.1.0", build: "1")
         let credit = about.models.first { $0.id == ModelRegistry.parakeetCtc110m.id }
         #expect(credit?.name == "Parakeet CTC 110M")
-        #expect(credit?.detail.hasPrefix("CC-BY-4.0. Parakeet CTC 110M by NVIDIA") == true)
+        #expect(credit?.detail.hasPrefix("Parakeet CTC 110M by NVIDIA") == true)
+    }
+
+    /// Each model credit states its license once: the registry's attribution already ends with it, so the license
+    /// prefix is left out; S1-mini's naming term is not in its attribution, so its license stays (QA DIAG-15).
+    @Test func modelCreditsStateTheLicenseOnce() throws {
+        let about = AboutPaneBuilder.state(version: "0.1.0", build: "1", languageModels: ModelRegistry.languageModels)
+        let ultra = try #require(about.models.first { $0.id == ModelRegistry.parakeetUltra.id })
+        #expect(ultra.detail == ModelRegistry.parakeetUltra.attribution)
+        #expect(!ultra.detail.contains("CC-BY-4.0"))
+        for spec in ModelRegistry.languageModels {
+            let detail = try #require(about.models.first { $0.id == spec.id }?.detail)
+            #expect(detail.components(separatedBy: "Apache-2.0").count == 2, "\(detail)")
+        }
+        let s1 = try #require(about.models.first { $0.id == ModelRegistry.s1MiniQ4KM.id })
+        #expect(s1.detail.hasPrefix("Apache-2.0 with an additional naming term. S1-mini by Superwhisper"))
+        #expect(
+            AboutPaneBuilder.creditDetail(license: "MIT", attribution: "Model by someone.") == "MIT. Model by someone.")
     }
 
     // MARK: Status copy
@@ -416,9 +433,14 @@ import Testing
         settings.language = .de
         let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
         history.store = FakeHistoryCounts()
+        defaults.set(3.0, forKey: PlaybackKind.dictation.speedDefaultsKey)
+        let player = TranscriptPlayer(
+            output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: defaults)
         await AppDelegate.resetSettings(
             dictation: settings, cleanup: cleanup, personalization: PersonalizationSettings(defaults: defaults),
-            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history)
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, player: player, shortcuts: {})
+        // add-transcript-player D2: the remembered speeds too.
+        #expect(defaults.object(forKey: PlaybackKind.dictation.speedDefaultsKey) == nil)
 
         // A fresh read of the stored values, so the test sees what the next launch would.
         let stored = CleanupSettings(defaults: defaults)
@@ -432,6 +454,37 @@ import Testing
             #expect(read.effectiveRulesOnly == CleanupRouting.defaultRulesOnlyBundleIDs)
         }
         #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
+    }
+
+    /// Reset Settings puts the recorded shortcuts back too (QA settings-6); the live closure resets KeyboardShortcuts'
+    /// names, which a test never touches because they live in the app's real defaults.
+    @Test func resetSettingsResetsTheShortcuts() async throws {
+        let suite = "SettingsInputsTests.resetShortcuts.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        final class Calls { var shortcuts = 0 }
+        let calls = Calls()
+        let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
+        history.store = FakeHistoryCounts()
+        await AppDelegate.resetSettings(
+            dictation: DictationSettings(defaults: defaults, globe: { .doNothing }),
+            cleanup: CleanupSettings(defaults: defaults), personalization: PersonalizationSettings(defaults: defaults),
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, player: nil,
+            shortcuts: { calls.shortcuts += 1 })
+        #expect(calls.shortcuts == 1)
+    }
+
+    /// Privacy and Advanced name the reset the same way and ask the same question, which names the shortcuts.
+    @Test func bothResetButtonsShareOneNameAndQuestion() {
+        #expect(AdvancedSettingsView.resetTitle == PrivacySettingsViewState.resetSettingsTitle)
+        #expect(AdvancedSettingsView.resetTitle == "Reset Settings")
+        #expect(AdvancedSettingsView.resetConfirm == PrivacySettingsViewState.resetSettingsConfirm)
+        let words = ["shortcuts", "microphone", "cleanup", "learning", "dictation history", "Ask", "Web search"]
+        for word in words {
+            #expect(PrivacySettingsViewState.resetSettingsConfirm.contains(word), "\(word)")
+        }
+        // This build has no Always-on recording, so the question does not name it.
+        #expect(!PrivacySettingsViewState.resetSettingsConfirm.localizedCaseInsensitiveContains("always-on"))
     }
 
     @Test func resetSettingsRestoresTheHistoryDefaults() async throws {
@@ -457,7 +510,7 @@ import Testing
         model.store = counts
         await AppDelegate.resetSettings(
             dictation: dictation, cleanup: CleanupSettings(defaults: defaults), personalization: personalization,
-            alwaysOn: alwaysOn, history: model)
+            alwaysOn: alwaysOn, history: model, player: nil, shortcuts: {})
         #expect(model.state.confirmation == nil)
         // add-personalization D16: both learning switches come back on; the dictionary is library data and stays.
         #expect(personalization.learn)
@@ -538,7 +591,7 @@ import Testing
     private struct RetentionCountFailure: Error {}
 
     private static func historyModel(
-        _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> Bool = { true }
+        _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> DictationDeletion = { .finished }
     ) -> (HistorySettingsModel, DictationHistorySettings) {
         let settings = temporaryHistorySettings()
         let model = HistorySettingsModel(settings: settings, now: { Self.now }, deleteAll: deleteAll)
@@ -582,9 +635,43 @@ import Testing
         #expect(settings.keep == .sevenDays)
         #expect(model.state.confirmation == nil)
         let (locked, lockedSettings) = Self.historyModel(nil)
-        await locked.setKeep(.oneDay)
-        #expect(lockedSettings.keep == .oneDay)
+        await locked.setKeep(.forever)
+        #expect(lockedSettings.keep == .forever)
+        #expect(!locked.state.needsLibrary)
         #expect(!locked.state.canDeleteAll)
+    }
+
+    /// QA settings-8: without an open library Halo cannot count what a shorter window would delete, so it refuses the
+    /// choice and says so, instead of saving it for retention to apply unasked when the library opens.
+    @Test func aShorterWindowWhileTheLibraryIsClosedIsRefused() async {
+        let (model, settings) = Self.historyModel(nil)
+        await model.setKeep(.oneDay)
+        #expect(settings.keep == .thirtyDays)
+        #expect(model.state.keep == "thirtyDays")
+        #expect(model.state.confirmation == nil)
+        #expect(model.state.needsLibrary)
+        await model.setAudio(.oneDay)
+        #expect(settings.audio == .sameAsDictations)
+        #expect(model.state.needsLibrary)
+
+        // A longer window still applies and clears the line.
+        await model.setKeep(.forever)
+        #expect(settings.keep == .forever)
+        #expect(!model.state.needsLibrary)
+
+        // Reset from Forever keeps both windows, as a failed count does.
+        settings.audio = .sevenDays
+        await model.reset()
+        #expect(settings.keep == .forever)
+        #expect(settings.audio == .sevenDays)
+        #expect(model.state.needsLibrary)
+
+        // Once the library opens, the same choice asks first.
+        model.store = FakeHistoryCounts(dictations: 2)
+        #expect(!model.state.needsLibrary)
+        await model.setKeep(.oneDay)
+        #expect(model.state.confirmation != nil)
+        #expect(settings.keep == .forever)
     }
 
     @Test func failedDictationCountKeepsBothRetentionChoices() async {
@@ -693,8 +780,9 @@ import Testing
         writer.finish()
 
         if locked {
-            #expect(settings.keep == .oneDay)
+            #expect(settings.keep == .thirtyDays)
             #expect(model.state.confirmation == nil)
+            #expect(model.state.needsLibrary)
         } else {
             #expect(settings.keep == .thirtyDays)
             #expect(model.state.confirmation != nil)
@@ -727,7 +815,7 @@ import Testing
     }
 
     @Test func theAudioPickerOffersOnlyChoicesShorterThanTheDictationWindow() async {
-        let (model, _) = Self.historyModel(nil)
+        let (model, _) = Self.historyModel(FakeHistoryCounts())
         #expect(model.state.audioChoices == ["untilTranscribed", "oneDay", "sevenDays", "sameAsDictations"])
         await model.setKeep(.oneDay)
         #expect(model.state.audioChoices == ["untilTranscribed", "sameAsDictations"])
@@ -743,21 +831,21 @@ import Testing
         let calls = Calls()
         let (model, _) = Self.historyModel(FakeHistoryCounts()) {
             calls.deleteAll += 1
-            return true
+            return .finished
         }
         #expect(model.state.canDeleteAll)
         await model.deleteAll()
         #expect(calls.deleteAll == 1)
-        #expect(!model.state.deleteAllFailed)
+        #expect(model.state.deletionWarning == nil)
         model.store = nil
         await model.deleteAll()
         #expect(calls.deleteAll == 1)
     }
 
     @Test func aFailedDeleteAllSaysSo() async {
-        let (model, _) = Self.historyModel(FakeHistoryCounts()) { false }
+        let (model, _) = Self.historyModel(FakeHistoryCounts()) { .failed }
         await model.deleteAll()
-        #expect(model.state.deleteAllFailed)
+        #expect(model.state.deletionWarning == "Couldn't delete your dictations. They are still on this Mac.")
     }
 
     @Test func deleteAllEmptiesTheLibraryAndTheDictationsList() async throws {
@@ -783,7 +871,9 @@ import Testing
         let settings = temporaryHistorySettings()
         let list = DictationsModel(
             retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
-            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            player: TranscriptPlayer(
+                output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
+            history: nil,
             pasteboard: PasteboardWriter(
                 pasteboard: NSPasteboard(name: NSPasteboard.Name("halo-settings-tests-\(UUID().uuidString)")),
                 sourceBundleID: "io.github.camkeith.halo.dev"),
@@ -795,6 +885,141 @@ import Testing
         model.setShowFineness(false)
         #expect(!model.showFineness)
         #expect(!list.state.showFineness)
+    }
+
+    // MARK: Models checks (add-model-self-test D8, D9)
+
+    /// Self-tests published from stored records that match this build: Parakeet Ultra failed its check, Parakeet
+    /// TDT v2 passed in 0.09 s and S1-mini failed its cleanup check. Nothing runs.
+    private static func checks(
+        _ outcomes: [ModelSpec.ID: ModelSelfTestRecord.Outcome], language: DictationLanguage = .en,
+        status: SpeechServiceStatus? = nil
+    ) -> (ModelSelfTests, ModelSelfTestsTests.FakeInstalls) {
+        let installs = ModelSelfTestsTests.FakeInstalls()
+        let store = ModelSelfTestStore.inMemory(osBuild: "25B78", appBuild: "1")
+        for (id, outcome) in outcomes {
+            installs.readiness[id] = .ready(URL(filePath: "/nonexistent"))
+            store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
+        }
+        let latest = LatestSpeechStatus()
+        let service = SelfTestService(
+            latest: latest, prepare: { throw SpeechServiceError.sessionNotFound },
+            status: latest.noting {
+                guard let status else { throw SpeechServiceError.sessionNotFound }
+                return status
+            },
+            begin: { _ in throw SpeechServiceError.sessionNotFound }, append: { _, _ in },
+            finish: { _ in throw SpeechServiceError.sessionNotFound }, cancel: { _ in },
+            cleanup: { _ in throw SpeechServiceError.sessionNotFound })
+        let selfTests = ModelSelfTests(
+            installs: installs, service: service, store: store, quiet: .alwaysOpen(), speechPin: { nil },
+            language: { language })
+        selfTests.start()
+        return (selfTests, installs)
+    }
+
+    private static let routedAround: [ModelSpec.ID: ModelSelfTestRecord.Outcome] = [
+        ModelRegistry.parakeetUltra.id: .failed(.transcriptMismatch),
+        ModelRegistry.parakeetV2.id: .passed(milliseconds: 90, engine: .parakeetV2),
+        ModelRegistry.s1MiniQ4KM.id: .failed(.cleanupFailed),
+    ]
+
+    @Test("models check mapping") func modelsCheckMapping() {
+        let (selfTests, _) = Self.checks(Self.routedAround)
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: selfTests, pin: nil)
+                == .failed(
+                    "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet\u{00A0}TDT\u{00A0}v2 · 0.09 s",
+                    fallbackTitle: nil, fallbackChecking: nil))
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: selfTests, pin: .ultra)
+                == .failed(
+                    "Parakeet Ultra didn't pass its check on this Mac. Dictation still uses it because it's chosen in "
+                        + "Settings.", fallbackTitle: nil, fallbackChecking: nil))
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.parakeetV2, selfTests: selfTests, pin: nil) == .passed(seconds: 0.09))
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.s1MiniQ4KM, selfTests: selfTests, pin: nil)
+                == .failed(
+                    "S1-mini didn't pass its check. Dictation uses Halo's rules until it does.", fallbackTitle: nil,
+                    fallbackChecking: nil))
+        #expect(ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: nil, pin: nil) == .none)
+        let (fresh, _) = Self.checks([ModelRegistry.s1MiniQ4KM.id: .passed(milliseconds: nil, engine: nil)])
+        #expect(ModelsPaneBuilder.check(ModelRegistry.s1MiniQ4KM, selfTests: fresh, pin: nil) == .passed(seconds: nil))
+        #expect(ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: fresh, pin: nil) == .none)
+        // A model whose check failed is kept for Check Again, not because dictation needs it now.
+        let ultra = ModelRegistry.parakeetUltra.id
+        #expect(ModelsPaneBuilder.requiredReason(ultra, checkFailed: false) == "Halo needs Parakeet Ultra to dictate.")
+        #expect(
+            ModelsPaneBuilder.requiredReason(ultra, checkFailed: true)
+                == "Halo keeps Parakeet Ultra so Check Again can try it.")
+        #expect(ModelsPaneBuilder.requiredReason(ModelRegistry.parakeetCtc110m.id, checkFailed: true) == nil)
+    }
+
+    @Test("engine line names the route-around engine") func engineLineNamesTheRouteAroundEngine() {
+        let speech = SpeechServiceStatus(
+            engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: [.en], cleanup: .ready)
+        let (selfTests, _) = Self.checks(Self.routedAround)
+        let choice = DownloadChoice(
+            progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.checks.\(UUID())")!),
+            memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        func line(
+            _ selfTests: ModelSelfTests?, status: SpeechServiceStatus? = nil,
+            _ change: (DictationSettings) -> Void = { _ in }
+        ) -> String {
+            ModelsPaneBuilder.state(
+                settings: SettingsFixtures.settings(change), speech: status ?? speech, coordinator: nil,
+                selfTests: selfTests, locale: Self.locale, chip: "Apple M4 Max", memoryBytes: 0, freeBytes: 0,
+                choice: choice
+            ).speechLine
+        }
+        #expect(
+            line(selfTests) == "Automatic. English uses Parakeet TDT v2 because Parakeet Ultra didn't pass its check.")
+        #expect(line(nil) == "Automatic. English uses Parakeet Ultra.")
+        #expect(line(selfTests) { $0.speechPin = .ultra } == "Parakeet Ultra is in use for English.")
+        let (passed, _) = Self.checks([
+            ModelRegistry.parakeetUltra.id: .passed(milliseconds: 70, engine: .ultra),
+            ModelRegistry.parakeetV2.id: .passed(milliseconds: 90, engine: .parakeetV2),
+        ])
+        #expect(line(passed) == "Automatic. English uses Parakeet Ultra.")
+
+        // Ultra failed to load, so the service's table already skips it: the line still says why.
+        let unloaded = SpeechServiceStatus(
+            engines: [.ultra: .failed(description: "load"), .parakeetV2: .ready], appleLanguages: [.en, .de],
+            cleanup: .ready)
+        let v2 = ModelRegistry.parakeetV2.id
+        let (loadFailed, _) = Self.checks([
+            ModelRegistry.parakeetUltra.id: .failed(.loadFailed), v2: .passed(milliseconds: 90, engine: .parakeetV2),
+        ])
+        #expect(
+            line(loadFailed, status: unloaded)
+                == "Automatic. English uses Parakeet TDT v2 because Parakeet Ultra didn't pass its check.")
+        // Parakeet TDT v2 never served German, so its failure is not why German uses Apple Speech.
+        let (v2Failed, _) = Self.checks(
+            [
+                v2: .failed(.loadFailed),
+                ModelSelfTestStore.appleSpeechID: .passed(milliseconds: 90, engine: .appleSpeech),
+            ], language: .de)
+        #expect(
+            line(v2Failed, status: SpeechServiceStatus(engines: [:], appleLanguages: [.en, .de])) { $0.language = .de }
+                == "Automatic. German uses Apple Speech.")
+    }
+
+    @Test("engine line names Apple Speech for another language when ultra failed")
+    func engineLineNamesAppleSpeechForAnotherLanguage() async {
+        let speech = SpeechServiceStatus(
+            engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: [.en, .de], cleanup: .ready)
+        let (selfTests, _) = Self.checks(Self.routedAround, language: .de, status: speech)
+        await selfTests.readStatus()
+        let choice = DownloadChoice(
+            progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.checks.\(UUID())")!),
+            memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        let state = ModelsPaneBuilder.state(
+            settings: SettingsFixtures.settings { $0.language = .de }, speech: speech, coordinator: nil,
+            selfTests: selfTests, locale: Self.locale, chip: "Apple M4 Max", memoryBytes: 0, freeBytes: 0,
+            choice: choice)
+        #expect(
+            state.speechLine == "Automatic. German uses Apple Speech because Parakeet Ultra didn't pass its check.")
     }
 
     // MARK: Inactive time

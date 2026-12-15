@@ -1,3 +1,5 @@
+import Carbon.HIToolbox
+import CoreGraphics
 import Foundation
 import HaloCore
 import HaloModels
@@ -20,9 +22,11 @@ import Testing
         let speech: FakeSpeech
         var conditions = TryItConditions(
             microphone: .granted,
-            status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []), wait: .loading)
+            status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []),
+            wait: .loading(engine: "Parakeet Ultra"))
         /// False when the model found no usable input device, so it holds no capture.
         var captureRunning = true
+        var voiceOverRunning = false
         let suiteName = "TryItSessionTests.\(UUID().uuidString)"
         let settings: DictationSettings
         let cleanupSettings: CleanupSettings
@@ -41,7 +45,7 @@ import Testing
                 conditions: { [unowned self] in conditions },
                 settings: settings,
                 cleanup: TryItCleanup(settings: cleanupSettings, cleaner: cleaner, lowPower: { false }),
-                clock: clock)
+                clock: clock, voiceOver: { [unowned self] in voiceOverRunning })
         }
 
         deinit {
@@ -170,7 +174,112 @@ import Testing
         harness.session.keyDown()
         harness.clock.advance(by: .milliseconds(300))
         harness.session.keyUp()
+        #expect(harness.session.phase == .writing)
+        let finished = await eventually { harness.speech.finished == 1 }
+        #expect(
+            finished,
+            "phase=\(harness.session.phase), begins=\(harness.speech.requests.count), chunks=\(harness.speech.appended), finishes=\(harness.speech.finished)"
+        )
+    }
+
+    @Test(.timeLimit(.minutes(1))) func longKeyHoldReleasedWhileSpeechBeginsSendsBufferedAudio() async throws {
+        let harness = Harness()
+        let began = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        harness.speech.waitToBegin = {
+            began.continuation.yield(())
+            var release = gate.stream.makeAsyncIterator()
+            _ = await release.next()
+        }
+        defer { gate.continuation.finish() }
+        let finished = AsyncStream<Void>.makeStream()
+        harness.speech.onFinish = { finished.continuation.yield(()) }
+
+        harness.session.keyDown()
+        var start = began.stream.makeAsyncIterator()
+        try #require(await start.next() != nil)
+        harness.clock.advance(by: .milliseconds(300))
+        harness.session.keyUp()
+        #expect(harness.session.phase == .writing)
+        #expect(harness.speech.appended == 0)
+        #expect(harness.speech.finished == 0)
+
+        gate.continuation.finish()
+        var completion = finished.stream.makeAsyncIterator()
+        let observed: Void? = await completion.next()
+        #expect(observed != nil)
+        #expect(harness.speech.appended == 10)
+        #expect(harness.speech.finished == 1)
+    }
+
+    // MARK: The stored key (add-onboarding-shortcuts D14)
+
+    /// A modifier change in the onboarding window, as the key monitor reads it.
+    private func flags(_ keyCode: Int, _ flags: CGEventFlags, _ harness: Harness) {
+        let read = PracticeKeyReader(
+            type: .flagsChanged, keyCode: UInt16(keyCode), flags: flags.rawValue, carbonModifiers: 0)
+        #expect(read.map(harness.session.handleKey) == false)
+    }
+
+    private static let rightOptionDown = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
+
+    @Test func rightOptionStartsAndEndsATestRecording() async {
+        let harness = Harness()
+        harness.settings.key = .rightOption
+        flags(kVK_RightOption, Self.rightOptionDown, harness)
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(400))
+        flags(kVK_RightOption, [], harness)
         #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    @Test func fnIsIgnoredWithRightOptionStored() {
+        let harness = Harness()
+        harness.settings.key = .rightOption
+        flags(kVK_Function, .maskSecondaryFn, harness)
+        #expect(harness.session.phase == .ready)
+        // The left Option key never counts either.
+        flags(kVK_Option, .maskAlternate, harness)
+        #expect(harness.session.phase == .ready)
+    }
+
+    @Test func controlAndOptionStoredStartsIt() async {
+        let harness = Harness()
+        harness.settings.key = .controlOption
+        flags(kVK_Control, .maskControl, harness)
+        #expect(harness.session.phase == .ready)
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(400))
+        flags(kVK_Option, .maskControl, harness)
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    @Test func voiceOverChangesWithinOneSessionRespectTheCurrentFallbackSetting() async {
+        let harness = Harness()
+        harness.settings.key = .fn
+        harness.settings.controlOption = true
+        flags(kVK_Control, .maskControl, harness)
+        harness.voiceOverRunning = true
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        #expect(harness.session.phase == .ready)
+        flags(kVK_Option, .maskControl, harness)
+        harness.voiceOverRunning = false
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(400))
+        flags(kVK_Option, .maskControl, harness)
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    /// Esc while recording cancels and is consumed; a key read with no recording passes through.
+    @Test func escapeCancelsARecording() {
+        let harness = Harness()
+        flags(kVK_Function, .maskSecondaryFn, harness)
+        let escape = PracticeKeyReader(type: .keyDown, keyCode: UInt16(kVK_Escape), flags: 0, carbonModifiers: 0)
+        #expect(escape.map(harness.session.handleKey) == true)
+        #expect(harness.session.phase == .ready)
+        #expect(escape.map(harness.session.handleKey) == false)
     }
 
     @Test func toggleTwiceTranscribesOnce() async {
@@ -253,6 +362,32 @@ import Testing
         #expect(await eventually { harness.session.phase == expected })
     }
 
+    /// The caption says Parakeet Ultra still loads, so it shows only then: never for Ultra's own words, with another
+    /// engine chosen or routed to, and never when Ultra is not on this Mac or its download failed.
+    @Test(arguments: [
+        (routed: SpeechEngineID.parakeetV2, wrote: SpeechEngineID.ultra, ultra: SpeechEngineState.ready),
+        (routed: .parakeetV2, wrote: .ultra, ultra: .loading),
+        (routed: .ultra, wrote: .ultra, ultra: .loading),
+        (routed: .parakeetV2, wrote: .parakeetV2, ultra: .loading),
+        (routed: .parakeetV2, wrote: .parakeetV2, ultra: .notInstalled),
+        (routed: .appleSpeech, wrote: .appleSpeech, ultra: .notInstalled),
+    ])
+    func theCaptionShowsOnlyWhileUltraLoads(
+        routed: SpeechEngineID, wrote: SpeechEngineID, ultra: SpeechEngineState
+    ) async {
+        let harness = Harness()
+        harness.settings.speechPin = routed
+        harness.conditions.status = SpeechServiceStatus(
+            engines: [.ultra: ultra, .parakeetV2: .ready], appleLanguages: [.en])
+        harness.conditions.engine = routed
+        harness.speech.transcript.engine = wrote
+        guard case .result(_, _, let caption, _) = await result(harness, text: "Hello from Halo.") else {
+            Issue.record("Try it showed no result")
+            return
+        }
+        #expect(caption == nil)
+    }
+
     @Test func microphoneNotGrantedNeedsTheMicrophone() {
         let harness = Harness()
         harness.conditions.microphone = .notDetermined
@@ -280,7 +415,8 @@ import Testing
         let harness = Harness()
         harness.conditions.status = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
         harness.conditions.wait = WaitReason.from(
-            ultra: .downloading(completedBytes: 1, totalBytes: 2), consent: true, engine: .loading)
+            readiness: .downloading(completedBytes: 1, totalBytes: 2), consent: true, engine: "Parakeet Ultra",
+            check: nil)
         #expect(harness.session.phase == .waitingForModel(.downloading))
         harness.session.toggle()
         #expect(harness.capture.recordings == 0)
@@ -319,7 +455,12 @@ import Testing
     }
 
     @Test func globeLineMatchesTheCopy() {
-        let harness = OnboardingModelTests.Harness(step: .tryIt)
+        let harness = OnboardingModelTests.Harness(
+            step: .tryIt,
+            configureDictation: { _, settings in
+                settings.key = .fn
+                settings.controlOption = false
+            })
         defer { harness.cleanUp() }
         let tail = " Set it to Do Nothing to use Fn with Halo."
         let cases: [(Int?, String)] = [
@@ -331,7 +472,7 @@ import Testing
             harness.monitor.refresh()
             let state = OnboardingModel.makeState(harness.model.inputs)
             #expect(state.globeLine == line)
-            #expect(state.headline == "Hold Control and Option and say hello.")
+            #expect(state.headline == "Hold Fn and say hello.")
         }
         harness.system.fnUsage = 0
         harness.monitor.refresh()
