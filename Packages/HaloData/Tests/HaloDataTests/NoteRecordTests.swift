@@ -24,6 +24,31 @@ import Testing
         }
     }
 
+    /// The empty-"Untitled" discard checks and purges in one transaction: a note with text, more than its creation,
+    /// in Trash, or one the caller no longer wants purged stays (add-notes-editor D7).
+    @Test func discardUntouchedNote() async throws {
+        try await withIndexedStore { store, _ in
+            let now = try storeInstant("2026-12-07T10:00:00Z")
+            let untitled: @Sendable (String?) -> Bool = { $0 == "Untitled" }
+            let empty = try await store.createNote(title: "Untitled", at: now)
+            #expect(!(try await store.discardUntouchedNote(id: empty) { _ in false }))
+            #expect(try await store.noteRecord(id: empty) != nil)
+            #expect(try await store.discardUntouchedNote(id: empty, if: untitled))
+            #expect(try await store.noteRecord(id: empty) == nil)
+            #expect(try await store.trashRows().isEmpty)
+
+            let typed = try await store.createNote(title: "Untitled", body: "x", at: now)
+            #expect(!(try await store.discardUntouchedNote(id: typed, if: untitled)))
+            let named = try await store.createNote(title: "Plan", at: now)
+            #expect(!(try await store.discardUntouchedNote(id: named, if: untitled)))
+            try await store.trashNote(id: typed, at: now)
+            let trashed = try await store.createNote(title: "Untitled", at: now)
+            try await store.trashNote(id: trashed, at: now.addingTimeInterval(1))
+            #expect(!(try await store.discardUntouchedNote(id: trashed, if: untitled)))
+            #expect(!(try await store.discardUntouchedNote(id: "missing", if: untitled)))
+        }
+    }
+
     @Test func tagPathsAndTaggedNotes() async throws {
         try await withIndexedStore { store, _ in
             let now = try storeInstant("2026-12-07T10:00:00Z")

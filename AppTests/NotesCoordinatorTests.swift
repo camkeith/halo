@@ -320,4 +320,35 @@ import Testing
         #expect(try await rig.store.trashRows().isEmpty)
         #expect(try await rig.body(kept) == "x")
     }
+
+    /// Reopening an empty "Untitled" while its discard waits for a busy store keeps the note, so what is typed into
+    /// the new session saves (D7).
+    @Test func reopenWhileTheDiscardWaitsKeepsTheNote() async throws {
+        let indexer = BlockingIndexer()
+        let rig = try await NotesRig(indexer: indexer)
+        defer { rig.close() }
+        let empty = try await rig.coordinator.newNote(folderID: nil)
+        let busy = try await rig.store.createNote(title: "Busy", at: rig.instant)
+        let first = try await rig.open(empty)
+        let other = try await rig.coordinator.open(noteID: busy, in: HaloTextView(frame: .zero))
+        type("long text", in: other.view)
+
+        indexer.block()
+        let save = Task { await other.flush() }
+        try await waitUntil { indexer.waiting == 1 }
+        let leave = Task { await rig.coordinator.close(first) }
+        try await waitUntil { rig.coordinator.session(noteID: empty) == nil }
+        for _ in 0..<20 { await Task.yield() }
+        let reopen = Task { try await rig.open(empty) }
+        for _ in 0..<20 { await Task.yield() }
+        indexer.unblock()
+        _ = await save.value
+        _ = await leave.value
+        let second = try await reopen.value
+
+        #expect(try await rig.store.noteRecord(id: empty) != nil)
+        type("kept", in: second.view)
+        #expect(await rig.coordinator.close(second))
+        #expect(try await rig.body(empty) == "kept")
+    }
 }

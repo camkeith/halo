@@ -406,6 +406,36 @@ public actor LocalStore {
         }
     }
 
+    /// Purges a note that is still untouched: not in Trash, an empty body, no version but its creation, and a title
+    /// `keep` accepts (`keep` also answers false when the caller no longer wants the purge). The check and the purge
+    /// are one transaction, so a write that commits first keeps the note (add-notes-editor D7). Returns whether it
+    /// purged.
+    @discardableResult
+    public func discardUntouchedNote(id: String, if keep: @escaping @Sendable (_ title: String?) -> Bool)
+        async throws -> Bool
+    {
+        let handlers = derivedHandlers
+        return try await exclusive {
+            let purged = try await self.write { db -> Bool in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT title, body, trashed_at FROM note WHERE id = ?", arguments: [id])
+                else { return false }
+                let title: String? = row["title"]
+                let body: String = row["body"]
+                let trashed: String? = row["trashed_at"]
+                guard trashed == nil, body.isEmpty, try NoteHistory.versions(db, noteID: id).count <= 1, keep(title)
+                else { return false }
+                try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+                return true
+            }
+            guard purged else { return false }
+            try await self.requireFullTruncate()
+            try await self.sweepAttachmentFiles()
+            return true
+        }
+    }
+
     /// Confirms one Library Trash note or meeting against current storage inside the purge transaction. A chat
     /// leaves Trash through `deleteConversation` (add-ask), so it returns false here, as a restored or already purged
     /// item does.

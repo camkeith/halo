@@ -42,6 +42,25 @@ import Testing
         #expect(NoticeCatalog.noField(savedTo: .dictations).action?.effect == .openLastDictation)
     }
 
+    /// Open Today after midnight shows the note that got the words, not a new empty daily note; a dictation that
+    /// starts forgets it, and with no dictated note it falls back to today's note.
+    @Test func openTodayAfterMidnightShowsTheDictatedNote() async throws {
+        let rig = try await NotesRig(now: NotesRig.day(7, 23, 59))
+        defer { rig.close() }
+        let today = today(rig)
+        await today.settled(Self.noField, text: "call the bank", at: rig.instant)
+        let dictated = try #require(try await rig.store.dailyNoteID(for: "2026-12-07"))
+
+        rig.instant = NotesRig.day(8, 0, 1)
+        #expect(try await today.noteToOpen() == dictated)
+        #expect(try await rig.store.dailyNoteID(for: "2026-12-08") == nil)
+
+        today.dictationStarted()
+        let fallback = try await today.noteToOpen()
+        #expect(fallback != nil)
+        #expect(fallback == (try await rig.store.dailyNoteID(for: "2026-12-08")))
+    }
+
     /// The time follows the Mac's hour cycle (CLOCK TIMES): "2:02 PM" for en_US above, "14:02" for a 24-hour locale.
     @Test(arguments: ["en_GB", "en_US@hours=h23"]) func twentyFourHourLocale(_ identifier: String) async throws {
         let rig = try await NotesRig(now: NotesRig.day(7, 14, 2))

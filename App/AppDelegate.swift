@@ -546,8 +546,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return context
     }
 
-    /// File › Today, the status item's Open Today and a no-field notice's Open: today's note in the main window,
-    /// created when missing (D16).
+    /// A no-field notice's Open Today: the daily note that got the words, even after midnight, else today's (D17).
+    func openDictatedToday() {
+        guard let today else { return openToday() }
+        showMainWindow()
+        Task {
+            do {
+                guard let id = try await today.noteToOpen() else { return }
+                libraryModel.state.open(.item(.note, id))
+            } catch {
+                HaloLog.notes.notice("notes today failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
+    }
+
+    /// File › Today and the status item's Open Today: today's note in the main window, created when missing (D16).
     func openToday() {
         guard let coordinator = notesCoordinator else { return }
         showMainWindow()
@@ -1788,7 +1801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         effects.openPane = { $0.open() }
         effects.openModels = { [weak self] in self?.showSettings(tab: "Models") }
         effects.openDictations = { [weak self] id in self?.openDictations(selecting: id) }
-        effects.openToday = { [weak self] in self?.openToday() }
+        effects.openToday = { [weak self] in self?.openDictatedToday() }
         effects.openMainWindow = { [weak self] in self?.showMainWindow() }
         effects.restartSpeech = { [weak self] in self?.restartSpeech() }
         effects.downloadModel = { [weak self] id in self?.resourceCoordinator?.install(id) }

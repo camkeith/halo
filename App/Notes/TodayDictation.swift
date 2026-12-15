@@ -19,7 +19,8 @@ import Observation
 
     /// The latest append failed: the current notice no longer names Today. Cleared when a dictation starts.
     private(set) var appendFailed = false
-    /// The note the latest no-field dictation was added to, which the notice's Open shows.
+    /// The note the latest no-field dictation was added to, which the notice's Open Today shows (`noteToOpen`).
+    /// Cleared when a dictation starts, so a notice never opens an earlier dictation's note.
     private(set) var todayNoteID: String?
 
     init(
@@ -54,6 +55,18 @@ import Observation
 
     func dictationStarted() {
         appendFailed = false
+        todayNoteID = nil
+    }
+
+    /// The note a no-field notice's Open Today shows: the daily note the words went to while it is still in the
+    /// library (a dictation at 23:59 opened after midnight shows that day's note), else today's note at the time of
+    /// the click, created when missing. Nil while the library is closed or locked.
+    func noteToOpen() async throws -> String? {
+        guard let coordinator = coordinator() else { return nil }
+        if let id = todayNoteID, let record = try await coordinator.store.noteRecord(id: id), !record.isTrashed {
+            return id
+        }
+        return try await coordinator.openToday()
     }
 
     /// Appends `text` to today's note when the session ended with no text field and the setting is on.

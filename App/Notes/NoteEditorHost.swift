@@ -65,6 +65,8 @@ import Observation
     @ObservationIgnored private var textObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var reparse: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// The rename a Return or blur started; leaving the note waits for it (D7).
+    @ObservationIgnored private var renaming: Task<Void, Never>?
     /// Where the editor was when the view went away (Back returns there).
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var parked: (origin: NSPoint, top: Int?, selection: [NSValue])?
@@ -149,12 +151,18 @@ import Observation
     /// Saves pending text and lets the coordinator discard a note left as an empty "Untitled" (D7).
     func close() async {
         guard let session else { return }
+        let typed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleEdited = isLoaded && !typed.isEmpty && typed != storedTitle
         self.session = nil
         isLoaded = false
         if let textObserver { NotificationCenter.default.removeObserver(textObserver) }
         textObserver = nil
         reparse?.cancel()
         refreshTask?.cancel()
+        // A title typed but not confirmed is kept, and lands before the coordinator decides whether the note is an
+        // empty "Untitled" (D7).
+        await renaming?.value
+        if titleEdited, typed != storedTitle { await rename(to: typed) }
         if session.view === editor.sourceView { await coordinator.close(session) }
     }
 
@@ -424,7 +432,7 @@ import Observation
             return
         }
         guard new != storedTitle else { return }
-        Task { await rename(to: new) }
+        renaming = Task { await rename(to: new) }
     }
 
     func rename(to new: String) async {

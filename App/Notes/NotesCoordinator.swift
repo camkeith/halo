@@ -3,6 +3,7 @@ import HaloCore
 import HaloData
 import HaloNotes
 import HaloUI
+import Synchronization
 
 /// The one path for every note write the App makes (add-notes-editor D15): saves go through each note's
 /// `NoteSession`; everything else (rename, Today, templates, block ids, mentions, tags, restore, names, Mark as My
@@ -27,6 +28,10 @@ import HaloUI
 
     private let clock: any Clock<Duration>
     private var sessions: [String: NoteSession] = [:]
+    /// Opens still loading, by note: a note being opened is never discarded (D7).
+    private var opening: [String: Int] = [:]
+    /// Discards waiting for the store, by note. An open of the note vetoes the purge and waits for the answer.
+    private var discards: [String: (task: Task<Void, Never>, veto: DiscardVeto)] = [:]
     private var heldNoteIDs: Set<String> = []
     private var holdWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -46,6 +51,10 @@ import HaloUI
 
     /// Opens a note in `view`: loads it and follows its edits until `close`.
     func open(noteID: String, in view: HaloTextView) async throws -> NoteSession {
+        if let pending = discards[noteID] {
+            pending.veto.veto()
+            await pending.task.value
+        }
         if let existing = sessions[noteID] {
             if existing.view === view { return existing }
             if existing.retainedDraft {
@@ -55,6 +64,11 @@ import HaloUI
             }
         }
         let session = NoteSession(noteID: noteID, view: view, store: store, clock: clock, gate: gate, now: now)
+        opening[noteID, default: 0] += 1
+        defer {
+            opening[noteID, default: 1] -= 1
+            if opening[noteID] == 0 { opening[noteID] = nil }
+        }
         try await session.load()
         sessions[noteID] = session
         return session
@@ -223,21 +237,28 @@ import HaloUI
     }
 
     /// Deletes a note that still has its default "Untitled" title, an empty body and no version but its creation, so
-    /// it never shows in Notes, Home, Trash or History (D7).
+    /// it never shows in Notes, Home, Trash or History (D7). The check and the purge are one store transaction, and an
+    /// open of the note while the purge waits for the store keeps the note.
     func discardIfEmptyUntitled(_ noteID: String) async {
-        guard sessions[noteID] == nil,
-            let record = try? await store.noteRecord(id: noteID), !record.isTrashed, record.body.isEmpty,
-            Self.isDefaultTitle(record.title), (try? await store.noteVersions(id: noteID).count) ?? 2 <= 1
-        else { return }
-        do {
-            try await store.deleteNoteNow(id: noteID)
-            notesChanged()
-        } catch {
-            HaloLog.notes.notice("notes discard failed reason=\(DictationHistory.reason(error), privacy: .public)")
+        guard sessions[noteID] == nil, opening[noteID] == nil, discards[noteID] == nil else { return }
+        let veto = DiscardVeto()
+        let store = store
+        let task = Task { @MainActor in
+            do {
+                let purged = try await store.discardUntouchedNote(id: noteID) { title in
+                    !veto.isVetoed && NotesCoordinator.isDefaultTitle(title)
+                }
+                if purged { self.notesChanged() }
+            } catch {
+                HaloLog.notes.notice("notes discard failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
         }
+        discards[noteID] = (task, veto)
+        await task.value
+        discards[noteID] = nil
     }
 
-    static func isDefaultTitle(_ title: String?) -> Bool {
+    nonisolated static func isDefaultTitle(_ title: String?) -> Bool {
         guard let title else { return true }
         return title.range(of: #"^Untitled( [0-9]+)?$"#, options: .regularExpression) != nil
     }
@@ -713,4 +734,13 @@ import HaloUI
         sessions[noteID] = nil
         return true
     }
+}
+
+/// A discard's answer to "still wanted?", set by an open of the note and read inside the store's transaction.
+final class DiscardVeto: Sendable {
+    private let vetoed = Mutex(false)
+
+    func veto() { vetoed.withLock { $0 = true } }
+
+    var isVetoed: Bool { vetoed.withLock { $0 } }
 }

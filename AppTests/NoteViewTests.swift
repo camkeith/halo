@@ -63,6 +63,27 @@ import Testing
         #expect(rig.controller.window.title == "Notes")
     }
 
+    /// A new note's title typed without Return is kept when the view goes away, so the note is not discarded as an
+    /// empty "Untitled" (D7).
+    @Test func typedTitleIsKeptWhenLeavingANewNote() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        rig.model.state.select(.section(.notes))
+        try await waitUntil { rig.model.state.load == .ready }
+        await rig.context.newNote(folderID: nil)
+        let host = try await rig.openedHost()
+        try await waitUntil { rig.titleEditor()?.string == "Untitled" }
+        let field = try #require(rig.titleEditor())
+        field.selectAll(nil)
+        field.insertText("Q1 planning", replacementRange: field.selectedRange())
+        try await waitUntil { host.title == "Q1 planning" }
+
+        rig.model.state.back()
+        try await waitUntil { try await rig.store.noteRecord(id: host.noteID)?.title == "Q1 planning" }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await rig.store.noteRecord(id: host.noteID)?.title == "Q1 planning")
+    }
+
     @Test func takenTitleLineAndOpen() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }
