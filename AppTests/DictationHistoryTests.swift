@@ -129,7 +129,7 @@ import Testing
     @Test func aSessionBecomesOneDoneDictation() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         let samples = historySamples(24_000)
@@ -160,7 +160,7 @@ import Testing
     @Test func replacementsAndTheSnappedRawTextAreStored() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         let sink = history.sink
@@ -206,7 +206,7 @@ import Testing
         ]
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         var ids: [UUID] = []
         for (outcome, _) in table {
@@ -241,7 +241,7 @@ import Testing
     @Test func aTranscribedSecureFieldSessionIsShredded() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let changes = await history.changes()
         let marker = "zirconquill\(UInt32.random(in: 100_000...999_999))"
@@ -284,7 +284,7 @@ import Testing
     @Test func aSecureFieldAtReleaseLeavesNoRowOrFrame() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         let sink = history.sink
@@ -309,7 +309,7 @@ import Testing
     @Test func aSecureFieldAtKeyDownLeavesNothing() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         let sink = history.sink
@@ -332,7 +332,7 @@ import Testing
         defer { fixture.remove() }
         let settings = temporaryHistorySettings()
         settings.keep = .off
-        let history = DictationHistory(settings: settings, stopPlayback: {})
+        let history = DictationHistory(settings: settings, pausePlayback: {})
         await history.attach(fixture.store)
         #expect(!history.isKeeping)
         let id = UUID()
@@ -357,7 +357,7 @@ import Testing
         defer { fixture.remove() }
         let settings = temporaryHistorySettings()
         settings.audio = .untilTranscribed
-        let history = DictationHistory(settings: settings, stopPlayback: {})
+        let history = DictationHistory(settings: settings, pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         Self.session(
@@ -374,7 +374,7 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let double = StoreDouble(fixture.store, failAppend: true)
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(double)
         let id = UUID()
         Self.session(
@@ -389,7 +389,7 @@ import Testing
     }
 
     @Test func withNoStoreEveryEventIsDropped() async throws {
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         #expect(!history.isKeeping)
         let id = UUID()
         Self.session(
@@ -417,7 +417,7 @@ import Testing
         defer { fixture.remove() }
         let gate = Gate()
         let double = StoreDouble(fixture.store, gate: gate)
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(double)
         let id = UUID()
         // Every closure returns while the store is held at the gate.
@@ -433,22 +433,23 @@ import Testing
         #expect(record.outcome == .insertedUnverified)
     }
 
-    @Test func willCaptureStopsPlaybackBeforeReturning() {
-        let output = DictationPlayerTests.FakeOutput()
-        let player = DictationPlayer(output: output, clock: TestClock())
-        player.play(id: "a", samples: historySamples(16_000))
+    @Test func willCapturePausesPlaybackBeforeReturning() {
+        let output = TranscriptPlayerTests.FakeOutput()
+        let player = TranscriptPlayer(output: output, clock: TestClock(), defaults: temporaryDefaults())
+        player.load(id: "a", kind: .dictation, audio: DecryptedAudio(copying: historySamples(16_000)))
+        player.play()
         #expect(player.isPlaying)
         let history = DictationHistory(
-            settings: temporaryHistorySettings(), stopPlayback: { [weak player] in player?.stop() })
+            settings: temporaryHistorySettings(), pausePlayback: { [weak player] in player?.pause() })
         history.sink.willCapture()
         #expect(!player.isPlaying)
-        #expect(player.loadedID == nil)
+        #expect(player.loadedID == "a")
     }
 
     @Test func changesAreReportedByID() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let changes = await history.changes()
         let kept = UUID()
@@ -474,7 +475,7 @@ import Testing
     func aFailedFinishIsReportedAsNotSaved(_ failure: StoreError) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(StoreDouble(fixture.store, failFinish: failure))
         let changes = await history.changes()
         let id = UUID()
@@ -506,7 +507,7 @@ import Testing
         let started = Date().addingTimeInterval(-1)
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         Self.session(

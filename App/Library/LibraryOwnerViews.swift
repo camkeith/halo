@@ -31,16 +31,15 @@ enum LibraryOwnerViews {
     /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store. `deleting` opens
     /// the list's Delete confirmation for that dictation.
     static func fixed(
-        _ state: DictationsViewState, deleting: String? = nil
+        _ state: DictationsViewState, actions: DictationsActions = DictationsActions(), deleting: String? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in
             switch ref {
             case .section(.dictations):
                 AnyView(
-                    DictationListView(
-                        state: state, actions: DictationsActions(), focusSearch: {}, deleting: deleting))
+                    DictationListView(state: state, actions: actions, focusSearch: {}, deleting: deleting))
             case .item(.dictation, let id):
-                AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil))
+                AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil, actions: actions))
             default:
                 nil
             }
@@ -68,6 +67,27 @@ enum LibraryOwnerViews {
                 nil
             }
         return id.flatMap { dictations.canCorrect(id: $0) ? $0 : nil }
+    }
+
+    /// The dictation the Controls menu plays (add-transcript-player D13): the shown detail's, or the one selected in
+    /// Dictations; nil elsewhere and when its audio is gone. The List, the Calendar and search results select in the
+    /// library's state, history's own list in its model.
+    static func playableDictation(library: LibraryWindowModel, dictations: DictationsModel?) -> String? {
+        guard let dictations, library.state.overlay == nil else { return nil }
+        let state = library.state
+        let id: String? =
+            if case .item(.dictation, let item)? = state.path.last {
+                item
+            } else if !state.path.isEmpty || state.destination != .section(.dictations) {
+                nil
+            } else if state.mode == .timeline, !state.showsSearchResults {
+                dictations.selection
+            } else if case .item(.dictation, let item)? = state.orderedSelection.first, state.selection.count == 1 {
+                item
+            } else {
+                nil
+            }
+        return id.flatMap { dictations.canPlay(id: $0) ? $0 : nil }
     }
 
     /// The model's actions, with Open pushing the detail and a successful Delete popping the deleted dictation's

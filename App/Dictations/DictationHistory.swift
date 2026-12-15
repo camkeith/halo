@@ -71,18 +71,19 @@ actor DictationHistory {
 
     private let events: AsyncStream<Event>.Continuation
     private let settings: DictationHistorySettings
-    private let stopPlayback: @MainActor @Sendable () -> Void
+    /// Pauses the transcript player when a dictation is about to capture (add-transcript-player D8).
+    private let pausePlayback: @MainActor @Sendable () -> Void
     /// Mirrors `store != nil` for `isKeeping` on the main actor.
     private let attached = Mutex(false)
     private var store: (any DictationHistoryStore)?
     private var sessions: [UUID: Session] = [:]
     private var subscribers: [UUID: AsyncStream<DictationHistoryChange>.Continuation] = [:]
 
-    init(settings: DictationHistorySettings, stopPlayback: @escaping @MainActor @Sendable () -> Void) {
+    init(settings: DictationHistorySettings, pausePlayback: @escaping @MainActor @Sendable () -> Void) {
         let (stream, continuation) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: .unbounded)
         events = continuation
         self.settings = settings
-        self.stopPlayback = stopPlayback
+        self.pausePlayback = pausePlayback
         Task { [weak self] in
             for await event in stream { await self?.apply(event) }
         }
@@ -97,9 +98,9 @@ actor DictationHistory {
     nonisolated var sink: DictationHistorySink {
         let events = events
         let settings = settings
-        let stopPlayback = stopPlayback
+        let pausePlayback = pausePlayback
         return DictationHistorySink(
-            willCapture: { stopPlayback() },
+            willCapture: { pausePlayback() },
             began: { start in events.yield(.began(start, Self.windows(settings, start: start.startedAt))) },
             audio: { id, samples in events.yield(.audio(id, samples)) },
             transcribed: { id, text in events.yield(.transcribed(id, text)) },

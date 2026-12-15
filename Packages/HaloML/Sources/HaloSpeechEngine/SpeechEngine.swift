@@ -88,8 +88,10 @@ public actor SpeechEngine {
     public func beginSession(
         language: DictationLanguage, kind: SpeechSessionKind = .dictation,
         finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil,
-        boost: PendingBoost? = nil
+        boost: PendingBoost? = nil, wordTimes: Bool = false
     ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
+        // A timing pass times the audio with the best engine, whichever engine wrote the text (add-transcript-player D4).
+        let preferred = kind == .history && wordTimes ? nil : preferred
         var engine = route(language, preferred: preferred)
         if engine == nil || engine == .appleSpeech {
             appleLanguages = await apple.installedLanguages()
@@ -99,6 +101,21 @@ public actor SpeechEngine {
         HaloLog.speech.notice(
             "session begin engine=\(engine.rawValue, privacy: .public) language=\(language.rawValue, privacy: .public)"
         )
+        // Word times only for a history session that asked (add-transcript-player D4); never boosted.
+        if kind == .history, wordTimes {
+            if let runner = runners[engine] {
+                return .success(
+                    (
+                        engine,
+                        TimedHistorySession(runner: runner, scheduler: scheduler, engine: engine, language: language)
+                    ))
+            }
+            do {
+                return .success((engine, try await apple.makeTimedSession(language: language)))
+            } catch {
+                return .failure(.engineFailed(description: String(describing: error)))
+            }
+        }
         if let runner = runners[engine] {
             let (scheduler, job) = (scheduler, Self.prewarmJob(runner, engine: engine))
             let jobKind: AneJobKind =
