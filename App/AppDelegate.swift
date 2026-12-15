@@ -898,12 +898,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 },
                 postLibraryOutcome: { [weak self] in self?.postLibraryOutcome($0) },
+                onCopiedIDs: { [weak self] ids in self?.island?.host.setShelfCopied(ids) },
                 glossary: { wiring.vocabulary.glossary },
                 snippets: { wiring.vocabulary.snippets },
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
                 learnFromCorrections: { wiring.personalization.learn },
-                personalization: { [weak self] in self?.personalizationStore },
-                onCopiedIDs: { [weak self] ids in self?.island?.host.setShelfCopied(ids) }),
+                personalization: { [weak self] in self?.personalizationStore }),
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
