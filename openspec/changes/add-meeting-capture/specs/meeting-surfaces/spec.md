@@ -39,11 +39,11 @@ A paused meeting SHALL freeze the glyph in ink-3 per the Paused rule, show the d
 - **THEN** the dot is ink-3, the label reads "Paused" and VoiceOver reads "Meeting paused"
 
 ### Requirement: Meeting announcements
-Every meeting state change and meeting notice SHALL post an accessibility announcement: high priority for "Recording stopped: <reason>. Resume is available for 2 minutes." and "Halo can't hear the call."; medium priority for "Recording started", "Recording paused", "<App> is using your mic. Record from the Halo menu or press Option-Command-R.", "Halo lost the call audio. Your side is still recording." and the disk notices. Live captions SHALL NOT be announced one by one.
+Every meeting state change and meeting notice SHALL post one accessibility announcement: the meeting announcer posts state changes and the call offer, and the notice center announces each meeting toast once when it shows. Stops, "Halo can't hear the call." and "Microphone unavailable." are high priority; "Recording started", "Recording paused", the offer, the lost call audio and the disk notices are medium. Live captions SHALL NOT be announced one by one.
 
 #### Scenario: Auto-stop announced
 - **WHEN** a meeting auto-stops because the call ended
-- **THEN** the announcer receives "Recording stopped: the call ended. Resume is available for 2 minutes." with high priority
+- **THEN** the notice center announces "Recording stopped: the call ended." once with high priority when its toast shows, and the meeting announcer posts nothing for it
 
 ### Requirement: Meeting bar visibility
 A meeting that starts while the bar is hidden for 1 hour or until next launch SHALL bring the bar back, but not while hidden for presenting. The notch island SHALL NOT show meeting states.
@@ -57,11 +57,23 @@ A meeting that starts while the bar is hidden for 1 hour or until next launch SH
 - **THEN** the bar stays hidden, the status item shows its capture dot and its menu header reads "Recording" with the timer
 
 ### Requirement: Meeting notices
-The bar SHALL support, at 360 by 56 pt with no notice text truncated and the existing notice glyph and color rules (gold only for the recording dot in the consent reminder), the notices `meetingOffer`, `meetingStopped`, `othersSilent` ("Halo can't hear the call.", Open Settings), `othersUnavailable`, `consentReminder`, `meetingRecovered` ("Recovered 1 meeting." or "Recovered <n> meetings.", Open), `diskLow`, `diskTooLow` and `presentingHint`, with the texts of design.md D5, D12 and D15.
+The bar SHALL show only the call offer `meetingOffer`, at 360 by 56 pt with no notice text truncated. Every other meeting notice SHALL be a P1 toast through `NoticeCenter.postToast`, never also on the bar, with the texts of design.md D5, D12 and D15, predefined copy and counts only, and one toast key per kind.
 
 #### Scenario: Recovered after a crash
 - **WHEN** the app opens a store that recovered one meeting
-- **THEN** the bar shows "Recovered 1 meeting." with Open, which opens that meeting
+- **THEN** a toast shows "Recovered 1 meeting." with Open, which opens that meeting
+
+#### Scenario: Toast copy
+- **WHEN** the call audio is silent, Halo recovers meetings, or the first call is recorded
+- **THEN** the toasts read "Halo can't hear the call." with Open Settings, "Recovered <n> meetings." with Open, and "Presenting? Choose Hide While Presenting in Halo's menu." (or "Presenting? <chord> hides Halo while you share.")
+
+#### Scenario: One surface each
+- **WHEN** the coordinator shows each meeting notice in turn
+- **THEN** the call offer reaches only the bar and every other notice only a toast, and no toast moves the key window's first responder
+
+#### Scenario: The reminder and the hint queue
+- **WHEN** the first call is recorded with the consent reminder on
+- **THEN** the reminder's toast keeps its full 6 s and the presenting hint's toast shows after it closes
 
 ### Requirement: Meeting hosts
 The meeting's host SHALL be the main window's detail column: the meeting page is pushed as `.item(.meeting, id)` in the Meetings section, and Open note, Open Meeting, every notice's Open and a Meetings row SHALL show the meeting there. The library's lists SHALL refresh when a meeting starts, stops, is renamed, trashed or restored.
@@ -223,7 +235,7 @@ Privacy SHALL show Keep my meeting audio (default 30 days), Keep call audio (def
 - **THEN** guard 12 and smoke check 16 pass
 
 ### Requirement: Snapshots of the bar and the meeting view
-`App/WindowSnapshot.swift` SHALL register fixed-content windows for the bar in Meeting recording at a mid level, Meeting paused and each meeting notice, and for the meeting window while recording, empty, after the final pass, my-side-only, interrupted with the post pass running, final pass failed, restored after delete, a language note and the echo note. `make snapshots` SHALL write each in light and dark.
+`App/WindowSnapshot.swift` SHALL register fixed-content windows for the bar in Meeting recording at a mid level, Meeting paused and the call offer, a `notification-toast-meeting-*` toast for every other meeting notice, and for the meeting window while recording, empty, after the final pass, my-side-only, interrupted with the post pass running, final pass failed, restored after delete, a language note and the echo note. `make snapshots` SHALL write each in light and dark.
 
 #### Scenario: Snapshot run
 - **WHEN** `make snapshots` runs on this change

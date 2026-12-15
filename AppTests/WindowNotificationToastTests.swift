@@ -162,6 +162,56 @@ import Testing
         #expect(window.firstResponder === responder)
     }
 
+    /// A meeting outcome's toast (#116) mounts in the key window without moving its first responder, and its
+    /// buttons are bound to the stop that posted it.
+    @Test func meetingToastKeepsTheKeyWindowsFirstResponder() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let window = ToastContentWindow(
+            contentRect: .zero, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered,
+            defer: false)
+        let editor = NSTextField(string: "Current draft")
+        let root = Color.clear.overlay(alignment: .topLeading) {
+            HostedEditor(field: editor).frame(width: 125, height: 28).padding(25)
+        }
+        let controller = NSHostingController(rootView: window.contentWithToast(root))
+        window.contentViewController = controller
+        controller.sizingOptions = []
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 720, height: 480))
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            return editor.window === window && !editor.bounds.isEmpty
+        }
+        try #require(window.makeFirstResponder(editor))
+        let responder = try #require(window.firstResponder)
+
+        let center = NoticeCenter(.init(clock: { 10 }, announce: { _ in }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(currentPasteTarget: { nil }, keyWindow: { window })
+        center.toast = router
+        rig.settings.consentReminder = false
+        rig.coordinator.onToast = { _, toast in center.postToast(toast) }
+        rig.coordinator.onRetireToast = { center.retireToast(key: $0) }
+        await rig.coordinator.toggle()
+        let id = try #require(rig.coordinator.currentMeetingID)
+        await rig.coordinator.stop(reason: .silence)
+
+        try await waitUntil { window.toastPresentation.item != nil }
+        #expect(center.queue.visible?.notice.title == "Recording stopped: no one spoke.")
+        #expect(router.renderedAction()?.title == "Resume")
+        #expect(router.renderedSecondaryAction()?.title == "Delete")
+        #expect(window.firstResponder === responder)
+
+        try #require(router.renderedAction()).perform()
+        #expect(await rig.until { rig.coordinator.currentMeetingID == id })
+        try await waitUntil { window.toastPresentation.item == nil }
+        #expect(window.firstResponder === responder)
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
     @Test func switchingSettingsTabsMountsTheCardOnlyInTheSelectedPane() async throws {
         let window = SettingsWindowController.makeWindow(
             tabs: [

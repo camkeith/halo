@@ -164,6 +164,10 @@ public actor LocalStore {
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
     var pool: DatabasePool?
+    /// The Ask observations started on `pool`, which a close stops first (issue #220).
+    let askObservations = AskObservations()
+    /// True while a close waits for those observations; no observation starts then.
+    var closingPool = false
     private var databaseKey: Data?
     var audioKey: Data?
     /// Open dictation journals by lowercased dictation id. Key bytes are wiped when one ends.
@@ -229,7 +233,7 @@ public actor LocalStore {
             try createDirectories()
             try await openWithKeys(database: writer.pair.database, audio: writer.pair.audio, databaseExists: true)
         } catch {
-            closeStorage()
+            await closeStorageAfterObservations()
             throw error
         }
     }
@@ -267,7 +271,7 @@ public actor LocalStore {
         do {
             try await load()
         } catch {
-            closeStorage()
+            await closeStorageAfterObservations()
             // Only the directory lock acquisition can report relocation contention.
             if requiresRelocationWriterLease, (error as? POSIXError)?.code == .EWOULDBLOCK {
                 throw StoreError.fileSystem
@@ -276,7 +280,16 @@ public actor LocalStore {
         }
     }
 
+    /// Stops the Ask observations and waits for their queued reads, then closes the library (issue #220).
+    private func closeStorageAfterObservations() async {
+        closingPool = true
+        await stopAskObservations()
+        closeStorage()
+    }
+
     private func closeStorage() {
+        // Async callers stopped the observations and waited first. The isolated deinit cannot wait, so stop any left.
+        _ = askObservations.stopAll()
         // An open journal stays `recording` on disk; the next open recovers it.
         for key in Array(openJournals.keys) {
             closeJournal(key)
@@ -298,11 +311,12 @@ public actor LocalStore {
         audioKey = nil
         lastMeetingRecoveryBatch = nil
         relocationWriterLease = nil
+        closingPool = false
     }
 
     public func close() async {
         await acquire()
-        closeStorage()
+        await closeStorageAfterObservations()
         release()
     }
 
