@@ -209,6 +209,10 @@ class GuardedBuild(unittest.TestCase):
         self.assertEqual((core / FILES[0]).read_text(), "after\n")
         self.assertEqual((derived / "signer-Debug").read_text(), "fixture-signer\n")
         services = derived / "Build/Products/Debug/Halo.app/Contents/XPCServices"
+        plugin = derived / "Build/Products/Debug/Halo.app/Contents/PlugIns/HaloAppTests.xctest"
+        write_file(plugin / "Contents/MacOS/HaloAppTests", "stale")
+        self.command("build")
+        self.assertFalse(plugin.exists())
         write_file(services / "marker", "previous service")
         (self.root / "warm").touch()
         self.command("test", "BUILD_SETTINGS=-only-testing:HaloLLMEngineTests SWIFT_OPTIMIZATION_LEVEL=-O")

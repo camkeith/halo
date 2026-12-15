@@ -312,6 +312,14 @@ def invoke(action, configuration, derived, flags):
             shutil.rmtree(services)
         receipt_path = derived / f"mlx-{configuration}-{action}.json"
         receipt_path.unlink(missing_ok=True)
+        # make test leaves HaloAppTests.xctest inside the app. The Halo scheme's build
+        # action does not rebuild that bundle, so a later make build codesigns a stale
+        # plug-in and fails (#212). The test action still builds it.
+        if action == "build":
+            plugin = (derived / "Build/Products" / configuration
+                      / "Halo.app/Contents/PlugIns/HaloAppTests.xctest")
+            if plugin.exists():
+                shutil.rmtree(plugin)
         cmd = ["xcodebuild", actions[action], *flags, *frozen]
         if actions[action] == "test":
             build.mkdir(parents=True, exist_ok=True)
