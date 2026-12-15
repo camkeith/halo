@@ -24,6 +24,8 @@ public struct IslandSpring: Sendable, Equatable {
     public static let morph = IslandSpring(duration: 0.28, bounce: 0)
     /// Compact or Aware to any expanded view, and dial to hub (improve-notch-island D9): 242 / 378 ms.
     public static let unfold = IslandSpring(duration: HaloTokens.Motion.unfold, bounce: 0)
+    /// The notch membrane (add-notch-membrane M4): 0.24 s, bounce 0, critically damped, so the swell never overshoots.
+    public static let membrane = IslandSpring(duration: HaloTokens.Motion.membrane, bounce: 0)
     /// Existing `settle` token: response 0.24, dampingFraction 0.9 → bounce 0.1.
     public static let settle = IslandSpring(duration: 0.24, bounce: 0.1)
 }
@@ -62,6 +64,73 @@ public struct IslandMovement: Sendable, Equatable {
         initialVelocity = state.velocity
         startTime = time
         spring = newSpring
+    }
+
+    /// Retargets on a critically damped `newSpring` without changing its stiffness, keeping the axis within its
+    /// targets (add-notch-membrane M4): it never passes `newTo`, and when it is moving away from `newTo` it never
+    /// travels further than the motion already under way would have taken it before it turns back. The starting
+    /// velocity is kept when that holds, so the path stays smooth, and is otherwise reduced to the largest one that
+    /// does. Toward `newTo` the critical spring keeps the error's sign when the speed is at most ω times the
+    /// distance; away from it the path peaks once and then approaches monotonically.
+    public mutating func retargetWithinTargets(to newTo: Double, spring newSpring: IslandSpring, at time: Double) {
+        guard newSpring.bounce == 0 else { return retarget(to: newTo, spring: newSpring, at: time) }
+        let state = valueAndVelocity(at: time)
+        let omega = 2 * Double.pi / max(newSpring.duration, 1e-6)
+        let gap = newTo - state.value
+        var speed = abs(state.velocity)
+        if state.velocity != 0 && gap != 0 && gap.sign == state.velocity.sign {
+            speed = min(speed, omega * abs(gap))
+        } else if state.velocity != 0 {
+            let room = reach(at: time, direction: state.velocity.sign)
+            speed = Self.largestAwaySpeed(upTo: speed, gap: abs(gap), room: room, omega: omega)
+        }
+        let velocity = state.velocity < 0 ? -speed : speed
+        from = state.value
+        to = newTo
+        initialVelocity = velocity
+        startTime = time
+        spring = newSpring
+    }
+
+    /// How much further the current segment travels from its position at `time` in `direction` (the sign of its
+    /// velocity) before it stops: to its target when it is approaching it, or to its peak when it is moving away
+    /// from it. 0 when that is unknown (an underdamped segment moving away).
+    private func reach(at time: Double, direction: FloatingPointSign) -> Double {
+        let state = valueAndVelocity(at: time)
+        let gap = to - state.value
+        if gap != 0 && gap.sign == direction {
+            // A critically damped segment approaching its target does not cross it (D9's bound, or this method).
+            return abs(gap)
+        }
+        guard spring.bounce == 0 else { return 0 }
+        let omega = 2 * Double.pi / max(spring.duration, 1e-6)
+        return Self.awayExcursion(speed: abs(state.velocity), gap: abs(gap), omega: omega)
+    }
+
+    /// The critical spring's travel beyond its start when it starts `gap` from its target moving away from it at
+    /// `speed`: the error (gap + (speed + ω gap) t) e^(−ωt) peaks at t = speed / (ω (speed + ω gap)).
+    static func awayExcursion(speed: Double, gap: Double, omega: Double) -> Double {
+        guard speed > 0 else { return 0 }
+        let peakTime = speed / (omega * (speed + omega * gap))
+        return (gap + speed / omega) * exp(-omega * peakTime) - gap
+    }
+
+    /// The largest speed up to `limit` whose away excursion stays within `room`. The excursion grows with the
+    /// speed (its derivative in the speed is speed / (speed + ω gap)² times the peak error), so bisection finds it.
+    static func largestAwaySpeed(upTo limit: Double, gap: Double, room: Double, omega: Double) -> Double {
+        guard room > 0 else { return 0 }
+        if awayExcursion(speed: limit, gap: gap, omega: omega) <= room { return limit }
+        var low = 0.0
+        var high = limit
+        for _ in 0..<48 {
+            let mid = 0.5 * (low + high)
+            if awayExcursion(speed: mid, gap: gap, omega: omega) <= room {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return low
     }
 
     public func value(at time: Double) -> Double {
@@ -163,13 +232,17 @@ public struct IslandMovement: Sendable, Equatable {
     }
 }
 
-/// The silhouette's four scalars as one movement each, retargeted together on one spring
-/// (improve-notch-island D9). Times are seconds on the caller's clock.
+/// The silhouette's scalars as one movement each, retargeted together on one spring (improve-notch-island D9):
+/// w, d, e and r, plus the membrane's tilt, swell and swellX (add-notch-membrane M4), which stay 0 for every other
+/// state. Times are seconds on the caller's clock.
 public struct NotchShapeMovement: Sendable, Equatable {
     public private(set) var w: IslandMovement
     public private(set) var d: IslandMovement
     public private(set) var e: IslandMovement
     public private(set) var r: IslandMovement
+    public private(set) var tilt: IslandMovement
+    public private(set) var swell: IslandMovement
+    public private(set) var swellX: IslandMovement
 
     /// A movement at rest on `shape`.
     public init(at shape: NotchShape, time: Double = 0) {
@@ -180,11 +253,18 @@ public struct NotchShapeMovement: Sendable, Equatable {
         d = still(shape.d)
         e = still(shape.e)
         r = still(shape.r)
+        tilt = still(shape.tilt)
+        swell = still(shape.swell)
+        swellX = still(shape.swellX)
     }
+
+    private var axes: [IslandMovement] { [w, d, e, r, tilt, swell, swellX] }
 
     /// The shape the movement is heading to.
     public var target: NotchShape {
-        NotchShape(w: CGFloat(w.to), d: CGFloat(d.to), e: CGFloat(e.to), r: CGFloat(r.to))
+        NotchShape(
+            w: CGFloat(w.to), d: CGFloat(d.to), e: CGFloat(e.to), r: CGFloat(r.to), tilt: CGFloat(tilt.to),
+            swell: CGFloat(swell.to), swellX: CGFloat(swellX.to))
     }
 
     /// When the current transition started.
@@ -193,14 +273,30 @@ public struct NotchShapeMovement: Sendable, Equatable {
     /// The spring of the current transition.
     public var spring: IslandSpring { w.spring }
 
-    /// Retargets all four scalars to `shape` on `spring` from their position and velocity at `time`.
+    /// Retargets every scalar to `shape` on `spring` from its position and velocity at `time`.
+    ///
+    /// w, d, e and r keep D9's bound on a state spring: one shared response, shortened only as needed so no axis
+    /// that is approaching its target crosses it. The membrane's axes never shorten it, and nothing shortens the
+    /// membrane spring, which retargets on every pointer frame (add-notch-membrane M4): there each axis starts from
+    /// its current position with a velocity limited so it stays within its targets (`retargetWithinTargets`).
     public mutating func retarget(to shape: NotchShape, spring: IslandSpring, at time: Double) {
-        let axes = [(w, shape.w), (d, shape.d), (e, shape.e), (r, shape.r)]
-        let bounded = Self.springWithoutCrossing(spring, axes: axes, at: time)
-        w.retarget(to: Double(shape.w), spring: bounded, at: time)
-        d.retarget(to: Double(shape.d), spring: bounded, at: time)
-        e.retarget(to: Double(shape.e), spring: bounded, at: time)
-        r.retarget(to: Double(shape.r), spring: bounded, at: time)
+        let stateAxes = spring != .membrane
+        let pairs = [(w, shape.w), (d, shape.d), (e, shape.e), (r, shape.r)]
+        let bounded = stateAxes ? Self.springWithoutCrossing(spring, axes: pairs, at: time) : spring
+        func move(_ axis: inout IslandMovement, to value: CGFloat, shared: Bool) {
+            if shared {
+                axis.retarget(to: Double(value), spring: bounded, at: time)
+            } else {
+                axis.retargetWithinTargets(to: Double(value), spring: bounded, at: time)
+            }
+        }
+        move(&w, to: shape.w, shared: stateAxes)
+        move(&d, to: shape.d, shared: stateAxes)
+        move(&e, to: shape.e, shared: stateAxes)
+        move(&r, to: shape.r, shared: stateAxes)
+        move(&tilt, to: shape.tilt, shared: false)
+        move(&swell, to: shape.swell, shared: false)
+        move(&swellX, to: shape.swellX, shared: false)
     }
 
     private static func springWithoutCrossing(
@@ -223,18 +319,20 @@ public struct NotchShapeMovement: Sendable, Equatable {
     public func shape(at time: Double) -> NotchShape {
         NotchShape(
             w: CGFloat(w.value(at: time)), d: CGFloat(d.value(at: time)), e: CGFloat(e.value(at: time)),
-            r: CGFloat(r.value(at: time)))
+            r: CGFloat(r.value(at: time)), tilt: CGFloat(tilt.value(at: time)), swell: CGFloat(swell.value(at: time)),
+            swellX: CGFloat(swellX.value(at: time)))
     }
 
-    /// The four velocities at `time`, in points per second.
+    /// The velocities at `time`, in points per second.
     public func velocity(at time: Double) -> NotchShape {
         NotchShape(
             w: CGFloat(w.velocity(at: time)), d: CGFloat(d.velocity(at: time)),
-            e: CGFloat(e.velocity(at: time)), r: CGFloat(r.velocity(at: time)))
+            e: CGFloat(e.velocity(at: time)), r: CGFloat(r.velocity(at: time)), tilt: CGFloat(tilt.velocity(at: time)),
+            swell: CGFloat(swell.velocity(at: time)), swellX: CGFloat(swellX.velocity(at: time)))
     }
 
     /// True when every scalar is within `tolerance` points of its target at `time`.
     public func isSettled(at time: Double, tolerance: Double) -> Bool {
-        [w, d, e, r].allSatisfy { abs($0.value(at: time) - $0.to) <= tolerance }
+        axes.allSatisfy { abs($0.value(at: time) - $0.to) <= tolerance }
     }
 }

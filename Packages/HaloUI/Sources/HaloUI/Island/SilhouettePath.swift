@@ -62,6 +62,64 @@ public enum SilhouettePath {
         return path
     }
 
+    /// The path for `shape` in its family: the membrane form when `membrane` is true (or, when nil, when the shape
+    /// has a swell or a tilt), otherwise the nine-element form (add-notch-membrane M7).
+    public static func make(_ shape: NotchShape, membrane: Bool? = nil, metrics: NotchMetrics) -> CGPath {
+        if membrane ?? shape.usesMembraneForm { return makeMembrane(shape: shape, metrics: metrics) }
+        return make(w: shape.w, d: shape.d, e: shape.e, r: shape.r, metrics: metrics)
+    }
+
+    /// The membrane's per-side clamps (add-notch-membrane M7): the left wall at w − tilt and the right at w + tilt,
+    /// each at least N/2 + o and snapped up to the device pixel; then D2's depth, ear and corner clamps against the
+    /// narrower side.
+    public static func clampedMembrane(_ shape: NotchShape, metrics: NotchMetrics) -> (
+        left: CGFloat, right: CGFloat, d: CGFloat, e: CGFloat, r: CGFloat
+    ) {
+        let scale = max(1, metrics.scale)
+        let floor = metrics.n / 2 + HaloTokens.Island.overdraw
+        let left = snapUp(max(shape.w - shape.tilt, floor), scale: scale)
+        let right = snapUp(max(shape.w + shape.tilt, floor), scale: scale)
+        let d = snapUp(max(shape.d, metrics.h), scale: scale)
+        let e = min(max(0, shape.e), d / 2)
+        let r = min(max(0, shape.r), min(left, right), d - e)
+        return (left, right, d, e, r)
+    }
+
+    /// The membrane form (add-notch-membrane M3, M7): D2's nine elements with the bottom edge replaced by
+    /// `NotchMembrane.edgeSegments` line segments, 48 elements in all. The lower edge between the corners is
+    /// y(x) = d + A · t(x) · exp(−((x − X) / σ)²), with the taper t(x) = smoothstep(min(x − a, b − x) / taper), so it
+    /// meets the corners flat and never rises above d. With no swell and no tilt it draws the nine-element outline.
+    public static func makeMembrane(shape: NotchShape, metrics: NotchMetrics) -> CGPath {
+        let s = clampedMembrane(shape, metrics: metrics)
+        let (l, rw, d, e, r) = (s.left, s.right, s.d, s.e, s.r)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: -l - e, y: 0))
+        path.addCurve(
+            to: CGPoint(x: -l, y: e), control1: CGPoint(x: -l - e + k * e, y: 0), control2: CGPoint(x: -l, y: e - k * e)
+        )
+        path.addLine(to: CGPoint(x: -l, y: d - r))
+        path.addCurve(
+            to: CGPoint(x: -l + r, y: d), control1: CGPoint(x: -l, y: d - r + k * r),
+            control2: CGPoint(x: -l + r - k * r, y: d))
+        let a = -l + r
+        let b = rw - r
+        let count = NotchMembrane.edgeSegments
+        for index in 1...count {
+            let x = a + (b - a) * CGFloat(index) / CGFloat(count)
+            let y = index == count ? d : NotchMembrane.lowerEdge(x: x, from: a, to: b, d: d, shape: shape)
+            path.addLine(to: CGPoint(x: x, y: y))
+        }
+        path.addCurve(
+            to: CGPoint(x: rw, y: d - r), control1: CGPoint(x: rw - r + k * r, y: d),
+            control2: CGPoint(x: rw, y: d - r + k * r))
+        path.addLine(to: CGPoint(x: rw, y: e))
+        path.addCurve(
+            to: CGPoint(x: rw + e, y: 0), control1: CGPoint(x: rw, y: e - k * e),
+            control2: CGPoint(x: rw + e - k * e, y: 0))
+        path.closeSubpath()
+        return path
+    }
+
     /// The hit test (D6): the point and bands are shape-local; the path may already be in panel coordinates.
     public static func contains(
         _ point: CGPoint, in path: CGPath, excluding coveredBands: [CGRect] = [], toPath: CGAffineTransform = .identity

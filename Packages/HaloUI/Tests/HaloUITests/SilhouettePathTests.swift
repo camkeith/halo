@@ -123,3 +123,107 @@ import Testing
         #expect(!SilhouettePath.contains(CGPoint(x: 0, y: 60), in: path, excluding: bands))
     }
 }
+
+/// add-notch-membrane M7, M18: the membrane form of the path.
+extension SilhouettePathTests {
+    private var membraneCases: [(name: String, shape: NotchShape)] {
+        let points: [CGPoint] = [
+            CGPoint(x: 0, y: metrics.h + 36), CGPoint(x: -40, y: 50), CGPoint(x: 128.5, y: 15),
+            CGPoint(x: 30, y: metrics.h + 6), CGPoint(x: -200, y: 40), CGPoint(x: 0, y: 0),
+        ]
+        return points.map { ("pointer \($0)", NotchMembrane.target(pointer: $0, metrics: metrics)) }
+    }
+
+    @Test func membraneFormHasFortyEightElements() {
+        for (name, shape) in membraneCases {
+            let elements = Self.elements(SilhouettePath.makeMembrane(shape: shape, metrics: metrics))
+            #expect(elements.count == 48, "\(name)")
+            #expect(elements.first?.type == .moveToPoint)
+            #expect(elements.last?.type == .closeSubpath)
+            let lines = elements.filter { $0.type == .addLineToPoint }.count
+            #expect(lines == NotchMembrane.edgeSegments + 2, "\(name): 40 edge segments plus two walls")
+        }
+        #expect(SilhouettePath.make(membraneCases[0].shape, metrics: metrics).boundingBoxOfPath.maxY > metrics.h)
+    }
+
+    /// With no swell and no tilt the membrane form draws exactly the nine-element outline.
+    @Test func membraneFormWithoutSwellOrTiltEqualsTheNineElementOutline() {
+        let shapes = [
+            NotchMembrane.zeroShape(metrics: metrics), NotchLayout.target(.aware(notice: false), metrics: metrics),
+            NotchShape(w: 100, d: 40, e: 5, r: 10),
+        ]
+        for shape in shapes {
+            let nine = SilhouettePath.make(w: shape.w, d: shape.d, e: shape.e, r: shape.r, metrics: metrics)
+            let membrane = SilhouettePath.makeMembrane(shape: shape, metrics: metrics)
+            #expect(nine.boundingBoxOfPath == membrane.boundingBoxOfPath)
+            for x in stride(from: -120.0, through: 120.0, by: 1.5) {
+                for y in stride(from: 0.25, through: 45.0, by: 1.5) {
+                    let p = CGPoint(x: x, y: y)
+                    #expect(nine.contains(p) == membrane.contains(p), "\(shape) at \(p)")
+                }
+            }
+        }
+    }
+
+    @Test func membraneFormKeepsTheHousingInsideAndNeverRisesAboveTheScreenEdge() {
+        // At d = H the bottom corners round the housing's own rounded corners, so those are checked inset by r.
+        let housing = CGRect(x: -metrics.n / 2, y: 0, width: metrics.n, height: metrics.h).insetBy(dx: 0.25, dy: 0.25)
+        for (name, shape) in membraneCases {
+            let path = SilhouettePath.makeMembrane(shape: shape, metrics: metrics)
+            let r = SilhouettePath.clampedMembrane(shape, metrics: metrics).r
+            for corner in [
+                CGPoint(x: housing.minX, y: housing.minY), CGPoint(x: housing.maxX, y: housing.minY),
+                CGPoint(x: housing.minX, y: housing.maxY - r), CGPoint(x: housing.maxX, y: housing.maxY - r),
+                CGPoint(x: housing.minX + r, y: housing.maxY), CGPoint(x: housing.maxX - r, y: housing.maxY),
+            ] {
+                #expect(path.contains(corner), "\(name) misses \(corner)")
+            }
+            let points = Self.elements(path).flatMap(\.points)
+            #expect(points.allSatisfy { $0.y >= 0 }, "\(name)")
+            #expect(path.boundingBoxOfPath.minY == 0)
+        }
+    }
+
+    @Test func membraneLowerEdgeRunsForwardAndBelowTheDepth() {
+        for (name, shape) in membraneCases {
+            let s = SilhouettePath.clampedMembrane(shape, metrics: metrics)
+            let elements = Self.elements(SilhouettePath.makeMembrane(shape: shape, metrics: metrics))
+            // Elements 4 to 43 are the lower edge.
+            let edge = elements[4...43].compactMap(\.points.last)
+            #expect(edge.count == 40)
+            var lastX = -CGFloat.infinity
+            var deepest = CGPoint(x: 0, y: -1)
+            for point in edge {
+                #expect(point.x > lastX, "\(name): the edge runs backwards at \(point)")
+                #expect(point.y >= s.d - 1e-9, "\(name): above d at \(point)")
+                lastX = point.x
+                if point.y > deepest.y { deepest = point }
+            }
+            if shape.swell > 0.5 {
+                // The deepest point sits under the swell centre, within one segment.
+                let segment = (s.right - s.r - (-s.left + s.r)) / 40
+                #expect(abs(deepest.x - shape.swellX) <= segment + 1e-6, "\(name): deepest \(deepest.x)")
+            }
+        }
+    }
+
+    /// notch-shape "One silhouette family": centred only with no tilt; otherwise offset by the tilt.
+    @Test func membraneBoundingBoxIsCentredOnlyWithoutTilt() {
+        for (name, shape) in membraneCases {
+            let box = SilhouettePath.makeMembrane(shape: shape, metrics: metrics).boundingBoxOfPath
+            #expect(abs(box.midX - shape.tilt) <= 1 / metrics.scale + 1e-9, "\(name) midX \(box.midX)")
+            var level = shape
+            level.tilt = 0
+            let centred = SilhouettePath.makeMembrane(shape: level, metrics: metrics).boundingBoxOfPath
+            #expect(abs(centred.midX) <= 0.5, "\(name) without tilt")
+        }
+    }
+
+    @Test func makeChoosesTheFamilyFromTheShape() {
+        let swell = NotchMembrane.target(pointer: CGPoint(x: 0, y: metrics.h + 20), metrics: metrics)
+        #expect(Self.elements(SilhouettePath.make(swell, metrics: metrics)).count == 48)
+        let aware = NotchLayout.target(.aware(notice: false), metrics: metrics)
+        #expect(Self.elements(SilhouettePath.make(aware, metrics: metrics)).count == 9)
+        #expect(Self.elements(SilhouettePath.make(aware, membrane: true, metrics: metrics)).count == 48)
+    }
+}

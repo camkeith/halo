@@ -44,6 +44,8 @@ struct SettingsInputs: Equatable {
     var historyOn = true
     var showControlsChord: String?
     var presentingChord: String?
+    /// Reduce Motion, read by the Settings window (add-notch-membrane M15).
+    var reduceMotion = false
     // Cleanup (add-dictation-cleanup D10).
     var cleanupEnabled = true
     var cleanupStyle: CleanupStyle = .standard
@@ -171,6 +173,7 @@ struct SettingsInputs: Equatable {
             trackpadFeedback: inputs.trackpadFeedback,
             showRecentDictations: inputs.showRecentDictations,
             historyOn: inputs.historyOn,
+            reduceMotion: inputs.reduceMotion,
             showControlsChord: inputs.showControlsChord,
             presentingChord: inputs.presentingChord,
             cleanup: cleanup(inputs, locale: locale),

@@ -27,6 +27,34 @@
             fixture.expectRest()
         }
 
+        /// add-notch-membrane M14: at rest with the membrane gate open, one more click-through window with one
+        /// tracking area, and still no monitor, display link, timer or menu observer.
+        @Test func restWithTheMembraneGateOpenAddsOnlyTheApproachWindow() async throws {
+            let fixture = Fixture(reduceMotion: false)
+            defer { fixture.stop() }
+            try await fixture.waitForRest()
+            fixture.expectRest()
+            #expect(fixture.host.membraneGateOpen)
+            #expect(fixture.canvas.approachActive)
+            #expect(fixture.canvas.approachWindow.ignoresMouseEvents)
+            #expect(fixture.canvas.approachWindow.approach.trackingAreas.count == 1)
+            #expect(!fixture.host.membraneCost.observer)
+            #expect(!fixture.host.membraneCost.readInFlight)
+
+            // A pointer moving far below the band reaches nothing (a tracking area sees only its own rect).
+            fixture.host.membraneSample(NotchPointer(location: CGPoint(x: 860, y: 400), buttons: 0))
+            fixture.expectRest()
+            #expect(!fixture.host.membraneCost.observer)
+            #expect(!fixture.host.membraneCost.readInFlight)
+
+            // With On click the gate closes and the approach window leaves.
+            var snapshot = fixture.host.snapshot
+            snapshot.settings.openOnClick = true
+            fixture.host.update(snapshot)
+            #expect(!fixture.canvas.approachActive)
+            fixture.expectRest()
+        }
+
         @Test func animatedDialCountsTheHullLinkUntilItReturnsToRest() async throws {
             let fixture = Fixture(reduceMotion: false)
             defer { fixture.stop() }
@@ -177,6 +205,7 @@
                 gaps.setPeriodic(false)
                 canvas.orderOut()
                 canvas.sensorActive = false
+                canvas.approachActive = false
             }
         }
     }
