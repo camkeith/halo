@@ -973,17 +973,29 @@ public actor LocalStore {
     ) async throws -> String {
         let id = Self.newID()
         let timeZoneOffsetMinutes = TimeZone.current.secondsFromGMT(for: createdAt) / 60
+        let created = StoreTime.string(from: createdAt)
+        let expires = StoreTime.expires(after: createdAt)
         try await write { db in
-            try db.execute(
-                sql: """
-                    INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text, tz_offset_min)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    id, StoreTime.string(from: createdAt), StoreTime.expires(after: createdAt), bundleID, rawText,
-                    cleanedText, timeZoneOffsetMinutes,
-                ]
-            )
+            // A migration test can open a store stopped before v8-speech-timing. That table has no offset column.
+            let hasOffset = try db.columns(in: "dictation").contains { $0.name == "tz_offset_min" }
+            if hasOffset {
+                try db.execute(
+                    sql: """
+                        INSERT INTO dictation (
+                          id, created_at, expires_at, bundle_id, raw_text, cleaned_text, tz_offset_min
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [id, created, expires, bundleID, rawText, cleanedText, timeZoneOffsetMinutes]
+                )
+            } else {
+                try db.execute(
+                    sql: """
+                        INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [id, created, expires, bundleID, rawText, cleanedText]
+                )
+            }
         }
         return id
     }

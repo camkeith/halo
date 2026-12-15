@@ -85,12 +85,15 @@ import Testing
             try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
                 .map { row in row.databaseValues.map(\.description) }
         }
-        // v5-personalization appends `dictation.corrected_text` and v6-retry-previous the five `previous_*` columns
-        // (NULL, and 0 for `previous_ai_edit_undone`, on an old row); every v3 column is unchanged.
+        // v5 appends corrected_text, v6-retry-previous the five previous_* columns (0 for
+        // previous_ai_edit_undone), and v8-speech-timing five nullable timing columns. Every v3 column is unchanged.
         let v3Row = try #require(before)
         let v6Row = try #require(after)
         #expect(Array(v6Row.prefix(v3Row.count)) == v3Row)
-        #expect(Array(v6Row.dropFirst(v3Row.count)) == ["NULL", "NULL", "NULL", "NULL", "0", "NULL"])
+        #expect(
+            Array(v6Row.dropFirst(v3Row.count)) == [
+                "NULL", "NULL", "NULL", "NULL", "0", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL",
+            ])
         let record = try #require(try await store.meeting(id: meeting))
         #expect(record.state == .done)
         #expect(record.title == "Before meetings")
