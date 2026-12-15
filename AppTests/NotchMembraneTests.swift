@@ -331,11 +331,72 @@ import Testing
         r.host.showControls()
         r.host.dialKey(.close)
         #expect(!r.host.membraneDrawn, "a key close does not hand back")
+        #expect(!r.canvas.sensorActive, "the retract the pointer did not cause leaves the sensor out")
         r.approach(0, r.metrics.h + 25)
         try await r.settleRead()
         #expect(r.host.membraneDrawn)
+        #expect(r.canvas.sensorActive, "the housing is the sensor's under the swell (review 3 F1)")
         try await Task.sleep(for: .milliseconds(450))
         #expect(r.canvas.orderOuts == 0, "the stale settle task never ordered the panel out under the swell")
+        #expect(r.canvas.sensorActive)
+        // The housing still reaches Aware with the swell drawn.
+        let housing = r.global(0, r.metrics.h / 2)
+        r.rig.pointer.location = housing
+        r.host.reachedSensor()
+        r.clock.now += 0.06
+        r.host.hoverTick(at: r.clock.now)
+        #expect(r.host.committed == .aware(notice: false))
+    }
+
+    @Test func aKeyClosedDialKeepsFadingUnderTheSwellAndThenLeavesNoFadeBehind() async throws {
+        let r = Rig()
+        r.rig.pointer.location = r.global(0, r.metrics.h + 20)
+        r.host.showControls()
+        let dialBody = try #require(r.canvas.commits.last?.content.body)
+        try #require(dialBody != .none)
+        r.host.dialKey(.close)
+        r.approach(0, r.metrics.h + 25)
+        try await r.settleRead()
+        let swell = try #require(r.canvas.commits.last)
+        #expect(swell.content.membraneOnly)
+        #expect(swell.content.body == dialBody, "the closing body keeps its fade under the swell (review 3 F3)")
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(r.host.membraneDrawn)
+        #expect(r.canvas.commits.last?.content.body == NotchContentState.Body.none, "the faded body leaves")
+        #expect(r.canvas.commits.last?.target == r.host.membraneTarget, "on the same target")
+        // The fade is over, so the hotkey does not take the hide-all path (review 3 F3).
+        let orderOuts = r.canvas.orderOuts
+        r.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        #expect(r.canvas.orderOuts == orderOuts, "no order-out on the hotkey path")
+        #expect(r.canvas.commits.last?.content.membraneOnly == false)
+    }
+
+    @Test func aPointerClosedDialHandsBackAndEndsItsFade() async throws {
+        let r = Rig()
+        try await r.drawSwell()
+        let housing = r.global(0, r.metrics.h / 2)
+        r.rig.pointer.location = housing
+        r.host.reachedSensor()
+        for _ in 0..<12 where r.host.committed?.isExpanded != true {
+            r.clock.now += 0.05
+            r.host.pointer(.moved, NotchPointer(location: housing, buttons: 0))
+            r.host.hoverTick(at: r.clock.now)
+        }
+        try #require(r.host.committed?.isExpanded == true)
+        // A click in the menu bar beside the housing closes the dial by pointer, with the pointer in the band.
+        r.clock.now += 0.5
+        let beside = r.global(r.metrics.n / 2 + 20, r.metrics.t / 2)
+        r.rig.pointer.location = beside
+        r.rig.pointer.send(.leftDown, to: beside)
+        try #require(r.host.committed == nil)
+        try #require(r.host.membraneDrawn, "the dial hands back to the membrane")
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(r.host.membraneDrawn)
+        #expect(r.canvas.orderOuts == 0)
+        #expect(r.canvas.commits.last?.content.body == NotchContentState.Body.none, "the faded body leaves")
+        let orderOuts = r.canvas.orderOuts
+        r.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        #expect(r.canvas.orderOuts == orderOuts, "no order-out on the hotkey path (review 3 F3)")
     }
 
     // MARK: Gate close with a swell drawn (M10, review R8)
@@ -493,6 +554,18 @@ import Testing
         #expect(frame.content.lowerEdge)
         #expect(frame.content.membraneOnly)
         #expect(frame.content.increaseContrast)
+    }
+
+    @Test func increaseContrastEdgeStaysWhileAClosedGateRelaxesTheSwell() async throws {
+        let r = Rig(increaseContrast: true)
+        try await r.drawSwell()
+        r.rig.update { $0.settings.openOnClick = true }
+        let relax = try #require(r.canvas.commits.last)
+        #expect(relax.spring == .membrane)
+        #expect(relax.target.swell == 0)
+        #expect(relax.content.membraneOnly)
+        #expect(relax.content.lowerEdge, "the edge relaxes with the bulge (review 3 F2)")
+        #expect(relax.content.increaseContrast)
     }
 
     // MARK: Window order on the live canvas (M1, review 2 F8, F9)

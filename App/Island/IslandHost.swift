@@ -261,7 +261,12 @@ private final class MenuTrackingReceiver: NSObject {
     private var settleTask: Task<Void, Never>?
     /// Outgoing words may be retained only for this visual transition, never after invalidation.
     private enum BodyFade { case rest, compact }
-    private var bodyFade: BodyFade?
+    private var bodyFade: BodyFade? {
+        didSet { if bodyFade != .rest { fadingBody = nil } }
+    }
+    /// The closing body that membrane frames carry until its rest fade ends (add-notch-membrane M6); held only
+    /// while `bodyFade == .rest`.
+    private var fadingBody: NotchContentState.Body?
     private var hoverTask: Task<Void, Never>?
     private var hoverWake: TimeInterval?
     private var previewExpiryTask: Task<Void, Never>?
@@ -314,6 +319,8 @@ private final class MenuTrackingReceiver: NSObject {
     /// A target that arrived less than one display frame after the last retarget (M4).
     private(set) var pendingMembraneTarget: NotchShape?
     private var lastMembraneRetarget: TimeInterval = -.infinity
+    /// Counts membrane commits, so a closing body's settle task knows the membrane retargeted during its lead.
+    private var membraneCommits = 0
     /// The last accepted sample, shape-local.
     private var membranePoint: CGPoint?
     /// The band entry's pop-up answer (M9).
@@ -1105,20 +1112,36 @@ private final class MenuTrackingReceiver: NSObject {
     /// One display frame at 120 Hz.
     static let membraneFrame: TimeInterval = 1.0 / 120
 
-    private func commitMembrane(_ target: NotchShape, metrics: NotchMetrics, at now: TimeInterval) {
-        guard let canvas = canvas ?? (environment.notchDraws ? makeCanvas(metrics) : nil) else { return }
-        let end = deps.signpost("membraneStep")
-        defer { end() }
-        settleTask?.cancel()
-        settleTask = nil
-        pendingMembraneTarget = nil
-        lastMembraneRetarget = now
+    /// A membrane frame's content: no words, the Increase Contrast edge (M11), and the closing body while its fade
+    /// runs.
+    private func membraneContent(metrics: NotchMetrics) -> NotchContentState {
         var content = NotchContentState(
             metrics: metrics, shape: .rest, increaseContrast: snapshot.increaseContrast,
             lowerEdge: snapshot.increaseContrast, contentShown: false)
         content.membraneOnly = true
+        if bodyFade == .rest, let fadingBody { content.body = fadingBody }
+        return content
+    }
+
+    private func commitMembrane(_ target: NotchShape, metrics: NotchMetrics, at now: TimeInterval) {
+        guard let canvas = canvas ?? (environment.notchDraws ? makeCanvas(metrics) : nil) else { return }
+        let end = deps.signpost("membraneStep")
+        defer { end() }
+        // A closing body's settle task ends its fade and leaves the panel to the membrane; any other pending settle
+        // task would order the panel out under the swell (M6), so it goes.
+        if bodyFade != .rest {
+            settleTask?.cancel()
+            settleTask = nil
+        }
+        // Nothing is committed here, so the housing is the sensor's (M1, M7); a retract the pointer did not cause
+        // left it out until its settle task, which may be gone now.
+        canvas.sensorActive = environment.sensorOn
+        pendingMembraneTarget = nil
+        lastMembraneRetarget = now
+        let content = membraneContent(metrics: metrics)
         membraneDrawn = true
         membraneTarget = target
+        membraneCommits += 1
         canvas.commit(content, target: target, spring: .membrane, at: now)
         hitTester?.setShape(target, bands: NotchMembrane.excludedRects(metrics: metrics), metrics: metrics)
     }
@@ -1149,6 +1172,10 @@ private final class MenuTrackingReceiver: NSObject {
         membraneDrawn = false
         membraneTarget = nil
         pendingMembraneTarget = nil
+        // The panel leaves now, with any closing body still fading in it.
+        settleTask?.cancel()
+        settleTask = nil
+        bodyFade = nil
         hitTester?.setShape(nil, bands: [], metrics: metrics)
         canvas?.orderOut()
         canvas?.sensorActive = environment.sensorOn && committed == nil
@@ -1202,13 +1229,9 @@ private final class MenuTrackingReceiver: NSObject {
         switch closing {
         case .retract:
             membraneTarget = zero
-            var content = NotchContentState(metrics: metrics, shape: .rest, contentShown: false)
-            content.membraneOnly = true
-            canvas?.commit(content, target: zero, spring: .membrane, at: deps.clock())
+            canvas?.commit(membraneContent(metrics: metrics), target: zero, spring: .membrane, at: deps.clock())
         case .remove:
-            var content = NotchContentState(metrics: metrics, shape: .rest, contentShown: false)
-            content.membraneOnly = true
-            canvas?.commit(content, target: zero, spring: nil, at: deps.clock())
+            canvas?.commit(membraneContent(metrics: metrics), target: zero, spring: nil, at: deps.clock())
             finishMembrane(metrics: metrics)
         }
     }
@@ -1771,6 +1794,7 @@ private final class MenuTrackingReceiver: NSObject {
         leaving.accessibilityValue = ""
         leaving.contentShown = false
         if !fadeBody { leaving.body = .none }
+        fadingBody = fadeBody ? leaving.body : nil
         if handBack != nil {
             leaving.membraneOnly = true
             leaving.lowerEdge = snapshot.increaseContrast
@@ -1783,20 +1807,31 @@ private final class MenuTrackingReceiver: NSObject {
         let delay = settleDelay(spring)
         let retractAt = ContinuousClock.now + .seconds(lead)
         if handBack != nil, !fadeBody { return }
+        let membraneCommitsAtRetract = membraneCommits
         settleTask = Task { @MainActor [weak self] in
             if fadeBody {
                 try? await Task.sleep(until: retractAt, clock: .continuous)
                 guard let self, !Task.isCancelled, self.committed == nil else { return }
-                // With Reduce Motion the old body fades in place, then the panel orders out without a spring.
-                if let spring {
+                // With Reduce Motion the old body fades in place, then the panel orders out without a spring. A
+                // membrane commit during the lead already retargeted the hull and carries the body (M6).
+                if let spring, self.membraneCommits == membraneCommitsAtRetract {
                     canvas.commit(leaving, target: self.membraneTarget ?? rest, spring: spring, at: self.deps.clock())
                 }
             }
             if !fadeBody || spring != nil { try? await Task.sleep(for: .seconds(delay)) }
-            // The membrane orders the panel out itself once its swell settles (add-notch-membrane M6, review 2 F1).
-            guard let self, !Task.isCancelled, self.committed == nil, !self.membraneDrawn else { return }
+            guard let self, !Task.isCancelled, self.committed == nil else { return }
             self.settleTask = nil
             self.bodyFade = nil
+            if self.membraneDrawn {
+                // The membrane orders the panel out itself once its swell settles (add-notch-membrane M6, review 2
+                // F1); the faded body leaves its frame, on the same target, so the hull keeps its motion.
+                if let target = self.membraneTarget, fadeBody {
+                    canvas.commit(
+                        self.membraneContent(metrics: metrics), target: target, spring: .membrane,
+                        at: self.deps.clock())
+                }
+                return
+            }
             canvas.orderOut()
             canvas.sensorActive = self.environment.sensorOn
         }
