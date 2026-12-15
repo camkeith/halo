@@ -652,7 +652,12 @@ import Testing
         try meter.start()
         try dictation.start()
         let recording = Recording(dictation.beginRecording())
-        await rig.step(6)
+        // The meter started the input, so the default host times begin at that earlier start. How long
+        // the dictation's start waits after that is scheduling, and the reader trims that prefix as
+        // pre-roll. Stamp both segments after the reader exists. 256 frames at 24 kHz last as long as
+        // 512 at 48 kHz.
+        let origin = mach_absolute_time()
+        await rig.step(6, hostTimes: HubRig.times(from: origin))
         let ring = try #require(rig.hub.stagingRing)
         rig.input.changeFormat(sampleRate: 24_000)
         await rig.hub.settle()
@@ -662,11 +667,16 @@ import Testing
         #expect(rig.hub.diagnostics.rebuilds == [.formatChanged])
         #expect(rig.input.isRunning)
         #expect(!recording.ended)
-        await rig.step(12, samples: 256)
+        await rig.step(12, samples: 256, hostTimes: HubRig.times(from: origin + 6 * HubRig.period))
         dictation.stop()
         let samples = await recording.all()
-        // 6 cycles of 512 at 48 kHz and 12 of 256 at 24 kHz, both as 16 kHz.
-        #expect(abs(samples.count - (1_024 + 2_048)) <= 40)
+        // 6 cycles of 512 at 48 kHz and 12 of 256 at 24 kHz, both as 16 kHz. The rebuild flushes the
+        // 48 kHz converter. The meter keeps the input running, so the 24 kHz converter is not flushed
+        // and holds at most 11 samples (measured for every input length at these rates). One cycle is
+        // about 171 samples at 16 kHz, so a dropped cycle still fails.
+        let expected = 1_024 + 2_048
+        #expect(samples.count >= expected - 11)
+        #expect(samples.count <= expected)
         #expect(await eventually { meterEvents.all == [.deviceChanged] && dictationEvents.all == [.deviceChanged] })
     }
 
