@@ -179,6 +179,13 @@ import Testing
         Row(
             .en, .parakeetV2, ultra: bad, v2: (.broken, .failed), apple: .passed, .passedReplaces, .appleSpeech,
             asks: .appleSpeech, around: .ultra),
+        // Apple Speech chosen.
+        Row(.en, .appleSpeech, ultra: good, v2: good, apple: .unchecked, .choice, .appleSpeech, asks: .appleSpeech),
+        Row(.en, .appleSpeech, ultra: good, v2: good, apple: .failed, .choice, .appleSpeech, asks: .appleSpeech),
+        Row(.en, .appleSpeech, ultra: good, v2: good, apple: .none, .choiceCannotServe, .ultra),
+        Row(
+            .en, .appleSpeech, ultra: bad, v2: good, apple: .none, .passedReplaces, .parakeetV2, asks: .parakeetV2,
+            around: .ultra),
     ]
 
     static let german: [Row] = [
@@ -212,6 +219,8 @@ import Testing
         Row(
             .de, .parakeetV2, ultra: bad, v2: good, apple: .unchecked, .appleReplaces, .appleSpeech,
             asks: .appleSpeech, around: .ultra),
+        Row(.de, .appleSpeech, ultra: bad, v2: good, apple: .unchecked, .choice, .appleSpeech, asks: .appleSpeech),
+        Row(.de, .appleSpeech, ultra: good, v2: good, apple: .none, .choiceCannotServe, .ultra),
     ]
 
     static let japanese: [Row] = [
@@ -223,6 +232,8 @@ import Testing
         Row(.ja, .ultra, ultra: good, v2: good, apple: .unchecked, .choiceCannotServe, .appleSpeech),
         Row(.ja, .parakeetV2, ultra: bad, v2: good, apple: .unchecked, .choiceCannotServe, .appleSpeech),
         Row(.ja, .ultra, ultra: good, v2: good, apple: .none, .noEngine, nil),
+        Row(.ja, .appleSpeech, ultra: good, v2: good, apple: .failed, .choice, .appleSpeech, asks: .appleSpeech),
+        Row(.ja, .appleSpeech, ultra: good, v2: good, apple: .none, .noEngine, nil),
     ]
 
     @Test(arguments: english + german + japanese) func table(_ row: Row) {
@@ -232,11 +243,12 @@ import Testing
         #expect(route.around == row.around)
     }
 
-    /// Every language group, choice, load, check and Apple state: 3 x 3 x 20 x 20 x 4 combinations.
+    /// Every language group, choice (Automatic and each engine), load, check and Apple state: 3 x 4 x 20 x 20 x 4
+    /// combinations.
     @Test func everyCombinationKeepsTheRules() {
         var count = 0
         for language in [DictationLanguage.en, .de, .ja] {
-            for choice in [SpeechEngineID?.none, .ultra, .parakeetV2] {
+            for choice in [SpeechEngineID?.none, .ultra, .parakeetV2, .appleSpeech] {
                 for ultra in Self.models {
                     for v2 in Self.models {
                         for apple in Apple.allCases {
@@ -248,7 +260,16 @@ import Testing
                 }
             }
         }
-        #expect(count == 14_400)
+        #expect(count == 19_200)
+    }
+
+    /// Whether an engine writes the language at all, whatever is installed.
+    private static func takes(_ engine: SpeechEngineID, _ language: DictationLanguage) -> Bool {
+        switch engine {
+        case .ultra: language != .ja && language != .zh
+        case .parakeetV2: language == .en
+        case .appleSpeech: true
+        }
     }
 
     private static let models = Load.allCases.flatMap { load in Check.allCases.map { (load, $0) } }
@@ -264,8 +285,23 @@ import Testing
         // Dictation is never blocked while any engine can serve, and never sent to one that cannot.
         #expect((route.engine == nil) == serving.isEmpty, name)
         if let engine = route.engine { #expect(serving.contains(engine), name) }
-        // The service, asked for `preferred`, opens the session on that same engine.
-        #expect(status.engine(for: row.language, preferred: route.preferred) == route.engine, name)
+        // The engine asked for serves the session when it can; otherwise the service's own table does.
+        if let preferred = route.preferred, serving.contains(preferred) {
+            #expect(route.engine == preferred, name)
+        } else {
+            #expect(route.engine == status.engine(for: row.language), name)
+        }
+        // The engine dictation settles on is the one asked for, else the first that takes the language and serves or
+        // loads; it exists whenever an engine serves.
+        if let preferred = route.preferred {
+            #expect(route.usual == preferred, name)
+        } else if let usual = route.usual {
+            let first = SpeechEngineID.allCases.first {
+                serving.contains($0) || (status.engines[$0] == .loading && takes($0, row.language))
+            }
+            #expect(usual == first, name)
+        }
+        if route.engine != nil { #expect(route.usual != nil, name) }
         if let choice = row.choice, serving.contains(choice) {
             #expect(route.engine == choice, name)
             #expect(route.around == nil, name)
@@ -296,6 +332,28 @@ import Testing
             }
             if case .failed? = checks[preferred] { Issue.record("\(row.testDescription) asks for a failed engine") }
         }
+    }
+
+    // MARK: The engine dictation settles on (D16)
+
+    /// What the bar's "Getting ready after the macOS update" waits on: only an engine that takes the language.
+    @Test func theUsualEngineTakesTheLanguage() {
+        func usual(_ language: DictationLanguage, ultra: Load, v2: Load, choice: SpeechEngineID? = nil)
+            -> SpeechEngineID?
+        {
+            let row = Row(language, choice, ultra: (ultra, .stale), v2: (v2, .stale), apple: .unchecked, .table, nil)
+            return row.route.usual
+        }
+        #expect(usual(.en, ultra: .loading, v2: .ready) == .ultra)
+        #expect(usual(.en, ultra: .missing, v2: .loading) == .parakeetV2)
+        #expect(usual(.ja, ultra: .loading, v2: .ready) == .appleSpeech)
+        #expect(usual(.zh, ultra: .loading, v2: .loading) == .appleSpeech)
+        #expect(usual(.de, ultra: .missing, v2: .loading) == .appleSpeech)
+        #expect(usual(.de, ultra: .loading, v2: .ready) == .ultra)
+        #expect(usual(.en, ultra: .loading, v2: .ready, choice: .appleSpeech) == .appleSpeech)
+        // Before the service answers, the checks say which engines are on this Mac.
+        #expect(SpeechRoute(language: .en, choice: nil, status: nil, checks: [.ultra: .waiting]).usual == .ultra)
+        #expect(SpeechRoute(language: .ja, choice: nil, status: nil, checks: [.ultra: .waiting]).usual == .appleSpeech)
     }
 
     // MARK: Before the service answers

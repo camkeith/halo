@@ -538,6 +538,42 @@ import Testing
         #expect(model.gettingReadyAfterUpdate(pin: .parakeetV2))
     }
 
+    /// Apple Speech writes Japanese and Mandarin, so those dictations never wait on Parakeet Ultra's recompile.
+    @Test(
+        "a Parakeet recompile shows nothing for a language Apple Speech writes", arguments: [DictationLanguage.ja, .zh])
+    func recompileOutsideTheLanguageShowsNothing(language: DictationLanguage) async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.language = language
+        saveRecord(harness, stamp: harness.makeStore(osBuild: "25A00").currentStamp(for: Self.ultra))
+        harness.service.update {
+            $0.status.engines[.ultra] = .loading
+            $0.status.appleLanguages = [.en, language]
+        }
+        let model = harness.start()
+        try #require(await eventually { harness.clock.sleepers > 0 })
+        #expect(model.gettingReadyAfterUpdate(pin: nil) == false)
+        harness.language = .en
+        #expect(model.gettingReadyAfterUpdate(pin: nil))
+    }
+
+    /// Parakeet TDT v2 writes English only: with no Parakeet Ultra, Apple Speech writes German while v2 recompiles.
+    @Test("a v2 recompile shows nothing for a German dictation") func v2RecompileShowsNothingForGerman() async throws {
+        let harness = Harness(readiness: [Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.language = .de
+        saveRecord(harness, stamp: harness.makeStore(osBuild: "25A00").currentStamp(for: Self.v2), id: Self.v2)
+        harness.service.update {
+            $0.status.engines = [.ultra: .notInstalled, .parakeetV2: .loading]
+            $0.status.appleLanguages = [.en, .de]
+        }
+        let model = harness.start()
+        try #require(await eventually { harness.clock.sleepers > 0 })
+        #expect(model.gettingReadyAfterUpdate(pin: nil) == false)
+        harness.language = .en
+        #expect(model.gettingReadyAfterUpdate(pin: nil))
+    }
+
     @Test("Check Again during the recompile is not an update wait") func checkAgainClearsTheMark() async throws {
         let harness = Harness()
         defer { harness.cleanUp() }
@@ -1136,6 +1172,24 @@ import Testing
         #expect(model.speechRoute(pin: nil).engine == .appleSpeech)
         #expect(model.preferredEngine(pin: nil) == .appleSpeech)
         #expect(harness.begins == 0)
+    }
+
+    /// The service keeps an engine it loaded until it quits, so removing a failed v2 must not send Automatic back to
+    /// it; once the service no longer has it, the failure has nothing left to steer.
+    @Test("removing a failed v2 keeps dictation off it while the service holds it", arguments: [true, false])
+    func removalKeepsAHeldFailure(held: Bool) async {
+        let harness = Harness(readiness: [Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.store([.parakeetV2: Self.mismatch, .appleSpeech: .passed(milliseconds: 80, engine: .appleSpeech)])
+        let model = harness.start()
+        appReads(harness, [.ultra: .notInstalled, .parakeetV2: held ? .ready : .notInstalled], [.en])
+        #expect(model.speechRoute(pin: nil).engine == .appleSpeech)
+        harness.installs.readiness[Self.v2] = .missing
+        #expect(await eventually { harness.phase(Self.v2) == nil })
+        #expect(harness.makeStore().records[Self.v2] == nil)
+        #expect(model.speechRoute(pin: nil).engine == .appleSpeech)
+        #expect(model.speechChecks[.parakeetV2] == (held ? .failed(.transcriptMismatch) : nil))
+        if held { #expect(model.preferredEngine(pin: nil) == .appleSpeech) }
     }
 
     @Test("the fallback button is back after a relaunch") func relaunchKeepsTheFallbackButton() async {

@@ -287,10 +287,9 @@ struct SelfTestService: Sendable {
     /// dictation now goes through another engine and may take longer (D16, magic audit T23). Read on demand by the
     /// bar and the island while a dictation is Writing.
     func gettingReadyAfterUpdate(pin: SpeechEngineID?) -> Bool {
-        // With no chosen engine or way around, dictation's usual engine is Parakeet Ultra when it is installed, else v2.
-        let usual: SpeechEngineID =
-            if case .ready? = installs.readiness[ModelRegistry.parakeetUltra.id] { .ultra } else { .parakeetV2 }
-        let id = Self.modelID(for: preferredEngine(pin: pin) ?? usual)
+        // The route names that engine for the dictation language, so a language Parakeet cannot write never waits on it.
+        guard let usual = speechRoute(pin: pin).usual else { return false }
+        let id = Self.modelID(for: usual)
         return recompiling.contains(id) && loading[id] != nil
     }
 
@@ -387,7 +386,9 @@ struct SelfTestService: Sendable {
                     startFromRecord(id)
                 }
             case .missing?, nil:
+                let held = heldFailure(id)
                 forget(id, deleteRecord: true)
+                results[id] = held
             case .failed?:
                 forget(id, deleteRecord: false)
             case .downloading?, .verifying?, .queued?, .paused?:
@@ -432,6 +433,16 @@ struct SelfTestService: Sendable {
             results[id] = nil
             store.remove(id)
         }
+    }
+
+    /// A removed speech model's failed result, while the service still holds that engine: the service keeps an engine
+    /// it loaded until it quits (the app sends no unload), so the failure keeps dictation off it for this launch (D9).
+    /// The stored record goes either way, and the next launch's service no longer has the model.
+    private func heldFailure(_ id: String) -> ModelSelfTestRecord.Outcome? {
+        guard case .failed? = results[id], case .speech(let engine)? = Self.subject(for: id),
+            let state = speechStatus?.engines[engine], state == .ready || state == .loading
+        else { return nil }
+        return results[id]
     }
 
     /// Some model waits for its check or is in it, so only the checks may ask the service to load (D2 step 2).

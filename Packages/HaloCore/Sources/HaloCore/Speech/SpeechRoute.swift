@@ -29,6 +29,10 @@ public struct SpeechRoute: Sendable, Equatable {
     /// The engine whose failed check `preferred` goes around; nil when Automatic needs no way around, or the user's
     /// choice serves.
     public let around: SpeechEngineID?
+    /// The engine dictation uses once the loads in progress end: `preferred`, else the first engine in the table that
+    /// takes the language and serves or is loading. Nil while no engine may serve. The bar's "Getting ready after the
+    /// macOS update" waits on this engine only (D16).
+    public let usual: SpeechEngineID?
 
     public init(
         language: DictationLanguage, choice: SpeechEngineID?, status: SpeechServiceStatus?,
@@ -47,6 +51,7 @@ public struct SpeechRoute: Sendable, Equatable {
             around = nil
         }
         engine = status?.engine(for: language, preferred: preferred)
+        usual = preferred ?? facts.order.first(where: facts.mayServe)
     }
 
     /// The engine the fallback button offers for `failed`, whose check failed: nil when a later engine passed and can
