@@ -1751,7 +1751,7 @@ private enum PickerKeyRoute: String {
     _ condition: () -> Bool
 ) async throws {
     let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: .seconds(5))
+    let deadline = clock.now.advanced(by: timingBudget(.seconds(5)))
     while !condition(), clock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }

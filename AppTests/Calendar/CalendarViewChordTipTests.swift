@@ -13,14 +13,14 @@ import Testing
     @Test func sectionChordLeavingCalendarShowsTheTipOnceWithBack() {
         let fixture = Fixture()
         defer { fixture.close() }
-        fixture.controller.selectSection(.dictations, viaChord: true)
-        #expect(fixture.state.destination == .section(.dictations))
+        fixture.controller.selectSection(.home, viaChord: true)
+        #expect(fixture.state.destination == .section(.home))
         #expect(fixture.state.notice == CalendarChordTip.viewChords.notice(leftCalendar: true))
         #expect(fixture.state.notice?.action == .backToCalendar)
         fixture.state.notice = nil
         fixture.controller.selectSection(.calendar, viaChord: false)
-        fixture.controller.selectSection(.dictations, viaChord: true)
-        #expect(fixture.state.destination == .section(.dictations))
+        fixture.controller.selectSection(.home, viaChord: true)
+        #expect(fixture.state.destination == .section(.home))
         #expect(fixture.state.notice == nil)
     }
 
@@ -45,6 +45,7 @@ import Testing
     @Test func commandTSaysWhereTodayIsOnceAndChangesNothing() {
         let fixture = Fixture()
         defer { fixture.close() }
+        fixture.section.commandTIsFree = true
         fixture.section.show(.week, containing: FakeCalendar.date(30, 11))
         let period = fixture.section.model.period
         #expect(fixture.section.handleViewKey("t", command: true))

@@ -295,9 +295,10 @@ import Testing
     @Test func editMenuDoesNotClaimFind() throws {
         let menu = withAppMenusKept { MainMenu.make() }
         let edit = try #require(menu.items.compactMap(\.submenu).first { $0.title == "Edit" })
+        #expect(edit.items.contains { $0.title == "Find" && $0.submenu != nil })
         #expect(
             !edit.items.contains {
-                $0.title.hasPrefix("Find") || ($0.keyEquivalent == "f" && $0.keyEquivalentModifierMask == .command)
+                $0.keyEquivalent == "f" && $0.keyEquivalentModifierMask == .command
             })
     }
 

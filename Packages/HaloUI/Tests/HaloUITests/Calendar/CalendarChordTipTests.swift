@@ -14,9 +14,9 @@ import Testing
         #expect(Set(CalendarChordTip.allCases.map(\.rawValue)).count == 2)
     }
 
-    @Test func commandTIsFreeUntilTodayNoteBindsIt() {
-        #expect(CalendarChordTip.commandTIsFree(registry: .shipping))
+    @Test func commandTIsBoundOnceTodayNoteShips() {
+        #expect(!CalendarChordTip.commandTIsFree(registry: .shipping))
         let row = LibraryShortcuts.table(registry: .shipping).first { $0.chord == KeyChord("t", .command) }
-        #expect(row?.status == .reserved && row?.owner == "add-notes-editor")
+        #expect(row?.status == .bound && row?.owner == "add-notes-editor")
     }
 }
