@@ -640,7 +640,9 @@ import Testing
         try #require(panel.makeFirstResponder(field))
         field.insertText("First question", replacementRange: NSRange(location: 0, length: 0))
         field.keyDown(with: Key.returnKey.event(in: panel))
-        try await AskFirstSendTests.waitForAsk { session.preview?.text == "Working" && field.string.isEmpty }
+        try await AskFirstSendTests.waitForAsk {
+            session.preview?.text == "Working" && field.string.isEmpty && !session.isSending
+        }
         let chat = try #require(controller.chatID)
         field.insertText("Keep this draft", replacementRange: NSRange(location: 0, length: 0))
         await session.attachFiles(in: panel)
@@ -1215,7 +1217,9 @@ import Testing
         type("What did we promise Dev?")
         composer.keyDown(with: Key.returnKey.event(in: window))
         try await waitForStore { await service.isHeld }
-        try await waitForAsk { session.preview != nil && composer.string.isEmpty }
+        // The send holds the composer until it has enqueued the reply and refreshed the recent chats, which can be
+        // after the preview shows; attaching before then does nothing, as the attach guard says (issue #209).
+        try await waitForAsk { session.preview != nil && composer.string.isEmpty && !session.isSending }
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
         await session.attachFiles(in: window)
@@ -1314,7 +1318,7 @@ import Testing
         try await waitForAsk { composer() != nil }
         try send("First question")
         try await waitForStore { await service.isHeld }
-        try await waitForAsk { session.preview != nil && composer()?.string == "" }
+        try await waitForAsk { session.preview != nil && composer()?.string == "" && !session.isSending }
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
         await session.attachFiles(in: window)
@@ -1391,7 +1395,9 @@ import Testing
         send("What did we promise Dev?")
         try await waitForStore { await service.isHeld }
         await service.emit("Accepted partial")
-        try await waitForAsk { session.preview?.text == "Accepted partial" && composer.string.isEmpty }
+        try await waitForAsk {
+            session.preview?.text == "Accepted partial" && composer.string.isEmpty && !session.isSending
+        }
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
 
@@ -1674,6 +1680,34 @@ import Testing
     }
 
     @Suite @MainActor struct Attachments {
+        /// Attach while the first send is still finishing keeps the chosen files for the next message instead of
+        /// dropping them (issue #209).
+        @Test func filesChosenWhileTheFirstSendFinishesWaitForTheNextMessage() async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            let file = fixture.support.appending(path: "later.txt")
+            try Data("Later notes".utf8).write(to: file)
+            let runner = AskRunner(store: fixture.store, service: RecordingService(), tier: .essentials)
+            let session = AskSession(store: fixture.store, runner: runner, chooseFiles: { _ in [file] })
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
+                defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            session.draft = "First question"
+            let send = Task { await session.sendFirst { _ in } }
+            for _ in 0..<100 where !session.isSending { await Task.yield() }
+            try #require(session.isSending)
+            await session.attachFiles(in: window)
+            await send.value
+            #expect(!session.isSending && !session.isAttaching)
+            #expect(session.draftFiles.map(\.file.reference.name) == ["later.txt"])
+            let chatID = try #require(session.transcript?.thread.id)
+            let sent = try #require(try await fixture.store.conversation(id: chatID)?.selectedPath().first)
+            #expect(sent.text == "First question")
+            #expect(sent.attachments.isEmpty)
+        }
+
         @Test func chooserDraftSurvivesFileGrowthAndReopensAfterRetry() async throws {
             let fixture = try await TemporaryStore()
             defer { fixture.remove() }
