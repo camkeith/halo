@@ -74,7 +74,7 @@ import Testing
     @Test func failedQuitSaveOffersRetryCancelAndExplicitDiscard() async throws {
         let rig = try await HeadlessNotesRig()
         defer { rig.remove() }
-        let (session, other) = try await makeQuitSaveFail(in: rig)
+        let session = try await makeQuitSaveFail(in: rig)
         let alert = NoteTermination.failureAlert()
         #expect(alert.messageText == "Halo couldn't save your notes.")
         #expect(alert.buttons.map(\.title) == ["Try Again", "Cancel", "Quit Without Saving"])
@@ -90,18 +90,17 @@ import Testing
         #expect(replies == [false])
         #expect(choices == [.discard])
         #expect(session.view.string == "draft")
-        #expect(try await rig.body(session.noteID) == "")
+        #expect(try await rig.body(session.noteID) == "behind")
         #expect(termination.request { replies.append($0) } == .terminateLater)
         try await waitForCondition { replies.count == 2 }
         #expect(replies == [false, true])
         #expect(choices.isEmpty)
-        try await rig.store.deleteNoteNow(id: other)
     }
 
     @Test func repeatedQuitDuringFailureCannotDiscardTheDraft() async throws {
         let rig = try await HeadlessNotesRig()
         defer { rig.remove() }
-        let (session, other) = try await makeQuitSaveFail(in: rig)
+        let session = try await makeQuitSaveFail(in: rig)
         var replies: [Bool] = []
         var repeatedReplies: [Bool] = []
         var repeatedRequest: NSApplication.TerminateReply?
@@ -123,20 +122,23 @@ import Testing
         #expect(repeatedReplies.isEmpty)
         #expect(promptCount == 1)
         #expect(session.view.string == "draft")
-        try await rig.store.deleteNoteNow(id: other)
+        // The text behind the editor is gone, so the draft can save on the note's current base.
+        try await rig.store.commitNote(
+            id: session.noteID, title: "Untitled", body: "", author: .owner, at: rig.now)
         #expect(request.request { replies.append($0) } == .terminateLater)
         try await waitForCondition { replies.count == 2 }
         #expect(replies == [false, true])
         #expect(try await rig.body(session.noteID) == "draft")
     }
 
-    private func makeQuitSaveFail(in rig: HeadlessNotesRig) async throws -> (NoteSession, String) {
+    private func makeQuitSaveFail(in rig: HeadlessNotesRig) async throws -> NoteSession {
         let id = try await rig.coordinator.newNote(folderID: nil)
         let session = try await rig.open(id)
         session.view.insert("draft")
-        try await rig.store.commitNote(id: id, title: "Untitled 2", body: "", author: .owner, at: rig.now)
-        let other = try await rig.store.createNote(title: "Untitled", at: rig.now)
-        return (session, other)
+        // The stored text changed. A save must not write the draft over it. A rename that leaves the text alone
+        // is saved on the new base instead (NoteSession.movedBase).
+        try await rig.store.commitNote(id: id, title: "Untitled", body: "behind", author: .owner, at: rig.now)
+        return session
     }
 
     @Test func failedSaveKeepsDraftOnClose() async throws {
@@ -148,9 +150,8 @@ import Testing
         session.view.insert("draft", runs: runs)
         try #require(session.hasPendingEdits)
 
-        // Take the session's original title, so only its commit fails while reads and deletes still work.
-        try await rig.store.commitNote(id: id, title: "Untitled 2", body: "", author: .owner, at: rig.now)
-        let other = try await rig.store.createNote(title: "Untitled", at: rig.now)
+        // Text changed behind the editor, so the draft's commit fails while reads and deletes still work.
+        try await rig.store.commitNote(id: id, title: "Untitled", body: "behind", author: .owner, at: rig.now)
         #expect(!(await rig.coordinator.flushAll()))
         await #expect(throws: StoreError.invalidJournal) {
             try await rig.coordinator.rename(noteID: id, to: "Should not save")
@@ -160,10 +161,10 @@ import Testing
         #expect(session.hasPendingEdits)
         #expect(session.view.string == "draft")
         #expect(session.view.taintRuns == runs)
-        #expect(try await rig.body(id) == "")
-        #expect(try await rig.store.noteRecord(id: id)?.title == "Untitled 2")
+        #expect(try await rig.body(id) == "behind")
+        #expect(try await rig.store.noteRecord(id: id)?.title == "Untitled")
 
-        try await rig.store.deleteNoteNow(id: other)
+        try await rig.store.commitNote(id: id, title: "Untitled", body: "", author: .owner, at: rig.now)
         // Reopening after a failed close must carry the draft into the new editor, not reload stale text.
         let reopened = try await rig.open(id)
         #expect(reopened.view.string == "draft")
