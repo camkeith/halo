@@ -160,8 +160,9 @@ import Testing
     /// time passed them.
     private func toneAfterStart(_ rig: HubRig, _ client: CaptureClient) async throws {
         try client.start()
-        // Read after `start()`, so every stamped cycle follows the start instant however slow `start()` runs
-        // (ThreadSanitizer); read before it, the instant could land after the tone and the first recording hear none.
+        // Anchors are one tick apart, so they cover about a microsecond. Read after `start()` returns.
+        // Read before it, and a slow `start()` (ThreadSanitizer, or a busy main thread) puts the start
+        // instant after those anchors: the recording is placed past the tone and hears none of it.
         let started = mach_absolute_time()
         await rig.step(40, hostTimes: { started + 1 + UInt64($0) })
         while milliseconds(from: started + 40 + Self.period, to: mach_absolute_time()) < 30 {
@@ -211,8 +212,10 @@ import Testing
     @Test func aRePressDuringAPendingFinishStartsAtTheNewKeyDown() async throws {
         let rig = HubRig(signal: Self.earlyTone)
         let dictation = rig.hub.client(role: .dictation)
-        let started = mach_absolute_time()
         try dictation.start()
+        // Same burst as `toneAfterStart`: stamp it after `start()` returns, so this recording's tone
+        // stays after its start instant when `start()` is slow.
+        let started = mach_absolute_time()
         let first = Recording(dictation.beginRecording())
         await rig.step(40, hostTimes: { started + 1 + UInt64($0) })
         // An instant no cycle covers yet, so the finish waits.
