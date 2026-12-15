@@ -105,6 +105,22 @@ import Testing
             ])
     }
 
+    /// The pane reads VoiceOver into the same sentence (issue #134). Control and Option stays selected.
+    @Test func voiceOverReachesTheSecureInputSentence() {
+        var report = OnboardingFixtures.granted
+        report.secureInput = true
+        report.secureInputApp = "1Password"
+        var inputs = Self.inputs(report: report) { $0.key = .controlOption }
+        inputs.voiceOverRunning = true
+        let state = Self.state(inputs)
+        #expect(state.key == .controlOption)
+        #expect(state.voiceOverRunning)
+        #expect(
+            state.statusRows.map(\.text) == [
+                "1Password has secure input on. Halo won't type into password fields."
+            ])
+    }
+
     @Test func listenerFailed() {
         var inputs = Self.inputs()
         inputs.listener = .failed

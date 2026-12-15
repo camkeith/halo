@@ -231,7 +231,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
-            dictationKey: dictation.settings.instructedKey(globeActs: globeActs),
+            dictationKey: advertisedDictationKey,
             voiceOver: voiceOver, environment: environment,
             microphone: dictation.settings.microphone, microphoneName: dictation.settings.microphoneName,
             ledger: ledger, routedAround: routedAround, modelDownloadsOffline: installs.isOffline,
@@ -242,11 +242,22 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// The Globe key does something other than Do Nothing.
     private var globeActs: Bool { monitor.report.globe != .doNothing }
 
-    /// The shortcut sheet for the instructed key (add-onboarding-shortcuts D10).
+    /// The key the steps name. VoiceOver reserves Control and Option, including the Fn fallback, so a working
+    /// stored key is named instead. A stored Control and Option key stays, and the steps say it is reserved
+    /// (issue #134). The stored key is unchanged.
+    private var advertisedDictationKey: DictationKey {
+        let instructed = dictation.settings.instructedKey(globeActs: globeActs)
+        guard voiceOver else { return instructed }
+        return dictation.settings.availableInstructionKey(voiceOverRunning: true) ?? instructed
+    }
+
+    /// The shortcut sheet for the instructed key (add-onboarding-shortcuts D10). While VoiceOver runs, Hold and
+    /// Lock name the reservation instead of advertising Control and Option (issue #134).
     private var sheet: ShortcutSheet {
         _ = shortcutsTick
         return ShortcutSheetInputs.make(
-            settings: dictation.settings, globeActs: globeActs, lookup: dictation.lookup(), registry: .shipping)
+            settings: dictation.settings, globeActs: globeActs, lookup: dictation.lookup(), registry: .shipping,
+            voiceOverRunning: voiceOver)
     }
 
     private var shortcutsInputs: ShortcutsInputs {
