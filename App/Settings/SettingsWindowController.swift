@@ -733,7 +733,7 @@ private struct DictationHost: View {
     }
 
     var body: some View {
-        let inputs = Self.withReduceMotion(live.reduceMotion) {
+        var inputs = Self.withReduceMotion(live.reduceMotion) {
             SettingsInputs(
                 settings: sources.settings, personalization: sources.personalization, report: sources.report(),
                 environment: live.environment,
@@ -745,6 +745,8 @@ private struct DictationHost: View {
                 lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
                 shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
         }
+        // Read again when VoiceOver changes: that observation bumps `shortcutsRevision` (issue #134).
+        inputs.voiceOverRunning = NSWorkspace.shared.isVoiceOverEnabled
         let _ = live.shortcutsRevision
         var state = SettingsInputs.makeState(inputs)
         state.alsoAddToToday = sources.notes.dictationToToday

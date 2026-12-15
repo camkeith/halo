@@ -13,6 +13,9 @@ import SwiftUI
 struct SettingsInputs: Equatable {
     var report: HealthReport
     var listener: ListenerState = .listening
+    /// VoiceOver is running. Control and Option is reserved, so Secure Input must not say that chord still works
+    /// (issue #134).
+    var voiceOverRunning = false
     var backgroundDelivery: BackgroundDelivery = .unknown
     /// Halo's inactive time in total since the listener started, in seconds (D3 "Delivery evidence").
     var inactiveSeconds: TimeInterval = 0
@@ -151,6 +154,7 @@ struct SettingsInputs: Equatable {
                 osVersion: osVersion(report.osVersion), accessBehavior: report.clipboard),
             secureInput: report.secureInput,
             secureInputApp: report.secureInputApp,
+            voiceOverRunning: inputs.voiceOverRunning,
             key: S.Key(rawValue: inputs.key.rawValue) ?? .fn,
             keyBehavior: S.KeyBehavior(rawValue: inputs.keyBehavior.rawValue) ?? .hold,
             controlOption: inputs.controlOption,

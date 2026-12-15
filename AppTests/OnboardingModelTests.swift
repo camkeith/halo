@@ -2148,6 +2148,62 @@ import Testing
         #expect(try #require(harness.model.state.shortcuts).keyConflict == nil)
     }
 
+    /// The shortcut list must not offer Control and Option as Hold or Lock while VoiceOver runs (issue #134).
+    /// The stored key stays Control and Option, and the caps stay so the list still describes the choice.
+    @Test func voiceOverAnnotatesTheShortcutSheetAndKeepsTheStoredKey() throws {
+        let harness = Harness(
+            step: .shortcuts,
+            configureDictation: { dictation, settings in
+                dictation.voiceOver = true
+                settings.key = .controlOption
+            })
+        defer { harness.cleanUp() }
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.keyConflict == .voiceOver)
+        #expect(harness.settings.key == .controlOption)
+        #expect(step.rows.first { $0.id == "hold" }?.condition == "VoiceOver uses these keys")
+        #expect(step.rows.first { $0.id == "lock" }?.condition == "VoiceOver uses these keys")
+        #expect(step.rows.first { $0.id == "hold" }?.caps.map(\.label) == ["control", "option"])
+        #expect(step.sheet.menuSubtitle == "VoiceOver uses\nControl and Option")
+    }
+
+    /// Fn with the Control and Option fallback: VoiceOver blocks the fallback, so Try it names Fn (issue #134).
+    /// Turning VoiceOver off restores the usual Control and Option instruction without changing the stored key.
+    @Test func voiceOverAdvertisesFnWhenControlAndOptionIsOnlyTheFallback() {
+        let harness = Harness(
+            step: .tryIt, configure: { $0.fnUsage = 2 },
+            configureDictation: { dictation, settings in
+                dictation.voiceOver = true
+                settings.key = .fn
+                settings.controlOption = true
+            })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.key == .fn)
+        #expect(harness.model.state.headline == "Hold Fn and say hello.")
+        harness.dictation.voiceOver = false
+        harness.model.applicationDidBecomeActive()
+        #expect(harness.model.state.headline == "Hold Control and Option and say hello.")
+        #expect(harness.settings.key == .fn)
+    }
+
+    /// Right Option still starts dictation while VoiceOver runs (issue #134).
+    @Test func voiceOverKeepsARightOptionInstruction() throws {
+        let harness = Harness(
+            step: .tryIt,
+            configureDictation: { dictation, settings in
+                dictation.voiceOver = true
+                settings.key = .rightOption
+            })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.key == .rightOption)
+        #expect(harness.model.state.headline == "Hold Right Option and say hello.")
+        harness.model.actions.perform(.skip, asPrimary: false)
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.keyConflict == nil)
+        #expect(step.sheet.menuSubtitle == "Hold Right Option\ndouble-tap to lock")
+        #expect(step.rows.first { $0.id == "hold" }?.condition == nil)
+    }
+
     @Test func activationReadsVoiceOverAgain() throws {
         let harness = Harness(step: .shortcuts)
         defer { harness.cleanUp() }
