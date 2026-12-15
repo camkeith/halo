@@ -106,10 +106,7 @@ public struct MainWindowView: View {
 
     /// Ask routes inside its owner so its first send can dock the existing composer instead of replacing it.
     private var stackPath: Binding<[LibraryRoute]> {
-        if ownsAsk { return .constant([]) }
-        return Binding(
-            get: { ownsAsk ? [] : state.path },
-            set: { if !ownsAsk { state.path = $0 } })
+        ownsAsk ? .constant([]) : $state.path
     }
 
     private var ownsAsk: Bool {
