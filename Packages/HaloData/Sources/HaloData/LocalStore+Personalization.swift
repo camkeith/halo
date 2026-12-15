@@ -43,7 +43,9 @@ extension LocalStore {
     /// Every candidate, dismissed ones included, most recently seen first.
     public func learnCandidates() async throws -> [LearnCandidateRecord] {
         try await withDatabase { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM learn_candidate ORDER BY last_seen_at DESC, id").map {
+            try Row.fetchAll(
+                db, sql: "SELECT * FROM learn_candidate WHERE trashed_at IS NULL ORDER BY last_seen_at DESC, id"
+            ).map {
                 try LearnCandidateRecord(row: $0)
             }
         }
@@ -54,7 +56,9 @@ extension LocalStore {
     }
 
     private static func entryRows(_ db: Database) throws -> [DictionaryEntryRecord] {
-        try Row.fetchAll(db, sql: "SELECT * FROM dictionary_entry ORDER BY created_at, id").map {
+        try Row.fetchAll(
+            db, sql: "SELECT * FROM dictionary_entry WHERE trashed_at IS NULL ORDER BY created_at, id"
+        ).map {
             try DictionaryEntryRecord(row: $0)
         }
     }
@@ -63,21 +67,37 @@ extension LocalStore {
         let rows =
             if let entryID {
                 try Row.fetchAll(
-                    db, sql: "SELECT * FROM dictionary_alias WHERE entry_id = ? ORDER BY rowid", arguments: [entryID])
+                    db,
+                    sql: """
+                        SELECT * FROM dictionary_alias
+                        WHERE entry_id = ? AND trashed_at IS NULL ORDER BY rowid
+                        """,
+                    arguments: [entryID])
             } else {
-                try Row.fetchAll(db, sql: "SELECT * FROM dictionary_alias ORDER BY entry_id, rowid")
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT dictionary_alias.* FROM dictionary_alias
+                        JOIN dictionary_entry ON dictionary_entry.id = dictionary_alias.entry_id
+                        WHERE dictionary_alias.trashed_at IS NULL AND dictionary_entry.trashed_at IS NULL
+                        ORDER BY dictionary_alias.entry_id, dictionary_alias.rowid
+                        """)
             }
         return try rows.map { try DictionaryAliasRecord(row: $0) }
     }
 
     private static func tombstoneRows(_ db: Database) throws -> [VocabularyTombstoneRecord] {
-        try Row.fetchAll(db, sql: "SELECT * FROM vocabulary_tombstone ORDER BY created_at, id").map {
+        try Row.fetchAll(
+            db, sql: "SELECT * FROM vocabulary_tombstone WHERE trashed_at IS NULL ORDER BY created_at, id"
+        ).map {
             try VocabularyTombstoneRecord(row: $0)
         }
     }
 
     private static func snippetRows(_ db: Database) throws -> [SnippetRecord] {
-        try Row.fetchAll(db, sql: "SELECT * FROM snippet ORDER BY created_at, id").map { try SnippetRecord(row: $0) }
+        try Row.fetchAll(db, sql: "SELECT * FROM snippet WHERE trashed_at IS NULL ORDER BY created_at, id").map {
+            try SnippetRecord(row: $0)
+        }
     }
 
     // MARK: Journaled dictionary writes
@@ -115,7 +135,9 @@ extension LocalStore {
         return try await withWrite { db in
             let key = try Self.termKey(term)
             if let existing = try String.fetchOne(
-                db, sql: "SELECT term FROM dictionary_entry WHERE folded = ? AND id != ?", arguments: [key, id])
+                db,
+                sql: "SELECT term FROM dictionary_entry WHERE folded = ? AND id != ? AND trashed_at IS NULL",
+                arguments: [key, id])
             {
                 throw StoreError.duplicate(existingTerm: existing)
             }
@@ -127,7 +149,9 @@ extension LocalStore {
             if let aliases {
                 let wanted = try aliases.map(Self.termKey)
                 let current = try Row.fetchAll(
-                    db, sql: "SELECT id, folded FROM dictionary_alias WHERE entry_id = ?", arguments: [id])
+                    db,
+                    sql: "SELECT id, folded FROM dictionary_alias WHERE entry_id = ? AND trashed_at IS NULL",
+                    arguments: [id])
                 for row in current where !wanted.contains(row["folded"]) {
                     try journal.delete(db, .dictionaryAlias, id: row["id"])
                 }
@@ -202,7 +226,9 @@ extension LocalStore {
             var journal = PersonalizationJournal()
             let key = try Self.termKey(term)
             let entryID =
-                try String.fetchOne(db, sql: "SELECT id FROM dictionary_entry WHERE folded = ?", arguments: [key])
+                try String.fetchOne(
+                    db, sql: "SELECT id FROM dictionary_entry WHERE folded = ? AND trashed_at IS NULL",
+                    arguments: [key])
                 ?? Self.insertEntry(db, &journal, term: term, source: .manual, starred: false, stamp: stamp)
             if let alias, try Self.termKey(alias) != key {
                 _ = try Self.upsertAlias(
@@ -248,8 +274,8 @@ extension LocalStore {
         }
     }
 
-    /// Removes learned entries (with their aliases), learned aliases on other entries, every candidate and every
-    /// tombstone, in one undoable set (D16).
+    /// Moves learned entries (with their aliases), learned aliases on other entries, every candidate and every
+    /// tombstone to Trash, in one undoable set (issue 169). Words the user added stay.
     public func clearLearned(author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date())
         async throws -> String?
     {
@@ -257,33 +283,40 @@ extension LocalStore {
         return try await withWrite { db in
             var journal = PersonalizationJournal()
             let aliasIDs = try String.fetchAll(
-                db, sql: "SELECT id FROM dictionary_alias WHERE source = 'learned' ORDER BY rowid")
+                db,
+                sql: """
+                    SELECT id FROM dictionary_alias
+                    WHERE source = 'learned' AND trashed_at IS NULL ORDER BY rowid
+                    """)
             for id in aliasIDs {
-                try journal.delete(db, .dictionaryAlias, id: id)
+                try journal.trash(db, .dictionaryAlias, id: id, at: stamp)
             }
             let entryIDs = try String.fetchAll(
-                db, sql: "SELECT id FROM dictionary_entry WHERE source = 'learned' ORDER BY rowid")
+                db,
+                sql: "SELECT id FROM dictionary_entry WHERE source = 'learned' AND trashed_at IS NULL ORDER BY rowid")
             for id in entryIDs {
-                try Self.removeEntry(db, &journal, id: id)
+                try Self.trashEntry(db, &journal, id: id, at: stamp)
             }
-            try Self.removeAll(db, &journal, .learnCandidate)
-            try Self.removeAll(db, &journal, .vocabularyTombstone)
+            try Self.trashAll(db, &journal, .learnCandidate, at: stamp)
+            try Self.trashAll(db, &journal, .vocabularyTombstone, at: stamp)
             return try Self.commitIfChanged(db, journal, "cleared-learned-words", author, turnID, stamp)
         }
     }
 
-    /// Removes every entry, alias, candidate and tombstone, in one undoable set (D16).
+    /// Moves every entry, alias, candidate and tombstone to Trash, in one undoable set (issue 169).
     public func deleteAllWords(author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date())
         async throws -> String?
     {
         let stamp = StoreTime.string(from: time)
         return try await withWrite { db in
             var journal = PersonalizationJournal()
-            for id in try String.fetchAll(db, sql: "SELECT id FROM dictionary_entry ORDER BY rowid") {
-                try Self.removeEntry(db, &journal, id: id)
+            for id in try String.fetchAll(
+                db, sql: "SELECT id FROM dictionary_entry WHERE trashed_at IS NULL ORDER BY rowid")
+            {
+                try Self.trashEntry(db, &journal, id: id, at: stamp)
             }
-            try Self.removeAll(db, &journal, .learnCandidate)
-            try Self.removeAll(db, &journal, .vocabularyTombstone)
+            try Self.trashAll(db, &journal, .learnCandidate, at: stamp)
+            try Self.trashAll(db, &journal, .vocabularyTombstone, at: stamp)
             return try Self.commitIfChanged(db, journal, "deleted-all-words", author, turnID, stamp)
         }
     }
@@ -331,7 +364,9 @@ extension LocalStore {
         return try await withWrite { db in
             let key = try Self.snippetKey(trigger, expansion: expansion)
             if let existing = try String.fetchOne(
-                db, sql: "SELECT trigger_phrase FROM snippet WHERE folded = ? AND id != ?", arguments: [key, id])
+                db,
+                sql: "SELECT trigger_phrase FROM snippet WHERE folded = ? AND id != ? AND trashed_at IS NULL",
+                arguments: [key, id])
             {
                 throw StoreError.duplicate(existingTerm: existing)
             }
@@ -352,16 +387,54 @@ extension LocalStore {
         }
     }
 
+    /// One snippet is deleted through the journal. Several at once move to Trash (issue 169).
     public func removeSnippets(
         ids: [String], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await withWrite { db in
             var journal = PersonalizationJournal()
+            if ids.count > 1 {
+                for id in ids {
+                    try journal.trash(db, .snippet, id: id, at: stamp)
+                }
+                return try Self.commitIfChanged(db, journal, "trashed-snippets", author, turnID, stamp)
+            }
             for id in ids {
                 try journal.delete(db, .snippet, id: id)
             }
             return try Self.commitIfChanged(db, journal, "removed-snippet", author, turnID, stamp)
+        }
+    }
+
+    /// Puts one trashed word, spelling, suggestion or snippet back. A word comes back with its spellings.
+    /// A live row that already has the same key throws `duplicate`.
+    @discardableResult
+    public func restorePersonalization(id: String, kind: TrashKind, at time: Date = Date()) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            let key: String
+            switch kind {
+            case .word:
+                key = "restored-word"
+                try Self.restoreEntry(db, &journal, id: id)
+            case .spelling:
+                key = "restored-spelling"
+                try Self.restoreAlias(db, &journal, id: id)
+            case .suggestion:
+                key = "restored-suggestion"
+                try Self.restoreCandidate(db, &journal, id: id)
+            case .snippet:
+                key = "restored-snippet"
+                try Self.restoreSnippet(db, &journal, id: id)
+            case .note, .meeting, .chat:
+                throw StoreError.invalidJournal
+            }
+            guard let set = try Self.commitIfChanged(db, journal, key, .owner, nil, stamp) else {
+                throw StoreError.invalidJournal
+            }
+            return set
         }
     }
 
@@ -376,7 +449,8 @@ extension LocalStore {
                 guard case .snippet(let trigger, let expansion) = row else { throw StoreError.invalidJournal }
                 let key = try Self.snippetKey(trigger, expansion: expansion)
                 let taken = try Bool.fetchOne(
-                    db, sql: "SELECT EXISTS (SELECT 1 FROM snippet WHERE folded = ?)", arguments: [key])
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM snippet WHERE folded = ? AND trashed_at IS NULL)",
+                    arguments: [key])
                 if taken == true { continue }
                 try Self.insertSnippet(db, &journal, trigger: trigger, expansion: expansion, stamp: stamp)
             }
@@ -392,7 +466,10 @@ extension LocalStore {
         try await withWrite { db in
             for id in entryIDs {
                 try db.execute(
-                    sql: "UPDATE dictionary_entry SET hit_count = hit_count + 1, last_used_at = ? WHERE id = ?",
+                    sql: """
+                        UPDATE dictionary_entry SET hit_count = hit_count + 1, last_used_at = ?
+                        WHERE id = ? AND trashed_at IS NULL
+                        """,
                     arguments: [stamp, id])
             }
         }
@@ -401,7 +478,9 @@ extension LocalStore {
     public func recordSnippetUse(ids: [String]) async throws {
         try await withWrite { db in
             for id in ids {
-                try db.execute(sql: "UPDATE snippet SET use_count = use_count + 1 WHERE id = ?", arguments: [id])
+                try db.execute(
+                    sql: "UPDATE snippet SET use_count = use_count + 1 WHERE id = ? AND trashed_at IS NULL",
+                    arguments: [id])
             }
         }
     }
@@ -413,7 +492,11 @@ extension LocalStore {
         return try await withWrite { db in
             let key = try Self.termKey(wrong)
             if let row = try Row.fetchOne(
-                db, sql: "SELECT id, count, dismissed FROM learn_candidate WHERE wrong_folded = ? AND right_text = ?",
+                db,
+                sql: """
+                    SELECT id, count, dismissed FROM learn_candidate
+                    WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
+                    """,
                 arguments: [key, right])
             {
                 let dismissed: Int = row["dismissed"]
@@ -464,7 +547,8 @@ extension LocalStore {
     }
 
     private static func entryID(_ db: Database, key: String) throws -> String? {
-        try String.fetchOne(db, sql: "SELECT id FROM dictionary_entry WHERE folded = ?", arguments: [key])
+        try String.fetchOne(
+            db, sql: "SELECT id FROM dictionary_entry WHERE folded = ? AND trashed_at IS NULL", arguments: [key])
     }
 
     private static func insertEntry(
@@ -473,7 +557,7 @@ extension LocalStore {
     ) throws -> String {
         let key = try termKey(term)
         if let existing = try String.fetchOne(
-            db, sql: "SELECT term FROM dictionary_entry WHERE folded = ?", arguments: [key])
+            db, sql: "SELECT term FROM dictionary_entry WHERE folded = ? AND trashed_at IS NULL", arguments: [key])
         {
             throw StoreError.duplicate(existingTerm: existing)
         }
@@ -497,7 +581,12 @@ extension LocalStore {
     ) throws -> String {
         let key = try termKey(text)
         if let existing = try String.fetchOne(
-            db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND folded = ?", arguments: [entryID, key])
+            db,
+            sql: """
+                SELECT id FROM dictionary_alias
+                WHERE entry_id = ? AND folded = ? AND trashed_at IS NULL
+                """,
+            arguments: [entryID, key])
         {
             if countSighting {
                 try journal.track(db, .dictionaryAlias, id: existing) {
@@ -533,11 +622,143 @@ extension LocalStore {
                 db, &journal, entryID: entryID, text: pair.wrong, source: .learned, via: via, stamp: stamp)
         }
         let candidates = try String.fetchAll(
-            db, sql: "SELECT id FROM learn_candidate WHERE wrong_folded = ? AND right_text = ?",
+            db,
+            sql: """
+                SELECT id FROM learn_candidate
+                WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
+                """,
             arguments: [wrongKey, pair.right])
         for id in candidates {
             try journal.delete(db, .learnCandidate, id: id)
         }
+    }
+
+    private static func trashEntry(
+        _ db: Database, _ journal: inout PersonalizationJournal, id: String, at stamp: String
+    ) throws {
+        let aliasIDs = try String.fetchAll(
+            db,
+            sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND trashed_at IS NULL ORDER BY rowid",
+            arguments: [id])
+        for aliasID in aliasIDs {
+            try journal.trash(db, .dictionaryAlias, id: aliasID, at: stamp)
+        }
+        try journal.trash(db, .dictionaryEntry, id: id, at: stamp)
+    }
+
+    private static func trashAll(
+        _ db: Database, _ journal: inout PersonalizationJournal, _ kind: PersonalizationKind, at stamp: String
+    ) throws {
+        for id in try String.fetchAll(
+            db, sql: "SELECT id FROM \(kind.table) WHERE trashed_at IS NULL ORDER BY rowid")
+        {
+            try journal.trash(db, kind, id: id, at: stamp)
+        }
+    }
+
+    private static func restoreEntry(_ db: Database, _ journal: inout PersonalizationJournal, id: String) throws {
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT term, folded, trashed_at FROM dictionary_entry WHERE id = ?", arguments: [id])
+        else { throw StoreError.invalidJournal }
+        let trashed: String? = row["trashed_at"]
+        guard trashed != nil else { throw StoreError.invalidJournal }
+        let folded: String = row["folded"]
+        if let existing = try String.fetchOne(
+            db, sql: "SELECT term FROM dictionary_entry WHERE folded = ? AND id != ? AND trashed_at IS NULL",
+            arguments: [folded, id])
+        {
+            throw StoreError.duplicate(existingTerm: existing)
+        }
+        let aliases = try Row.fetchAll(
+            db, sql: "SELECT id, text, folded FROM dictionary_alias WHERE entry_id = ? AND trashed_at IS NOT NULL",
+            arguments: [id])
+        for alias in aliases {
+            let aliasFolded: String = alias["folded"]
+            if let existing = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT text FROM dictionary_alias
+                    WHERE entry_id = ? AND folded = ? AND trashed_at IS NULL
+                    """,
+                arguments: [id, aliasFolded])
+            {
+                throw StoreError.duplicate(existingTerm: existing)
+            }
+        }
+        try journal.untrash(db, .dictionaryEntry, id: id)
+        for alias in aliases {
+            try journal.untrash(db, .dictionaryAlias, id: alias["id"])
+        }
+    }
+
+    private static func restoreAlias(_ db: Database, _ journal: inout PersonalizationJournal, id: String) throws {
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT entry_id, text, folded, trashed_at FROM dictionary_alias WHERE id = ?",
+                arguments: [id])
+        else { throw StoreError.invalidJournal }
+        let trashed: String? = row["trashed_at"]
+        guard trashed != nil else { throw StoreError.invalidJournal }
+        let entryID: String = row["entry_id"]
+        let folded: String = row["folded"]
+        let entryLive =
+            try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_entry WHERE id = ? AND trashed_at IS NULL)",
+                arguments: [entryID]) ?? false
+        guard entryLive else { throw StoreError.invalidJournal }
+        if let existing = try String.fetchOne(
+            db,
+            sql: """
+                SELECT text FROM dictionary_alias
+                WHERE entry_id = ? AND folded = ? AND id != ? AND trashed_at IS NULL
+                """,
+            arguments: [entryID, folded, id])
+        {
+            throw StoreError.duplicate(existingTerm: existing)
+        }
+        try journal.untrash(db, .dictionaryAlias, id: id)
+    }
+
+    private static func restoreCandidate(_ db: Database, _ journal: inout PersonalizationJournal, id: String) throws {
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT wrong_folded, right_text, trashed_at FROM learn_candidate WHERE id = ?",
+                arguments: [id])
+        else { throw StoreError.invalidJournal }
+        let trashed: String? = row["trashed_at"]
+        guard trashed != nil else { throw StoreError.invalidJournal }
+        let wrong: String = row["wrong_folded"]
+        let right: String = row["right_text"]
+        let taken =
+            try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (
+                      SELECT 1 FROM learn_candidate
+                      WHERE wrong_folded = ? AND right_text = ? AND id != ? AND trashed_at IS NULL
+                    )
+                    """,
+                arguments: [wrong, right, id]) ?? false
+        if taken { throw StoreError.duplicate(existingTerm: right) }
+        try journal.untrash(db, .learnCandidate, id: id)
+    }
+
+    private static func restoreSnippet(_ db: Database, _ journal: inout PersonalizationJournal, id: String) throws {
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT trigger_phrase, folded, trashed_at FROM snippet WHERE id = ?", arguments: [id])
+        else { throw StoreError.invalidJournal }
+        let trashed: String? = row["trashed_at"]
+        guard trashed != nil else { throw StoreError.invalidJournal }
+        let folded: String = row["folded"]
+        if let existing = try String.fetchOne(
+            db, sql: "SELECT trigger_phrase FROM snippet WHERE folded = ? AND id != ? AND trashed_at IS NULL",
+            arguments: [folded, id])
+        {
+            throw StoreError.duplicate(existingTerm: existing)
+        }
+        try journal.untrash(db, .snippet, id: id)
     }
 
     private static func removeEntry(_ db: Database, _ journal: inout PersonalizationJournal, id: String) throws {
@@ -564,7 +785,8 @@ extension LocalStore {
         let expansion = SnippetFold.cleanExpansion(expansion)
         let key = try snippetKey(trigger, expansion: expansion)
         if let existing = try String.fetchOne(
-            db, sql: "SELECT trigger_phrase FROM snippet WHERE folded = ?", arguments: [key])
+            db, sql: "SELECT trigger_phrase FROM snippet WHERE folded = ? AND trashed_at IS NULL",
+            arguments: [key])
         {
             throw StoreError.duplicate(existingTerm: existing)
         }
@@ -587,7 +809,11 @@ extension LocalStore {
         let termKey = TermFold.key(term)
         for span in spans {
             let ids = try String.fetchAll(
-                db, sql: "SELECT id FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?",
+                db,
+                sql: """
+                    SELECT id FROM vocabulary_tombstone
+                    WHERE span_folded = ? AND term_folded = ? AND trashed_at IS NULL
+                    """,
                 arguments: [TermFold.key(span), termKey])
             for id in ids {
                 try journal.delete(db, .vocabularyTombstone, id: id)

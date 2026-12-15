@@ -10,6 +10,11 @@ struct TrashView: View {
     let actions: LibraryActions
     @State private var hoveredRowID: String?
 
+    static func restoreTitle(_ rows: [TrashRowState]) -> String {
+        guard !rows.isEmpty else { return "Restore" }
+        return rows.allSatisfy(\.kind.usesPutBack) ? "Put Back" : "Restore"
+    }
+
     var body: some View {
         let rows = state.trashRows
         if rows.isEmpty {
@@ -31,7 +36,7 @@ struct TrashView: View {
             .contextMenu(forSelectionType: String.self) { ids in
                 let rows = state.restorableTrashRows(in: ids)
                 if !rows.isEmpty {
-                    Button(rows.first?.kind == .chat ? "Put Back" : "Restore") { actions.restore(rows.map(\.id)) }
+                    Button(Self.restoreTitle(rows)) { actions.restore(rows.map(\.id)) }
                 }
                 if rows.count == 1, let row = rows.first {
                     Button("Delete Now…") { state.alert = .deleteNow(id: row.itemID, kind: row.kind) }
@@ -64,7 +69,7 @@ struct TrashToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         let rows = state.restorableTrashRows(in: state.selection)
-        let restoreTitle = rows.first?.kind == .chat ? "Put Back" : "Restore"
+        let restoreTitle = TrashView.restoreTitle(rows)
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 actions.restore(rows.map(\.id))

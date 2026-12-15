@@ -105,7 +105,7 @@ import Testing
             #expect(try await store.aliases().map(\.text) == ["Shivon"])
             #expect(try await store.learnCandidates().isEmpty)
             #expect(try await store.tombstones().isEmpty)
-            #expect(try await store.changeMessage(id: set) == "Cleared learned words")
+            #expect(try await store.changeMessage(id: set) == "Moved learned words to Trash")
             #expect(try await store.undoChangeSet(set).state == .undone)
             #expect(try await personalDump(store) == before)
         }
@@ -292,6 +292,112 @@ import Testing
         let alias = try #require(try await second.aliases(entryID: entry.id).first)
         #expect(alias.text == "Shivon")
         #expect(alias.source == .manual)
+    }
+
+    @Test func clearLearnedMovesRowsToTrashAndPutBackRestoresSpellings() async throws {
+        try await withPersonalStore { store in
+            try await seedMixed(store)
+            let when = try #require(StoreTime.date(from: "2026-01-01T00:00:00Z"))
+            let set = try #require(try await store.clearLearned(at: when))
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
+            #expect(try await store.aliases().map(\.text) == ["Shivon"])
+            #expect(try await store.learnCandidates().isEmpty)
+            #expect(try await store.tombstones().isEmpty)
+            let trash = try await store.trashRows()
+            #expect(Set(trash.map(\.kind)) == Set([TrashKind.word, .spelling, .suggestion]))
+            let word = try #require(trash.first { $0.kind == .word })
+            #expect(word.title == "Eoin")
+            let spelling = try #require(trash.first { $0.kind == .spelling })
+            #expect(spelling.title == "Chevonne")
+            #expect(trash.first { $0.kind == .suggestion }?.title == "Marid for Mairéad")
+            #expect(word.eraseAt == when.addingTimeInterval(StoreTime.retentionSeconds))
+
+            _ = try await store.restorePersonalization(id: word.id, kind: .word, at: when)
+            #expect(try await store.dictionaryEntries().map(\.term).sorted() == ["Eoin", "Siobhan"])
+            #expect(try await store.aliases(entryID: word.id).map(\.text) == ["Owen"])
+            _ = try await store.restorePersonalization(id: spelling.id, kind: .spelling, at: when)
+            #expect(try await store.aliases().map(\.text).sorted() == ["Chevonne", "Owen", "Shivon"])
+
+            try await store.undoChangeSet(set)
+            #expect(try await store.tombstones().count == 1)
+            #expect(try await store.learnCandidates().count == 1)
+        }
+    }
+
+    @Test func deleteAllWordsGoesToTrashAndALiveWordBlocksPutBack() async throws {
+        try await withPersonalStore { store in
+            _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
+            let when = try #require(StoreTime.date(from: "2026-01-01T00:00:00Z"))
+            _ = try #require(try await store.deleteAllWords(at: when))
+            #expect(try await store.dictionaryEntries().isEmpty)
+            let word = try #require(try await store.trashRows().first { $0.kind == .word })
+            #expect(word.title == "Siobhan")
+            _ = try await store.addWord(term: "Siobhan")
+            await #expect(throws: StoreError.duplicate(existingTerm: "Siobhan")) {
+                try await store.restorePersonalization(id: word.id, kind: .word, at: when)
+            }
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
+            #expect(try await store.trashRows().contains { $0.id == word.id })
+        }
+    }
+
+    @Test func oneSnippetDeletesAndSeveralMoveToTrashUntilPurge() async throws {
+        try await withPersonalStore { store in
+            _ = try await store.addSnippet(trigger: "address", expansion: "1 Main St")
+            _ = try await store.addSnippet(trigger: "sign", expansion: "Thanks")
+            let one = try #require(try await store.snippets().first { $0.trigger == "address" })
+            _ = try #require(try await store.removeSnippets(ids: [one.id]))
+            #expect(try await store.snippets().map(\.trigger) == ["sign"])
+            #expect(try await store.trashRows().isEmpty)
+            let kept = try #require(try await store.snippets().first)
+            _ = try await store.addSnippet(trigger: "phone", expansion: "555")
+            let phone = try #require(try await store.snippets().first { $0.trigger == "phone" })
+            let when = try #require(StoreTime.date(from: "2026-01-01T00:00:00Z"))
+            let bulk = try #require(try await store.removeSnippets(ids: [kept.id, phone.id], at: when))
+            #expect(try await store.snippets().isEmpty)
+            let trashed = try await store.trashRows().filter { $0.kind == .snippet }
+            #expect(Set(trashed.map(\.title)) == ["sign", "phone"])
+            _ = try await store.restorePersonalization(id: kept.id, kind: .snippet, at: when)
+            #expect(try await store.snippets().map(\.trigger) == ["sign"])
+            try await store.undoChangeSet(bulk)
+            #expect(Set(try await store.snippets().map(\.trigger)) == ["sign", "phone"])
+
+            _ = try #require(try await store.removeSnippets(ids: [kept.id, phone.id], at: when))
+            try await store.runRetention(at: try #require(StoreTime.date(from: "2026-01-30T23:59:59Z")))
+            #expect(try await store.trashRows().filter { $0.kind == .snippet }.count == 2)
+            try await store.runRetention(at: try #require(StoreTime.date(from: "2026-01-31T00:00:00Z")))
+            #expect(try await store.trashRows().isEmpty)
+            #expect(try await store.snippets().isEmpty)
+        }
+    }
+
+    @Test func emptyTrashAndDeleteNowEraseDictionaryRows() async throws {
+        try await withPersonalStore { store in
+            try await seedMixed(store)
+            _ = try #require(try await store.clearLearned())
+            let word = try #require(try await store.trashRows().first { $0.kind == .word })
+            #expect(try await store.deleteTrashedItem(id: word.id, kind: .word))
+            #expect(try await store.trashRows().contains { $0.kind == .word } == false)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.restorePersonalization(id: word.id, kind: .word)
+            }
+            #expect(try await store.trashRows().isEmpty == false)
+            _ = try await store.emptyTrash()
+            #expect(try await store.trashRows().isEmpty)
+            #expect(try await store.learnCandidates().isEmpty)
+            #expect(try await store.tombstones().isEmpty)
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
+        }
+    }
+
+    @Test func removingOneWordStillDeletesIt() async throws {
+        try await withPersonalStore { store in
+            _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
+            let entry = try #require(try await store.dictionaryEntries().first)
+            _ = try #require(try await store.removeWords(ids: [entry.id]))
+            #expect(try await store.dictionaryEntries().isEmpty)
+            #expect(try await store.trashRows().isEmpty)
+        }
     }
 }
 

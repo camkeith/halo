@@ -566,7 +566,12 @@ extension LocalStore {
     private static func isTombstoned(_ db: Database, _ pair: TombstonePair) throws -> Bool {
         try Bool.fetchOne(
             db,
-            sql: "SELECT EXISTS (SELECT 1 FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?)",
+            sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM vocabulary_tombstone
+                  WHERE span_folded = ? AND term_folded = ? AND trashed_at IS NULL
+                )
+                """,
             arguments: [pair.spanFold, pair.termFold]) ?? false
     }
 

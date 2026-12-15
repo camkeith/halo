@@ -16,7 +16,8 @@ enum RailMark: Equatable, Sendable {
         case .note: self = .square
         case .meeting: self = .ring
         // Chats live in Ask, never on the rail; the square is the written-words mark.
-        case .chat: self = .square
+        // Dictionary and snippet rows are Trash only.
+        case .chat, .word, .spelling, .suggestion, .snippet: self = .square
         }
     }
 }

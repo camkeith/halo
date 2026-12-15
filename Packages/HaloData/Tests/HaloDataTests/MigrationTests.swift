@@ -20,7 +20,7 @@ import Testing
     /// `migrationIdentifiers()` reads them in the order they were applied: the v1 train's registration order.
     private let identifiers = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
-        "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
+        "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing", "v9-dictionary-snippet-trash",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -455,7 +455,7 @@ import Testing
         try await store.open()
         let applied = try await store.migrationIdentifiers()
         #expect(applied == identifiers)
-        #expect(applied.last == "v8-speech-timing")
+        #expect(applied.last == "v9-dictionary-snippet-trash")
         let columns = timingColumns
         let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
             let row = try #require(
@@ -684,16 +684,30 @@ import Testing
             rawText: "a rough transcript", cleanedText: "A cleaned transcript.", bundleID: "com.apple.Notes",
             createdAt: Date())
         try await old.setCorrectedText(id: dictationID, text: "The synthetic blueshift dictation.")
-        _ = try await old.addWord(term: "Halocline", aliases: ["halo cline"], starred: true)
-        _ = try await old.addSnippet(trigger: "fixture signoff", expansion: "Thanks from the migration fixture.")
+        // v5 has no trashed_at. The current dictionary API writes that column, so this fixture inserts the v5 rows.
+        let stamp = StoreTime.string(from: Date())
+        try await old.withWrite { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO dictionary_entry (id, term, folded, source, starred, created_at)
+                    VALUES ('entry-halocline', 'Halocline', ?, 'manual', 1, ?)
+                    """,
+                arguments: [TermFold.key("Halocline"), stamp])
+            try db.execute(
+                sql: """
+                    INSERT INTO dictionary_alias (id, entry_id, text, folded, source, last_seen_at)
+                    VALUES ('alias-halocline', 'entry-halocline', 'halo cline', ?, 'manual', ?)
+                    """,
+                arguments: [TermFold.key("halo cline"), stamp])
+            try db.execute(
+                sql: """
+                    INSERT INTO snippet (id, trigger_phrase, folded, expansion, created_at, updated_at)
+                    VALUES ('snippet-signoff', 'fixture signoff', ?, 'Thanks from the migration fixture.', ?, ?)
+                    """,
+                arguments: [SnippetFold.key("fixture signoff"), stamp, stamp])
+        }
         let meetingID = try await old.insertMeeting(title: "Planning session", createdAt: Date())
         let dictation = try #require(try await old.dictation(id: dictationID))
-        let dictionary = try await old.dictionaryEntries()
-        let aliases = try await old.aliases()
-        let snippets = try await old.snippets()
-        try #require(dictionary.count == 1)
-        try #require(aliases.count == 1)
-        try #require(snippets.count == 1)
         #expect(try await old.search(.dictation, query: "blueshift") == [dictationID])
         await old.close()
 
@@ -704,6 +718,12 @@ import Testing
         let upgraded = fixture.store()
         try await upgraded.open()
         #expect(try await upgraded.migrationIdentifiers() == identifiers)
+        let dictionary = try await upgraded.dictionaryEntries()
+        let aliases = try await upgraded.aliases()
+        let snippets = try await upgraded.snippets()
+        #expect(dictionary.map(\.term) == ["Halocline"])
+        #expect(aliases.map(\.text) == ["halo cline"])
+        #expect(snippets.map(\.trigger) == ["fixture signoff"])
         #expect(try await upgraded.search(.meeting, query: "planning") == [meetingID])
         let meeting = try #require(try await upgraded.meeting(id: meetingID))
         #expect(meeting.title == "Planning session")

@@ -198,4 +198,20 @@ public enum TrashKind: String, Equatable, Sendable {
     /// A deleted meeting (add-meeting-capture D6).
     case meeting
     case chat
+    /// A dictionary entry moved to Trash (issue 169).
+    case word
+    /// A learned spelling whose word stayed (issue 169).
+    case spelling
+    /// A suggestion Clear Learned Words or Delete All Words moved to Trash (issue 169).
+    case suggestion
+    /// A snippet removed with other snippets (issue 169).
+    case snippet
+
+    /// A dictionary or snippet row, not a note, meeting or chat.
+    public var isPersonalization: Bool {
+        switch self {
+        case .word, .spelling, .suggestion, .snippet: true
+        case .note, .meeting, .chat: false
+        }
+    }
 }

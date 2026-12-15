@@ -89,9 +89,30 @@ public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
     case note
     case meeting
     case dictation
+    /// A dictionary word in Trash (issue 169). Not a library collection.
+    case word
+    /// A learned spelling in Trash whose word stayed.
+    case spelling
+    /// A dictionary suggestion in Trash.
+    case suggestion
+    /// A snippet in Trash.
+    case snippet
 
     /// Lower case singular, as row labels read it ("dictation").
     public var singular: String { rawValue }
+
+    /// Shown in Trash, and nowhere else in the library.
+    public var isTrashOnly: Bool {
+        switch self {
+        case .word, .spelling, .suggestion, .snippet: true
+        case .chat, .note, .meeting, .dictation: false
+        }
+    }
+
+    /// Trash uses Put Back for chats and for dictionary and snippet rows.
+    public var usesPutBack: Bool {
+        self == .chat || isTrashOnly
+    }
 
     /// Lower case plural, as sentences read it ("dictations").
     public var plural: String { rawValue + "s" }
@@ -114,6 +135,7 @@ public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
         case .note: .notes
         case .meeting: .meetings
         case .dictation: .dictations
+        case .word, .spelling, .suggestion, .snippet: .trash
         }
     }
 }
@@ -135,7 +157,7 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
 
     /// Item kinds whose section is shipped.
     public var visibleKinds: Set<ItemKind> {
-        Set(ItemKind.allCases.filter { shipped.contains($0.section) })
+        Set(ItemKind.allCases.filter { !$0.isTrashOnly && shipped.contains($0.section) })
     }
 
     /// Shipped sections in the fixed order. Home is dropped when no kind is visible, because it would be a

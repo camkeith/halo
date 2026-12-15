@@ -1309,7 +1309,8 @@ public enum ChangeMessage {
     public static let personalizationKeys: [String] = [
         "added-word", "edited-word", "starred-word", "removed-word", "learned-words", "taught-word",
         "imported-words", "cleared-learned-words", "deleted-all-words", "added-snippet", "edited-snippet",
-        "removed-snippet", "imported-snippets",
+        "removed-snippet", "trashed-snippets", "imported-snippets", "restored-word", "restored-spelling",
+        "restored-suggestion", "restored-snippet",
     ]
 
     /// The action name for "Undo <name>", or nil for a key without one.
@@ -1327,7 +1328,12 @@ public enum ChangeMessage {
         case "added-snippet": "Add Snippet"
         case "edited-snippet": "Edit Snippet"
         case "removed-snippet": "Remove Snippet"
+        case "trashed-snippets": "Remove Snippets"
         case "imported-snippets": "Import Snippets"
+        case "restored-word": "Put Back Word"
+        case "restored-spelling": "Put Back Spelling"
+        case "restored-suggestion": "Put Back Suggestion"
+        case "restored-snippet": "Put Back Snippet"
         case "trashed-chat": "Move Chat to Trash"
         case "restored-chat": "Put Back Chat"
         case "renamed-chat": "Rename Chat"
@@ -1405,12 +1411,17 @@ public enum ChangeMessage {
         case "learned-words": "Learned words"
         case "taught-word": "Taught a word"
         case "imported-words": "Imported words"
-        case "cleared-learned-words": "Cleared learned words"
-        case "deleted-all-words": "Deleted all words"
+        case "cleared-learned-words": "Moved learned words to Trash"
+        case "deleted-all-words": "Moved every word to Trash"
         case "added-snippet": "Added a snippet"
         case "edited-snippet": "Edited a snippet"
         case "removed-snippet": "Removed a snippet"
+        case "trashed-snippets": "Moved snippets to Trash"
         case "imported-snippets": "Imported snippets"
+        case "restored-word": "Put back a word"
+        case "restored-spelling": "Put back a spelling"
+        case "restored-suggestion": "Put back a suggestion"
+        case "restored-snippet": "Put back a snippet"
         case "changed-property-type": "Changed a property type"
         case "undid-property-type": "Undid a property type change"
         case "trashed-chat": "Moved a chat to Trash"

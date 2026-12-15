@@ -210,11 +210,11 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public static let clearLearnedConfirmTitle = "Clear Learned Words"
     public static let deleteAllConfirmTitle = "Delete All Words"
     public static let clearLearnedConfirm =
-        "Remove the words and spellings Halo learned, and its suggestions? Words you added stay. "
-        + "Edit › Undo brings them back until you quit Halo."
+        "Move the words and spellings Halo learned, and its suggestions, to Trash? Words you added stay. "
+        + "Trash keeps them for 30 days, and you can put them back."
     public static let deleteAllConfirm =
-        "Delete every word in your dictionary, with its spellings and suggestions? "
-        + "Edit › Undo brings them back until you quit Halo."
+        "Move every word in your dictionary, with its spellings and suggestions, to Trash? "
+        + "Trash keeps them for 30 days, and you can put them back."
 
     // MARK: Table
 

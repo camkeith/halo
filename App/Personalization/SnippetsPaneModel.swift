@@ -14,6 +14,11 @@ import Observation
         /// The import file the user chose, or nil.
         var chooseFile: @MainActor () async -> URL?
         var postOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
+        var postTrashNotice:
+            @MainActor (_ key: String, _ title: String, _ undo: @escaping @MainActor () -> Bool) ->
+                Void = { _, _, _ in }
+        var retireTrashNotice: @MainActor (String) -> Void = { _ in }
+        var reloadLibrary: @MainActor () -> Void = {}
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -100,7 +105,8 @@ import Observation
 
     func remove(_ ids: [String]) async {
         guard !ids.isEmpty else { return }
-        await write("removed-snippet") { try await $0.removeSnippets(ids: ids) }
+        let key = ids.count > 1 ? "trashed-snippets" : "removed-snippet"
+        await write(key) { try await $0.removeSnippets(ids: ids) }
     }
 
     @discardableResult func chooseImport() -> Task<Void, Never> {
@@ -165,12 +171,18 @@ import Observation
         pendingImport = nil
     }
 
-    func undo(_ changeSetID: String) {
+    func undo(_ changeSetID: String, retiring trashNotice: String? = nil) {
         undoWork = Task {
+            var undone = false
             if let store = environment.store() {
-                if await !store.undo(changeSetID) { environment.postOutcome(.undoFailed(.snippets)) }
+                undone = await store.undo(changeSetID)
+                if !undone { environment.postOutcome(.undoFailed(.snippets)) }
             } else {
                 failure = Self.lockedFailure
+            }
+            if undone, let trashNotice {
+                environment.retireTrashNotice(trashNotice)
+                environment.reloadLibrary()
             }
             await reload()
         }
@@ -186,7 +198,20 @@ import Observation
         }
         do {
             if let id = try await store.edit(body) {
-                PaneUndo.register(undoManager, messageKey: messageKey) { [weak self] in self?.undo(id) }
+                let notice = SettingsPaneOutcome.trashNotice(for: messageKey)
+                PaneUndo.register(undoManager, messageKey: messageKey) { [weak self] in
+                    self?.undo(id, retiring: notice?.key)
+                }
+                if let notice {
+                    environment.postTrashNotice(notice.key, notice.title) { [weak self] in
+                        guard let self, let manager = self.undoManager, manager.canUndo,
+                            manager.undoActionName == (ChangeMessage.undoName(forKey: messageKey) ?? "")
+                        else { return false }
+                        manager.undo()
+                        return true
+                    }
+                    environment.reloadLibrary()
+                }
             }
             await reload()
             return true
