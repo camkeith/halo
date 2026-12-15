@@ -199,7 +199,7 @@ else
     failed=1
 fi
 
-# 15. Process taps stay in one file (add-meeting-capture D3): only the meeting's SystemAudioTap.swift may create a
+# 17. Process taps stay in one file (add-meeting-capture D3): only the meeting's SystemAudioTap.swift may create a
 #     process tap or an aggregate device. Comments count, so a disabled call cannot hide.
 report tapConfinement "$(
     find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
@@ -207,7 +207,7 @@ report tapConfinement "$(
         | xargs -0 grep -HnE 'AudioHardwareCreate(ProcessTap|AggregateDevice)\(' | sed 's|^\./||'
 )"
 
-# 16. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting sources, and nothing in
+# 18. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting sources, and nothing in
 #     HaloML calls a FluidAudio loader that can download (the VAD loads from a verified install only).
 report meetingOffline "$(
     find Packages/HaloPlatform/Sources/HaloPlatform/Meeting App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \

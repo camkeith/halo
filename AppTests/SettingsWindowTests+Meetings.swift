@@ -100,7 +100,8 @@ extension SettingsWindowTests {
         #expect(settings.audioRetention == .forever)
         #expect(
             PrivacySettingsViewState.untilTranscribedNote
-                == "Deletes a meeting's audio once its final transcript is written, so it can't be replayed or transcribed again.")
+                == "Deletes a meeting's audio once its final transcript is written, so it can't be replayed or transcribed again."
+        )
     }
 
     /// Owner decision 2026-12-07: my side keeps 30 days and the call 7 days, as separate windows; shortening the

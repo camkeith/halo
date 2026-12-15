@@ -122,8 +122,8 @@ public struct FloatingBarView: View {
         }
     }
 
-    /// Meeting recording (DESIGN.md states table): the hourglass, the solid dot, "Recording", the `h:mm:ss` timer,
-    /// Pause or Resume and Stop. The body opens the meeting. The fill carries the motion; the dot never moves.
+    /// Meeting recording (DESIGN.md states table): the hourglass, the solid dot, the Recording label, the meeting
+    /// timer (`MeetingBarState.timerText`), Pause or Resume and Stop. The body opens the meeting. The fill carries the motion; the dot never moves.
     private func meetingRow(_ state: MeetingBarState) -> some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
             well

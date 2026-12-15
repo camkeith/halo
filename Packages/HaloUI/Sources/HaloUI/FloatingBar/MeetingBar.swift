@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 
 /// The floating bar's Meeting recording state (add-meeting-capture D15, DESIGN.md states table): the thick hourglass
-/// with the Listening fill, a solid gold dot, "Recording" or "Paused", the `h:mm:ss` timer, Pause or Resume, and Stop.
+/// with the Listening fill, a solid gold dot, the Recording or Paused label, the meeting timer, Pause or Resume, and
+/// Stop.
 public enum MeetingBarState: Equatable, Sendable {
     /// `level` is the louder track's smoothed level in dBFS, filled as dictation fills it.
     case recording(elapsed: TimeInterval, level: Double)
