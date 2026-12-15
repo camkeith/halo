@@ -493,10 +493,13 @@ public struct PrivacySettingsView: View {
                     confirm = nil
                 },
                 alternative: asked == .deleteAll
-                    ? (title: S.deleteAllMoveToTrash, action: {
-                        actions.deleteAllDictations()
-                        confirm = nil
-                    }) : nil)
+                    ? (
+                        title: S.deleteAllMoveToTrash,
+                        action: {
+                            actions.deleteAllDictations()
+                            confirm = nil
+                        }
+                    ) : nil)
         }
         .sheet(isPresented: shortening) {
             if let question = state.history.confirmation {

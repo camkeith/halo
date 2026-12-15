@@ -738,7 +738,8 @@ final class LibraryWindowModel {
     private func moveNotesAndDictations(notes: [String], dictations: [String]) {
         guard !notes.isEmpty || !dictations.isEmpty else { return }
         let rowIDs =
-            notes.map { LibraryWindowState.rowID(.note, $0) } + dictations.map { LibraryWindowState.rowID(.dictation, $0) }
+            notes.map { LibraryWindowState.rowID(.note, $0) }
+            + dictations.map { LibraryWindowState.rowID(.dictation, $0) }
         state.selection.subtract(rowIDs)
         if let route = state.path.last, case .item(let kind, let id) = route,
             rowIDs.contains(LibraryWindowState.rowID(kind, id))
