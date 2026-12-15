@@ -13,7 +13,7 @@ enum ShippingDatabaseSnapshot {
         guard mkdir(directory.path, 0o700) == 0 else { throw StoreError.fileSystem }
         do {
             let folders = try prepareAudioDirectories(from: source, in: directory) { folder in
-                guard mkdir(folder.path, 0o700) == 0 else { throw StoreError.fileSystem }
+                try publishExcludedDirectory(at: folder)
             }
             return try populate(from: source, in: directory, audioDirectories: folders, key: key, afterCopy: afterCopy)
         } catch {
@@ -29,8 +29,9 @@ enum ShippingDatabaseSnapshot {
         for folder in ShippingRelocationSource.audioFolders where !source.audioFiles(in: folder).isEmpty {
             let destination = directory.appending(path: folder, directoryHint: .isDirectory)
             try create(destination)
+            // Exclusion is visible before any recording is copied into the directory.
             try LocalStore.excludeFromBackup(destination)
-            try verifyBackupExclusion(destination)
+            try waitForBackupExclusion(destination)
             directories.append(destination)
         }
         return directories
@@ -48,7 +49,8 @@ enum ShippingDatabaseSnapshot {
         for destination in audioDirectories {
             let folder = destination.lastPathComponent
             for name in source.audioFiles(in: folder) {
-                try copyFile(from: source.openAudioFile(name, in: folder), to: destination.appending(path: name))
+                try copyRecording(
+                    from: source.openAudioFile(name, in: folder), to: destination.appending(path: name))
             }
         }
         // SQLite rebuilds its transient shared memory from the copied WAL in the private stage.
@@ -59,12 +61,38 @@ enum ShippingDatabaseSnapshot {
         return snapshot
     }
 
+    /// The exclusion attribute `isExcludedFromBackup` writes. A resource-value read of that flag can still
+    /// report the previous answer after the attribute has changed, so the check reads the attribute.
+    private static let backupExclusionAttribute = "com.apple.metadata:com_apple_backup_excludeItem"
+
     static func verifyBackupExclusion(_ file: URL, expected: Bool = true) throws {
-        var url = file
-        url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
-        guard let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]),
-            (values.isExcludedFromBackup == true) == expected
-        else { throw StoreError.fileSystem }
+        guard try backupExclusionAttributeIsPresent(file) == expected else { throw StoreError.fileSystem }
+    }
+
+    /// Creates `destination` only after its backup exclusion attribute is visible.
+    private static func publishExcludedDirectory(at destination: URL) throws {
+        let hidden = destination.deletingLastPathComponent().appending(
+            path: ".\(destination.lastPathComponent).unpublished", directoryHint: .isDirectory)
+        guard mkdir(hidden.path, 0o700) == 0 else { throw StoreError.fileSystem }
+        try LocalStore.excludeFromBackup(hidden)
+        try waitForBackupExclusion(hidden)
+        guard rename(hidden.path, destination.path) == 0 else { throw StoreError.fileSystem }
+    }
+
+    /// Waits until `url`'s backup exclusion attribute is visible.
+    private static func waitForBackupExclusion(_ url: URL) throws {
+        for _ in 0..<200 {
+            if (try? verifyBackupExclusion(url)) != nil { return }
+            usleep(10_000)
+        }
+        try verifyBackupExclusion(url)
+    }
+
+    private static func backupExclusionAttributeIsPresent(_ file: URL) throws -> Bool {
+        if getxattr(file.path, backupExclusionAttribute, nil, 0, 0, XATTR_NOFOLLOW) >= 0 { return true }
+        let error = errno
+        guard error == ENOATTR else { throw StoreError.fileSystem }
+        return false
     }
 
     private static func copyFile(from input: FileHandle, to destination: URL) throws {
@@ -76,6 +104,24 @@ enum ShippingDatabaseSnapshot {
             try output.write(contentsOf: bytes)
         }
         try output.close()
+    }
+
+    /// Copies one recording through a private name and publishes that name only after its backup exclusion
+    /// attribute is visible.
+    private static func copyRecording(from input: FileHandle, to destination: URL) throws {
+        let hidden = destination.deletingLastPathComponent().appending(
+            path: ".\(destination.lastPathComponent).unpublished")
+        let outputFD = open(hidden.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard outputFD >= 0 else { throw StoreError.fileSystem }
+        let output = FileHandle(fileDescriptor: outputFD, closeOnDealloc: true)
+        guard fchmod(outputFD, 0o600) == 0 else { throw StoreError.fileSystem }
+        try LocalStore.excludeFromBackup(hidden)
+        try waitForBackupExclusion(hidden)
+        while let bytes = try input.read(upToCount: 1_048_576), !bytes.isEmpty {
+            try output.write(contentsOf: bytes)
+        }
+        try output.close()
+        guard rename(hidden.path, destination.path) == 0 else { throw StoreError.fileSystem }
     }
 
     private static func verifyAndConsolidate(_ snapshot: URL, key: Data) throws {

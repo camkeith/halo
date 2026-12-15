@@ -1767,7 +1767,7 @@ import Testing
         guard mkdir(url.path, 0o700) == 0 else { throw StoreError.fileSystem }
     }
 
-    /// Waits up to 2 s for the system to report `url`'s backup exclusion as `excluded`.
+    /// Waits up to 2 s until `url`'s backup exclusion attribute is `excluded`.
     private func awaitBackupExclusion(_ url: URL, excluded: Bool) throws {
         for _ in 0..<200 {
             if (try? ShippingDatabaseSnapshot.verifyBackupExclusion(url, expected: excluded)) != nil { return }
@@ -1786,24 +1786,29 @@ import Testing
             let source = try relocationSource(fixture)
             let snapshot = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
             for folder in ["Audio", "Staging"] {
-                let values = try stage.appending(path: folder).resourceValues(forKeys: [.isExcludedFromBackupKey])
-                #expect(values.isExcludedFromBackup == true)
+                let directory = stage.appending(path: folder, directoryHint: .isDirectory)
+                try awaitBackupExclusion(directory, excluded: true)
+                let recordings = try FileManager.default.contentsOfDirectory(
+                    at: directory, includingPropertiesForKeys: nil
+                ).filter { !$0.lastPathComponent.hasPrefix(".") }
+                try #require(recordings.count == 1)
+                for recording in recordings {
+                    try awaitBackupExclusion(recording, excluded: true)
+                }
             }
             for included in [stage, snapshot, stage.appending(path: "recovery.bin")] {
-                #expect(try included.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true)
+                try ShippingDatabaseSnapshot.verifyBackupExclusion(included, expected: false)
             }
             try FileManager.default.removeItem(at: stage)
 
             for folder in ["Audio", "Staging"] {
                 #expect(throws: StoreError.fileSystem) {
                     try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
-                        var directory = stage.appending(path: folder)
-                        var values = URLResourceValues()
-                        values.isExcludedFromBackup = false
-                        try directory.setResourceValues(values)
-                        // Reads of the flag lag a clear by a few milliseconds, so the fault is in place only once the
-                        // system reports it; otherwise the stage's check can still read the old value.
-                        try awaitBackupExclusion(directory, excluded: false)
+                        let published = stage.appending(path: folder, directoryHint: .isDirectory)
+                        // This folder was never excluded, so the attribute the check reads is absent.
+                        try FileManager.default.removeItem(at: published)
+                        try FileManager.default.createDirectory(
+                            at: published, withIntermediateDirectories: false)
                     }
                 }
                 try #require(!FileManager.default.fileExists(atPath: stage.path))
