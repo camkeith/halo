@@ -98,8 +98,8 @@ public actor SpeechEngine {
         finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil,
         boost: PendingBoost? = nil, wordTimes: Bool = false
     ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
-        // A timing pass times the audio with the best engine, whichever engine wrote the text (add-transcript-player D4).
-        let preferred = kind == .history && wordTimes ? nil : preferred
+        // A timing pass honours `preferred` like any session: the app sends dictation's route, never the engine that
+        // wrote the text (add-transcript-player D4, add-model-self-test D20).
         var engine = route(language, preferred: preferred)
         if engine == nil || engine == .appleSpeech {
             appleLanguages = await apple.installedLanguages()
