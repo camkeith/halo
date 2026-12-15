@@ -138,6 +138,117 @@ public enum HourglassPath {
     static func pairs(_ raw: [CGFloat]) -> [CGPoint] {
         stride(from: 0, to: raw.count, by: 2).map { CGPoint(x: raw[$0], y: raw[$0 + 1]) }
     }
+
+    /// Stroke width, in the 18 pt box, that reaches every point of the sampled ribbon from the centerline.
+    /// The authored streak head (2.4 pt) is wider than this, so the mask clips a full segment.
+    static let ribbonCoverWidth: CGFloat = coverWidth(of: ribbon())
+
+    /// Stroke width, in the 18 pt box, that reaches every point of the thick silhouette from the centerline.
+    /// The lobes and inner faces sit farther from the centerline than the sampled ribbon.
+    static let silhouetteCoverWidth: CGFloat = {
+        guard let outline = silhouette() else { return ribbonCoverWidth }
+        return coverWidth(of: outline)
+    }()
+
+    /// How much a writing streak drawn on the thick silhouette must grow, relative to the 18 pt widths.
+    /// The head stays wider than the outline it runs through, and the tail keeps the same fraction of the head.
+    static let writingStreakGrowth: CGFloat = {
+        guard ribbonCoverWidth > 0, ribbonCoverWidth.isFinite, silhouetteCoverWidth.isFinite else { return 1 }
+        return max(1, silhouetteCoverWidth / ribbonCoverWidth)
+    }()
+
+    /// The widest stroke, centered on the centerline, that the outline still reaches past.
+    private static func coverWidth(of path: CGPath) -> CGFloat {
+        let line = pairs(HourglassSamples.centerline)
+        let walk = OutlineWalk()
+        path.applyWithBlock { walk.take($0) }
+        var radius: CGFloat = 0
+        for point in walk.points {
+            radius = max(radius, distance(point, to: line))
+        }
+        return radius * 2
+    }
+
+    /// Samples an outline. A class so the path walk can append without the type-checker stalling on a closure.
+    private final class OutlineWalk {
+        var points: [CGPoint] = []
+        private var current = CGPoint.zero
+        private var subpathStart = CGPoint.zero
+
+        func take(_ element: UnsafePointer<CGPathElement>) {
+            let item = element.pointee
+            switch item.type {
+            case .moveToPoint:
+                current = item.points[0]
+                subpathStart = current
+                points.append(current)
+            case .addLineToPoint:
+                let end = item.points[0]
+                points.append(midpoint(current, end))
+                points.append(end)
+                current = end
+            case .addQuadCurveToPoint:
+                addQuad(from: current, control: item.points[0], to: item.points[1])
+                current = item.points[1]
+            case .addCurveToPoint:
+                addCurve(from: current, c1: item.points[0], c2: item.points[1], to: item.points[2])
+                current = item.points[2]
+            case .closeSubpath:
+                points.append(midpoint(current, subpathStart))
+                current = subpathStart
+            @unknown default:
+                break
+            }
+        }
+
+        private func addQuad(from start: CGPoint, control: CGPoint, to end: CGPoint) {
+            for step in 1...8 {
+                let t = CGFloat(step) / 8
+                let u = 1 - t
+                points.append(
+                    CGPoint(
+                        x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+                        y: u * u * start.y + 2 * u * t * control.y + t * t * end.y))
+            }
+        }
+
+        private func addCurve(from start: CGPoint, c1: CGPoint, c2: CGPoint, to end: CGPoint) {
+            for step in 1...8 {
+                let t = CGFloat(step) / 8
+                let u = 1 - t
+                let w0 = u * u * u
+                let w1 = 3 * u * u * t
+                let w2 = 3 * u * t * t
+                let w3 = t * t * t
+                points.append(
+                    CGPoint(
+                        x: w0 * start.x + w1 * c1.x + w2 * c2.x + w3 * end.x,
+                        y: w0 * start.y + w1 * c1.y + w2 * c2.y + w3 * end.y))
+            }
+        }
+
+        private func midpoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        }
+    }
+
+    private static func distance(_ point: CGPoint, to line: [CGPoint]) -> CGFloat {
+        guard line.count > 1 else { return 0 }
+        var best = CGFloat.greatestFiniteMagnitude
+        for index in 1..<line.count {
+            let start = line[index - 1]
+            let end = line[index]
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let lengthSquared = dx * dx + dy * dy
+            let t =
+                lengthSquared > 0
+                ? min(1, max(0, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared))
+                : 0
+            best = min(best, hypot(start.x + dx * t - point.x, start.y + dy * t - point.y))
+        }
+        return best
+    }
 }
 
 /// Measured shape of the sampled ribbon. The lobes are wider than the waist.
