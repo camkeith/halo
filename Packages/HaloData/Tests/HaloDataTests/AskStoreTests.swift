@@ -254,6 +254,41 @@ import Testing
         await peer.close()
     }
 
+    /// A store opened with the library's writer lease (the release topology) holds `flock(LOCK_EX)` on the root for
+    /// its lifetime. Its own attachment locks on the same directory must not wait on, or be refused by, that lease.
+    @Test func writerLeaseStoreSendsAttachmentsAndSweeps() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let legacy = fixture.store()
+        try await legacy.open()
+        await legacy.close()
+        let store = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, requiresRelocationWriterLease: true)
+        try await store.open()
+        let draft = askDraft("sent under the writer lease")
+        // Every store call waits behind a hung send, so watch a flag rather than the store.
+        let sent = Mutex(false)
+        let send = Task.detached {
+            defer { sent.withLock { $0 = true } }
+            try await askChat(store, text: "send", drafts: [(draft, "sent.txt")])
+        }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !sent.withLock({ $0 }) {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("The send waited on the store's own writer lease")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        _ = try await send.value
+        let orphan = try writeOrphan(in: fixture.root.appending(path: "Attachments"))
+        try await store.sweepAttachments()
+        #expect(!(await store.askDeleteCleanupPending))
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        #expect(try await store.blobData(hash: draft.hash) == Data("sent under the writer lease".utf8))
+        await store.close()
+    }
+
     @Test func peerReadBlockingTheSweepCheckpointKeepsOrphanBytesForRetry() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

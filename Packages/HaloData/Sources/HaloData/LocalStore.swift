@@ -136,6 +136,8 @@ public actor LocalStore {
     var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
     private var relocationWriterLease: ShippingLibraryLease?
+    /// True while this store holds the library's writer lease, so it is the library's only writer.
+    var holdsWriterLease: Bool { relocationWriterLease != nil }
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?

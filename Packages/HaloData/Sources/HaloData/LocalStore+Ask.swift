@@ -828,7 +828,7 @@ extension LocalStore {
             return draft
         }
         if newDrafts.isEmpty { return ([], nil) }
-        let lease = try await AskAttachmentCleanup.publicationLease(at: root)
+        let lease = try await attachmentPublicationLease()
         var pending: [AskStore.PendingBlob] = []
         do {
             try AskAttachmentCleanup.writeBatch(
@@ -864,6 +864,20 @@ extension LocalStore {
         return (pending, lease)
     }
 
+    /// A store that holds the writer lease (`flock(LOCK_EX)` on the root, kept for the store's lifetime) is the
+    /// library's only writer, and `exclusive` already orders its sends and sweeps. BSD locks on two open file
+    /// descriptions conflict within one process too, so the shared and exclusive attachment locks would wait on, or be
+    /// refused by, this store's own lease. Such a store publishes and sweeps through a plain root handle instead.
+    private func attachmentPublicationLease() async throws -> FileHandle {
+        if holdsWriterLease { return try AskAttachmentCleanup.openRoot(at: root) }
+        return try await AskAttachmentCleanup.publicationLease(at: root)
+    }
+
+    private func attachmentSweepLease() throws -> FileHandle? {
+        if holdsWriterLease { return try AskAttachmentCleanup.openRoot(at: root) }
+        return try AskAttachmentCleanup.sweepLease(at: root)
+    }
+
     /// Detach only Ask-owned files in the real directory. Purge callers commit row deletions and truncate the WAL first.
     func removePurgedAskAttachments(_ paths: [String], parent: FileHandle? = nil) throws {
         guard !paths.isEmpty else { return }
@@ -880,7 +894,7 @@ extension LocalStore {
     /// Capture rowless Ask files before the checkpoint so a later purge cannot turn a live file into a candidate.
     func sweepAttachments() async throws {
         askDeleteCleanupPending = true
-        guard let lease = try AskAttachmentCleanup.sweepLease(at: root) else { return }
+        guard let lease = try attachmentSweepLease() else { return }
         defer { try? lease.close() }
         let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
         let candidates =
