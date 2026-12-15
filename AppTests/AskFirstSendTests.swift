@@ -377,7 +377,16 @@ import Testing
         let window = MainWindowController(model: library, ask: session).window
         window.setFrameAutosaveName("")
         defer { window.close() }
-        let content = try #require(window.contentView)
+        // What VoiceOver reads in the conversation: on macOS 27 a reply's value reaches an accessibility client but
+        // not an in-process walk of the views (issue #209).
+        let client = AccessibilityClientWindow(window)
+        for _ in 0..<20 where !window.isOnActiveSpace { try await Task.sleep(for: .milliseconds(50)) }
+        guard window.isOnActiveSpace else {
+            withOffSpaceKnownIssue(window) { Issue.record("The accessibility client cannot list the window") }
+            return
+        }
+        func hasMountedCopy(_ text: String) -> Bool { client.contains(text, inside: "AXScrollArea(Conversation)") }
+        func reading() -> String { client.texts(inside: "AXScrollArea(Conversation)").joined(separator: " | ") }
         let paused = "Paused while you dictate"
         let partial = "The first part of the answer."
         var chats: [String] = []
@@ -394,42 +403,27 @@ import Testing
         let dictation = UUID()
         let start = ContinuousClock.now
         await service.holdGuard(session: dictation, at: start)
+        func waitForCopy(_ text: String, in chat: String) async throws {
+            do {
+                try await AskFirstSendTests.waitForAsk { session.transcript?.thread.id == chat && hasMountedCopy(text) }
+            } catch {
+                Issue.record("The conversation reads: \(reading())")
+                throw error
+            }
+        }
         for chat in chats {
             library.state.open(.item(.chat, chat))
-            try await AskFirstSendTests.waitForAsk {
-                session.transcript?.thread.id == chat && hasMountedCopy(partial, in: content)
-            }
-            try await AskFirstSendTests.waitForAsk { hasMountedCopy(paused, in: content) }
+            try await waitForCopy(partial, in: chat)
+            try await waitForCopy(paused, in: chat)
         }
         await service.releaseGuard(session: dictation, at: start)
         for chat in chats.reversed() {
             library.state.open(.item(.chat, chat))
-            try await AskFirstSendTests.waitForAsk {
-                session.transcript?.thread.id == chat && hasMountedCopy(partial + " Now it continues.", in: content)
-            }
-            #expect(!hasMountedCopy(paused, in: content))
+            try await waitForCopy(partial + " Now it continues.", in: chat)
+            #expect(!hasMountedCopy(paused))
         }
         await service.finish()
         for chat in chats { await runner.waitForReply(in: chat) }
-    }
-
-    private func hasMountedCopy(_ text: String, in content: NSView) -> Bool {
-        content.layoutSubtreeIfNeeded()
-        var pending: [Any] = allViews(in: content).filter { $0 is AskThreadView }
-        var visited = Set<ObjectIdentifier>()
-        while let next = pending.popLast() {
-            guard let element = next as? any NSAccessibilityProtocol,
-                visited.insert(ObjectIdentifier(element)).inserted
-            else { continue }
-            if element.accessibilityLabel()?.contains(text) == true
-                || (element.accessibilityValue() as? String)?.contains(text) == true
-            {
-                return true
-            }
-            pending.append(contentsOf: element.accessibilityChildren() ?? [])
-            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
-        }
-        return false
     }
 
     private actor HeldReplies: AskStreamingService {
