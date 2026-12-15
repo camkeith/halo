@@ -717,8 +717,8 @@ struct AskSettingsHost: View {
         let lookup: @MainActor () -> ShortcutLookup
         /// Delete All Chats…, through Ask's runner so replies still writing stop first.
         let deleteAll: @MainActor (_ erase: Bool, UndoManager) async throws -> Void
-        /// Keep chats deleted chats, so the main window's lists read again.
-        let chatsExpired: @MainActor () async -> Void
+        /// Keep chats deleted these chats, so the main window and Quick Ask let go of them.
+        let chatsExpired: @MainActor ([String]) async -> Void
         var webSearch: AskWebProviderSettings? = nil
         var now: @MainActor () -> Date = { Date() }
     }
@@ -807,8 +807,8 @@ struct AskSettingsHost: View {
         guard confirmed else { return }
         sources.settings.keepChats = pending.choice
         Task {
-            _ = try? await sources.store.applyAskRetention(keepDays: pending.choice.days, at: sources.now())
-            await sources.chatsExpired()
+            let expired = (try? await sources.store.expireChats(keepDays: pending.choice.days, at: sources.now())) ?? []
+            await sources.chatsExpired(expired)
             await refreshStorage()
         }
     }

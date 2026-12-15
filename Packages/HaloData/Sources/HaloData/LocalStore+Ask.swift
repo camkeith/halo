@@ -612,18 +612,23 @@ extension LocalStore {
     /// nothing. Returns how many chats were deleted.
     @discardableResult
     public func applyAskRetention(keepDays: Int?, at time: Date) async throws -> Int {
-        guard let keepDays else { return 0 }
+        try await expireChats(keepDays: keepDays, at: time).count
+    }
+
+    /// `applyAskRetention`, returning the deleted chats' ids so the windows can let go of them.
+    public func expireChats(keepDays: Int?, at time: Date) async throws -> [String] {
+        guard let keepDays else { return [] }
         let cutoff = StoreTime.string(from: time.addingTimeInterval(-Double(keepDays) * 86_400))
         let deleted = try await exclusive {
-            let (count, paths) = try await self.write { db -> (Int, [String]) in
+            let (ids, paths) = try await self.write { db -> ([String], [String]) in
                 let ids = try String.fetchAll(
                     db, sql: "SELECT id FROM ask_conversation WHERE updated_at < ?", arguments: [cutoff])
-                return (ids.count, try AskStore.purge(db, conversationIDs: ids))
+                return (ids, try AskStore.purge(db, conversationIDs: ids))
             }
-            if count > 0 || !paths.isEmpty { await self.finishCommittedAskPurge(paths) }
-            return count
+            if !ids.isEmpty || !paths.isEmpty { await self.finishCommittedAskPurge(paths) }
+            return ids
         }
-        HaloLog.store.notice("\(AskLogLine.retention(chats: deleted), privacy: .public)")
+        HaloLog.store.notice("\(AskLogLine.retention(chats: deleted.count), privacy: .public)")
         return deleted
     }
 

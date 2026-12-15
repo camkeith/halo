@@ -670,6 +670,41 @@ import Vision
         return nil
     }
 
+    /// Keep chats deletes an old chat while it is open: the window closes it, Quick Ask lets go of it and Recent reads
+    /// again. The hourly pass and the Settings confirmation both go through `chatsExpired`.
+    @Test func keepChatsClosesAnExpiredOpenChat() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let old = Date.now.addingTimeInterval(-40 * 86_400)
+        let expiring = AskThread.start(text: "old question", lookIn: AskScope(shipped: [.dictations]), at: old)
+        try await store.createConversation(
+            id: expiring.id, firstVersion: try #require(expiring.selectedPath().first), attachments: [], at: old)
+        let kept = AskThread.start(text: "new question", lookIn: AskScope(shipped: [.dictations]), at: .now)
+        try await store.createConversation(
+            id: kept.id, firstVersion: try #require(kept.selectedPath().first), attachments: [], at: .now)
+        let library = await model(store)
+        var removed: [String?] = []
+        library.host.chatRemoved = { removed.append($0) }
+        library.state.select(.section(.ask))
+        library.state.open(.askChatList)
+        library.state.open(.item(.chat, expiring.id))
+        library.state.selection = [LibraryWindowState.rowID(.chat, expiring.id)]
+        let revision = library.chatsRevision
+
+        let expired = try await store.expireChats(keepDays: 30, at: .now)
+        #expect(expired == [expiring.id])
+        await library.chatsExpired(expired)
+        #expect(library.state.path == [.askChatList])
+        #expect(library.state.selection.isEmpty)
+        #expect(removed == [expiring.id])
+        #expect(library.chatsRevision != revision)
+
+        await library.chatsExpired([])
+        #expect(removed == [expiring.id])
+        #expect(try await store.conversation(id: kept.id) != nil)
+    }
+
     private func model(_ store: LocalStore) async -> LibraryWindowModel {
         let registry = LibrarySectionRegistry(shipped: [.home, .ask, .notes, .dictations])
         let library = LibraryWindowModel(store: store, registry: registry, defaults: LibraryTestStore.defaults())

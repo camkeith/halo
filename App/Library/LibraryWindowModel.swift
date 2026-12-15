@@ -659,8 +659,16 @@ final class LibraryWindowModel {
         await reload()
     }
 
-    /// Keep chats deleted the chats past a shorter window.
-    func chatsExpired() async {
+    /// Keep chats deleted these chats, from Settings or the hourly pass: an open chat closes, Quick Ask and the toasts
+    /// let go of them, and Recent and All Chats read again.
+    func chatsExpired(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            state.selection.remove(LibraryWindowState.rowID(.chat, id))
+            while state.path.contains(.item(.chat, id)) { state.back() }
+            askNotices?.chatDeleted(id)
+            host.chatRemoved(id)
+        }
         chatsErased += 1
         await reload()
     }

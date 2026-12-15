@@ -353,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
             openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
         askSession?.notices = notices
+        VoiceInventory.shared.prepare()
         if let quickAskRegistration {
             let state = QuickAskChordState(defaults: defaults)
             let shortcut = QuickAskShortcut(state: state, registration: quickAskRegistration) { [weak self] in
@@ -440,7 +441,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyAskRetention(_ store: LocalStore) async {
         guard let days = askSettings?.keepChats.days else { return }
         do {
-            try await store.applyAskRetention(keepDays: days, at: .now)
+            let expired = try await store.expireChats(keepDays: days, at: .now)
+            await libraryModel.chatsExpired(expired)
         } catch {
             HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
         }
@@ -1117,7 +1119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             deleteAll: { [libraryModel] erase, undoManager in
                 try await libraryModel.deleteAllChats(erase: erase, undoManager: undoManager)
             },
-            chatsExpired: { [libraryModel] in await libraryModel.chatsExpired() })
+            chatsExpired: { [libraryModel] in await libraryModel.chatsExpired($0) })
         askSources.webSearch = askWebProviderSettings
         sources.ask = askSources
         return SettingsWindowController(sources: sources)
