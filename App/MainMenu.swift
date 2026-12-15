@@ -66,7 +66,12 @@ enum MainMenu {
                 chordItem("Ask About This", #selector(AppDelegate.askAboutThis(_:)), LibraryShortcuts.askAboutThis),
                 chordItem("New Chat", #selector(AppDelegate.newAskChat(_:)), LibraryShortcuts.newAskChat),
                 chordItem(
+                    "Attach Files…", #selector(MainWindowController.attachAskFiles(_:)),
+                    LibraryShortcuts.attachAskFiles),
+                chordItem(
                     "Copy Answer", #selector(MainWindowController.copyAskAnswer(_:)), LibraryShortcuts.copyAnswer),
+                chordItem(
+                    "Stop Reply", #selector(MainWindowController.stopAskReply(_:)), LibraryShortcuts.stopAskReply),
                 item("Stop All", #selector(AppDelegate.stopAllAskReplies(_:))),
             ])
     }

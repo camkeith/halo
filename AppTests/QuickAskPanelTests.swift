@@ -1300,6 +1300,58 @@ import Testing
         #expect(await service.cancellations.count == 1)
     }
 
+    /// The composer advertises ⌘. and ⇧⌘A in both hosts, so the main window's Ask menu carries them too.
+    @Test func mainWindowAskMenuStopsTheReplyAndAttachesFiles() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = HeldFirstReply()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        var chooserWindows: [NSWindow] = []
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            chooseFiles: { window in
+                chooserWindows.append(window)
+                return []
+            },
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let menu = MainMenu.make(registry: library.state.registry)
+        func item(_ title: String) throws -> NSMenuItem {
+            try #require(ShortcutCollisions.items(in: menu).first { $0.title == title })
+        }
+        let stop = try item("Stop Reply")
+        let attach = try item("Attach Files…")
+        #expect(stop.keyEquivalent == "." && stop.keyEquivalentModifierMask == .command)
+        #expect(attach.keyEquivalent == "a" && attach.keyEquivalentModifierMask == [.shift, .command])
+        #expect(!controller.validateMenuItem(stop))
+        #expect(controller.validateMenuItem(attach))
+
+        controller.attachAskFiles(attach)
+        try await wait(in: window) { chooserWindows.count == 1 }
+        #expect(chooserWindows.first === window)
+
+        let composer = try await field(in: window)
+        composer.insertText("What is the plan?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: window))
+        try await wait(in: window) { session.preview?.text == "First partial" }
+        let chatID = try #require(session.transcript?.thread.id)
+        try await wait(in: window) { controller.validateMenuItem(stop) }
+        controller.stopAskReply(stop)
+        await runner.waitForReply(in: chatID)
+        try await wait(in: window) { session.transcript?.thread.selectedPath().first?.reply?.state == .stopped }
+        #expect(session.transcript?.thread.selectedPath().first?.reply?.text == "First partial")
+        #expect(await service.cancellations.count == 1)
+        #expect(!controller.validateMenuItem(stop))
+    }
+
     private func key(
         _ text: String, code: UInt16, flags: NSEvent.ModifierFlags = [], in window: NSWindow
     ) -> NSEvent {

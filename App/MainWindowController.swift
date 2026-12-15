@@ -128,6 +128,28 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     @objc func copyAskAnswer(_ sender: Any?) { copyAnswerAction?() }
 
+    /// ⌘. in the main window: the composer's Stop, for the reply writing in the open chat.
+    var stopReplyAction: (() -> Void)? {
+        guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil, window.attachedSheet == nil,
+            case .item(.chat, let id)? = model.state.path.last, let ask,
+            let versionID = ask.stoppableVersion(in: id)
+        else { return nil }
+        return { Task { await ask.stopReply(in: id, versionID: versionID) } }
+    }
+
+    /// ⇧⌘A in the main window: the composer's `+`, on the landing or in an open chat.
+    var attachFilesAction: (() -> Void)? {
+        guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil, window.attachedSheet == nil,
+            model.state.path.last != .askChatList, let ask, ask.canMoveDraft
+        else { return nil }
+        let window = window
+        return { Task { await ask.attachFiles(in: window) } }
+    }
+
+    @objc func stopAskReply(_ sender: Any?) { stopReplyAction?() }
+
+    @objc func attachAskFiles(_ sender: Any?) { attachFilesAction?() }
+
     @objc func showLibraryMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
         showAndPerform(.mode(mode))
@@ -195,6 +217,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
         if menuItem.action == #selector(copyAskAnswer(_:)) { return copyAnswerAction != nil }
+        if menuItem.action == #selector(stopAskReply(_:)) { return stopReplyAction != nil }
+        if menuItem.action == #selector(attachAskFiles(_:)) { return attachFilesAction != nil }
         if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
