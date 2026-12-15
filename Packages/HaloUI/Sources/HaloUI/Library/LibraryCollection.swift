@@ -125,7 +125,9 @@ extension LibraryViewState {
                 folder: item.folderID.flatMap { folders[$0] } ?? "",
                 tags: item.tagIDs.compactMap { paths[$0] }.sorted().map { "#" + $0 }.joined(separator: " "),
                 details: Self.dictationFacts(item, showFineness: showFineness).joined(separator: " · "),
-                accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))
+                accessibilityLabel: Self.itemLabel(
+                    item, Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind),
+                    ledger: Self.dictationLedger(item, showFineness: showFineness)))
         }
     }
 
@@ -169,8 +171,14 @@ extension LibraryViewState {
             id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, hasCopyText: item.hasCopyText, kind: item.kind,
             createdAt: item.createdAt,
             time: time, title: item.displayTitle, caption: parts.joined(separator: " · "), ledger: ledger,
-            accessibilityLabel: item.kind == .meeting
-                ? ([label] + [Self.source(item)].compactMap { $0 } + ledger.words).joined(separator: ", ") : label)
+            accessibilityLabel: Self.itemLabel(item, label, ledger: ledger))
+    }
+
+    /// The row's VoiceOver label, the same in the List and on the Timeline rail: a meeting adds its source, length and
+    /// state ("Design review, meeting, Zoom, 42:10").
+    static func itemLabel(_ item: LibraryItem, _ label: String, ledger: DictationLedger) -> String {
+        guard item.kind == .meeting else { return label }
+        return ([label] + [source(item)].compactMap { $0 } + ledger.words).joined(separator: ", ")
     }
 
     /// The second line's source: a dictation's app; a meeting's call app, or In person.

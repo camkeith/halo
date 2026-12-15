@@ -474,7 +474,7 @@ import Testing
 
     @Test func meetingHeaderLeadsTheMenuDisabled() {
         let meeting = Meeting(activity: .recording("m1"), elapsedMilliseconds: 724_400)
-        let menu = Self.menu(Dictation(speech: Self.ultraReady), meeting: meeting, shortcuts: Self.meetingChords)
+        let menu = Self.menu(Dictation(engine: .ultra), meeting: meeting, shortcuts: Self.meetingChords)
         let first = menu.menu.items.first { !$0.isHidden }
         #expect(first === menu.meetingHeaderItem)
         #expect(first?.title == "Recording 0:12:04")
@@ -484,13 +484,13 @@ import Testing
         let timerFont = first?.attributedTitle?.attribute(.font, at: 10, effectiveRange: nil) as? NSFont
         #expect(timerFont?.familyName == "Martian Mono")
         let paused = Self.menu(
-            Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .paused("m1"), elapsedMilliseconds: 724_400))
+            Dictation(engine: .ultra), meeting: Meeting(activity: .paused("m1"), elapsedMilliseconds: 724_400))
         #expect(paused.meetingHeaderItem.title == "Paused 0:12:04")
         #expect(!paused.meetingHeaderItem.isHidden)
     }
 
     @Test func recordMeetingCarriesTheShortcut() {
-        let menu = Self.menu(Dictation(speech: Self.ultraReady), shortcuts: Self.meetingChords)
+        let menu = Self.menu(Dictation(engine: .ultra), shortcuts: Self.meetingChords)
         #expect(menu.meetingHeaderItem.isHidden)
         #expect(menu.recordItem.title == "Record Meeting")
         #expect(!menu.recordItem.isHidden)
@@ -500,12 +500,12 @@ import Testing
         #expect(menu.openMeetingItem.isHidden)
         #expect(menu.offerItem.isHidden)
         // No library, no coordinator: no meeting item to click.
-        #expect(Self.menu(Dictation(speech: Self.ultraReady), meeting: nil).recordItem.isHidden)
+        #expect(Self.menu(Dictation(engine: .ultra), meeting: nil).recordItem.isHidden)
     }
 
     @Test func stopPauseAndOpenWhileRecording() {
         let menu = Self.menu(
-            Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .recording("m1"), elapsedMilliseconds: 1_000)
+            Dictation(engine: .ultra), meeting: Meeting(activity: .recording("m1"), elapsedMilliseconds: 1_000)
         )
         let titles = Self.titles(menu)
         #expect(titles.first == "Recording 0:00:01")
@@ -515,7 +515,7 @@ import Testing
         #expect(titles.contains("Open Meeting"))
         #expect(!titles.contains("Record Meeting"))
         let paused = Self.titles(
-            Self.menu(Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .paused("m1"))))
+            Self.menu(Dictation(engine: .ultra), meeting: Meeting(activity: .paused("m1"))))
         #expect(paused.contains("Resume Meeting"))
         #expect(paused.contains("Stop Recording Meeting"))
     }
@@ -524,7 +524,7 @@ import Testing
         var sent: [String] = []
         let menu = StatusItemController.Menu()
         menu.actions = StatusItemController.Actions(
-            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {},
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false },
             recordMeeting: { sent.append("record") }, toggleMeetingPause: { sent.append("pause") },
             openMeeting: { sent.append("open") }, recordOffer: { sent.append("offer") })
         menu.update(
@@ -539,11 +539,11 @@ import Testing
     }
 
     @Test func offerItemWhileACallIsOffered() {
-        let menu = Self.menu(Dictation(speech: Self.ultraReady), meeting: Meeting(offerAppName: "Zoom"))
+        let menu = Self.menu(Dictation(engine: .ultra), meeting: Meeting(offerAppName: "Zoom"))
         #expect(!menu.offerItem.isHidden)
         #expect(menu.offerItem.title == "Record Zoom call")
         let recording = Self.menu(
-            Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .recording("m1"), offerAppName: "Zoom"))
+            Dictation(engine: .ultra), meeting: Meeting(activity: .recording("m1"), offerAppName: "Zoom"))
         #expect(recording.offerItem.isHidden)
     }
 

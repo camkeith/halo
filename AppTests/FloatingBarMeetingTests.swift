@@ -181,7 +181,7 @@ import Testing
         #expect(feed.choice(dictationIdle: true, hideState: .hiddenWhilePresenting) == .dictation)
         let menu = StatusItemController.Content.make(
             StatusItemController.Dictation(),
-            meeting: StatusItemController.Meeting(offerAppName: rig.coordinator.offer?.name), now: Date())
+            meeting: StatusItemController.Meeting(offerAppName: rig.coordinator.offer?.name))
         #expect(menu.offerTitle == "Record Zoom call")
     }
 

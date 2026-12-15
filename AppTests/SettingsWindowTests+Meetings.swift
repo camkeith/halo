@@ -166,7 +166,9 @@ extension SettingsWindowTests {
         let silero = about.models.first { $0.id == ModelRegistry.sileroVad.id }
         let vqe = about.models.first { $0.id == ModelRegistry.localVqe.id }
         #expect(silero?.name == "Silero VAD")
-        #expect(silero?.detail.hasPrefix("MIT.") == true)
+        // The attribution already names MIT, so the credit states it once (QA DIAG-15).
+        #expect(silero?.detail == ModelRegistry.sileroVad.attribution)
+        #expect(silero?.detail.contains("MIT License") == true)
         #expect(silero?.detail.contains("Silero Team") == true)
         #expect(vqe?.name == "LocalVQE")
         #expect(vqe?.detail.hasPrefix("Apache-2.0.") == true)
