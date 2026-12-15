@@ -103,7 +103,24 @@ import Testing
                     return library
                 })
             await app.openStore()
-            return (app, try #require(store))
+            let library = try #require(store)
+            // openStore reports a failed open without throwing. A busy file from the previous
+            // close fails at once under load, so this library can still be closed when the
+            // assertions read it. Open it and wait until the window has loaded it. notOpen is
+            // not caught: a library that never opens still fails the test.
+            let deadline = ContinuousClock.now + .seconds(4)
+            while app.libraryModel.state.load != .ready {
+                do {
+                    try await library.open()
+                    await app.libraryModel.storeOpened()
+                } catch StoreError.fileSystem where ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                    continue
+                }
+                if app.libraryModel.state.load == .ready || ContinuousClock.now >= deadline { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return (app, library)
         }
 
         let (app, store) = try await launch()
