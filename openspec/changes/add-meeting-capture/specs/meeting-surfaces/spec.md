@@ -90,7 +90,7 @@ The meeting's host SHALL be the main window's detail column: the meeting page is
 - **THEN** `meeting.language` is German and the view offers "Redo Final Transcript in German"
 
 ### Requirement: Others label hint
-The Others turn label SHALL carry the help tag and VoiceOver hint "Everyone you heard through your Mac. Halo keeps the audio so voices can be told apart later."
+The Others turn label SHALL carry the help tag and VoiceOver hint "Everyone you heard through your Mac." It SHALL NOT claim that Halo keeps audio to tell voices apart, because no diarization is built.
 
 #### Scenario: Hint present
 - **WHEN** a meeting with Others rows is shown
@@ -201,7 +201,7 @@ Privacy SHALL show Keep my meeting audio (default 30 days), Keep call audio (def
 
 #### Scenario: Two windows
 - **WHEN** Privacy is shown
-- **THEN** each window offers Until transcribed, 7 days, 30 days, 90 days and Forever, Keep call audio reads "Other people's voices from the call.", and Until transcribed shows "Removes the audio that later passes need, such as telling voices apart."
+- **THEN** each window offers Until transcribed, 7 days, 30 days, 90 days and Forever, Keep call audio reads "Other people's voices from the call.", and Until transcribed shows "Deletes a meeting's audio once its final transcript is written, so it can't be replayed or transcribed again."
 
 #### Scenario: Shorten retention
 - **WHEN** the owner changes Keep my meeting audio from 30 days to 7 days
