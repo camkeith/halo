@@ -118,11 +118,14 @@ Dictation history (add-dictation-history D3): `DictationController.Dependencies.
 
 The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`, `insertionTiming`, `processingEstimate`, `warming`, `hideState`, `captureDot` and outcomes. Meeting-pause events remain F1. Tests inject ShortcutLookup because the real KeyboardShortcuts names use UserDefaults.standard.
 
+`TermsAssent` (`Legal/TermsAssent.swift`) stores `legal.termsVersion` and `legal.termsAcceptedAt`. `currentVersion` is `2026-12-13`; bump it when Disputes and arbitration changes. `needsAcceptance` is a missing record, a missing date, or an older version. `record(in:at:)` keeps the first date for the current version. `DictationController.Dependencies.termsAccepted` (default `{ true }` for tests and the G0 runner) blocks `startListening`, `startFromMenu`, `startFromComposer` and an idle toggle until it returns true. `TermsAssentTests` covers the record and that gate.
+
 | Public API | Source under `Sources/HaloPlatform` |
 |---|---|
 | `ClamshellState` | `ClamshellState.swift` |
 | `BackgroundDelivery`, `ListenerState`, `Announcer`, `MachTimebase`, `InputEnvironment`, `DictationController` | `Dictation/DictationController.swift` |
 | `DictationSettings` | `Dictation/DictationSettings.swift` |
+| `TermsAssent` | `Legal/TermsAssent.swift` |
 | `AlwaysOnAudioRetention`, `AlwaysOnSettings` | `AlwaysOn/AlwaysOnSettings.swift` |
 | `DictationMode`, `InsertionVerification`, `CopyReason`, `HoldReason`, `DictationFailure`, `DictationState`, `DictationOutcome`, `DictationSignal` | `Dictation/DictationState.swift` |
 | `DictationTranscriber` | `Dictation/DictationTranscriber.swift` |

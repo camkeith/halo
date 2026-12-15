@@ -116,7 +116,8 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         "Stops model downloads and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
         "Model downloads. Halo downloads speech, cleanup, word boosting and meeting models from huggingface.co when "
-        + "you choose Download or Re-download."    public static let dataTitle = "On this Mac"
+        + "you choose Download or Re-download."
+    public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
     public static let personalizationLine =
         "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text Halo reads on "
@@ -130,7 +131,8 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         "Reset every Dictation setting (shortcuts, microphone, cleanup and learning included), the speech engine "
         + "choice, dictation history and Ask to their defaults? Web search turns off and its saved address and key "
         + "are removed. Your dictionary, snippets, chats and downloaded models stay, and Halo asks before deleting "
-        + "any dictation."    public static let policyTitle = "Privacy Policy"
+        + "any dictation."
+    public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
 
     public static let historyTitle = "Dictation history"

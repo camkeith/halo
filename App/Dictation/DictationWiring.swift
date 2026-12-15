@@ -42,6 +42,8 @@ final class DictationWiring {
     private let monitor: HealthMonitor
     private let chromium: ChromiumAccessibility
     private var hotkeyReady: Bool?
+    /// Whether `startListening` has been asked to run. It stays false until the current terms are accepted.
+    private var listenerRunning = false
     /// Halo's inactive time since the listener started, for Settings' "not noticed" row (D3, D11).
     private var inactive = InactiveTime()
     private var microphone: MicrophoneAccess?
@@ -125,7 +127,8 @@ final class DictationWiring {
                 glossary: { vocabulary.glossary },
                 snippets: { vocabulary.snippets },
                 snippetClipboard: { inserter.mayReadClipboard ? PasteboardReading.live.read().string : nil },
-                learned: { _, pairs in vocabulary.learned(pairs) }))
+                learned: { _, pairs in vocabulary.learned(pairs) },
+                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
         shortcuts.handlers.dictation = { [weak self] action in
@@ -220,23 +223,48 @@ final class DictationWiring {
         }
     }
 
-    /// The listener follows hotkey readiness; capture is prepared again when the Microphone grant changes.
+    /// The listener follows hotkey readiness and a recorded acceptance of the current terms (update-legal-terms
+    /// OD-15). Capture is prepared again when the Microphone grant changes.
     private func healthChanged() {
+        syncHotkeyListener()
         let report = monitor.report
-        if report.hotkeyReady != hotkeyReady {
-            hotkeyReady = report.hotkeyReady
-            if report.hotkeyReady {
-                controller.startListening()
-                inactive.reset(at: Date(), active: NSApp.isActive)
-            } else {
-                controller.stopListening()
+        if report.microphone != microphone {
+            microphone = report.microphone
+            controller.prepareCapture()
+        }
+    }
+
+    /// Starts the hotkey listener once the current terms are accepted, including a relaunch after Welcome was closed.
+    func termsAcceptanceChanged() {
+        syncHotkeyListener()
+    }
+
+    /// Onboarding's 27.3 Input Monitoring step creates the tap before hotkey readiness, and only after acceptance.
+    func startListenerIfAccepted() {
+        guard TermsAssent(defaults: .standard).acceptsCurrent else { return }
+        controller.startListening()
+        listenerRunning = controller.listener == .listening
+    }
+
+    /// Listening waits for both the hotkey permission and a current acceptance record. A missing or older record
+    /// leaves the listener off.
+    private func syncHotkeyListener() {
+        let ready = monitor.report.hotkeyReady
+        if ready != hotkeyReady {
+            hotkeyReady = ready
+            if !ready {
                 // No tap is created without the permission, so asking for it stays onboarding's (D3).
                 HaloLog.app.notice("hotkey tap=unavailable reason=permission")
             }
         }
-        if report.microphone != microphone {
-            microphone = report.microphone
-            controller.prepareCapture()
+        let shouldListen = ready && TermsAssent(defaults: .standard).acceptsCurrent
+        guard shouldListen != listenerRunning else { return }
+        listenerRunning = shouldListen
+        if shouldListen {
+            controller.startListening()
+            inactive.reset(at: Date(), active: NSApp.isActive)
+        } else {
+            controller.stopListening()
         }
     }
 

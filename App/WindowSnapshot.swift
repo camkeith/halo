@@ -250,6 +250,7 @@
                 "legal-terms-license",
                 { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
+            ("terms-assent", { TermsAssentPresenter.snapshotWindow() }),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
             ("floating-bar-listening-hour", { FloatingBarFixtures.window(.listeningHour) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
