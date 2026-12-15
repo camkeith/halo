@@ -307,7 +307,7 @@ import Testing
     @Test func slowOrVerticalMovesAreNotSweeps() {
         var slow = SweepFilter()
         slow.record(CGPoint(x: 0, y: 10), at: 0)
-        slow.record(CGPoint(x: 2, y: 10), at: 0.04)
+        slow.record(CGPoint(x: 2, y: 10), at: 0.02)
         #expect(!slow.isSweep)
         var vertical = SweepFilter()
         vertical.record(CGPoint(x: 0, y: 10), at: 0)
@@ -351,6 +351,27 @@ import Testing
         #expect(filter.isSweep, "the resumed pass is judged a sweep")
         filter.reset()
         #expect(!filter.judgeable)
+    }
+
+    /// Review round 7 F2: a pause shorter than the window but longer than `motionGap` ends the motion, so the first
+    /// move after it is not judged against the last move before it (5 pt over 45 ms would read as 111 pt/s).
+    @Test func aShortPauseStartsANewMotion() {
+        var filter = SweepFilter()
+        for i in 0..<6 { filter.record(CGPoint(x: Double(i) * 5, y: 15), at: 1 + Double(i) * 0.0083) }
+        #expect(filter.judgeable)
+        #expect(filter.isSweep, "600 pt/s along the menu bar")
+        let paused = 1 + 5 * 0.0083 + 0.045
+        filter.record(CGPoint(x: 30, y: 15), at: paused)
+        #expect(filter.moves.count == 1, "the move after the pause starts a new motion")
+        #expect(!filter.judgeable, "the first move after a 45 ms pause")
+        filter.record(CGPoint(x: 35, y: 15), at: paused + 0.0083)
+        #expect(filter.judgeable)
+        #expect(filter.isSweep, "the resumed pass is judged on its own moves")
+        // A gap within `motionGap` (a 60 Hz event a little late) stays one motion.
+        var steady = SweepFilter()
+        steady.record(CGPoint(x: 0, y: 15), at: 2)
+        steady.record(CGPoint(x: 1, y: 15), at: 2.024)
+        #expect(steady.moves.count == 2)
     }
 
     @Test func keepsAtMostSixteenMoves() {

@@ -1191,15 +1191,28 @@ private final class MenuTrackingReceiver: NSObject {
     /// The target a pointer-caused exit from Aware or the dial lands on, or nil when the membrane has nothing to
     /// draw there (M6, review R5). The exit continues the entry that preceded Aware or the dial.
     private func membraneHandBackTarget(metrics: NotchMetrics) -> NotchShape? {
-        guard membraneGateOpen, membraneArmed else { return nil }
-        let location = deps.pointer().location
-        let point = CGPoint(x: location.x - metrics.cx, y: metrics.top - location.y)
+        guard membraneGateOpen, membraneArmed else {
+            removeMenuTrackingObserver()
+            return nil
+        }
+        let pointer = deps.pointer()
+        let point = CGPoint(x: pointer.location.x - metrics.cx, y: metrics.top - pointer.location.y)
         membraneBand.resume(distance: NotchMembrane.distance(point, metrics: metrics))
-        guard membraneBand.inBand else { return nil }
+        guard membraneBand.inBand else {
+            // The observer stayed through Aware or the dial; the pointer has left the band with the exit.
+            removeMenuTrackingObserver()
+            return nil
+        }
         membranePoint = point
         // The observer comes back with the exit whether or not the answer has arrived: an answer that arrives later
         // draws the swell with no entry edge to add it (M6, M9, review round 6 F1).
         addMenuTrackingObserver()
+        // A button held through the exit, such as the click that closed the dial, blocks the swell until a fresh
+        // band entry, as it does in a sample (M9, review round 7 F1).
+        if pointer.buttons != 0 {
+            cancelMembraneMenuRead()
+            membraneMenu = .blocked
+        }
         if membraneMenu == .unread { readMembraneMenu() }
         guard membraneMenu == .allowed else { return nil }
         let target = NotchMembrane.target(pointer: point, metrics: metrics)
@@ -1207,13 +1220,17 @@ private final class MenuTrackingReceiver: NSObject {
     }
 
     /// A committed shape takes over from the swell (the hotkey, Aware, a notice): the pending target is dropped, and
-    /// a change the pointer did not cause disarms the membrane (M4, M6, M9).
+    /// a change the pointer did not cause disarms the membrane and removes the menu-tracking observer (M4, M6, M9).
+    /// Aware or the dial that the pointer opened keeps an installed observer, so a menu opened beside the housing
+    /// while it shows still blocks the swell its pointer-caused exit hands back to (review round 7 F1).
     private func yieldMembrane(byPointer: Bool) {
         pendingMembraneTarget = nil
         membraneDrawn = false
         membraneTarget = nil
-        removeMenuTrackingObserver()
-        if !byPointer { disarmMembrane() }
+        if !byPointer {
+            removeMenuTrackingObserver()
+            disarmMembrane()
+        }
     }
 
     /// Until the next motion sample nothing can draw a swell, and the next sample in the band is a fresh entry.
@@ -1766,7 +1783,10 @@ private final class MenuTrackingReceiver: NSObject {
         }
         // A pointer-caused exit with the pointer in the band hands back to the membrane (M6, M7, review R5).
         let handBack = cause == .pointer ? membraneHandBackTarget(metrics: metrics) : nil
-        if cause != .pointer { disarmMembrane() }
+        if cause != .pointer {
+            disarmMembrane()
+            removeMenuTrackingObserver()
+        }
         let spring = handBack != nil ? IslandSpring.detent : springFor(from: from, to: .rest, cause: cause)
         let outgoing = committedContent
         hover.shapeChanged(to: .none, byPointer: cause == .pointer, at: now)

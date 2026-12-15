@@ -190,6 +190,31 @@ import Testing
         #expect(r.rig.menuTracking.behaviors.isEmpty)
     }
 
+    /// Review round 7 F2: a pause shorter than the sweep window but longer than `SweepFilter.motionGap` starts a new
+    /// motion, so the first sample after it is not judged against the last one before it. 600 pt/s with a 45 ms stop
+    /// and 400 pt/s with a 40 ms stop, both at 120 Hz along the menu bar, make no read and install no observer.
+    @Test func aPassThatPausesBrieflyInTheBandMakesNoRead() async throws {
+        for (step, pause) in [(5.0, 0.045), (10.0 / 3, 0.040)] {
+            let r = Rig()
+            var x = -150.0
+            r.approach(x, 15)
+            for _ in 0..<12 {
+                x += step
+                r.approach(x, 15, advance: 0.0083)
+            }
+            x += step
+            r.approach(x, 15, advance: pause)
+            for _ in 0..<40 {
+                x += step
+                r.approach(x, 15, advance: 0.0083)
+            }
+            try await r.settleRead()
+            #expect(r.readCount == 0, "step \(step) pause \(pause): the paused pass makes no pop-up read")
+            #expect(r.canvas.commits.allSatisfy { $0.target.swell == 0 })
+            #expect(r.rig.menuTracking.behaviors.isEmpty, "step \(step) pause \(pause): no observer")
+        }
+    }
+
     /// Review round 5 F2: an entry's first sample alone starts no pop-up read; the second, a few ms later and not a
     /// sweep, does.
     @Test func theEntrysFirstSampleAloneStartsNoRead() async throws {
@@ -379,7 +404,7 @@ import Testing
         r.clock.now += 0.06
         r.host.hoverTick(at: r.clock.now)
         try #require(r.host.committed == .aware(notice: false))
-        #expect(!r.host.membraneCost.observer, "no observer while Aware is committed")
+        #expect(r.host.membraneCost.observer, "Aware the pointer opened keeps the observer (review round 7 F1)")
         // Leave downward, into the band, and stop.
         let below = r.global(0, r.metrics.h + 20)
         r.rig.pointer.send(.moved, to: below)
@@ -428,6 +453,106 @@ import Testing
         #expect(r.host.membraneCost.observer)
         r.rig.menuTracking.began()
         #expect(r.lastTarget?.swell == 0, "a menu opened through the band relaxes the swell")
+    }
+
+    /// Commits Aware from a drawn swell with the pointer on the housing.
+    private func awareFromSwell(_ r: Rig) async throws {
+        try await r.drawSwell()
+        r.rig.pointer.location = r.global(0, r.metrics.h / 2)
+        r.host.reachedSensor()
+        r.clock.now += 0.06
+        r.host.hoverTick(at: r.clock.now)
+        try #require(r.host.committed == .aware(notice: false))
+    }
+
+    /// Review round 7 F1: a menu opened beside the housing while Aware shows (the band there is click-through, so
+    /// the status item takes the click) is seen by the observer Aware keeps, and the pointer-caused exit into the open
+    /// menu hands back no swell. Before the fix the observer was removed with Aware, the notification was lost and
+    /// the hand-back reused the entry's stale "no pop-up" answer.
+    @Test func aMenuOpenedWhileAwareShowsKeepsTheHandBackFlat() async throws {
+        let r = Rig()
+        try await awareFromSwell(r)
+        r.reads.open.store(true, ordering: .sequentiallyConsistent)
+        r.rig.menuTracking.began()
+        let commits = r.canvas.commits.count
+        r.rig.pointer.send(.moved, to: r.global(30, r.metrics.h + 28))
+        r.clock.now += 0.15
+        r.host.hoverTick(at: r.clock.now)
+        try #require(r.host.committed == nil)
+        #expect(!r.host.membraneDrawn, "no swell toward the open menu")
+        #expect(r.canvas.commits.dropFirst(commits).allSatisfy { $0.target.swell == 0 })
+        #expect(r.rig.pointer.installed == 0, "no monitors follow the pointer into the menu")
+        r.approach(30, r.metrics.h + 30, advance: 0.01)
+        r.approach(30, r.metrics.h + 32, advance: 0.01)
+        #expect(!r.host.membraneDrawn, "flat until the pointer leaves the band and enters it again")
+    }
+
+    /// Review round 7 F1: a button held through a pointer-caused Aware exit blocks the swell, as it does in a sample.
+    @Test func aButtonHeldThroughAnAwareExitKeepsTheHandBackFlat() async throws {
+        let r = Rig()
+        try await awareFromSwell(r)
+        r.rig.pointer.buttons = 1
+        let commits = r.canvas.commits.count
+        r.rig.pointer.send(.moved, to: r.global(30, r.metrics.h + 28))
+        r.clock.now += 0.15
+        r.host.hoverTick(at: r.clock.now)
+        try #require(r.host.committed == nil)
+        #expect(!r.host.membraneDrawn, "no swell under a held button")
+        #expect(r.canvas.commits.dropFirst(commits).allSatisfy { $0.target.swell == 0 })
+        #expect(r.host.membraneCost.observer, "the pointer is in the band")
+        r.rig.pointer.buttons = 0
+        r.approach(30, r.metrics.h + 30, advance: 0.01)
+        r.approach(30, r.metrics.h + 32, advance: 0.01)
+        try await r.settleRead()
+        #expect(!r.host.membraneDrawn, "flat until the pointer leaves the band and enters it again")
+    }
+
+    /// Review round 7 F1: the click beside the housing that closes a dial holds its button through the exit, so the
+    /// dial hands back no swell toward the menu that click opens.
+    @Test func aClickThatClosesTheDialHandsBackNoSwell() async throws {
+        let r = Rig()
+        try await r.drawSwell()
+        let housing = r.global(0, r.metrics.h / 2)
+        r.rig.pointer.location = housing
+        r.host.reachedSensor()
+        for _ in 0..<12 where r.host.committed?.isExpanded != true {
+            r.clock.now += 0.05
+            r.host.pointer(.moved, NotchPointer(location: housing, buttons: 0))
+            r.host.hoverTick(at: r.clock.now)
+        }
+        try #require(r.host.committed?.isExpanded == true)
+        #expect(r.host.membraneCost.observer, "the dial the pointer opened keeps the observer")
+        r.clock.now += 0.5
+        let beside = r.global(r.metrics.n / 2 + 20, r.metrics.t / 2)
+        r.rig.pointer.buttons = 1
+        r.rig.pointer.send(.leftDown, to: beside)
+        try #require(r.host.committed == nil)
+        #expect(!r.host.membraneDrawn, "a held button blocks the hand-back")
+        #expect(r.lastTarget?.swell == 0)
+        #expect(r.host.membraneCost.observer, "the pointer is in the band, so a later menu still relaxes")
+    }
+
+    /// Review round 7 F1: the observer Aware or the dial keeps leaves when the exit lands outside the band, and with
+    /// any exit the pointer did not cause.
+    @Test func theObserverKeptThroughAwareOrTheDialLeavesWithItsExit() async throws {
+        let away = Rig()
+        try await awareFromSwell(away)
+        #expect(away.host.membraneCost.observer)
+        away.rig.pointer.send(.moved, to: away.global(0, away.metrics.h + 300))
+        away.clock.now += 0.15
+        away.host.hoverTick(at: away.clock.now)
+        try #require(away.host.committed == nil)
+        #expect(!away.host.membraneCost.observer, "an exit outside the band removes it")
+
+        let key = Rig()
+        try await awareFromSwell(key)
+        #expect(key.host.membraneCost.observer)
+        key.host.showControls()
+        try #require(key.host.committed?.isExpanded == true)
+        #expect(!key.host.membraneCost.observer, "the shortcut's dial removes it")
+        key.host.dialKey(.close)
+        try #require(key.host.committed == nil)
+        #expect(!key.host.membraneCost.observer, "and the key close adds none back")
     }
 
     @Test func aKeyClosedDialShowsNothingAndAMoveWithinTheSettleDelayKeepsThePanel() async throws {

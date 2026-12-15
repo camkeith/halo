@@ -23,12 +23,19 @@ public struct SweepFilter: Sendable, Equatable {
     /// The shortest span of moves within the window that the sweep test may judge (add-notch-membrane M9).
     public static let judgeSpan: TimeInterval = 0.005
 
+    /// The longest gap between two moves of one motion: two event intervals at 60 Hz, three at 120 Hz. A longer gap
+    /// is a pause, and the move after it starts a new motion, so a pass that stops briefly is never judged across the
+    /// stop (add-notch-membrane M9, review round 7 F2).
+    public static let motionGap: TimeInterval = 0.025
+
     public private(set) var moves: [Move] = []
 
     public init() {}
 
-    /// Records one pointer move and drops the ones older than the sweep window.
+    /// Records one pointer move and drops the ones older than the sweep window, or every earlier one when the move
+    /// comes after a pause longer than `motionGap`.
     public mutating func record(_ point: CGPoint, at time: TimeInterval) {
+        if let last = moves.last, time - last.time > Self.motionGap { moves.removeAll() }
         moves.append(Move(time: time, point: point))
         prune(at: time)
     }
@@ -46,9 +53,10 @@ public struct SweepFilter: Sendable, Equatable {
         return Self.isSweep(from: first, to: last)
     }
 
-    /// True once the window holds the history the sweep test needs: at least two moves spanning `judgeSpan`. The
-    /// first move of a motion, at band entry or after a pause longer than the window, has no move of its own to be
-    /// judged against, so `isSweep` is false for it whatever the motion is (add-notch-membrane M9, review round 6 F2).
+    /// True once the window holds the history the sweep test needs: at least two moves of the current motion spanning
+    /// `judgeSpan`. The first move of a motion, at band entry or after a pause longer than `motionGap`, has no move of
+    /// its own to be judged against, so `isSweep` is false for it whatever the motion is (add-notch-membrane M9,
+    /// review round 6 F2, round 7 F2).
     public var judgeable: Bool {
         guard let first = moves.first, let last = moves.last, moves.count >= 2 else { return false }
         return last.time - first.time >= Self.judgeSpan

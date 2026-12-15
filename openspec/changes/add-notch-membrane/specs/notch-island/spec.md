@@ -181,11 +181,23 @@ On entering the band, Halo SHALL check once, off the main thread, whether a pop-
 - **WHEN** the notch is leaning toward the pointer, another app is frontmost, and the user clicks a menu title or status item beside the notch
 - **THEN** the swell relaxes and stays flat while the menu is open
 
+#### Scenario: Menu opened while Aware or the dial shows
+- **WHEN** a swell was drawn, the pointer reached the housing and opened Aware or the dial, the user opens a menu beside the notch, and Aware or the dial then closes because of the pointer with the pointer still in the band
+- **THEN** no swell is drawn toward the open menu, and it stays flat until the pointer leaves the band and enters it again
+
+#### Scenario: A button held through the exit from Aware or the dial
+- **WHEN** Aware or the dial closes because of the pointer, with the pointer in the band and a mouse button held (including the click beside the notch that closes the dial)
+- **THEN** no swell is drawn, and it stays flat until the pointer leaves the band and enters it again
+
 ### Requirement: Menu tracking is observed only in the band
-Halo SHALL observe other apps' menu tracking only while the pointer is in the approach band, from the first sample judged not a pass (or a return by the pointer from the open notch into the band), SHALL receive those notifications while Halo is inactive, and SHALL stop when the pointer leaves the band and the swell settles, or when the membrane's gate closes.
+Halo SHALL observe other apps' menu tracking only while the pointer is in the approach band (from the first sample judged not a pass, or a return by the pointer from the open notch) or while Aware or the dial that the pointer opened from the band is shown, SHALL receive those notifications while Halo is inactive, and SHALL stop when the pointer leaves the band and the swell settles, or when the membrane's gate closes.
 
 #### Scenario: Observer outside the band
 - **WHEN** the island is at rest and the pointer is outside the band
+- **THEN** Halo has no menu-tracking observer installed
+
+#### Scenario: Observer after Aware or the dial closes
+- **WHEN** Aware or the dial that the pointer opened closes with the pointer outside the band, or is replaced or closed by something other than the pointer (the shortcut, the hotkey, a notice)
 - **THEN** Halo has no menu-tracking observer installed
 
 ### Requirement: Where the membrane does not show
