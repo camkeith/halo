@@ -151,7 +151,6 @@ import Testing
 
     /// Shows the window as key and waits for SwiftUI to lay it out.
     private func settle(_ controller: MainWindowController) async throws {
-        NSApp.activate()
         controller.window.setFrameAutosaveName("")
         controller.show()
         try await Task.sleep(for: .milliseconds(500))
