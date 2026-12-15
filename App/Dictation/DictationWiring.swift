@@ -246,25 +246,38 @@ final class DictationWiring {
         listenerRunning = controller.listener == .listening
     }
 
-    /// Listening waits for both the hotkey permission and a current acceptance record. A missing or older record
-    /// leaves the listener off.
+    /// Listening from the health monitor waits for hotkey permission and a current acceptance record. A missing or
+    /// older record turns the listener off. Onboarding may create the tap before hotkey readiness; a report that
+    /// stays unready does not take that tap down.
     private func syncHotkeyListener() {
         let ready = monitor.report.hotkeyReady
-        if ready != hotkeyReady {
+        let accepted = TermsAssent(defaults: .standard).acceptsCurrent
+        let readyChanged = ready != hotkeyReady
+        if readyChanged {
             hotkeyReady = ready
             if !ready {
                 // No tap is created without the permission, so asking for it stays onboarding's (D3).
                 HaloLog.app.notice("hotkey tap=unavailable reason=permission")
             }
         }
-        let shouldListen = ready && TermsAssent(defaults: .standard).acceptsCurrent
-        guard shouldListen != listenerRunning else { return }
-        listenerRunning = shouldListen
-        if shouldListen {
-            controller.startListening()
-            inactive.reset(at: Date(), active: NSApp.isActive)
-        } else {
+        guard accepted else {
+            guard listenerRunning else { return }
             controller.stopListening()
+            listenerRunning = false
+            return
+        }
+        if ready && (readyChanged || !listenerRunning) {
+            let wasRunning = listenerRunning
+            controller.startListening()
+            listenerRunning = controller.listener == .listening
+            if listenerRunning, !wasRunning {
+                inactive.reset(at: Date(), active: NSApp.isActive)
+            }
+            return
+        }
+        if readyChanged, !ready {
+            controller.stopListening()
+            listenerRunning = false
         }
     }
 
