@@ -692,7 +692,7 @@ import Testing
         try #require(controller.openChat(chat))
         #expect(field.string == "Keep this draft")
         #expect(session.draftFiles.map(\.id) == [card])
-        #expect(session.scope.kinds == [.dictations])
+        #expect(session.scope.kinds == [.dictations, .notes])
         #expect(session.preview?.text == "Working")
         release.continuation.finish()
         await runner.waitForReply(in: chat)

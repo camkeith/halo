@@ -609,7 +609,9 @@ import Vision
         try await runner.queueMessage(in: id, version: followUp, attachments: [], model: model)
         library.moveChatToTrash(id)
         let chatRow = LibraryWindowState.rowID(.chat, id)
-        try await waitUntil { library.state.trashRows.map(\.id) == [chatRow] }
+        // Notes ship too, so the trashed note with the same id has its own row beside the chat's.
+        let noteRow = LibraryWindowState.rowID(.note, id)
+        try await waitUntil { Set(library.state.trashRows.map(\.id)) == [chatRow, noteRow] }
         #expect(await runner.queuedMessage(in: id) == nil)
         var updates = await runner.updates(in: id).makeAsyncIterator()
         let refused = try #require(await updates.next()?.refused)
@@ -637,7 +639,7 @@ import Vision
         var announcement: String?
         library.announce = { announcement = $0 }
         library.makeActions().deleteNow(chatRow)
-        try await waitUntil { library.state.trashRows.isEmpty }
+        try await waitUntil { library.state.trashRows.map(\.id) == [noteRow] }
         #expect(library.state.alert == nil)
         #expect(announcement == "Chat deleted.")
         #expect(await runner.queuedMessage(in: id) == nil)

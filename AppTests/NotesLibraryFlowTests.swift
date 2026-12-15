@@ -82,7 +82,7 @@ import Testing
         #expect(try await rig.store.noteBody(id: id) == "Some text more")
         #expect(rig.undo.undoActionName == "Move to Trash")
 
-        rig.model.makeActions().restore([id])
+        rig.model.makeActions().restore([LibraryWindowState.rowID(.note, id)])
         try await waitUntil { try await rig.store.trashRows().isEmpty }
         try await waitUntil { rig.model.state.snapshot.notes.contains { $0.id == id } }
     }
@@ -96,7 +96,7 @@ import Testing
         try await waitUntil { try await rig.store.trashRows().map(\.id) == [first] }
         _ = try await rig.store.createNote(title: "Ideas", body: "new", at: rig.notes.instant)
 
-        rig.model.makeActions().restore([first])
+        rig.model.makeActions().restore([LibraryWindowState.rowID(.note, first)])
 
         try await waitUntil { try await rig.store.trashRows().isEmpty }
         #expect(try await rig.store.noteRecord(id: first)?.title == "Ideas 2")

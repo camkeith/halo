@@ -125,7 +125,8 @@ import Testing
     }
 
     @Test func askAddsChatDeletionWithoutNoteCommands() {
-        let fileMenu = withAppMenusKept { MainMenu.make(registry: .shipping) }
+        let withoutNotes = LibrarySectionRegistry(shipped: [.home, .ask, .meetings, .dictations])
+        let fileMenu = withAppMenusKept { MainMenu.make(registry: withoutNotes) }
             .item(withTitle: "File")?.submenu
         #expect(fileMenu?.items.map(\.title) == ["Move to Trash", "Delete Immediately…"])
         #expect(

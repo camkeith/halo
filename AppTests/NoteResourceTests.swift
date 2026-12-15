@@ -105,12 +105,11 @@ import Testing
         #expect(attachments.paste(from: pasteboard, into: session.view))
         await attachments.pending?.value
         await rig.coordinator.close(session)
-        let folder = rig.files.root.appending(path: "Attachments")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
+        #expect(try Self.attachmentFiles(rig).count == 1)
 
         try await rig.store.deleteNoteNow(id: id)
 
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try Self.attachmentFiles(rig).isEmpty)
         #expect(try await rig.store.attachmentData(name: "Pasted image \(Self.stamp(rig.instant)).png") == nil)
     }
 
@@ -135,8 +134,7 @@ import Testing
         #expect(attachments.caption == NoteAttachments.sizeRefusal)
         #expect(session.view.string == "Keep this")
         #expect(try await rig.store.attachmentData(name: "Growing.pdf") == nil)
-        let folder = rig.files.root.appending(path: "Attachments")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try Self.attachmentFiles(rig).isEmpty)
     }
 
     @Test(arguments: [false, true]) func fileURLRequiresAReadableRegularFile(directory: Bool) async throws {
@@ -178,6 +176,14 @@ import Testing
         try await expectFilePasteRefused(file, in: rig, caption: NoteAttachments.typeRefusal)
     }
 
+    /// The note attachment files on disk; none while the folder does not exist, since the store makes it with the
+    /// first attachment (merge decision M21).
+    private static func attachmentFiles(_ rig: NotesRig) throws -> [String] {
+        let folder = rig.files.root.appending(path: "Attachments")
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    }
+
     private func expectFilePasteRefused(_ url: URL, in rig: NotesRig, caption: String) async throws {
         let id = try await rig.store.createNote(title: "Files", body: "Keep this", at: rig.instant)
         let session = try await rig.open(id)
@@ -192,8 +198,7 @@ import Testing
         #expect(attachments.caption == caption)
         #expect(try await rig.body(id) == "Keep this")
         #expect(try await rig.store.attachmentData(name: url.lastPathComponent) == nil)
-        let folder = rig.files.root.appending(path: "Attachments")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try Self.attachmentFiles(rig).isEmpty)
     }
 
     @Test func fileThatGrowsAfterSizeCheckIsRefused() async throws {

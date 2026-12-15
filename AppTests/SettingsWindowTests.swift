@@ -48,7 +48,8 @@ import Testing
         try #require(labels[selected] == "Ask")
         #expect(
             labels == [
-                "General", "Dictation", "Dictionary", "Snippets", "Ask", "Models", "Privacy", "Advanced", "About",
+                "General", "Dictation", "Dictionary", "Snippets", "Ask", "Notes", "Models", "Privacy", "Advanced",
+                "About",
             ])
         // What VoiceOver reads: on macOS 27 the pickers' values reach an accessibility client but not an in-process
         // walk of the pane's views (issue #209).
@@ -388,7 +389,7 @@ import Testing
             content.bounds.size
                 == NSSize(
                     width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight))
-        #expect(content.bounds.size == NSSize(width: 800, height: 620))
+        #expect(content.bounds.size == NSSize(width: 880, height: 620))
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.styleMask.contains(.titled))
