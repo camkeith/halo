@@ -566,6 +566,14 @@ import Observation
         draftFiles.removeAll { $0.id == id }
     }
 
+    /// Drops only the cards this send had already captured. A card attached while the save is still in flight
+    /// stays for the next message; clearing the whole list races that attach on the Xcode 27 canary (issue #213).
+    private func removeDraftFiles(withIDs ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let drop = Set(ids)
+        draftFiles.removeAll { drop.contains($0.id) }
+    }
+
     func attachPastedText(_ text: String) -> DraftFile? {
         guard canMoveDraft else { return nil }
         let limit = AskAttachmentLimits.accept(count: 1, existing: draftFiles.count)
@@ -1045,6 +1053,7 @@ import Observation
         let text = draft
         _ = history.escape()
         let files = draftFiles.map(\.file)
+        let draftFileIDs = draftFiles.map(\.id)
         let version = AskVersion(
             turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
             attachments: files.map(\.reference))
@@ -1072,7 +1081,7 @@ import Observation
                 startsReply: true)
             if let webReview, !matches(webReview, in: chatID) || !webRouteIsCurrent() { approval?.approval.cancel() }
             if draft == text { draft = "" }
-            draftFiles.removeAll()
+            removeDraftFiles(withIDs: draftFileIDs)
             try await runner.enqueue(
                 chatID: chatID, versionID: version.id, model: model, excerpts: AskRunner.excerpts(files.map(\.draft)),
                 epoch: epoch,
@@ -1098,6 +1107,7 @@ import Observation
         let text = draft
         _ = history.escape()
         let files = draftFiles.map(\.file)
+        let draftFileIDs = draftFiles.map(\.id)
         let version = AskVersion(
             turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
             attachments: files.map(\.reference))
@@ -1110,7 +1120,7 @@ import Observation
                 in: chatID, version: version, attachments: files.map(\.draft), model: model,
                 afterVersionID: versionID)
             if draft == text { draft = "" }
-            draftFiles.removeAll()
+            removeDraftFiles(withIDs: draftFileIDs)
         } catch StoreError.invalidAttachment {
             notice = "Add up to \(AskAttachmentLimits.perMessage) files to the queued message."
         } catch {
@@ -1129,6 +1139,7 @@ import Observation
         let model = modelForNextReply()
         let now = Date.now
         let files = draftFiles.map(\.file)
+        let draftFileIDs = draftFiles.map(\.id)
         let thread = AskThread.start(text: text, attachments: files.map(\.reference), lookIn: scope, at: now)
         guard let version = thread.selectedPath().first else { return }
         let approval = authorizeWeb(webReview, chatID: thread.id, versionID: version.id)
@@ -1145,7 +1156,7 @@ import Observation
                 id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now, startsReply: true)
             if let webReview, !matches(webReview, in: nil) || !webRouteIsCurrent() { approval?.approval.cancel() }
             if draft == text { draft = "" }
-            draftFiles.removeAll()
+            removeDraftFiles(withIDs: draftFileIDs)
             chatRead = UUID()
             transcript = Transcript(thread: thread, replies: [:], blobs: [:])
             preview = nil
