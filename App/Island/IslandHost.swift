@@ -1055,10 +1055,9 @@ private final class MenuTrackingReceiver: NSObject {
         membraneArmed = true
         membranePoint = point
         membraneSweep.record(point, at: now)
-        switch membraneBand.sample(distance: NotchMembrane.distance(point, metrics: metrics), at: now) {
+        switch membraneBand.sample(distance: NotchMembrane.distance(point, metrics: metrics)) {
         case .entry?:
             membraneMenu = .unread
-            addMenuTrackingObserver()
         case .exit?:
             cancelMembraneMenuRead()
             membraneMenu = .unread
@@ -1069,10 +1068,15 @@ private final class MenuTrackingReceiver: NSObject {
         // A held button blocks the swell until a fresh band entry (M9).
         if pointer.buttons != 0, membraneBand.inBand { membraneMenu = .blocked }
         let sweeping = membraneSweep.isSweep
-        // The read waits until the entry can be judged a sweep or not (M9, review round 5 F2).
+        // The read and the menu-tracking observer wait until the sweep filter can judge the motion: its first sample,
+        // at band entry or after a pause in the band, has no move of its own (M9, review round 5 F2, round 6 F2, F4).
         let reaching =
-            membraneBand.judgeable(at: now) && !sweeping && NotchMembrane.closeness(point, metrics: metrics) > 0
-        if reaching, membraneMenu == .unread { readMembraneMenu() }
+            membraneBand.inBand && membraneSweep.judgeable && !sweeping
+            && NotchMembrane.closeness(point, metrics: metrics) > 0
+        if reaching {
+            addMenuTrackingObserver()
+            if membraneMenu == .unread { readMembraneMenu() }
+        }
         let target =
             membraneMenu == .allowed && membraneBand.inBand
             ? NotchMembrane.target(pointer: point, metrics: metrics, sweeping: sweeping)
@@ -1193,6 +1197,9 @@ private final class MenuTrackingReceiver: NSObject {
         membraneBand.resume(distance: NotchMembrane.distance(point, metrics: metrics))
         guard membraneBand.inBand else { return nil }
         membranePoint = point
+        // The observer comes back with the exit whether or not the answer has arrived: an answer that arrives later
+        // draws the swell with no entry edge to add it (M6, M9, review round 6 F1).
+        addMenuTrackingObserver()
         if membraneMenu == .unread { readMembraneMenu() }
         guard membraneMenu == .allowed else { return nil }
         let target = NotchMembrane.target(pointer: point, metrics: metrics)
@@ -1260,9 +1267,10 @@ private final class MenuTrackingReceiver: NSObject {
             self.membraneMenuRead = nil
             self.membraneMenu = open ? .blocked : .allowed
             guard !open, let point = self.membranePoint, let metrics = self.snapshot.metrics else { return }
-            // The answer arrived: draw for the latest sample, with no new motion needed.
+            // The answer arrived: draw for the latest sample, with no new motion needed. No drag event reaches Halo
+            // before a swell is drawn, so a button pressed during the read is read here (M9, review round 6 F3).
             let location = CGPoint(x: point.x + metrics.cx, y: metrics.top - point.y)
-            self.membraneSample(NotchPointer(location: location, buttons: 0))
+            self.membraneSample(NotchPointer(location: location, buttons: self.deps.pointer().buttons))
         }
     }
 
@@ -1771,12 +1779,12 @@ private final class MenuTrackingReceiver: NSObject {
         settleTask?.cancel()
         settleTask = nil
         if let handBack {
-            // The membrane owns the panel from here: its hit shape, the sensor in front, no settle task (F1).
+            // The membrane owns the panel from here: its hit shape, the sensor in front, no settle task (F1). The
+            // hand-back has already added the menu-tracking observer back.
             hitTester?.setShape(handBack, bands: NotchMembrane.excludedRects(metrics: metrics), metrics: metrics)
             canvas.sensorActive = environment.sensorOn
             membraneDrawn = true
             membraneTarget = handBack
-            addMenuTrackingObserver()
         } else {
             hitTester?.setShape(nil, bands: [], metrics: metrics)
         }

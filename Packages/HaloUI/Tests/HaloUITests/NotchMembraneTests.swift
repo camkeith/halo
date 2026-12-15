@@ -44,8 +44,8 @@ import Testing
         #expect(!NotchMembrane.onScreen(CGPoint(x: mac.frame.maxX - mac.cx, y: 10), metrics: mac))
         #expect(!NotchMembrane.onScreen(CGPoint(x: 0, y: mac.frame.height), metrics: mac))
         var band = NotchMembrane.Band()
-        #expect(band.sample(distance: NotchMembrane.distance(CGPoint(x: 0, y: 40), metrics: mac), at: 0) == .entry)
-        #expect(band.sample(distance: NotchMembrane.distance(CGPoint(x: 0, y: -5), metrics: mac), at: 0) == .exit)
+        #expect(band.sample(distance: NotchMembrane.distance(CGPoint(x: 0, y: 40), metrics: mac)) == .entry)
+        #expect(band.sample(distance: NotchMembrane.distance(CGPoint(x: 0, y: -5), metrics: mac)) == .exit)
     }
 
     @Test func closenessFallsMonotonicallyWithDistance() {
@@ -200,42 +200,20 @@ import Testing
 
     @Test func bandEntryAndExitAreComputedFromDistance() {
         var band = NotchMembrane.Band()
-        #expect(band.sample(distance: 100, at: 0) == nil)
-        #expect(band.sample(distance: 50, at: 0) == .entry)
-        #expect(band.sample(distance: 0, at: 0) == nil, "crossing into the housing is not a new entry")
-        #expect(band.sample(distance: 20, at: 0) == nil)
-        #expect(band.sample(distance: 72, at: 0) == .exit)
-        #expect(band.sample(distance: 80, at: 0) == nil)
-        #expect(band.sample(distance: 10, at: 0) == .entry)
+        #expect(band.sample(distance: 100) == nil)
+        #expect(band.sample(distance: 50) == .entry)
+        #expect(band.sample(distance: 0) == nil, "crossing into the housing is not a new entry")
+        #expect(band.sample(distance: 20) == nil)
+        #expect(band.sample(distance: 72) == .exit)
+        #expect(band.sample(distance: 80) == nil)
+        #expect(band.sample(distance: 10) == .entry)
         band.reset()
         #expect(!band.inBand)
-        #expect(band.sample(distance: 10, at: 0) == .entry)
+        #expect(band.sample(distance: 10) == .entry)
         band.reset()
         band.resume(distance: 10)
         #expect(band.inBand)
-        #expect(band.sample(distance: 12, at: 0) == nil, "a pointer-caused return continues the entry")
-    }
-
-    /// Review round 5 F2: an entry is judged only after two samples spanning `judgeSpan`, so its first sample alone
-    /// never starts the pop-up read.
-    @Test func anEntryIsJudgeableOnlyWithTwoSamplesSpanningTheJudgeSpan() {
-        var band = NotchMembrane.Band()
-        #expect(!band.judgeable(at: 0))
-        #expect(band.sample(distance: 70, at: 1) == .entry)
-        #expect(!band.judgeable(at: 1), "the entry's first sample alone")
-        #expect(!band.judgeable(at: 2), "time alone, with no second sample")
-        #expect(band.sample(distance: 69, at: 1.002) == nil)
-        #expect(!band.judgeable(at: 1.002), "two samples closer than the span")
-        #expect(band.sample(distance: 68, at: 1.008) == nil)
-        #expect(band.judgeable(at: 1.008))
-        #expect(band.sample(distance: 80, at: 1.016) == .exit)
-        #expect(!band.judgeable(at: 1.016))
-        #expect(band.sample(distance: 60, at: 2) == .entry)
-        #expect(!band.judgeable(at: 2), "a fresh entry starts again")
-        #expect(band.sample(distance: 50, at: 2.1) == nil)
-        #expect(band.judgeable(at: 2.1), "a slow second sample")
-        band.reset()
-        #expect(!band.judgeable(at: 3))
+        #expect(band.sample(distance: 12) == nil, "a pointer-caused return continues the entry")
     }
 
     // MARK: Gate (M10)
@@ -350,6 +328,29 @@ import Testing
         #expect(!filter.isSweep)
         filter.reset()
         #expect(filter.moves.isEmpty)
+    }
+
+    /// add-notch-membrane M9, review round 5 F2 and round 6 F2: the filter judges a motion only with two moves within
+    /// the window spanning `judgeSpan`, so the first sample of an entry, or of a motion resumed after a pause, never
+    /// counts as "not a sweep".
+    @Test func judgesOnlyTwoMovesSpanningTheJudgeSpanWithinTheWindow() {
+        var filter = SweepFilter()
+        #expect(!filter.judgeable)
+        filter.record(CGPoint(x: 0, y: 10), at: 1)
+        #expect(!filter.judgeable, "a motion's first move alone")
+        filter.record(CGPoint(x: 4, y: 10), at: 1.002)
+        #expect(!filter.judgeable, "two moves closer than the span")
+        filter.record(CGPoint(x: 16, y: 10), at: 1.008)
+        #expect(filter.judgeable)
+        #expect(filter.isSweep)
+        filter.record(CGPoint(x: 20, y: 10), at: 1.2)
+        #expect(!filter.judgeable, "the first move after a pause longer than the window")
+        #expect(!filter.isSweep)
+        filter.record(CGPoint(x: 60, y: 10), at: 1.21)
+        #expect(filter.judgeable)
+        #expect(filter.isSweep, "the resumed pass is judged a sweep")
+        filter.reset()
+        #expect(!filter.judgeable)
     }
 
     @Test func keepsAtMostSixteenMoves() {

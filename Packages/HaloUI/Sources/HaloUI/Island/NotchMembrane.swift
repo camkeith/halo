@@ -129,47 +129,23 @@ public enum NotchMembrane {
     public struct Band: Sendable, Equatable {
         public enum Edge: Sendable, Equatable { case entry, exit }
 
-        /// The shortest span of an entry's samples that the sweep filter may judge (M9, review round 5 F2).
-        public static let judgeSpan: TimeInterval = 0.005
-
         public private(set) var inBand = false
-        /// The accepted samples since the latest entry, and the entry's time.
-        public private(set) var entrySamples = 0
-        public private(set) var enteredAt: TimeInterval = 0
 
         public init() {}
 
-        /// One accepted sample at `distance` from the housing at `time`; returns the edge it crosses, if any.
-        public mutating func sample(distance: CGFloat, at time: TimeInterval) -> Edge? {
+        /// One accepted sample at `distance` from the housing; returns the edge it crosses, if any.
+        public mutating func sample(distance: CGFloat) -> Edge? {
             let inside = distance < Island.membraneBand
             defer { inBand = inside }
-            if inside && !inBand {
-                entrySamples = 1
-                enteredAt = time
-                return .entry
-            }
-            if inside { entrySamples += 1 }
-            if !inside && inBand {
-                entrySamples = 0
-                return .exit
-            }
+            if inside && !inBand { return .entry }
+            if !inside && inBand { return .exit }
             return nil
-        }
-
-        /// True once the entry has the history a sweep needs to be judged: at least two samples spanning
-        /// `judgeSpan`. The entry's first sample, often on the window's side edge, has no move of its own in the
-        /// filter, so a pass along the menu bar would otherwise start a pop-up read on every crossing (M9).
-        public func judgeable(at time: TimeInterval) -> Bool {
-            inBand && entrySamples >= 2 && time - enteredAt >= Self.judgeSpan
         }
 
         /// A pointer-caused return from Aware or the dial continues the earlier entry (M6, R5).
         public mutating func resume(distance: CGFloat) { inBand = distance < Island.membraneBand }
 
-        public mutating func reset() {
-            inBand = false
-            entrySamples = 0
-        }
+        public mutating func reset() { inBand = false }
     }
 
     // MARK: - Gate (M10)

@@ -437,8 +437,8 @@ import Testing
         let clock = NotchMembraneTests.Clock()
         let rig = NotchRig(gaps: gaps, clock: { clock.now }, membranePopUpRead: { false })
         rig.update { $0.reduceMotion = false }
-        for y in [metrics.h + 60, metrics.h + 36] {
-            clock.now += 0.1
+        for (y, advance) in [(metrics.h + 60, 0.1), (metrics.h + 37, 0.1), (metrics.h + 36, 0.01)] {
+            clock.now += advance
             rig.pointer.location = rig.global(x: 0, y: y)
             rig.host.membraneSample(NotchPointer(location: rig.global(x: 0, y: y), buttons: 0))
         }

@@ -20,6 +20,9 @@ public struct SweepFilter: Sendable, Equatable {
     /// The most moves kept, as `HoverGate` keeps.
     public static let capacity = 16
 
+    /// The shortest span of moves within the window that the sweep test may judge (add-notch-membrane M9).
+    public static let judgeSpan: TimeInterval = 0.005
+
     public private(set) var moves: [Move] = []
 
     public init() {}
@@ -41,6 +44,14 @@ public struct SweepFilter: Sendable, Equatable {
     public var isSweep: Bool {
         guard let first = moves.first, let last = moves.last, moves.count >= 2 else { return false }
         return Self.isSweep(from: first, to: last)
+    }
+
+    /// True once the window holds the history the sweep test needs: at least two moves spanning `judgeSpan`. The
+    /// first move of a motion, at band entry or after a pause longer than the window, has no move of its own to be
+    /// judged against, so `isSweep` is false for it whatever the motion is (add-notch-membrane M9, review round 6 F2).
+    public var judgeable: Bool {
+        guard let first = moves.first, let last = moves.last, moves.count >= 2 else { return false }
+        return last.time - first.time >= Self.judgeSpan
     }
 
     /// D10's test between the oldest and newest move of the window.

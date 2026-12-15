@@ -165,6 +165,14 @@ On entering the band, Halo SHALL check once, off the main thread, whether a pop-
 - **WHEN** the pointer's first sample in the band arrives, with no earlier sample of that entry
 - **THEN** Halo makes no pop-up check until a later sample of the same entry, at least 5 ms after the first, is judged not a pass
 
+#### Scenario: A pass that pauses in the band
+- **WHEN** a fast pass along the menu bar stops in the band and then goes on fast
+- **THEN** the first sample after the pause starts no pop-up check, and the pass draws nothing and installs no menu-tracking observer
+
+#### Scenario: A button pressed while the check runs
+- **WHEN** the user presses a mouse button after the pop-up check has started and before it answers
+- **THEN** no swell is drawn, and it stays flat until the pointer leaves the band and enters it again
+
 #### Scenario: Menu open while approaching
 - **WHEN** a menu bar menu is open and the pointer moves into the band
 - **THEN** nothing swells
@@ -174,7 +182,7 @@ On entering the band, Halo SHALL check once, off the main thread, whether a pop-
 - **THEN** the swell relaxes and stays flat while the menu is open
 
 ### Requirement: Menu tracking is observed only in the band
-Halo SHALL observe other apps' menu tracking only while the pointer is in the approach band, SHALL receive those notifications while Halo is inactive, and SHALL stop when the pointer leaves the band and the swell settles, or when the membrane's gate closes.
+Halo SHALL observe other apps' menu tracking only while the pointer is in the approach band, from the first sample judged not a pass (or a return by the pointer from the open notch into the band), SHALL receive those notifications while Halo is inactive, and SHALL stop when the pointer leaves the band and the swell settles, or when the membrane's gate closes.
 
 #### Scenario: Observer outside the band
 - **WHEN** the island is at rest and the pointer is outside the band
