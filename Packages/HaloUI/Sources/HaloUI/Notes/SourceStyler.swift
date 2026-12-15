@@ -202,13 +202,14 @@ public typealias SourceLinkResolver = @MainActor (Link) -> Bool
         passID += 1
         let id = passID
         let ticket = generation
-        let text = NSString(string: storage.string)
+        // A `String` crosses to the detached task; `NSString` is not `Sendable` (Swift 6.3 region isolation).
+        let string = storage.string
         let old = entries.filter { $0.start >= region.start }
         let convergeFrom = dirtyEnd
         diagnostics.backgroundPassesStarted += 1
         passes[id] = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
-                Self.planRun(text, from: region, old: old, convergeFrom: convergeFrom)
+                Self.planRun(NSString(string: string), from: region, old: old, convergeFrom: convergeFrom)
             }.value
             await self?.finish(result, ticket: ticket, id: id)
         }
