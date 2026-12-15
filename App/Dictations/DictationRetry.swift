@@ -163,7 +163,9 @@ actor DictationRetry {
     }
 
     /// The word times of `audio` (add-transcript-player D4, D5): a `history` session that asks for `wordTimes`, after
-    /// any pass already running. The service picks the engine; the one that wrote the text does not matter (D4).
+    /// any pass already running. It asks for the engine dictation would use for `language`, so it never goes to an
+    /// engine whose failed check dictation goes around (add-model-self-test D9); the one that wrote the text does not
+    /// matter (D4), and with no pick the service's own table decides.
     /// Cancelling the calling task cancels the session, so the service runs no further window. Nil on any failure: the
     /// transcript still shows, without following.
     func wordTimes(audio: DecryptedAudio, language: DictationLanguage) async -> [TranscriptWord]? {
@@ -183,9 +185,12 @@ actor DictationRetry {
     private func timingPass(audio: DecryptedAudio, language: DictationLanguage) async -> [TranscriptWord]? {
         guard !Task.isCancelled, audio.frameCount > 0 else { return nil }
         let sessionID = UUID()
+        let preferred = await route(language).preferred
         do {
             _ = try await speech.begin(
-                SpeechSessionRequest(sessionID: sessionID, language: language, kind: .history, wordTimes: true))
+                SpeechSessionRequest(
+                    sessionID: sessionID, language: language, kind: .history, preferredEngine: preferred,
+                    wordTimes: true))
         } catch {
             return nil
         }

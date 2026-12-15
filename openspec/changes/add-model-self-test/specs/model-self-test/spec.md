@@ -200,11 +200,15 @@ The engine dictation uses SHALL follow from the dictation language, the user's e
 - **THEN** dictation stays on Parakeet TDT v2 until Ultra passes
 
 ### Requirement: Stored dictations use dictation's engine
-Launch recovery, Dictations' Transcribe and the failure notice's Retry SHALL use the engine dictation would use for the stored dictation's own language, the user's engine choice included. Launch recovery SHALL wait while the only engine that can serve is a failed one that dictation goes around and its replacement is still loading.
+Launch recovery, Dictations' Transcribe, the failure notice's Retry and the transcript player's word timing pass SHALL use the engine dictation would use for the stored dictation's own language, the user's engine choice included. Launch recovery SHALL wait while the only engine that can serve is a failed one that dictation goes around and its replacement is still loading.
 
 #### Scenario: A stored dictation after a crash
 - **WHEN** Ultra is ready but failed its check, Parakeet TDT v2 passed, and Halo transcribes a recovered English dictation, or the user presses Transcribe or the failure notice's Retry
 - **THEN** the pass asks for Parakeet TDT v2; a German dictation asks for Apple Speech when it has German, whatever the dictation language is now
+
+#### Scenario: Word times for a stored dictation
+- **WHEN** Ultra is ready but failed its check, Parakeet TDT v2 passed, and the transcript player asks for the word times of an English dictation
+- **THEN** the timing pass asks for Parakeet TDT v2; with no failed check it asks for no engine and the service's table decides
 
 #### Scenario: Recovery while the replacement loads
 - **WHEN** a recovered dictation waits, the failed Ultra is ready and the passed Parakeet TDT v2 is still loading

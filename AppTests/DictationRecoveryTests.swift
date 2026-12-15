@@ -287,7 +287,7 @@ import Testing
             })
         let recovery = DictationRecovery(
             store: store, retry: retry,
-            history: DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {}),
+            history: DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {}),
             settings: temporaryHistorySettings(), clock: clock)
         let run = Task { await recovery.run() }
         #expect(await eventually { clock.sleepers == 1 || speech.begins > 0 })
