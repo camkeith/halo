@@ -221,7 +221,7 @@ Rules:
 
 - `main`: released code only. `develop`: integration branch. Both protected (planned: branch protection is an owner action).
 - Every change is one branch `feature/<openspec-change-name>` cut from `develop`, merged back into `develop` by pull request after an independent review.
-- Releases: `release/<version>` from `develop`, merged to `main` and tagged `v<version>`, then merged back to `develop`. Hotfixes: `hotfix/<name>` from `main`.
+- Releases: merge `develop` into `main` with a merge commit, then tag `v<version>`. No `release/<version>` branch. Hotfixes: `hotfix/<name>` from `main`.
 - Commits use Conventional Commits: `type: short description`, types `feat`, `fix`, `chore`, `refactor`, `docs`, `test`, `style`, `perf`; lowercase, imperative, no trailing period, first line under 72 characters.
 - Stage explicit paths. Never commit `.claude/settings.local.json`, secrets, model weights, `build/`, `.spm/` or `.tools/`.
 - Pin GitHub Actions by commit SHA.
