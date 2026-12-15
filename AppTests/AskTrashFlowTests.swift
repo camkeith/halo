@@ -276,8 +276,12 @@ import Vision
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func mountedTrashRowsNameTheirKindAndRetention() async throws {
         try await withMountedTrash { _, window in
+            let retention = "Trashed 11/20/2026 Erased in 16 days"
+            let chatRow = "Harbor question Chat " + retention
+            let noteRow = "Orchard plan Note " + retention
             var text = ""
-            let deadline = ContinuousClock.now + .seconds(3)
+            let deadline = ContinuousClock.now + timingBudget(.seconds(3))
+            // Both rows show the retention, and Vision sometimes drops a word: retry until every row reads (#221).
             repeat {
                 try await Task.sleep(for: .milliseconds(150))
                 let image = try await WindowSnapshot.capture(window)
@@ -285,10 +289,9 @@ import Vision
                 request.usesLanguageCorrection = false
                 try VNImageRequestHandler(cgImage: image).perform([request])
                 text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-            } while !text.contains("Erased in 16 days") && ContinuousClock.now < deadline
-            let retention = "Trashed 11/20/2026 Erased in 16 days"
-            #expect(text.contains("Harbor question Chat " + retention), "Mounted Trash copy: \(text)")
-            #expect(text.contains("Orchard plan Note " + retention), "Mounted Trash copy: \(text)")
+            } while !(text.contains(chatRow) && text.contains(noteRow)) && ContinuousClock.now < deadline
+            #expect(text.contains(chatRow), "Mounted Trash copy: \(text)")
+            #expect(text.contains(noteRow), "Mounted Trash copy: \(text)")
         }
     }
 
