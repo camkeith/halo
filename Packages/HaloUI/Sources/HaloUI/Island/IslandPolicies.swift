@@ -138,7 +138,9 @@ public struct IslandPanelSpec: Sendable, Equatable {
     public static let approachAlpha: CGFloat = 1 / 255
 
     /// The approach window (add-notch-membrane M2): the band's bounding box, the housing grown by B on the left,
-    /// right and bottom, (cx − N/2 − B, top − H − B, N + 2B, H + B) in global coordinates, cut to the screen.
+    /// right and bottom, (cx − N/2 − B, top − H − B, N + 2B, H + B) in global coordinates, cut to the screen. Its two
+    /// bottom corners lie outside the band: moves there still arrive and give closeness 0, so the idle-cost promise is
+    /// stated for this window, not the band (review 3 F4).
     public static func approachRect(metrics: NotchMetrics) -> CGRect {
         let band = HaloTokens.Island.membraneBand
         let rect = CGRect(

@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Nothing at rest
-At rest the island SHALL draw nothing and SHALL run no display link, timer, poll or mouse monitor. The only cost SHALL be one tracking area on the housing-sized sensor and, while the membrane may show, one more click-through approach window with one tracking area (notch-island "The notch senses an approaching pointer"); neither SHALL cause a wakeup while the pointer is still or outside the approach band.
+At rest the island SHALL draw nothing and SHALL run no display link, timer, poll or mouse monitor. The only cost SHALL be one tracking area on the housing-sized sensor and, while the membrane may show, one more click-through approach window with one tracking area (notch-island "The notch senses an approaching pointer"); neither SHALL cause a wakeup while the pointer is still or outside the approach window (the band's bounding box).
 
 #### Scenario: Idle Mac
 - **WHEN** no dictation, notice or pointer interaction is in progress

@@ -230,11 +230,15 @@ The dictation hotkey SHALL preempt a drawn swell in the same frame, the capture 
 - **THEN** the toast shows and the notch plays no cue on its outline
 
 ### Requirement: The membrane costs nothing at rest
-At rest, and while the pointer is still or moves anywhere outside the approach band on any display, the island SHALL run no display link, timer, poll, mouse monitor or menu-tracking observer and SHALL cause no wakeups beyond today's rest; the membrane SHALL add only the approach window and its one tracking area.
+At rest, and while the pointer is still or moves anywhere outside the approach window (the band's bounding box) on any display, the island SHALL run no display link, timer, poll, mouse monitor or menu-tracking observer and SHALL cause no wakeups beyond today's rest; the membrane SHALL add only the approach window and its one tracking area.
 
 #### Scenario: Pointer moving elsewhere
-- **WHEN** the pointer moves continuously for 60 s more than 72 pt from the housing
+- **WHEN** the pointer moves continuously for 60 s outside the approach window
 - **THEN** Halo's CPU time and wakeups equal those with the membrane gate closed, within measurement noise
+
+#### Scenario: Pointer in the approach window's corners
+- **WHEN** the pointer moves inside the approach window but outside the band (its two bottom corners)
+- **THEN** Halo wakes once per pointer event, draws nothing, makes no pop-up read and installs no monitor or menu-tracking observer
 
 #### Scenario: Menus opened elsewhere
 - **WHEN** the pointer is outside the band and another app opens and closes menus 30 times a minute for 60 s
@@ -259,7 +263,7 @@ The membrane SHALL post no announcement and change no accessibility value. While
 - **THEN** the lower edge fades with the drawn bulge as it relaxes and never leaves a bulge of 1 pt or more without its edge
 
 ### Requirement: The Open the notch row describes the membrane
-"Open the notch: On hover" SHALL include the membrane and "On click" SHALL turn it off; Halo SHALL NOT add a separate membrane toggle while the membrane's cost outside the band is zero. The On-hover footnote SHALL say that the notch leans toward the pointer as it approaches only while Reduce Motion is off.
+"Open the notch: On hover" SHALL include the membrane and "On click" SHALL turn it off; Halo SHALL NOT add a separate membrane toggle while the membrane's cost outside the approach window is zero. The On-hover footnote SHALL say that the notch leans toward the pointer as it approaches only while Reduce Motion is off.
 
 #### Scenario: Reading the footnote
 - **WHEN** the user opens Settings › Dictation › Notch with Open the notch set to On hover, Show Halo Controls on its default ⌃⇧⌘N and Reduce Motion off
