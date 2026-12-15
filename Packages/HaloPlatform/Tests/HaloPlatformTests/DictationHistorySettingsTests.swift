@@ -17,9 +17,9 @@ import Testing
         let suite = Suite()
         let settings = DictationHistorySettings(defaults: suite.defaults)
         #expect(settings.keep == .thirtyDays)
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
         #expect(settings.showFineness)
-        #expect(settings.effectiveAudioSeconds == 30 * Self.day)
+        #expect(settings.effectiveAudioSeconds == 7 * Self.day)
     }
 
     @Test func persistsAcrossInstances() {
@@ -44,7 +44,7 @@ import Testing
         suite.defaults.set("always", forKey: DictationHistorySettings.Key.audio)
         let settings = DictationHistorySettings(defaults: suite.defaults)
         #expect(settings.keep == .thirtyDays)
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
     }
 
     @Test func pickerOrderAndTitles() {
@@ -99,14 +99,29 @@ import Testing
         #expect(settings.audioChoices == DictationKeep.sevenDays.audioChoices)
     }
 
-    @Test func shrinkingTheWindowResetsALongerAudioChoice() {
+    @Test func shrinkingTheWindowKeepsTheAudioChoiceAndClampsIt() {
         let suite = Suite()
         let settings = DictationHistorySettings(defaults: suite.defaults)
         settings.keep = .forever
         settings.audio = .thirtyDays
         settings.keep = .sevenDays
-        #expect(settings.audio == .sameAsDictations)
-        #expect(suite.defaults.string(forKey: DictationHistorySettings.Key.audio) == "sameAsDictations")
+        #expect(settings.audio == .thirtyDays)
+        #expect(settings.effectiveAudioSeconds == 7 * Self.day)
+        #expect(suite.defaults.string(forKey: DictationHistorySettings.Key.audio) == "thirtyDays")
+
+        // The 7-day default under a 7-day or 24-hour window stays 7 days, so a longer window later never lets audio
+        // grow past it (audit round 5, finding 4).
+        settings.keep = .thirtyDays
+        settings.audio = .sevenDays
+        settings.keep = .sevenDays
+        #expect(settings.audio == .sevenDays)
+        #expect(settings.effectiveAudioSeconds == 7 * Self.day)
+        settings.keep = .oneDay
+        #expect(settings.audio == .sevenDays)
+        #expect(settings.effectiveAudioSeconds == Self.day)
+        settings.keep = .forever
+        #expect(settings.audio == .sevenDays)
+        #expect(settings.effectiveAudioSeconds == 7 * Self.day)
 
         settings.audio = .oneDay
         settings.keep = .thirtyDays
@@ -126,15 +141,15 @@ import Testing
         let suite = Suite()
         let settings = DictationHistorySettings(defaults: suite.defaults)
         settings.keep = .forever
-        settings.audio = .sevenDays
+        settings.audio = .thirtyDays
         settings.showFineness = false
         settings.reset()
         #expect(settings.keep == .thirtyDays)
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
         #expect(settings.showFineness)
         let again = DictationHistorySettings(defaults: suite.defaults)
         #expect(again.keep == .thirtyDays)
-        #expect(again.audio == .sameAsDictations)
+        #expect(again.audio == .sevenDays)
         #expect(again.showFineness)
     }
 }

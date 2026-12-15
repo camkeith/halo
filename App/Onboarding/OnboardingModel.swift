@@ -57,6 +57,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored var onShowKeyboardShortcuts: () -> Void = {}
     /// A recorder on the Shortcuts step saved a chord, so the App's other shortcut surfaces refresh (D12).
     @ObservationIgnored var onShortcutsChanged: () -> Void = {}
+    /// Get Started or Download Later recorded the current terms, so the hotkey listener may start (OD-15).
+    @ObservationIgnored var onTermsAccepted: () -> Void = {}
     /// Gives the open recorder keyboard focus, so Change starts recording at once (D8); the window sets it.
     @ObservationIgnored var focusRecorder: @MainActor () -> Void = {}
 
@@ -844,6 +846,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let report = monitor.report
         switch step {
         case .welcome:
+            acceptWelcomeTerms()
             downloadModels()
             advance()
         case .microphone, .tryIt:
@@ -882,11 +885,20 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         }
     }
 
+    /// Get Started and Download Later record the bundled terms version and the date (update-legal-terms OD-15).
+    private func acceptWelcomeTerms() {
+        TermsAssent(defaults: progress.defaults).record(in: progress.defaults, at: Date())
+        onTermsAccepted()
+    }
+
     /// Download Later on Welcome, Continue on a Microphone step without a device, and Open System Settings in
     /// the body of a stale typing or Input Monitoring step.
     private func secondary() {
         switch step {
-        case .welcome, .microphone: advance()
+        case .welcome:
+            acceptWelcomeTerms()
+            advance()
+        case .microphone: advance()
         case .typing: openWithGuide(.typing)
         case .hotkey: openWithGuide(.inputMonitoring)
         case .anywhere:

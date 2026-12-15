@@ -12,9 +12,9 @@ import Testing
                 "Until transcribed", "24 hours", "7 days", "30 days", "Same as dictations",
             ])
         #expect(S.defaultKeep == "thirtyDays")
-        #expect(S.defaultAudio == "sameAsDictations")
+        #expect(S.defaultAudio == "sevenDays")
         #expect(S.History.defaults.keep == "thirtyDays")
-        #expect(S.History.defaults.audio == "sameAsDictations")
+        #expect(S.History.defaults.audio == "sevenDays")
         #expect(S.History.defaults.confirmation == nil)
         let state = S(permissions: [], hotkeyLine: nil)
         #expect(state.history == .defaults)
@@ -42,6 +42,16 @@ import Testing
         #expect(
             S.shortenAudioUntilTranscribed(count: 3)
                 == "Delete the audio of 3 transcribed dictations now? The text stays.")
+        #expect(
+            S.shortenDictationsAndAudio(count: 3, window: "30 days", audioCount: 5, audioWindow: "7 days")
+                == "Delete 3 dictations older than 30 days, and the audio of 5 more older than 7 days, now? "
+                + "The text of those 5 stays.")
+        #expect(
+            S.shortenDictationsAndAudio(count: 1, window: "30 days", audioCount: 1, audioWindow: "7 days")
+                == "Delete 1 dictation older than 30 days, and the audio of 1 more older than 7 days, now? "
+                + "The text of that one stays.")
+        #expect(S.resetSettingsConfirm.hasSuffix("Halo asks before deleting any dictation or its audio."))
+        #expect(AdvancedSettingsView.resetConfirm.hasSuffix("Halo asks before deleting any dictation or its audio."))
         #expect(AdvancedSettingsView.finenessTitle == "Show how much Halo changed")
         #expect(
             AdvancedSettingsView.finenessLine == "Shows \"96% your words, 4% cleaned up\" under each dictation.")

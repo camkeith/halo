@@ -538,7 +538,8 @@ final class DictationRig {
 
     init(
         timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none,
-        preferredEngine: (@MainActor () -> SpeechEngineID?)? = nil
+        preferredEngine: (@MainActor () -> SpeechEngineID?)? = nil,
+        termsAccepted: @escaping @MainActor () -> Bool = { true }
     ) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         personalization = PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!)
@@ -603,7 +604,8 @@ final class DictationRig {
                 glossary: { [weak self] in self?.appGlossary ?? .empty },
                 snippets: { [weak self] in self?.snippetSet ?? .empty },
                 snippetClipboard: { [weak self] in self?.clipboardText },
-                learned: { [weak self] id, pairs in self?.learnedPairs.append((id, pairs)) }))
+                learned: { [weak self] id, pairs in self?.learnedPairs.append((id, pairs)) },
+                termsAccepted: termsAccepted))
     }
 
     /// The words the fake spell checker knows; every other word is a name.

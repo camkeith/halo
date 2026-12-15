@@ -509,7 +509,7 @@ extension DictationsStore {
         if record.audioUnreadable || failedAudioID == record.id { return .unreadable }
         if record.hasAudio { return .available }
         guard record.state == .done else { return .unreadable }
-        // The window that deleted the audio is not stored, and the current setting may differ from it (QA F8).
+        // The window that deleted the audio is not kept, and the setting may have changed since.
         return .deleted
     }
 

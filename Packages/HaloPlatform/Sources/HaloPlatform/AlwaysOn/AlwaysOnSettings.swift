@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// How long Always-on keeps audio before crypto-shredding it. Transcripts are always kept.
+/// How long Always-on keeps audio before crypto-shredding it.
 public enum AlwaysOnAudioRetention: String, Sendable, CaseIterable, Equatable {
     case oneHour
     case sixHours
@@ -39,7 +39,7 @@ public enum AlwaysOnAudioRetention: String, Sendable, CaseIterable, Equatable {
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    /// Rolling window for Always-on audio. Default 24 hours; the longest choice is 7 days. Transcripts stay.
+    /// Rolling window for Always-on audio. Default 24 hours; the longest choice is 7 days.
     public var audioRetention: AlwaysOnAudioRetention {
         didSet { defaults.set(audioRetention.rawValue, forKey: Key.audioRetention) }
     }

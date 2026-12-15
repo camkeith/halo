@@ -56,7 +56,16 @@ private struct OnboardingColumn: View {
         .scrollBounceBehavior(.basedOnSize)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ActionsRow(state: state, actions: actions)
+            VStack(alignment: .leading, spacing: 0) {
+                if state.currentStep == .welcome {
+                    WelcomeLegalLine(openTerms: actions.openTerms, openPrivacy: actions.openPrivacy)
+                        .padding(.horizontal, Self.side)
+                        .padding(.top, HaloTokens.Spacing.md)
+                }
+                ActionsRow(state: state, actions: actions)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HaloTokens.Color.ground.color)
         }
         .onChange(of: state.announcement) { _, announcement in
             if let announcement { AccessibilityNotification.Announcement(announcement).post() }
@@ -76,10 +85,6 @@ private struct OnboardingColumn: View {
                     .foregroundStyle(HaloTokens.Color.ink.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, HaloTokens.Spacing.lg)
-            }
-            if state.currentStep == .welcome {
-                WelcomeLegalLine(openTerms: actions.openTerms, openPrivacy: actions.openPrivacy)
-                    .padding(.top, HaloTokens.Spacing.md)
             }
             if let doesLine = state.doesLine {
                 Text(doesLine)
@@ -153,32 +158,30 @@ private struct ActionsRow: View {
     }
 }
 
-/// Welcome's quiet agreement line. Both links open inside Halo, so neither carries a browser arrow.
+/// Welcome's agreement line, in body style and ink, directly above the actions row (update-legal-terms OD-15).
+/// Both document names are links that open inside Halo.
+public enum WelcomeLegalCopy {
+    public static let full =
+        "By clicking Get Started or Download Later, you agree to the Terms of Service, which include binding individual arbitration and a waiver of class actions and jury trials (you can opt out within 30 days), and you acknowledge the Privacy Policy."
+}
+
 private struct WelcomeLegalLine: View {
     let openTerms: @MainActor () -> Void
     let openPrivacy: @MainActor () -> Void
 
-    static let lead = "By continuing you agree to the "
-
-    /// An in-app document link: ink and an underline, never gold and never the accent.
-    private func link(_ title: String, action: @escaping @MainActor () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.borderless)
-            .underline()
-    }
-
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(Self.lead)
-            link("Terms", action: openTerms)
-            Text(". ")
-            link("Privacy Policy", action: openPrivacy)
-            Text(".")
-        }
-        .haloTextStyle(HaloTokens.Typography.caption)
-        .foregroundStyle(HaloTokens.Color.ink2.color)
-        .tint(HaloTokens.Color.ink.color)
-        .fixedSize(horizontal: false, vertical: true)
+        Text(LegalAssentText.attributed(WelcomeLegalCopy.full))
+            .haloTextStyle(HaloTokens.Typography.body)
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .tint(HaloTokens.Color.ink.color)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    LegalAssentText.handle(url, openTerms: openTerms, openPrivacy: openPrivacy)
+                    return .handled
+                })
     }
 }
 

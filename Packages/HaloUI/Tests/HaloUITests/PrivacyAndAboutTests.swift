@@ -78,6 +78,29 @@ import Testing
         #expect(GeneralSettingsViewState.rerunConfirm.contains("models"))
     }
 
+    /// The Terms say Settings › About names the components included in the app (update-legal-terms, audit round 6,
+    /// finding 4), so About lists every component in LICENSING.md's table that ships, with its license.
+    @Test func aboutCreditsEveryShippedComponentWithItsLicense() {
+        let rows = Dictionary(uniqueKeysWithValues: AboutSettingsViewState.software.map { ($0.name, $0.detail) })
+        let expected = [
+            "KeyboardShortcuts": "MIT", "FluidAudio": "Apache License 2.0", "mlx-swift": "MIT",
+            "Swift Numerics": "Apache License 2.0", "swift-huggingface": "Apache License 2.0",
+            "swift-crypto": "Apache License 2.0", "EventSource": "MIT", "GRDB": "MIT",
+            "SQLCipher": "BSD 3-Clause", "llama.cpp and ggml": "MIT",
+        ]
+        for (name, license) in expected {
+            #expect(rows[name]?.hasPrefix(license) == true, "\(name)")
+        }
+    }
+
+    /// This build does not record in the background, and the pane does not promise how long transcripts are kept
+    /// (the Privacy Policy states the planned 90 days; update-legal-terms, audit round 6, finding 5).
+    @Test func alwaysOnPaneSaysThisBuildDoesNotRecordInTheBackground() {
+        #expect(!AlwaysOnSettingsViewState.footer.localizedStandardContains("transcript"))
+        #expect(AlwaysOnSettingsViewState.note.contains("This build does not record in the background."))
+        #expect(!AlwaysOnSettingsViewState.note.contains("starts from Halo"))
+    }
+
     /// Settings › Privacy says what personalization keeps and reads (add-personalization D16, D18).
     @Test func privacyStatesWhatPersonalizationKeeps() {
         #expect(

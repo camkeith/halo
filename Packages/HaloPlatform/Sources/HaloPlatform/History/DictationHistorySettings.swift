@@ -71,7 +71,8 @@ public enum DictationAudioKeep: String, Sendable, CaseIterable, Equatable {
 }
 
 /// Stored dictation history preferences (add-dictation-history D5): the dictation and audio windows and the
-/// fineness line. Defaults are 30 days (synthesis section 11), audio with the dictation, and the line shown.
+/// fineness line. Defaults are 30 days (synthesis section 11), audio for 7 days (owner decision, update-legal-terms),
+/// and the line shown.
 @MainActor @Observable public final class DictationHistorySettings {
     public enum Key {
         public static let keep = "history.keep"
@@ -81,12 +82,11 @@ public enum DictationAudioKeep: String, Sendable, CaseIterable, Equatable {
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    /// A window too short for the stored audio choice resets audio to Same as dictations (the same effect).
+    /// A window too short for the stored audio choice keeps that choice: `effectiveAudioSeconds` clamps it to the
+    /// window, and the pane shows Same as dictations. A longer window later brings the chosen audio time back, so audio
+    /// never grows past what the user chose (update-legal-terms, audit round 5).
     public var keep: DictationKeep {
-        didSet {
-            defaults.set(keep.rawValue, forKey: Key.keep)
-            if !keep.audioChoices.contains(audio) { audio = .sameAsDictations }
-        }
+        didSet { defaults.set(keep.rawValue, forKey: Key.keep) }
     }
 
     public var audio: DictationAudioKeep {
@@ -100,7 +100,7 @@ public enum DictationAudioKeep: String, Sendable, CaseIterable, Equatable {
     public init(defaults: UserDefaults) {
         self.defaults = defaults
         keep = defaults.string(forKey: Key.keep).flatMap(DictationKeep.init(rawValue:)) ?? .thirtyDays
-        audio = defaults.string(forKey: Key.audio).flatMap(DictationAudioKeep.init(rawValue:)) ?? .sameAsDictations
+        audio = defaults.string(forKey: Key.audio).flatMap(DictationAudioKeep.init(rawValue:)) ?? .sevenDays
         showFineness = defaults.object(forKey: Key.showFineness) as? Bool ?? true
     }
 
@@ -114,10 +114,10 @@ public enum DictationAudioKeep: String, Sendable, CaseIterable, Equatable {
         return min(audioSeconds, keepSeconds)
     }
 
-    /// Restores 30 days, audio with the dictation and the fineness line.
+    /// Restores 30 days, audio for 7 days and the fineness line.
     public func reset() {
         keep = .thirtyDays
-        audio = .sameAsDictations
+        audio = .sevenDays
         showFineness = true
     }
 }

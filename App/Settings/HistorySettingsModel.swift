@@ -98,6 +98,8 @@ extension LocalStore: HistorySettingsStore {}
     /// Writes the audio window, or holds it and asks first when a shorter window would delete transcribed audio.
     func setAudio(_ audio: DictationAudioKeep) async {
         guard pending == nil, audio != settings.audio, settings.audioChoices.contains(audio) else { return }
+        // Same as dictations only displays the clamped value when the saved window is not offered.
+        if audio == .sameAsDictations && !settings.audioChoices.contains(settings.audio) { return }
         let seconds = audio.seconds.map { min($0, settings.keep.seconds ?? $0) } ?? settings.keep.seconds
         guard let seconds, seconds < settings.effectiveAudioSeconds ?? .infinity else {
             needsLibrary = false
@@ -124,17 +126,22 @@ extension LocalStore: HistorySettingsStore {}
             : PrivacySettingsViewState.shortenAudio(count: count, window: audio.title)
     }
 
-    /// Reset Settings: the fineness line, 30 days and Same as dictations. Only a shorter dictation window can delete
-    /// anything (Same as dictations is the longest audio choice), so a reset from Forever with older dictations is held
-    /// and asked like a picker change; from Don't keep or a shorter window it writes at once and turns history back on.
-    /// Without an open library a reset from Forever keeps both windows, as a failed count does.
+    /// Reset Settings: the fineness line, 30 days and audio for 7 days. A reset from Forever can delete dictations older
+    /// than 30 days, and a reset from a longer audio window (Same as dictations over 30 days or Forever, or 30 days)
+    /// can delete the audio of dictations older than 7 days; either is held and asked like a picker change, naming both
+    /// counts when both apply. From Don't keep or a shorter window it writes at once and turns history back on.
+    /// Without an open library a reset that would delete keeps both windows, as a failed count does.
     func reset() async {
         settings.showFineness = true
         pending = nil
         needsLibrary = false
         let keep = DictationKeep.thirtyDays
-        let audio = DictationAudioKeep.sameAsDictations
-        guard let seconds = keep.seconds, seconds < settings.keep.seconds ?? .infinity else {
+        let audio = DictationAudioKeep.sevenDays
+        let keepSeconds = keep.seconds ?? .infinity
+        let audioSeconds = min(audio.seconds ?? keepSeconds, keepSeconds)
+        let shortensKeep = keepSeconds < settings.keep.seconds ?? .infinity
+        let shortensAudio = audioSeconds < settings.effectiveAudioSeconds ?? .infinity
+        guard shortensKeep || shortensAudio else {
             settings.keep = keep
             settings.audio = audio
             return
@@ -145,19 +152,49 @@ extension LocalStore: HistorySettingsStore {}
         }
         let held = Pending(keep: keep, audio: audio)
         pending = held
-        let count = try? await store.dictationCount(createdBefore: now().addingTimeInterval(-seconds))
-        guard let count = resolvedCount(count, for: held.id) else { return }
-        guard count > 0 else {
+        let counts = try? await Self.resetCounts(
+            store: store, date: now(), keepSeconds: shortensKeep ? keepSeconds : nil,
+            audioSeconds: shortensAudio ? audioSeconds : nil)
+        guard let counts = resolvedCount(counts, for: held.id) else { return }
+        let (dictations, audioOnly) = counts
+        guard dictations > 0 || audioOnly > 0 else {
             pending = nil
             settings.keep = keep
             settings.audio = audio
             return
         }
-        pending?.question = PrivacySettingsViewState.shortenDictations(count: count, window: Self.words(keep))
+        pending?.question =
+            switch (dictations > 0, audioOnly > 0) {
+            case (true, true):
+                PrivacySettingsViewState.shortenDictationsAndAudio(
+                    count: dictations, window: Self.words(keep), audioCount: audioOnly, audioWindow: audio.title)
+            case (true, false):
+                PrivacySettingsViewState.shortenDictations(count: dictations, window: Self.words(keep))
+            default:
+                PrivacySettingsViewState.shortenAudio(count: audioOnly, window: audio.title)
+            }
+    }
+
+    /// What a reset would delete: dictations older than the shorter dictation window, and the audio of other dictations
+    /// older than the shorter audio window. Audio of dictations the dictation window deletes anyway is counted with
+    /// those dictations. A nil window does not shorten and counts nothing.
+    private static func resetCounts(
+        store: any HistorySettingsStore, date: Date, keepSeconds: TimeInterval?, audioSeconds: TimeInterval?
+    ) async throws -> (dictations: Int, audioOnly: Int) {
+        var dictations = 0
+        if let keepSeconds {
+            dictations = try await store.dictationCount(createdBefore: date.addingTimeInterval(-keepSeconds))
+        }
+        guard let audioSeconds else { return (dictations, 0) }
+        let older = try await store.dictationAudioCount(createdBefore: date.addingTimeInterval(-audioSeconds))
+        guard let keepSeconds, older > 0 else { return (dictations, older) }
+        let deletedWithDictations = try await store.dictationAudioCount(
+            createdBefore: date.addingTimeInterval(-keepSeconds))
+        return (dictations, max(0, older - deletedWithDictations))
     }
 
     /// A failed count ends only its own request. A successful zero count allows the caller to save the choice.
-    private func resolvedCount(_ count: Int?, for id: UUID) -> Int? {
+    private func resolvedCount<Count>(_ count: Count?, for id: UUID) -> Count? {
         guard pending?.id == id else { return nil }
         if count == nil { pending = nil }
         return count

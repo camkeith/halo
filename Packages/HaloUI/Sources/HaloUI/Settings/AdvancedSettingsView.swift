@@ -28,7 +28,6 @@ public struct AdvancedSettingsView: View {
     /// The same action as Privacy's, with the same name and question.
     public static let resetTitle = PrivacySettingsViewState.resetSettingsTitle
     public static let resetConfirm = PrivacySettingsViewState.resetSettingsConfirm
-
     private let state: AdvancedSettingsViewState
     private let actions: AdvancedSettingsActions
     @State private var confirmReset = false

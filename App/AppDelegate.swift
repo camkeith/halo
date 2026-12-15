@@ -81,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var voiceOverObservation: NSKeyValueObservation?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
+    /// The launch Terms sheet, kept until Agree or Quit (update-legal-terms OD-15).
+    private var termsSheet: NSWindow?
     private let progress = OnboardingProgress(defaults: .standard)
     let modelEgressSettings: ModelEgressSettings
     /// Update checks (add-release-pipeline D6): no controls and no driver unless the build carries strict feed settings.
@@ -312,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     monitor: monitor, installs: installs, speech: speech, selfTests: selfTests, dictation: wiring)
                 onboarding.show()
             }
+            presentTermsAssentIfNeeded()
             updateStatusItem()
 
             Task {
@@ -1278,6 +1281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }
+        model.onTermsAccepted = { [weak self] in self?.dictation?.termsAcceptanceChanged() }
         model.onShowKeyboardShortcuts = { [weak self] in self?.showKeyboardShortcuts(source: "complete") }
         model.onShortcutsChanged = { [weak self] in self?.shortcutsDidChange() }
         onboardingModel = model
@@ -1443,6 +1447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // A copy that failed its check is replaced through staging; otherwise the download starts or
                     // resumes the way Download Models does.
                     if case .failed = coordinator?.readiness[id] {
+                        onboardingInstalls?.unskip(id)
                         _ = coordinator?.redownload(id)
                         return
                     }
@@ -1453,6 +1458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 selfTests: selfTests,
                 languageModels: languageModels,
+                onboardingInstalls: onboardingInstalls,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()
@@ -1575,6 +1581,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, selfTests: selfTests,
             dictation: dictation
         ).show()
+    }
+
+    /// A missing or older terms record asks for Agree before dictation can start. Quit leaves Halo without recording.
+    private func presentTermsAssentIfNeeded() {
+        guard termsSheet == nil, TermsAssent(defaults: .standard).needsAcceptance else { return }
+        let parent = onboardingWindowController?.window ?? mainWindowController?.window
+        guard let parent else { return }
+        termsSheet = TermsAssentPresenter.present(
+            on: parent,
+            openTerms: { [weak self] in self?.showLegal("terms") },
+            openPrivacy: { [weak self] in self?.showLegal("privacy") },
+            agree: { [weak self] in self?.agreeToTerms() },
+            quit: { NSApp.terminate(nil) })
+    }
+
+    /// Records the bundled terms version and date, then starts the hotkey listener if listening is allowed.
+    private func agreeToTerms() {
+        TermsAssent(defaults: .standard).record(in: .standard, at: Date())
+        if let termsSheet, let parent = termsSheet.sheetParent {
+            parent.endSheet(termsSheet)
+        }
+        termsSheet = nil
+        dictation?.termsAcceptanceChanged()
     }
 
     func showLegal(_ id: String) {
