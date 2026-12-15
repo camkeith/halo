@@ -48,10 +48,8 @@
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             backdrop.title = "Halo"
             backdrop.contentView = NSHostingView(rootView: HaloTokens.Color.ground.color)
-            let actions = FloatingBarPanel.Actions(
-                level: { level(sample) }, pause: {}, hide: {}, open: {}, cancel: {}, stop: {}, noticeAction: { _ in })
-            let panel = FloatingBarPanel(actions: actions)
-            panel.update(model: model, actions: actions)
+            let panel = FloatingBarPanel(level: { level(sample) }, pause: {}, hide: {}, open: {})
+            panel.update(model: model, level: { level(sample) }, pause: {}, hide: {}, open: {})
             panel.sharingType = .readOnly
             let content = backdrop.contentLayoutRect
             let bar = CGRect(

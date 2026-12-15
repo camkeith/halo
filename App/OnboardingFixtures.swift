@@ -276,7 +276,7 @@
                 model.showStreak = !reduceMotion
             case .ready:
                 model.fill = FloatingBarMotion.lowerLobeFraction
-            case .hidden, .notice, .meeting:
+            case .hidden, .notice, .meeting, .meetingNotice:
                 break
             }
             return model

@@ -234,7 +234,7 @@ public actor SpeechEngine {
                 decoder: decoder, scheduler: scheduler, engine: engine, language: language, echo: echo, voice: voice,
                 gatedRanges: gatedRanges, echoNotRemoved: wantsEcho && canceller == nil)
             return .success((engine, session))
-        case .dictation, .alwaysOn, .history:
+        case .dictation, .alwaysOn, .history, .selfTest:
             return .failure(.engineFailed(description: "not a meeting session kind"))
         }
     }

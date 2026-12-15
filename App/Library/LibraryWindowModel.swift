@@ -568,7 +568,7 @@ final class LibraryWindowModel {
                     state.selection.remove(row.id)
                 }
             } catch {
-                state.alert = .changeNotMade(Self.refusal(error))
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
             if !sets.isEmpty { registerUndo(name: "Restore") { [sets] in sets } }
             // Trash cancelled a restored meeting's final pass.
@@ -645,7 +645,7 @@ final class LibraryWindowModel {
                             state.selection.remove(rowID)
                         }
                     } catch {
-                        state.alert = .changeNotMade(Self.refusal(error))
+                        host.postOutcome(.changeNotMade(Self.refusal(error)))
                     }
                     await reload()
                 }
