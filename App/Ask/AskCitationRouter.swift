@@ -32,8 +32,9 @@ import HaloUI
             presenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
             return
         }
-        let session = self.session
         lookup = Task { [weak self, weak anchor] in
+            // The lookup holds the session only while it runs; the popover's actions below hold it weakly.
+            guard let session = self?.session else { return }
             let dictation: DictationRecord?
             do {
                 dictation = try await session.dictationSource(record.itemID)
