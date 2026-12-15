@@ -66,6 +66,73 @@ public struct IslandMovement: Sendable, Equatable {
         spring = newSpring
     }
 
+    /// Retargets on a critically damped `newSpring` without changing its stiffness, keeping the axis within its
+    /// targets (add-notch-membrane M4): it never passes `newTo`, and when it is moving away from `newTo` it never
+    /// travels further than the motion already under way would have taken it before it turns back. The starting
+    /// velocity is kept when that holds, so the path stays smooth, and is otherwise reduced to the largest one that
+    /// does. Toward `newTo` the critical spring keeps the error's sign when the speed is at most ω times the
+    /// distance; away from it the path peaks once and then approaches monotonically.
+    public mutating func retargetWithinTargets(to newTo: Double, spring newSpring: IslandSpring, at time: Double) {
+        guard newSpring.bounce == 0 else { return retarget(to: newTo, spring: newSpring, at: time) }
+        let state = valueAndVelocity(at: time)
+        let omega = 2 * Double.pi / max(newSpring.duration, 1e-6)
+        let gap = newTo - state.value
+        var speed = abs(state.velocity)
+        if state.velocity != 0 && gap != 0 && gap.sign == state.velocity.sign {
+            speed = min(speed, omega * abs(gap))
+        } else if state.velocity != 0 {
+            let room = reach(at: time, direction: state.velocity.sign)
+            speed = Self.largestAwaySpeed(upTo: speed, gap: abs(gap), room: room, omega: omega)
+        }
+        let velocity = state.velocity < 0 ? -speed : speed
+        from = state.value
+        to = newTo
+        initialVelocity = velocity
+        startTime = time
+        spring = newSpring
+    }
+
+    /// How much further the current segment travels from its position at `time` in `direction` (the sign of its
+    /// velocity) before it stops: to its target when it is approaching it, or to its peak when it is moving away
+    /// from it. 0 when that is unknown (an underdamped segment moving away).
+    private func reach(at time: Double, direction: FloatingPointSign) -> Double {
+        let state = valueAndVelocity(at: time)
+        let gap = to - state.value
+        if gap != 0 && gap.sign == direction {
+            // A critically damped segment approaching its target does not cross it (D9's bound, or this method).
+            return abs(gap)
+        }
+        guard spring.bounce == 0 else { return 0 }
+        let omega = 2 * Double.pi / max(spring.duration, 1e-6)
+        return Self.awayExcursion(speed: abs(state.velocity), gap: abs(gap), omega: omega)
+    }
+
+    /// The critical spring's travel beyond its start when it starts `gap` from its target moving away from it at
+    /// `speed`: the error (gap + (speed + ω gap) t) e^(−ωt) peaks at t = speed / (ω (speed + ω gap)).
+    static func awayExcursion(speed: Double, gap: Double, omega: Double) -> Double {
+        guard speed > 0 else { return 0 }
+        let peakTime = speed / (omega * (speed + omega * gap))
+        return (gap + speed / omega) * exp(-omega * peakTime) - gap
+    }
+
+    /// The largest speed up to `limit` whose away excursion stays within `room`. The excursion grows with the
+    /// speed (its derivative in the speed is speed / (speed + ω gap)² times the peak error), so bisection finds it.
+    static func largestAwaySpeed(upTo limit: Double, gap: Double, room: Double, omega: Double) -> Double {
+        guard room > 0 else { return 0 }
+        if awayExcursion(speed: limit, gap: gap, omega: omega) <= room { return limit }
+        var low = 0.0
+        var high = limit
+        for _ in 0..<48 {
+            let mid = 0.5 * (low + high)
+            if awayExcursion(speed: mid, gap: gap, omega: omega) <= room {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
     public func value(at time: Double) -> Double {
         valueAndVelocity(at: time).value
     }
@@ -207,19 +274,29 @@ public struct NotchShapeMovement: Sendable, Equatable {
     public var spring: IslandSpring { w.spring }
 
     /// Retargets every scalar to `shape` on `spring` from its position and velocity at `time`.
+    ///
+    /// w, d, e and r keep D9's bound on a state spring: one shared response, shortened only as needed so no axis
+    /// that is approaching its target crosses it. The membrane's axes never shorten it, and nothing shortens the
+    /// membrane spring, which retargets on every pointer frame (add-notch-membrane M4): there each axis starts from
+    /// its current position with a velocity limited so it stays within its targets (`retargetWithinTargets`).
     public mutating func retarget(to shape: NotchShape, spring: IslandSpring, at time: Double) {
-        let pairs = [
-            (w, shape.w), (d, shape.d), (e, shape.e), (r, shape.r), (tilt, shape.tilt), (swell, shape.swell),
-            (swellX, shape.swellX),
-        ]
-        let bounded = Self.springWithoutCrossing(spring, axes: pairs, at: time)
-        w.retarget(to: Double(shape.w), spring: bounded, at: time)
-        d.retarget(to: Double(shape.d), spring: bounded, at: time)
-        e.retarget(to: Double(shape.e), spring: bounded, at: time)
-        r.retarget(to: Double(shape.r), spring: bounded, at: time)
-        tilt.retarget(to: Double(shape.tilt), spring: bounded, at: time)
-        swell.retarget(to: Double(shape.swell), spring: bounded, at: time)
-        swellX.retarget(to: Double(shape.swellX), spring: bounded, at: time)
+        let stateAxes = spring != .membrane
+        let pairs = [(w, shape.w), (d, shape.d), (e, shape.e), (r, shape.r)]
+        let bounded = stateAxes ? Self.springWithoutCrossing(spring, axes: pairs, at: time) : spring
+        func move(_ axis: inout IslandMovement, to value: CGFloat, shared: Bool) {
+            if shared {
+                axis.retarget(to: Double(value), spring: bounded, at: time)
+            } else {
+                axis.retargetWithinTargets(to: Double(value), spring: bounded, at: time)
+            }
+        }
+        move(&w, to: shape.w, shared: stateAxes)
+        move(&d, to: shape.d, shared: stateAxes)
+        move(&e, to: shape.e, shared: stateAxes)
+        move(&r, to: shape.r, shared: stateAxes)
+        move(&tilt, to: shape.tilt, shared: false)
+        move(&swell, to: shape.swell, shared: false)
+        move(&swellX, to: shape.swellX, shared: false)
     }
 
     private static func springWithoutCrossing(
