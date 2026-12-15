@@ -270,15 +270,18 @@ struct LibraryTimelineView: View {
     /// (the band under the toolbar and the Lens bar) whose heights are still estimates; the table measures them during
     /// the scroll or on a later layout pass, and either moves the anchor again. So the row counts as still only while
     /// those rows are measured, and a move during the scroll is followed before the frame draws. A wall-clock quiet
-    /// period alone ended too early when that pass came late, and the list kept a one-row jump (issue #219).
+    /// period alone ended too early when that pass came late, and so did a cap of 100 polls that also counted the
+    /// polls before the page arrived; either left a one-row jump (issue #219).
     static func keepPagingAnchor(
         rowTop: CGFloat, measure: () -> CGFloat?, measured: () -> Bool, scrollBy: (CGFloat) -> Void
     ) async {
         let clock = ContinuousClock()
         var rowTop = rowTop
         var steady = 0
-        // Gives up a while after the last move, so a list that never settles (a hidden window) still ends paging.
-        var deadline = clock.now + pagingPatience
+        // The page can take seconds to reach the table on a slow Mac (about 2 s on the canary's VM). Once it has, the
+        // loop gives up a while after the last move, so a list that never settles (a hidden window) still ends paging.
+        var deadline = clock.now + pageWait
+        var holdsPage = false
         while steady < 15, clock.now < deadline {
             do {
                 try await Task.sleep(for: .milliseconds(4))
@@ -287,6 +290,10 @@ struct LibraryTimelineView: View {
             }
             guard !Task.isCancelled else { return }
             guard var top = measure() else { continue }
+            if !holdsPage {
+                holdsPage = true
+                deadline = clock.now + pagingPatience
+            }
             guard abs(top - rowTop) > 0.5 else {
                 steady = measured() ? steady + 1 : 0
                 continue
@@ -304,6 +311,8 @@ struct LibraryTimelineView: View {
         }
     }
 
+    /// How long paging waits for the table to take the page.
+    static let pageWait: Duration = .seconds(10)
     /// How long paging keeps correcting after the anchor last moved while the rows on screen stay unmeasured.
     static let pagingPatience: Duration = .seconds(2)
 

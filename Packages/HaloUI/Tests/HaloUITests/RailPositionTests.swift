@@ -71,6 +71,22 @@ import Testing
         #expect(offsets == [400, 48])
     }
 
+    /// A page that reaches the table later than the patience (the canary's VM takes about 2 s) is still followed
+    /// through both of its corrections.
+    @Test func pagingWaitsForASlowPage() async {
+        let clock = ContinuousClock()
+        let arrives = clock.now + LibraryTimelineView.pagingPatience + .milliseconds(300)
+        var offsets: [CGFloat] = []
+        await LibraryTimelineView.keepPagingAnchor(rowTop: 100) {
+            clock.now < arrives ? nil : offsets.isEmpty ? 500 : 548
+        } measured: {
+            true
+        } scrollBy: {
+            offsets.append($0)
+        }
+        #expect(offsets == [400, 48])
+    }
+
     /// A move the correction itself causes (rows measured during the scroll) is followed at once, before the frame
     /// draws: the loop does not suspend between the scroll and the next read.
     @Test func pagingFollowsAMoveDuringTheCorrection() async {
