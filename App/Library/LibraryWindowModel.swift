@@ -51,6 +51,8 @@ final class LibraryWindowModel {
         var dictationsShown: @MainActor () -> Void = {}
         /// Try Again opened the store that failed at launch, so the App can hand it to dictation history.
         var storeReopened: @MainActor () -> Void = {}
+        /// The Meetings empty state's Record Now (add-meeting-capture D16).
+        var recordMeeting: @MainActor () -> Void = {}
     }
 
     /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
@@ -61,6 +63,9 @@ final class LibraryWindowModel {
     }
 
     @ObservationIgnored var host = Host()
+    /// What a meeting's page needs (add-meeting-capture D16); set once the library opens meetings, nil before and in
+    /// a test host, so a meeting item keeps the built-in view.
+    @ObservationIgnored var meetingPages: MeetingPageContext?
     @ObservationIgnored var askRunner: AskRunner?
     @ObservationIgnored weak var askNotices: AskNotices?
     /// Counts erasures outside Trash, which leave `state.trash` as it was.
@@ -254,7 +259,8 @@ final class LibraryWindowModel {
                         id: row.id, title: row.title, createdAt: row.createdAt, kind: kind, folderID: row.folderID,
                         tagIDs: row.tagIDs, appName: row.appName, audioMilliseconds: row.audioMilliseconds,
                         status: row.state == .untranscribed ? .untranscribed : .done,
-                        outcome: row.outcome.map(DictationsModel.outcome), recovered: row.recovered)
+                        outcome: row.outcome.map(DictationsModel.outcome), recovered: row.recovered,
+                        meetingPhase: row.meetingState.map(Self.phase), inPerson: row.inPerson)
                 }
             }
             var dictations = try await rows(.dictation)
@@ -276,16 +282,13 @@ final class LibraryWindowModel {
                 }
                 tags = try await store.tags().map { LibraryTag(id: $0.id, path: $0.path, noteCount: $0.noteCount) }
             }
-            if registry.showsMoveToTrash {
-                trash = try await store.trashRows().filter { row in
-                    switch row.kind {
-                    case .note: registry.showsNoteActions
-                    case .chat: registry.shipped.contains(.ask)
-                    }
-                }.map {
-                    LibraryTrashItem(
-                        id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt,
-                        kind: $0.kind == .chat ? .chat : .note)
+            if registry.keepsTrash {
+                // Trash lists the shipped kinds only: notes with Notes, meetings with Meetings, chats with Ask.
+                trash = try await store.trashRows().compactMap { row in
+                    let kind = Self.kind(row.kind)
+                    guard kinds.contains(kind) else { return nil }
+                    return LibraryTrashItem(
+                        id: row.id, title: row.title, trashedAt: row.trashedAt, eraseAt: row.eraseAt, kind: kind)
                 }
             }
             guard generation == loadGeneration else { return }
@@ -339,6 +342,12 @@ final class LibraryWindowModel {
         }
     }
 
+    /// Shows Meetings with meeting `id` open: Open Meeting, Open note and the notices' Open (add-meeting-capture D16).
+    func showMeeting(_ id: String) {
+        state.select(.section(.meetings))
+        state.open(.item(.meeting, id))
+    }
+
     /// Shows Dictations, opening `id`'s detail when given: the status item, the bar's Open and the island's
     /// (add-dictation-history D4, D10).
     func showDictations(selecting id: String?) {
@@ -353,7 +362,7 @@ final class LibraryWindowModel {
     /// whether Halo is listening, which turns the now line gold-ink (improve-timeline D4, D13).
     func setInputs(
         modelName: String?, dictationKeyName: String?, hasLastTranscript: Bool, copyLastTranscriptHint: String?,
-        isLive: Bool = false
+        isLive: Bool = false, recordMeetingHint: String? = nil
     ) {
         let footer = LibraryFooter(modelName: modelName)
         if state.footer != footer { state.footer = footer }
@@ -363,11 +372,13 @@ final class LibraryWindowModel {
             state.copyLastTranscriptHint = copyLastTranscriptHint
         }
         if state.isLive != isLive { state.isLive = isLive }
+        if state.recordMeetingHint != recordMeetingHint { state.recordMeetingHint = recordMeetingHint }
     }
 
-    /// Live for the now line (D13): only while listening. Idle, paused, finalizing, a settled state and no
-    /// controller are not.
-    static func isLive(_ state: HaloPlatform.DictationState?) -> Bool {
+    /// Live for the now line (D13): while listening, or while a meeting records (add-meeting-capture D15). Idle,
+    /// paused, finalizing, a settled state, a paused meeting and no controller are not.
+    static func isLive(_ state: HaloPlatform.DictationState?, meetingRecording: Bool = false) -> Bool {
+        if meetingRecording { return true }
         guard let state, case .listening = state else { return false }
         return true
     }
@@ -683,13 +694,31 @@ final class LibraryWindowModel {
         }
     }
 
-    func restore(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        state.selection.subtract(ids.map { LibraryWindowState.rowID(.note, $0) })
-        write("Restore") { store, now in
+    func restore(_ rowIDs: [String]) {
+        let rows = state.trashRows.filter { rowIDs.contains($0.id) }
+        guard !rows.isEmpty, let store else { return }
+        Task {
             var sets: [String] = []
-            for id in ids { sets.append(try await store.restoreNote(id: id, at: now)) }
-            return sets
+            let now = Date()
+            do {
+                for row in rows {
+                    let set: String
+                    switch row.kind {
+                    case .meeting: set = try await store.restoreMeeting(id: row.itemID, at: now)
+                    case .note: set = try await store.restoreNote(id: row.itemID, at: now)
+                    // A chat is put back alone through `restoreTrashRows`.
+                    case .dictation, .chat: continue
+                    }
+                    sets.append(set)
+                    state.selection.remove(row.id)
+                }
+            } catch {
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
+            }
+            if !sets.isEmpty { registerUndo(name: "Restore") { [sets] in sets } }
+            // Trash cancelled a restored meeting's final pass.
+            if rows.contains(where: { $0.kind == .meeting }) { await meetingPages?.coordinator?.queueWaitingPasses() }
+            await reload()
         }
     }
 
@@ -706,12 +735,14 @@ final class LibraryWindowModel {
             },
             openModelSettings: { [weak self] in self?.host.openSettings("Models") },
             openDictationSettings: { [weak self] in self?.host.openSettings("Dictation") },
+            recordMeeting: { [weak self] in self?.host.recordMeeting() },
             command: { [weak self] command in
                 guard let self else { return }
                 switch command {
                 case .openSettings: host.openSettings(nil)
                 case .diagnostics: host.showDiagnostics()
                 case .copyLastTranscript: host.copyLastTranscript()
+                case .toggleMeeting: host.recordMeeting()
                 case .newChat: host.newAskChat()
                 case .quickAsk: host.quickAsk()
                 case .stopAllReplies: host.stopAllAskReplies()
@@ -790,8 +821,8 @@ final class LibraryWindowModel {
             write("Put Back Chat", onSuccess: didRestore) { store, now in
                 [try await store.restoreConversation(id: row.itemID, at: now)]
             }
-        } else if rows.allSatisfy({ $0.kind == .note }) {
-            restore(rows.map(\.itemID))
+        } else if !rows.contains(where: { $0.kind == .chat }) {
+            restore(rows.map(\.id))
         }
     }
 
@@ -801,9 +832,18 @@ final class LibraryWindowModel {
             deleteChatImmediately(row.itemID, requiringTrash: true)
             return
         }
-        write(nil) { store, _ in
-            try await store.deleteTrashedNoteNow(id: row.itemID)
-            return []
+        // Not undoable; the confirmation says so (D13). A restored or already purged item is left as it is.
+        guard let store else { return }
+        Task {
+            do {
+                if try await store.deleteTrashedItem(id: row.itemID, kind: row.kind == .meeting ? .meeting : .note) {
+                    state.selection.remove(rowID)
+                }
+            } catch {
+                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
+            }
+            await reload()
         }
     }
 
@@ -839,6 +879,12 @@ final class LibraryWindowModel {
     }
 
     // MARK: Undo and Redo (D12)
+
+    /// The window owns this Undo registration so it stays available after the meeting page is popped.
+    func meetingDeleted(id: String, changeSet: String) {
+        registerUndo(name: "Delete Meeting") { [changeSet] }
+        state.path.removeAll { $0 == .item(.meeting, id) }
+    }
 
     /// What one Undo or Redo did: the change sets it recorded, and the outcome to report when part or all of it could
     /// not be reverted.
@@ -903,6 +949,8 @@ final class LibraryWindowModel {
         Task {
             let outcome = await task.value
             if outcome.recorded.isEmpty, let inverse { manager?.removeAllActions(withTarget: inverse) }
+            // Undo of Delete Meeting, or Redo of Restore, can bring back a meeting whose final pass Trash cancelled.
+            if !outcome.recorded.isEmpty { await meetingPages?.coordinator?.queueWaitingPasses() }
             if let failure = outcome.failure {
                 host.postOutcome(.revertUnavailable(operation, failure, partial: !outcome.recorded.isEmpty))
             } else if outcome.kept {
@@ -920,6 +968,17 @@ final class LibraryWindowModel {
 
     // MARK: Kinds
 
+    /// A stored meeting state as the ledger shows it (DESIGN.md "Meeting list").
+    static func phase(_ state: MeetingState) -> MeetingPhase {
+        switch state {
+        case .recording: .recording
+        case .paused: .paused
+        case .processing, .interrupted: .writing
+        case .done: .done
+        case .failed: .failed(stoppedMilliseconds: 0)
+        }
+    }
+
     static func scope(_ kind: ItemKind) -> SearchScope {
         switch kind {
         case .chat: .chat
@@ -930,6 +989,14 @@ final class LibraryWindowModel {
     }
 
     static func scopes(_ kinds: Set<ItemKind>) -> Set<SearchScope> { Set(kinds.map(scope)) }
+
+    private static func kind(_ trash: TrashKind) -> ItemKind {
+        switch trash {
+        case .note: .note
+        case .meeting: .meeting
+        case .chat: .chat
+        }
+    }
 
     private static func kind(_ scope: SearchScope) -> ItemKind {
         switch scope {

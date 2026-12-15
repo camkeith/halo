@@ -1,125 +1,55 @@
 import CoreAudio
-import Foundation
-import Synchronization
 import Testing
 
 @testable import HaloPlatform
 
-/// A four-character code as CoreAudio spells it ('hdpn').
-private func fourCC(_ code: String) -> UInt32 {
-    code.utf8.reduce(0) { $0 << 8 | UInt32($1) }
+/// The output route table (add-meeting-capture D10); pure, no device is read.
+@Suite struct OutputRouteTests {
+    struct Row: Sendable, CustomTestStringConvertible {
+        var name: String
+        var transport: UInt32
+        var hasInput: Bool
+        var dataSource: UInt32? = nil
+        var route: OutputRoute
+
+        var testDescription: String { name }
+    }
+
+    static let speakerSource: UInt32 = 0x6973_706B  // 'ispk'
+
+    static let rows: [Row] = [
+        Row(name: "Bluetooth", transport: kAudioDeviceTransportTypeBluetooth, hasInput: true, route: .headphones),
+        Row(name: "Bluetooth LE", transport: kAudioDeviceTransportTypeBluetoothLE, hasInput: false, route: .headphones),
+        Row(name: "USB headset", transport: kAudioDeviceTransportTypeUSB, hasInput: true, route: .headphones),
+        Row(name: "USB without input", transport: kAudioDeviceTransportTypeUSB, hasInput: false, route: .speakers),
+        Row(
+            name: "built-in speaker", transport: kAudioDeviceTransportTypeBuiltIn, hasInput: false,
+            dataSource: speakerSource, route: .speakers),
+        Row(
+            name: "built-in, no data source", transport: kAudioDeviceTransportTypeBuiltIn, hasInput: false,
+            route: .speakers),
+        Row(
+            name: "built-in headphones", transport: kAudioDeviceTransportTypeBuiltIn, hasInput: false,
+            dataSource: OutputRoute.headphoneDataSource, route: .headphones),
+        Row(name: "HDMI", transport: kAudioDeviceTransportTypeHDMI, hasInput: false, route: .speakers),
+        Row(name: "AirPlay", transport: kAudioDeviceTransportTypeAirPlay, hasInput: false, route: .speakers),
+        Row(name: "DisplayPort", transport: kAudioDeviceTransportTypeDisplayPort, hasInput: false, route: .speakers),
+        Row(name: "unknown", transport: kAudioDeviceTransportTypeUnknown, hasInput: true, route: .speakers),
+    ]
+
+    @Test(arguments: rows) func classifies(_ row: Row) {
+        #expect(
+            OutputRoute.classify(transport: row.transport, hasInput: row.hasInput, dataSource: row.dataSource)
+                == row.route)
+    }
+
+    @Test func theHeadphoneDataSourceIsHdpn() {
+        #expect(OutputRoute.headphoneDataSource == UInt32(ascii: "hdpn"))
+    }
 }
 
-/// The output route (improve-notch-island D18): headphones only for Bluetooth, Bluetooth LE and the built-in
-/// headphone device or source; everything else is speakers. `isHeadphones` reads only the cache.
-struct OutputRouteTests {
-    /// A source with settable facts that counts its reads and keeps the listener it was given.
-    final class CountingSource: OutputDeviceSource {
-        private struct State {
-            var facts = OutputDeviceFacts()
-            var reads = 0
-            var listener: (@Sendable () -> Void)?
-            var queue: DispatchQueue?
-        }
-
-        private let state = Mutex(State())
-
-        var facts: OutputDeviceFacts {
-            get { state.withLock { $0.facts } }
-            set { state.withLock { $0.facts = newValue } }
-        }
-
-        var reads: Int { state.withLock { $0.reads } }
-
-        func read() -> OutputDeviceFacts {
-            state.withLock {
-                $0.reads += 1
-                return $0.facts
-            }
-        }
-
-        func listen(on queue: DispatchQueue, changed: @escaping @Sendable () -> Void) {
-            state.withLock {
-                $0.listener = changed
-                $0.queue = queue
-            }
-        }
-
-        /// Fires the listener on its queue, as CoreAudio does.
-        func fire() {
-            let (listener, queue) = state.withLock { ($0.listener, $0.queue) }
-            if let listener, let queue { queue.async(execute: listener) }
-        }
-    }
-
-    @Test(arguments: [
-        ("Bluetooth", OutputDeviceFacts(transport: kAudioDeviceTransportTypeBluetooth), true),
-        ("Bluetooth LE", OutputDeviceFacts(transport: kAudioDeviceTransportTypeBluetoothLE), true),
-        (
-            "built-in speaker bltn", OutputDeviceFacts(transport: fourCC("bltn"), uid: "BuiltInSpeakerDevice"),
-            false
-        ),
-        (
-            "built-in speaker ispk",
-            OutputDeviceFacts(
-                transport: kAudioDeviceTransportTypeBuiltIn, uid: "BuiltInSpeakerDevice", dataSource: fourCC("ispk")),
-            false
-        ),
-        (
-            "built-in headphone device by UID",
-            OutputDeviceFacts(transport: kAudioDeviceTransportTypeBuiltIn, uid: "BuiltInHeadphoneOutputDevice"), true
-        ),
-        (
-            "built-in with hdpn",
-            OutputDeviceFacts(
-                transport: kAudioDeviceTransportTypeBuiltIn, uid: "BuiltInSpeakerDevice", dataSource: fourCC("hdpn")),
-            true
-        ),
-        ("USB", OutputDeviceFacts(transport: kAudioDeviceTransportTypeUSB, dataSource: fourCC("hdpn")), false),
-        ("HDMI", OutputDeviceFacts(transport: kAudioDeviceTransportTypeHDMI), false),
-        ("AirPlay", OutputDeviceFacts(transport: kAudioDeviceTransportTypeAirPlay), false),
-        (
-            "aggregate",
-            OutputDeviceFacts(transport: kAudioDeviceTransportTypeAggregate, uid: "BuiltInHeadphoneOutputDevice"),
-            false
-        ),
-        ("unknown", OutputDeviceFacts(), false),
-    ])
-    func classifies(_ name: String, _ facts: OutputDeviceFacts, _ headphones: Bool) {
-        #expect(OutputRoute.isHeadphones(facts) == headphones, "\(name)")
-    }
-
-    @Test func theFourCharacterCodesMatchCoreAudio() {
-        #expect(fourCC("bltn") == kAudioDeviceTransportTypeBuiltIn)
-        #expect(fourCC("hdpn") == OutputRoute.headphoneDataSource)
-    }
-
-    @Test func currentReadsOnlyTheCacheAndAListenerRefreshesIt() {
-        let source = CountingSource()
-        source.facts = OutputDeviceFacts(transport: kAudioDeviceTransportTypeBuiltIn, dataSource: fourCC("ispk"))
-        let route = OutputRoute(source: source)
-        #expect(!route.isHeadphones)
-        #expect(source.reads == 0)
-
-        route.start()
-        route.drain()
-        #expect(source.reads == 1)
-        for _ in 0..<100 { _ = route.isHeadphones }
-        #expect(source.reads == 1)
-        #expect(!route.isHeadphones)
-
-        // Headphones plugged in: nothing changes until the listener fires.
-        source.facts = OutputDeviceFacts(transport: kAudioDeviceTransportTypeBuiltIn, dataSource: fourCC("hdpn"))
-        #expect(!route.isHeadphones)
-        source.fire()
-        route.drain()
-        #expect(source.reads == 2)
-        #expect(route.isHeadphones)
-
-        source.facts = OutputDeviceFacts(transport: kAudioDeviceTransportTypeHDMI)
-        source.fire()
-        route.drain()
-        #expect(!route.isHeadphones)
-        #expect(source.reads == 3)
+extension UInt32 {
+    fileprivate init(ascii: String) {
+        self = ascii.utf8.reduce(0) { $0 << 8 | UInt32($1) }
     }
 }

@@ -312,6 +312,9 @@ enum ChangeJournal {
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
                 isChatTombstone: state == .tombstone && isChatSet)
         }
+        if try MeetingJournal.isMeetingSet(db, changeSetID: changeSetID) {
+            return try MeetingJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
+        }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
             let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
             try db.execute(
@@ -470,8 +473,8 @@ enum ChangeJournal {
         }
     }
 
-    /// Live title, folder name, or tag path when that object still exists. Does not read `before_value` or
-    /// `after_value`.
+    /// Live title (note or meeting), folder name, or tag path when that object still exists. Does not read
+    /// `before_value` or `after_value`.
     static func message(_ db: Database, changeSetID: String) throws -> String {
         guard
             let row = try Row.fetchOne(
@@ -484,6 +487,11 @@ enum ChangeJournal {
         let refs: String = row["message_refs"]
         let data = Data(refs.utf8)
         if let notes = try? JSONDecoder().decode([ObjectRef].self, from: data) {
+            if let meetingID = notes.first(where: { $0.kind == "meeting" })?.id {
+                let meeting = try Row.fetchOne(
+                    db, sql: "SELECT title FROM meeting WHERE id = ?", arguments: [meetingID])
+                return try ChangeMessage.text(key: key, noteExists: meeting != nil, title: meeting?["title"])
+            }
             if let chat = notes.first(where: { $0.kind == AskJournal.objectKind }) {
                 let title = try String.fetchOne(
                     db, sql: "SELECT title FROM ask_conversation WHERE id = ?", arguments: [chat.id])
@@ -1153,6 +1161,12 @@ public enum ChangeMessage {
         case "removed-history": "Removed a note from history"
         case "marked-own": "Marked a note as their own"
         case "undone": "Undid a note"
+        case "meeting.rename": "Renamed a meeting"
+        case "meeting.renameSpeaker": "Renamed call audio in a meeting"
+        case "meeting.inPerson": "Changed In person for a meeting"
+        case "meeting.trash": "Deleted a meeting"
+        case "meeting.restore": "Restored a meeting"
+        case "meeting.undone": "Undid a meeting change"
         case "added-word": "Added a word"
         case "edited-word": "Edited a word"
         case "starred-word": "Starred a word"

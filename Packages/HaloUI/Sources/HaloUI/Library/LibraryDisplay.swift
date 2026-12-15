@@ -254,11 +254,14 @@ public struct EmptyStateCopy: Equatable, Sendable {
         case dictationSettings
         /// Opens the store again and reloads.
         case tryAgain
+        /// Starts a meeting, as Option-Cmd-R does (add-meeting-capture D16).
+        case recordMeeting
 
         public var title: String {
             switch self {
             case .dictationSettings: "Dictation Settings…"
             case .tryAgain: "Try Again"
+            case .recordMeeting: "Record Now"
             }
         }
     }
@@ -280,13 +283,19 @@ public struct EmptyStateCopy: Equatable, Sendable {
             return dictations(keyName: keyName)
         case .meetings:
             return EmptyStateCopy(
-                title: "No meetings yet", sentence: "Meetings you record on this Mac appear here.", action: nil)
+                title: "Your next call lands here",
+                sentence: "Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records.",
+                action: .recordMeeting)
         case .notes:
             return EmptyStateCopy(
                 title: "No notes yet", sentence: "Notes you keep on this Mac appear here.", action: nil)
         case .trash:
+            let kinds = [ItemKind.note, .meeting].filter(registry.visibleKinds.contains)
+            let names = kinds.isEmpty ? "Notes" : list(kinds.map(\.plural))
             return EmptyStateCopy(
-                title: "Trash is empty", sentence: "Notes you delete stay here for 30 days, then Halo erases them.",
+                title: "Trash is empty",
+                sentence: names.prefix(1).uppercased() + names.dropFirst()
+                    + " you delete stay here for 30 days, then Halo erases them.",
                 action: nil)
         default:
             // With only dictations, Home is where a new user lands: say how to dictate, as Dictations does.

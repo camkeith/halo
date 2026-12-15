@@ -125,8 +125,9 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home, Ask and Dictations. `add-notes-editor` adds Notes, Folders and Tags.
-    public static let shipping = LibrarySectionRegistry(shipped: [.home, .ask, .dictations])
+    /// This build: Home, Ask, Meetings and Dictations. Trash shows while it holds a deleted meeting or chat, for 30
+    /// days (add-meeting-capture D6). `add-notes-editor` adds Notes, Folders and Tags.
+    public static let shipping = LibrarySectionRegistry(shipped: [.home, .ask, .meetings, .dictations])
 
     /// Item kinds whose section is shipped.
     public var visibleKinds: Set<ItemKind> {
@@ -180,6 +181,10 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
     public var showsNoteActions: Bool { shipped.contains(.notes) }
 
     public var showsMoveToTrash: Bool { showsNoteActions || shipped.contains(.ask) }
+
+    /// Some shipped kind can be in Trash: notes and chats through Move to Trash, meetings through Delete Meeting
+    /// (add-meeting-capture D6). The window loads Trash only then.
+    public var keepsTrash: Bool { showsMoveToTrash || shipped.contains(.meetings) }
 
     /// The Lens tag control exists only with Tags and at least one tag.
     public func showsTagLens(hasTags: Bool) -> Bool { shipped.contains(.tags) && hasTags }

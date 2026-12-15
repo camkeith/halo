@@ -610,7 +610,7 @@ import Testing
         let (model, undo) = await notesModel(store)
         #expect(model.state.trash.map(\.id) == [note])
 
-        model.restore([note])
+        model.restore([LibraryWindowState.rowID(.note, note)])
         try await waitUntil { undo.canUndo }
         #expect(undo.undoActionName == "Restore")
         #expect(try await store.store.trashRows().isEmpty)
@@ -834,7 +834,7 @@ import Testing
             return
         }
         #expect(copy.title == "Couldn't open your library")
-        #expect(copy.sentence == "Your dictations are still on this Mac.")
+        #expect(copy.sentence == "Your meetings and dictations are still on this Mac.")
 
         // A query typed into the window still shows why, with Try Again, never a blank column.
         model.state.lens.query = "pricing"
@@ -1049,7 +1049,9 @@ import Testing
             return
         }
         #expect(copy.title == "Your Mac is out of space")
-        #expect(copy.sentence == "Your dictations are still on this Mac. Free up some space, then try again.")
+        #expect(
+            copy.sentence
+                == "Your meetings and dictations are still on this Mac. Free up some space, then try again.")
         #expect(copy.action == .tryAgain)
 
         await model.tryAgain()

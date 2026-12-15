@@ -8,6 +8,14 @@ import Observation
 
 /// The library owner supplies the draft and routes; the app-owned runner owns evidence retrieval.
 @Observable final class AskSession {
+    /// Look in offers every library kind whose section ships, plus Chats (add-ask D26; add-meeting-capture adds
+    /// Meetings by shipping its section). The kind and section names are the same words.
+    nonisolated static func shippedKinds(_ registry: LibrarySectionRegistry = .shipping) -> [AskScope.Kind] {
+        AskScope.Kind.displayOrder.filter { kind in
+            kind == .chats || LibrarySection(rawValue: kind.rawValue).map(registry.shipped.contains) == true
+        }
+    }
+
     struct Transcript {
         let thread: AskThread
         let replies: [String: AskReplyDetails]
@@ -94,7 +102,7 @@ import Observation
     private(set) var queuedMessage: AskRunner.QueuedMessage?
     private(set) var refusedFollowUp: AskRunner.RefusedFollowUp?
     private var removedQueue: (chatID: String, parentID: String, message: AskRunner.QueuedMessage)?
-    private(set) var scope = AskScope(shipped: [.dictations, .chats]) {
+    private(set) var scope = AskScope(shipped: AskSession.shippedKinds()) {
         didSet { if hasWebSearch, oldValue != scope { webDraftRevision = UUID() } }
     }
     private(set) var composerFocusRequest = 0

@@ -268,7 +268,8 @@ private struct ShortcutsDemoStage: View {
 }
 
 /// Fine stone grain: fixed-seed specks in `ink` at 3 percent, identical on every draw (DESIGN.md "Onboarding").
-private struct GrainView: View {
+/// The onboarding plate and the meeting set-up plate share it.
+struct GrainView: View {
     var body: some View {
         Canvas { context, size in
             var generator = SplitMix64(seed: 0x4841_4C4F)

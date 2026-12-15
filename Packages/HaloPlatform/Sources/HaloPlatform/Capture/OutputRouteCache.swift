@@ -24,10 +24,12 @@ public protocol OutputDeviceSource: Sendable {
     func listen(on queue: DispatchQueue, changed: @escaping @Sendable () -> Void)
 }
 
-/// Whether the default output is headphones, cached (improve-notch-island D18, O18). The route is read once at
+/// Whether the default output is headphones, cached (improve-notch-island D18, O18), for the dictation cue. Named
+/// apart from the meeting `OutputRoute` (add-meeting-capture D10), whose table also counts a USB headset as
+/// headphones because it decides echo removal, not a sound cue. The route is read once at
 /// `start()` and again whenever a listener fires, always on its own queue; `current` returns the cache and never
 /// reads a property, so the hotkey path never touches CoreAudio. Unknown counts as speakers, the safe side.
-public final class OutputRoute: Sendable {
+public final class OutputRouteCache: Sendable {
     /// The built-in headphone device's UID on Apple silicon.
     public static let builtInHeadphoneUID = "BuiltInHeadphoneOutputDevice"
     /// The built-in output's headphone data source, 'hdpn'.

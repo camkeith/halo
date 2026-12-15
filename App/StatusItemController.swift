@@ -11,7 +11,9 @@ import HaloUI
 /// Resume, Cancel Dictation, the last outcome's notice, Paste and Copy Last Transcript with their recorded chords and
 /// their Option alternates that use the words as spoken (add-dictation-cleanup D9), Undo AI Edit, then the notch's
 /// tools with the same titles as the dial (improve-notch-island D21): Open Dictations, Microphone, Language, Clean Up
-/// Dictation, Listening Mode, Show Halo Controls, Hide While Presenting and Hide Halo, and the engine line.
+/// Dictation, Listening Mode, Show Halo Controls, Hide While Presenting and Hide Halo, and the engine line. While a
+/// meeting is open the menu leads with a disabled "Recording 0:12:04" or "Paused 0:12:04" line, and the button carries
+/// the capture dot while it records (add-meeting-capture D18).
 final class StatusItemController: NSObject, NSMenuDelegate {
     /// Which items the menu shows, above the separator and Quit Halo.
     struct Layout: Equatable {
@@ -40,7 +42,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var recoveredID: String?
     }
 
-    /// What the button and the dictation items show, from `Dictation` (D11, D14).
+    /// The meeting facts the status item shows (add-meeting-capture D18), as values.
+    struct Meeting: Equatable {
+        var activity: MeetingActivity = .idle
+        var elapsedMilliseconds = 0
+        /// The call the menu offers to record ("Record Zoom call") while it lasts.
+        var offerAppName: String?
+    }
+
+    /// What the button and the dictation items show, from `Dictation` (D11, D14) and `Meeting`.
     struct Content: Equatable {
         static let plainImage = "halo-menubar-18"
         static let listeningImage = "halo-menubar-listening-18"
@@ -63,9 +73,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var engineLine = "Speech model not ready"
         /// The dictation "Recovered Dictations" selects; nil hides the item.
         var recoveredID: String?
+        /// "Recording 0:12:04" or "Paused 0:12:04" while a meeting is open; nil hides the line.
+        var meetingHeader: String?
+        /// The meeting's timer beside the mark while a meeting is open (#195): the item's own recording indicator,
+        /// which a dictation, a notice or Hide While Presenting never replaces. Dictation alone shows no text.
+        var meetingTimer: String?
+        /// Meetings can start: the library is open, so the coordinator exists.
+        var meetingsAvailable = false
+        /// A meeting records or is paused: the record item stops it, and Pause and Open Meeting show.
+        var meetingOpen = false
+        var recordTitle: String { meetingOpen ? "Stop Recording Meeting" : "Record Meeting" }
+        /// "Pause Meeting" or "Resume Meeting"; nil hides the item.
+        var meetingPauseTitle: String?
+        /// "Record Zoom call" while a call is offered and no meeting is open; nil hides the item.
+        var offerTitle: String?
 
-        static func make(_ dictation: Dictation) -> Content {
+        /// `meeting` is nil while meetings are unavailable (the library is not open): no meeting item shows.
+        static func make(_ dictation: Dictation, meeting: Meeting? = nil) -> Content {
             var content = Content()
+            if let meeting {
+                content.meetingsAvailable = true
+                content.applyMeeting(meeting)
+            }
+            let meetingLabel = content.accessibilityLabel
             switch dictation.state {
             case .listening(let mode, _):
                 content.imageName = listeningImage
@@ -88,7 +118,34 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if let engine = dictation.engine {
                 content.engineLine = "\(engine.displayName) · On this Mac"
             }
+            // A dictation's label leads; the open meeting stays named after it ("Halo, listening, recording a
+            // meeting").
+            if content.meetingOpen, content.accessibilityLabel != meetingLabel {
+                content.accessibilityLabel += meetingLabel.replacingOccurrences(of: "Halo", with: "")
+            }
             return content
+        }
+
+        /// The meeting's header, items and capture dot; a dictation's own button state, set after this, wins.
+        private mutating func applyMeeting(_ meeting: Meeting) {
+            let timer = TimerFormat.meeting(meeting.elapsedMilliseconds / 1_000)
+            switch meeting.activity {
+            case .recording:
+                meetingHeader = "Recording \(timer)"
+                meetingTimer = timer
+                meetingOpen = true
+                meetingPauseTitle = "Pause Meeting"
+                imageName = Self.listeningImage
+                accessibilityLabel = "Halo, recording a meeting"
+            case .paused:
+                meetingHeader = "Paused \(timer)"
+                meetingTimer = timer
+                meetingOpen = true
+                meetingPauseTitle = "Resume Meeting"
+                accessibilityLabel = "Halo, meeting paused"
+            case .idle, .processing:
+                offerTitle = meeting.offerAppName.map { "Record \($0) call" }
+            }
         }
     }
 
@@ -107,6 +164,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Teach Halo the selected word (add-personalization D13), and whether there is an app to read it from.
         var teachHalo: () -> Void = {}
         var canTeach: () -> Bool = { false }
+        /// Record Meeting or Stop Recording Meeting, and Option-Cmd-R (add-meeting-capture D18).
+        var recordMeeting: () -> Void = {}
+        var toggleMeetingPause: () -> Void = {}
+        var openMeeting: () -> Void = {}
+        /// Record on the offered call ("Record Zoom call").
+        var recordOffer: () -> Void = {}
     }
 
     /// The notch's tools the status menu shares with the dial and More (improve-notch-island D21), read when the
@@ -171,6 +234,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D13).
         let shortcutsItem = NSMenuItem(
             title: "Keyboard Shortcuts…", action: #selector(showShortcuts), keyEquivalent: "")
+        /// Disabled text in Martian Mono: no action.
+        let meetingHeaderItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        let offerItem = NSMenuItem(title: "", action: #selector(recordOffer), keyEquivalent: "")
+        let recordItem = NSMenuItem(title: "Record Meeting", action: #selector(recordMeeting), keyEquivalent: "")
+        let meetingPauseItem = NSMenuItem(title: "", action: #selector(toggleMeetingPause), keyEquivalent: "")
+        let openMeetingItem = NSMenuItem(title: "Open Meeting", action: #selector(openMeeting), keyEquivalent: "")
 
         var actions: Actions?
         /// The notch's tools (D21); nil hides their rows.
@@ -297,7 +366,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             aiEditItem.isHidden = true
             let dictationItems = [
                 dictationItem, pauseItem, cancelItem, noticeItem, noticeActionItem, pasteItem, pasteSpokenItem,
-                copyItem, copySpokenItem, teachItem, aiEditItem,
+                copyItem, copySpokenItem, teachItem, aiEditItem, offerItem, recordItem, meetingPauseItem,
+                openMeetingItem,
             ]
             let toolItems = [
                 toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
@@ -310,6 +380,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 item.setAccessibilityLabel(item.title)
             }
             cancelItem.setAccessibilityLabel(cancelItem.title)
+            meetingHeaderItem.isEnabled = false
             // Esc cancels a dictation wherever the user is (add-onboarding-shortcuts D13).
             cancelItem.keyEquivalent = KeyChord.escape
             cancelItem.keyEquivalentModifierMask = []
@@ -330,7 +401,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             where item.action != nil {
                 item.target = self
             }
-            for item in [leadItem, recoveredItem] + dictationItems + toolItems { menu.addItem(item) }
+            for item in [meetingHeaderItem, leadItem, recoveredItem] + dictationItems + toolItems { menu.addItem(item) }
             menu.addItem(.separator())
             for item in [openItem, settingsItem, shortcutsItem, diagnosticsItem] { menu.addItem(item) }
             menu.addItem(.separator())
@@ -379,7 +450,40 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             }
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
+            updateMeeting(content, available: dictation, shortcuts: shortcuts)
             refreshTools()
+        }
+
+        /// The meeting header in Martian Mono, the record item with its chord, Pause or Resume, Open and the offer.
+        private func updateMeeting(_ content: Content, available: Bool, shortcuts: ShortcutLookup) {
+            meetingHeaderItem.isHidden = content.meetingHeader == nil
+            if let header = content.meetingHeader {
+                meetingHeaderItem.title = header
+                meetingHeaderItem.attributedTitle = Self.headerTitle(header)
+            }
+            recordItem.isHidden = !available || !content.meetingsAvailable
+            recordItem.title = content.recordTitle
+            recordItem.setAccessibilityLabel(content.meetingOpen ? "Stop recording meeting" : "Record a meeting")
+            DictationShortcuts.apply(shortcuts.menuKey(.recordMeeting), to: recordItem)
+            meetingPauseItem.title = content.meetingPauseTitle ?? ""
+            meetingPauseItem.isHidden = !available || content.meetingPauseTitle == nil
+            openMeetingItem.isHidden = !available || !content.meetingOpen
+            offerItem.title = content.offerTitle ?? ""
+            offerItem.isHidden = !available || content.offerTitle == nil
+        }
+
+        /// "Recording" in the menu font and the timer in Martian Mono, both in the disabled color.
+        private static func headerTitle(_ header: String) -> NSAttributedString {
+            let font = NSFont.menuFont(ofSize: 0)
+            let color = NSColor.disabledControlTextColor
+            let title = NSMutableAttributedString(
+                string: header, attributes: [.font: font, .foregroundColor: color])
+            if let space = header.firstIndex(of: " ") {
+                let timer = NSRange(header.index(after: space)..., in: header)
+                title.addAttribute(
+                    .font, value: HaloFonts.nsFont(HaloTokens.Typography.monoTimer, size: font.pointSize), range: timer)
+            }
+            return title
         }
 
         func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter) {
@@ -469,6 +573,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil
             case dictationItem, pauseItem, cancelItem: actions != nil
             case teachItem: actions?.canTeach() ?? false
+            case meetingHeaderItem: false
             default: true
             }
         }
@@ -503,6 +608,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
         @objc private func copyLastAsSpoken() { _ = actions?.copyLastAsSpoken() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
+        @objc private func recordMeeting() { actions?.recordMeeting() }
+        @objc private func toggleMeetingPause() { actions?.toggleMeetingPause() }
+        @objc private func openMeeting() { actions?.openMeeting() }
+        @objc private func recordOffer() { actions?.recordOffer() }
         @objc private func toggleAIEdit(_ item: NSMenuItem) {
             guard actions != nil, let command = item.representedObject as? NotchTools.AIEditCommand else { return }
             tools?.toggleAIEdit(command)
@@ -579,8 +688,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         render()
     }
 
-    func update(dictation: Dictation) {
-        content = Content.make(dictation)
+    func update(dictation: Dictation, meeting: Meeting? = nil) {
+        content = Content.make(dictation, meeting: meeting)
         render()
     }
 
@@ -607,23 +716,37 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         button.setAccessibilityLabel(
             presenting ? "\(content.accessibilityLabel), hidden while presenting" : content.accessibilityLabel)
         let name = presenting ? content.imageName + Self.presentingSuffix : content.imageName
-        guard name != imageName else { return }
-        imageName = name
-        // No explicit size: the 1x and 2x files at 72 dpi make an 18 pt image.
-        if let base = Bundle.main.image(forResource: content.imageName) {
-            let image = presenting ? Self.presentingBadge(base) : base
-            image.isTemplate = true
-            button.image = image
-            button.title = ""
-            statusItem.length = NSStatusItem.squareLength
-        } else {
-            HaloLog.ui.error(
-                "menu bar image \(self.content.imageName, privacy: .public) is missing; showing a text title")
-            statusItem.length = NSStatusItem.variableLength
-            button.image = nil
-            button.title = "Halo"
+        if name != imageName {
+            imageName = name
+            // No explicit size: the 1x and 2x files at 72 dpi make an 18 pt image.
+            if let base = Bundle.main.image(forResource: content.imageName) {
+                let image = presenting ? Self.presentingBadge(base) : base
+                image.isTemplate = true
+                button.image = image
+            } else {
+                HaloLog.ui.error(
+                    "menu bar image \(self.content.imageName, privacy: .public) is missing; showing a text title")
+                button.image = nil
+            }
         }
+        let title = Self.buttonTitle(hasImage: button.image != nil, meetingTimer: content.meetingTimer)
+        if button.title != title {
+            button.imagePosition = .imageLeading
+            button.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
+        }
+        statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
     }
+
+    /// The text beside the mark: the open meeting's timer, which stays through a dictation and while presenting
+    /// (#195), or "Halo" when the image is missing.
+    static func buttonTitle(hasImage: Bool, meetingTimer: String?) -> String {
+        [hasImage ? nil : "Halo", meetingTimer].compactMap(\.self).joined(separator: " ")
+    }
+
+    /// What the button shows now, for tests.
+    var buttonTitle: String { statusItem.button?.title ?? "" }
 
     static let presentingSuffix = "+presenting"
 

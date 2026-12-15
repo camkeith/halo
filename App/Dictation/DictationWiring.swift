@@ -89,7 +89,7 @@ final class DictationWiring {
         self.inserter = inserter
         let shortcuts = DictationShortcuts.live
         // The output route is read off the hotkey path and cached for the announcer (improve-notch-island D18).
-        let route = OutputRoute()
+        let route = OutputRouteCache()
         route.start()
         let clock = SystemInsertionClock()
         controller = DictationController(

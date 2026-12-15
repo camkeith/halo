@@ -68,6 +68,27 @@ struct SystemSettingsPaneTests {
             ])
     }
 
+    @Test func meetingPaneURLs() {
+        let security = "x-apple.systempreferences:com.apple.preference.security"
+        #expect(SystemSettingsPane.systemAudio.url.absoluteString == "\(security)?Privacy_AudioCapture")
+        #expect(SystemSettingsPane.calendars.url.absoluteString == "\(security)?Privacy_Calendars")
+    }
+
+    @Test func systemAudioLinesNameTheSystemAudioRecordingOnlySection() {
+        #expect(
+            SystemSettingsPane.systemAudio.guideLines(regime: .accessibility, appName: "Halo") == [
+                "Privacy & Security › Screen & System Audio Recording",
+                "Under System Audio Recording Only, turn on Halo", end,
+            ])
+    }
+
+    @Test func calendarLines() {
+        #expect(
+            SystemSettingsPane.calendars.guideLines(regime: .protectionOverride, appName: "Halo") == [
+                "Privacy & Security › Calendars", "Turn on Halo", end,
+            ])
+    }
+
     @Test func soundHasNoGuide() {
         #expect(SystemSettingsPane.sound.guideLines(regime: .accessibility, appName: "Halo").isEmpty)
     }

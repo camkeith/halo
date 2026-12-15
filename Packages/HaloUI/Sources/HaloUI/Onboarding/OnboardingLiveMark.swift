@@ -43,7 +43,7 @@ public enum OnboardingLiveMark {
             return "Listening, \(verdict.spoken)"
         case .writing: return "Writing"
         case .ready: return "Done"
-        case .paused, .notice, .hidden: return nil
+        case .paused, .notice, .hidden, .meeting, .meetingNotice: return nil
         }
     }
 }

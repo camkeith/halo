@@ -19,14 +19,19 @@ import Testing
 
     @Test func shippingOrderAndDigits() {
         let shipping = LibrarySectionRegistry.shipping
-        #expect(shipping.visibleSections == [.home, .ask, .dictations])
+        // Ask ships with add-ask and Meetings with add-meeting-capture. Trash is in the library group, with no digit,
+        // and shows only while it holds something.
+        #expect(shipping.visibleSections == [.home, .ask, .meetings, .dictations])
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
         #expect(shipping.primaryShortcutDigit(for: .ask) == 2)
-        #expect(shipping.primaryShortcutDigit(for: .dictations) == 3)
+        #expect(shipping.primaryShortcutDigit(for: .meetings) == 3)
+        #expect(shipping.primaryShortcutDigit(for: .dictations) == 4)
+        #expect(shipping.primaryShortcutDigit(for: .trash) == nil)
         #expect(shipping.section(forDigit: 1) == .home)
         #expect(shipping.section(forDigit: 2) == .ask)
-        #expect(shipping.section(forDigit: 3) == .dictations)
-        for digit in 4...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(shipping.section(forDigit: 3) == .meetings)
+        #expect(shipping.section(forDigit: 4) == .dictations)
+        for digit in 5...9 { #expect(shipping.section(forDigit: digit) == nil) }
         #expect(shipping.primaryShortcutDigit(for: .notes) == nil)
     }
 
@@ -36,7 +41,7 @@ import Testing
         #expect(chat?.plural == "chats")
         #expect(LibrarySection.ask.itemKind == chat)
         #expect(LibrarySectionRegistry.shipping.kinds(in: .ask).map(\.rawValue) == ["chat"])
-        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.dictation])
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.meeting, .dictation])
     }
 
     @Test func trashVisibilityFollowsThePassedCount() {
@@ -68,8 +73,8 @@ import Testing
     }
 
     @Test func noNoteKindUnderShipping() {
-        #expect(Set(LibrarySectionRegistry.shipping.visibleKinds.map(\.rawValue)) == ["dictation", "chat"])
-        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.dictation])
+        #expect(Set(LibrarySectionRegistry.shipping.visibleKinds.map(\.rawValue)) == ["meeting", "dictation", "chat"])
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.meeting, .dictation])
         #expect(LibrarySectionRegistry.shipping.kinds(in: .notes).isEmpty)
         #expect(fixture.visibleKinds == [.note, .dictation])
     }
@@ -83,9 +88,17 @@ import Testing
         let shipping = LibrarySectionRegistry.shipping
         #expect(!shipping.showsNoteActions)
         #expect(!shipping.showsTagLens(hasTags: true))
-        #expect(!shipping.showsKindsMenu)
+        // Meetings and dictations both ship, so Home has a kinds menu and a section's search can widen.
+        #expect(shipping.showsKindsMenu)
         #expect(shipping.widerScopeAddsKinds(from: .dictations))
         #expect(!shipping.widerScopeAddsKinds(from: .home))
+        // Deleted meetings and chats wait in Trash, so the shipping window loads it; a build with neither does not.
+        #expect(shipping.keepsTrash)
+        #expect(LibrarySectionRegistry(shipped: [.home, .meetings]).keepsTrash)
+        let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
+        #expect(!dictationsOnly.keepsTrash)
+        #expect(!dictationsOnly.showsKindsMenu)
+        #expect(!dictationsOnly.widerScopeAddsKinds(from: .dictations))
 
         #expect(fixture.showsNoteActions)
         #expect(fixture.showsTagLens(hasTags: true))

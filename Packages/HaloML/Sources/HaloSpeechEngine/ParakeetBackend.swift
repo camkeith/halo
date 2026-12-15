@@ -41,7 +41,10 @@ public enum ParakeetBackend {
         }
         let manager = AsrManager()
         try await manager.loadModels(models)
-        return FluidAudioRunner(models: models, manager: manager)
+        // The repass's second lane shares the loaded models: no second load or compile, only its own decoder.
+        let lane = AsrManager()
+        try await lane.loadModels(models)
+        return FluidAudioRunner(models: models, manager: manager, lane: lane)
     }
 
     private static let loadQueue = DispatchQueue(label: "io.github.camkeith.halo.speech.load", qos: .utility)
@@ -81,14 +84,17 @@ public enum ParakeetBackend {
     }
 }
 
-/// A loaded Parakeet model: the `AsrModels` and one `AsrManager` for batch passes.
+/// A loaded Parakeet model: the `AsrModels`, one `AsrManager` for batch passes and a second one over the same models,
+/// so the two pieces of a repass block decode at once (add-meeting-capture D11).
 final class FluidAudioRunner: ParakeetRunner {
     private let models: AsrModels
     private let manager: AsrManager
+    private let lane: AsrManager
 
-    init(models: AsrModels, manager: AsrManager) {
+    init(models: AsrModels, manager: AsrManager, lane: AsrManager) {
         self.models = models
         self.manager = manager
+        self.lane = lane
     }
 
     func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> ParakeetPass {
@@ -97,6 +103,48 @@ final class FluidAudioRunner: ParakeetRunner {
         let result = try await manager.transcribe(
             samples, decoderState: &state, language: SpeechRouting.languageHint(for: language))
         return ParakeetPass(text: result.text, tokenTimings: result.tokenTimings ?? [])
+    }
+
+    /// `AsrManager.transcribe` with a fresh decoder state, the caller holding the scheduler slot (add-meeting-capture
+    /// D8). Audio under 1 s is padded with silence, since the library refuses clips under 300 ms; padding adds no words.
+    func transcribeWords(_ samples: [Float], language: DictationLanguage) async throws -> [TimedWord] {
+        try await Self.words(samples, language: language, on: manager)
+    }
+
+    /// The first piece on the batch manager and the second on the lane, concurrently: each piece of at most 15 s is
+    /// one encoder window, so a block's two windows share the ANE and their decoder loops overlap on the CPU
+    /// (add-meeting-capture D11, issue #117). More pieces than lanes decode in order.
+    func transcribePieces(_ pieces: [[Float]], language: DictationLanguage) async throws -> [[TimedWord]] {
+        let lanes = [manager, lane]
+        guard pieces.count <= lanes.count else {
+            var results: [[TimedWord]] = []
+            for piece in pieces { results.append(try await Self.words(piece, language: language, on: manager)) }
+            return results
+        }
+        return try await withThrowingTaskGroup(of: (Int, [TimedWord]).self) { group in
+            for (index, piece) in pieces.enumerated() {
+                let lane = lanes[index]
+                group.addTask { (index, try await Self.words(piece, language: language, on: lane)) }
+            }
+            var results = [[TimedWord]](repeating: [], count: pieces.count)
+            for try await (index, words) in group { results[index] = words }
+            return results
+        }
+    }
+
+    private static func words(
+        _ samples: [Float], language: DictationLanguage, on manager: AsrManager
+    ) async throws -> [TimedWord] {
+        let minimum = SpeechAudioFormat.sampleRate
+        let audio = samples.count < minimum ? samples + [Float](repeating: 0, count: minimum - samples.count) : samples
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(
+            audio, decoderState: &state, language: SpeechRouting.languageHint(for: language))
+        return buildWordTimings(from: result.tokenTimings ?? []).map {
+            TimedWord(
+                text: $0.word, startMilliseconds: Int(($0.startTime * 1_000).rounded()),
+                endMilliseconds: Int(($0.endTime * 1_000).rounded()))
+        }
     }
 
     /// With `boost`, the window is configured for boosting before it streams and its updates are collected for the

@@ -65,6 +65,31 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
             keep: defaultKeep, audio: defaultAudio, audioChoices: audioOptions.map(\.id))
     }
 
+    /// The "Meetings" section (add-meeting-capture D17): Keep my meeting audio (the Me track) and Keep call audio
+    /// (the Others track) by id, the shortening question while one is open, and Delete All Meeting Audio.
+    public struct Meetings: Sendable, Equatable {
+        public var keepAudio: String
+        public var keepOthersAudio: String
+        public var confirmation: String?
+        /// The library is open, so Delete All Meeting Audio can act; the button is absent otherwise.
+        public var canDeleteAll: Bool
+        public var deleteAllFailed: Bool
+
+        public init(
+            keepAudio: String, keepOthersAudio: String = "sevenDays", confirmation: String? = nil,
+            canDeleteAll: Bool = true, deleteAllFailed: Bool = false
+        ) {
+            self.keepAudio = keepAudio
+            self.keepOthersAudio = keepOthersAudio
+            self.confirmation = confirmation
+            self.canDeleteAll = canDeleteAll
+            self.deleteAllFailed = deleteAllFailed
+        }
+
+        /// My side 30 days, the call 7 days (owner decision 2026-12-07).
+        public static let defaults = Meetings(keepAudio: "thirtyDays", keepOthersAudio: "sevenDays")
+    }
+
     public struct Option: Sendable, Equatable, Identifiable {
         public var id: String
         public var title: String
@@ -73,6 +98,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public var permissions: [Permission]
     public var hotkeyLine: String?
     public var history: History
+    public var meetings: Meetings
 
     public static let statement = "Everything stays on this Mac."
     public static let statementDetail =
@@ -83,8 +109,8 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let offlineDetail =
         "Stops model downloads and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
-        "Model downloads. Halo downloads speech, cleanup and word boosting models from huggingface.co when you choose "
-        + "Download or Re-download."
+        "Model downloads. Halo downloads speech, cleanup, word boosting and meeting models from huggingface.co when "
+        + "you choose Download or Re-download."
     public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
     public static let personalizationLine =
@@ -116,6 +142,46 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let needsLibrary =
         "Halo can't open its encrypted library right now, so it can't count what a shorter time would delete. "
         + "Your dictations and their audio keep their current times."
+
+    public static let meetingsTitle = "Meetings"
+    public static let meetingAudioTitle = "Keep my meeting audio"
+    public static let othersAudioTitle = "Keep call audio"
+    public static let othersAudioNote = "Other people's voices from the call."
+    public static let meetingsFooter =
+        "Encrypted on this Mac. Transcripts stay. These windows apply to deleted meetings in Trash too."
+    public static let untilTranscribedNote =
+        "Deletes a meeting's audio once its final transcript is written, so it can't be replayed or transcribed again."
+    public static let deleteMeetingAudioTitle = "Delete All Meeting Audio…"
+    public static let deleteMeetingAudioConfirmTitle = "Delete All Meeting Audio"
+    public static let deleteMeetingAudioConfirm =
+        "Delete the audio of every finished meeting from this Mac? Transcripts stay. This can't be undone."
+    public static let deleteMeetingAudioFailed = "Couldn't delete the meeting audio. It is still on this Mac."
+
+    /// Keep meeting audio, shortest to longest. Ids are `MeetingAudioRetention`'s raw values.
+    public static let meetingAudioOptions: [Option] = [
+        Option(id: "untilTranscribed", title: "Until transcribed"),
+        Option(id: "sevenDays", title: "7 days"),
+        Option(id: "thirtyDays", title: "30 days"),
+        Option(id: "ninetyDays", title: "90 days"),
+        Option(id: "forever", title: "Forever"),
+    ]
+
+    /// "Delete your audio of 3 meetings older than 7 days now? Transcripts stay." `track` is `me` or `others`
+    /// ("the call audio").
+    public static func shortenMeetingAudio(count: Int, window: String, track: String = "me") -> String {
+        "Delete \(audioWords(track)) of \(count) \(count == 1 ? "meeting" : "meetings") older than \(window) now? "
+            + "Transcripts stay."
+    }
+
+    /// Until transcribed erases the track's audio of every transcribed meeting.
+    public static func shortenMeetingAudioUntilTranscribed(count: Int, track: String = "me") -> String {
+        "Delete \(audioWords(track)) of \(count) transcribed \(count == 1 ? "meeting" : "meetings") now? "
+            + "Transcripts stay."
+    }
+
+    private static func audioWords(_ track: String) -> String {
+        track == "others" ? "the call audio" : "your audio"
+    }
 
     /// The dictation windows, shortest to longest, then Don't keep. Ids are `DictationKeep`'s raw values.
     public static let keepOptions: [Option] = [
@@ -158,13 +224,18 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         Self.audioOptions.filter { history.audioChoices.contains($0.id) }
     }
 
-    public init(permissions: [Permission], hotkeyLine: String?, history: History = .defaults) {
+    public init(
+        permissions: [Permission], hotkeyLine: String?, history: History = .defaults, meetings: Meetings = .defaults
+    ) {
         self.permissions = permissions
         self.hotkeyLine = hotkeyLine
         self.history = history
+        self.meetings = meetings
     }
 
-    public static func make(_ input: PrivacySettingsInput, history: History = .defaults) -> PrivacySettingsViewState {
+    public static func make(
+        _ input: PrivacySettingsInput, history: History = .defaults, meetings: Meetings = .defaults
+    ) -> PrivacySettingsViewState {
         PrivacySettingsViewState(
             permissions: [
                 Permission(
@@ -178,12 +249,13 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
                     status: input.inputMonitoringStatus, actionTitle: "Open Input Monitoring Settings"),
             ],
             hotkeyLine: input.hotkeyLine,
-            history: history
+            history: history,
+            meetings: meetings
         )
     }
 }
 
-/// Permission words the App maps from a health report. Meeting audio is absent until that feature exists.
+/// Permission words the App maps from a health report. Meeting audio and Calendar live in Settings › Meetings.
 public struct PrivacySettingsInput: Sendable, Equatable {
     public var microphoneWords: String
     public var microphoneStatus: HealthStatus
@@ -223,6 +295,13 @@ public struct PrivacySettingsActions: Sendable {
     public var confirmHistoryChange: @MainActor @Sendable () -> Void
     public var cancelHistoryChange: @MainActor @Sendable () -> Void
     public var deleteAllDictations: @MainActor @Sendable () -> Void
+    /// Asks for a Keep my meeting audio window by id; the App applies it, or asks first when it would erase audio.
+    public var setMeetingAudio: @MainActor @Sendable (String) -> Void
+    /// The same for Keep call audio.
+    public var setOthersMeetingAudio: @MainActor @Sendable (String) -> Void
+    public var confirmMeetingChange: @MainActor @Sendable () -> Void
+    public var cancelMeetingChange: @MainActor @Sendable () -> Void
+    public var deleteAllMeetingAudio: @MainActor @Sendable () -> Void
 
     public init(
         openPermission: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -234,7 +313,12 @@ public struct PrivacySettingsActions: Sendable {
         setAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         confirmHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
         cancelHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
-        deleteAllDictations: @escaping @MainActor @Sendable () -> Void = {}
+        deleteAllDictations: @escaping @MainActor @Sendable () -> Void = {},
+        setMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        setOthersMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        confirmMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
+        cancelMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
+        deleteAllMeetingAudio: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.openPermission = openPermission
         self.openPolicy = openPolicy
@@ -246,6 +330,11 @@ public struct PrivacySettingsActions: Sendable {
         self.confirmHistoryChange = confirmHistoryChange
         self.cancelHistoryChange = cancelHistoryChange
         self.deleteAllDictations = deleteAllDictations
+        self.setMeetingAudio = setMeetingAudio
+        self.setOthersMeetingAudio = setOthersMeetingAudio
+        self.confirmMeetingChange = confirmMeetingChange
+        self.cancelMeetingChange = cancelMeetingChange
+        self.deleteAllMeetingAudio = deleteAllMeetingAudio
     }
 }
 
@@ -254,18 +343,22 @@ public struct PrivacySettingsView: View {
 
     private let state: PrivacySettingsViewState
     private let actions: PrivacySettingsActions
+    private static let meetingsSectionID = "privacy-meetings"
+
     private let offline: Binding<Bool>?
     private let askWebAvailable: Bool
+    private let scrollToMeetings: Bool
     @State private var confirm: Confirm?
 
     public init(
         state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil,
-        askWebAvailable: Bool = false
+        askWebAvailable: Bool = false, scrollToMeetings: Bool = false
     ) {
         self.state = state
         self.actions = actions
         self.offline = offline
         self.askWebAvailable = askWebAvailable
+        self.scrollToMeetings = scrollToMeetings
     }
 
     private var offlineDetail: String {
@@ -275,6 +368,24 @@ public struct PrivacySettingsView: View {
     }
 
     public var body: some View {
+        if scrollToMeetings {
+            ScrollViewReader { proxy in
+                pane
+                    .task {
+                        // The grouped form estimates unmeasured row heights. Reposition once after they settle.
+                        for _ in 0..<2 {
+                            try? await Task.sleep(for: .milliseconds(300))
+                            guard !Task.isCancelled else { return }
+                            proxy.scrollTo(Self.meetingsSectionID, anchor: .top)
+                        }
+                    }
+            }
+        } else {
+            pane
+        }
+    }
+
+    private var pane: some View {
         SettingsPane {
             Section {
                 Text(askWebAvailable ? "Your library stays on this Mac." : S.statement)
@@ -303,6 +414,7 @@ public struct PrivacySettingsView: View {
                 Text(S.permissionsTitle)
             }
             history
+            meetings
             Section {
                 if let offline {
                     Toggle(S.offlineTitle, isOn: offline)
@@ -336,6 +448,7 @@ public struct PrivacySettingsView: View {
                     case .deleteModels: actions.deleteModels()
                     case .resetSettings: actions.resetSettings()
                     case .deleteAll: actions.deleteAllDictations()
+                    case .deleteMeetingAudio: actions.deleteAllMeetingAudio()
                     }
                     confirm = nil
                 })
@@ -348,6 +461,55 @@ public struct PrivacySettingsView: View {
                     cancel: actions.cancelHistoryChange, confirm: actions.confirmHistoryChange)
             }
         }
+        .sheet(isPresented: shorteningMeetings) {
+            if let question = state.meetings.confirmation {
+                // Let the model clear its held choice. Dismissing first would send Cancel through the binding.
+                HaloDestructiveConfirmation(
+                    title: question, confirmTitle: S.shortenConfirmTitle,
+                    cancel: actions.cancelMeetingChange, confirm: actions.confirmMeetingChange)
+            }
+        }
+    }
+
+    private var meetings: some View {
+        Section {
+            Picker(S.meetingAudioTitle, selection: binding(state.meetings.keepAudio, actions.setMeetingAudio)) {
+                ForEach(S.meetingAudioOptions) { Text($0.title).tag($0.id) }
+            }
+            Picker(
+                S.othersAudioTitle, selection: binding(state.meetings.keepOthersAudio, actions.setOthersMeetingAudio)
+            ) {
+                ForEach(S.meetingAudioOptions) { Text($0.title).tag($0.id) }
+            }
+            SettingsLine(text: S.othersAudioNote)
+            if state.meetings.keepAudio == "untilTranscribed" || state.meetings.keepOthersAudio == "untilTranscribed" {
+                SettingsLine(text: S.untilTranscribedNote)
+            }
+            if state.meetings.canDeleteAll {
+                Button(S.deleteMeetingAudioTitle, role: .destructive) { confirm = .deleteMeetingAudio }
+                if state.meetings.deleteAllFailed {
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                        StatusGlyph(.attention)
+                        SettingsLine(text: S.deleteMeetingAudioFailed)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        } header: {
+            Text(S.meetingsTitle)
+        } footer: {
+            SettingsLine(text: S.meetingsFooter)
+        }
+        .id(Self.meetingsSectionID)
+    }
+
+    private var shorteningMeetings: Binding<Bool> {
+        let cancel = actions.cancelMeetingChange
+        return Binding(
+            get: { state.meetings.confirmation != nil },
+            set: { presented in
+                if !presented { Task { @MainActor in cancel() } }
+            })
     }
 
     private var history: some View {
@@ -384,7 +546,7 @@ public struct PrivacySettingsView: View {
 
     /// The pane's destructive confirmations.
     private enum Confirm: Identifiable {
-        case deleteModels, resetSettings, deleteAll
+        case deleteModels, resetSettings, deleteAll, deleteMeetingAudio
 
         var id: Self { self }
 
@@ -393,6 +555,7 @@ public struct PrivacySettingsView: View {
             case .deleteModels: S.deleteModelsTitle
             case .resetSettings: S.resetSettingsTitle
             case .deleteAll: S.deleteAllConfirmTitle
+            case .deleteMeetingAudio: S.deleteMeetingAudioConfirmTitle
             }
         }
 
@@ -401,6 +564,7 @@ public struct PrivacySettingsView: View {
             case .deleteModels: S.deleteModelsConfirm
             case .resetSettings: S.resetSettingsConfirm
             case .deleteAll: S.deleteAllConfirm
+            case .deleteMeetingAudio: S.deleteMeetingAudioConfirm
             }
         }
     }

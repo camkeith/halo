@@ -56,6 +56,21 @@ public enum FloatingBarKind: Equatable, Sendable {
     case paused(labeled: Bool)
     /// One of Halo's notices, the same value the notch draws (improve-notch-island D16).
     case notice(HaloNotice)
+    /// A meeting records or is paused (add-meeting-capture D15).
+    case meeting(MeetingBarState)
+    /// A meeting notice with its own buttons (add-meeting-capture D5, D12, D15). It stays on the bar until the
+    /// meeting notices move to the toast presenter (task 17.5, issue #116).
+    case meetingNotice(MeetingNotice)
+
+    /// The dictation state whose hourglass motion this kind uses: a recording meeting is the Listening fill and a
+    /// paused one the Paused freeze, so the glyph and its stills have one source.
+    var glyphKind: FloatingBarKind {
+        switch self {
+        case .meeting(.recording): .listening(labeled: true)
+        case .meeting(.paused): .paused(labeled: true)
+        default: self
+        }
+    }
 }
 
 /// One observation of dictation, plus the clock and the Reduce Motion flag.
@@ -68,6 +83,8 @@ public struct FloatingBarInput: Equatable, Sendable {
         case inserted
         /// A notice for the bar's card (improve-notch-island D16).
         case notice(HaloNotice)
+        /// A meeting notice (add-meeting-capture D15).
+        case meetingNotice(MeetingNotice)
     }
 
     public var kind: Kind
@@ -155,6 +172,7 @@ public struct FloatingBarModel: Equatable, Sendable {
         return max(0, date.timeIntervalSince(startedAt))
     }
 
+    /// The dictation timer. A meeting's timer is its own `h:mm:ss` (`MeetingBarState.timerText`).
     public func showsTimer(at date: Date) -> Bool {
         guard !markOnly else { return false }
         switch kind {
@@ -162,7 +180,7 @@ public struct FloatingBarModel: Equatable, Sendable {
             return true
         case .listening(let labeled):
             return labeled || elapsed(at: date) >= FloatingBarMotion.pushToTalkTimer
-        case .writing, .ready, .notice, .hidden:
+        case .writing, .ready, .notice, .hidden, .meeting, .meetingNotice:
             return false
         }
     }
@@ -174,7 +192,8 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .listening(let labeled): labeled ? "Listening" : nil
         case .writing(let labeled): writingNote?.text ?? (labeled ? "Writing" : nil)
         case .paused: "Paused"
-        case .ready, .notice, .hidden: nil
+        case .ready, .notice, .hidden, .meetingNotice: nil
+        case .meeting(let state): state.label
         }
     }
 
@@ -186,6 +205,8 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .ready: "Text inserted"
         case .notice(let notice):
             [notice.accessibilityTitle, notice.accessibilityDetail].compactMap { $0 }.joined(separator: " ")
+        case .meeting(let state): state.accessibilityLabel
+        case .meetingNotice(let notice): notice.accessibilityLabel
         case .hidden: ""
         }
     }
@@ -203,7 +224,7 @@ public struct FloatingBarModel: Equatable, Sendable {
         return switch kind {
         case .listening(let labeled): labeled || hovering
         case .paused: true
-        case .writing, .ready, .notice, .hidden: false
+        case .writing, .ready, .notice, .hidden, .meeting, .meetingNotice: false
         }
     }
 
@@ -213,12 +234,16 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .listening(let labeled), .writing(let labeled), .ready(let labeled):
             labeled || hovering
         case .paused: true
-        case .notice, .hidden: false
+        case .notice, .hidden, .meeting, .meetingNotice: false
         }
     }
 
     public var pauseAccessibilityLabel: String {
-        if case .paused = kind { "Resume dictation" } else { "Pause dictation" }
+        switch kind {
+        case .paused: "Resume dictation"
+        case .meeting(let state): state.pauseAccessibilityLabel
+        default: "Pause dictation"
+        }
     }
 
     public var hideAccessibilityLabel: String { "Hide bar" }
@@ -286,6 +311,10 @@ public enum FloatingBarFrame {
     public static let noticeMaxHeight: CGFloat = 96
     /// 320 − 2 × 12 padding − 28 mark − 8 − 28 action − 8 (improve-notch-island D16).
     public static let noticeTextColumn: CGFloat = 224
+    /// Meeting notices are wider, so each one's text fits two lines beside its buttons (`MeetingNoticeFitTests`).
+    public static let meetingNoticeSize = CGSize(width: 360, height: 56)
+    /// Meeting recording and paused (DESIGN.md states table).
+    public static let meetingSize = CGSize(width: 300, height: 36)
     public static let edgeMargin = HaloTokens.Spacing.md
     /// Room so the bar's shadow is not clipped by the panel.
     public static let shadowMargin: CGFloat = 16
@@ -305,6 +334,10 @@ public enum FloatingBarFrame {
             return CGSize(width: labeled, height: barHeight)
         case .notice(let notice):
             return CGSize(width: noticeSize.width, height: noticeHeight(for: notice))
+        case .meetingNotice:
+            return meetingNoticeSize
+        case .meeting:
+            return meetingSize
         }
     }
 
@@ -390,6 +423,23 @@ public enum FloatingBarReducer {
         return "\(hours):" + (minutes < 10 ? "0" : "") + "\(minutes):" + tail
     }
 
+    /// Meeting mode (add-meeting-capture D15): recording fills from the louder track's level exactly as dictation
+    /// fills; paused keeps the last fill frozen.
+    public static func meeting(
+        _ model: FloatingBarModel, _ state: MeetingBarState, reduceMotion: Bool
+    ) -> FloatingBarModel {
+        var next = model
+        next.kind = .meeting(state)
+        next.reduceMotion = reduceMotion
+        next.showStreak = false
+        next.finalizingSince = nil
+        next.startedAt = nil
+        next.frozenElapsed = nil
+        next.writingNote = nil
+        if case .recording(_, let level) = state { next.fill = fillFraction(level) }
+        return next
+    }
+
     public static func step(_ model: FloatingBarModel, _ input: FloatingBarInput) -> FloatingBarModel {
         var next = model
         next.reduceMotion = input.reduceMotion
@@ -446,6 +496,10 @@ public enum FloatingBarReducer {
             next.kind = .notice(notice)
             next.showStreak = false
             next.finalizingSince = nil
+        case .meetingNotice(let notice):
+            next.kind = .meetingNotice(notice)
+            next.showStreak = false
+            next.finalizingSince = nil
         }
         return next
     }
@@ -454,7 +508,7 @@ public enum FloatingBarReducer {
         switch kind {
         case .listening(let labeled), .writing(let labeled), .ready(let labeled), .paused(let labeled):
             labeled
-        case .notice, .hidden:
+        case .notice, .hidden, .meeting, .meetingNotice:
             false
         }
     }

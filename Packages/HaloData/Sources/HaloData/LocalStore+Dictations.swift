@@ -13,6 +13,8 @@ struct OpenJournal {
     let handle: FileHandle
     var fileKey: Data
     let noncePrefix: Data
+    /// Float32 for a dictation, 16-bit PCM for a meeting track (add-meeting-capture D6).
+    var format: AudioFile.SampleFormat = .float32
     var frameIndex: UInt32 = 0
     var pending: [Float] = []
     var journaledSamples = 0
@@ -21,8 +23,9 @@ struct OpenJournal {
 }
 
 /// How a journal ended: a finished file in `Audio/`, no audio to keep, or a failed write (mostly a full disk) that
-/// left the file in `Staging/` with `frames` complete frames and perhaps a partly written one after them.
-private enum JournalEnd {
+/// left the file in `Staging/` with `frames` complete frames and perhaps a partly written one after them. A meeting
+/// track keeps those complete frames, as crash recovery does (add-meeting-capture).
+enum JournalEnd {
     case audio(recordingID: String, frames: Int, bytes: Int, relativePath: String, samples: Int)
     case noAudio(recordingID: String, relativePath: String)
     case failed(recordingID: String, relativePath: String, frames: Int)
@@ -659,7 +662,8 @@ extension LocalStore {
         HaloLog.store.notice("history journal open")
     }
 
-    private func appendJournalNow(id: String, samples: [Float]) throws {
+    /// `log` is the line's first word: `history` for dictations, `meeting` for meeting tracks.
+    func appendJournalNow(id: String, samples: [Float], log: String = "history") throws {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { openJournals[id] = journal }
         if journal.failed { return }
@@ -679,21 +683,22 @@ extension LocalStore {
             // dictation words unlinks it before their commit (QA RES-2).
             journal.failed = true
             try? journal.handle.close()
-            throw recordJournalFailure(error)
+            throw recordJournalFailure(error, log: log)
         }
     }
 
-    /// Logs a journal frame failure through `journalFileFailure` and keeps it as `lastJournalFailure`.
-    private func recordJournalFailure(_ error: any Error) -> StoreError {
-        let failure = Self.journalFileFailure(error)
+    /// Logs a journal frame failure through `journalFileFailure` and keeps it as `lastJournalFailure`. `log` is the
+    /// line's first word: `history` for dictations, `meeting` for meeting tracks.
+    private func recordJournalFailure(_ error: any Error, log: String = "history") -> StoreError {
+        let failure = Self.journalFileFailure(error, log: log)
         lastJournalFailure = failure
         return failure
     }
 
     /// Logs a journal file failure and returns the error to throw: `diskFull` for a full disk, else `fileSystem`.
-    static func journalFileFailure(_ error: any Error) -> StoreError {
+    static func journalFileFailure(_ error: any Error, log: String = "history") -> StoreError {
         let failure: StoreError = StoreError.isDiskFull(error) ? .diskFull : .fileSystem
-        HaloLog.store.notice("history journal failed reason=\(failure.reason, privacy: .public)")
+        HaloLog.store.notice("\(log, privacy: .public) journal failed reason=\(failure.reason, privacy: .public)")
         return failure
     }
 
@@ -760,7 +765,7 @@ extension LocalStore {
 
     /// Ends the open journal: seals the pending samples, closes the file, moves it to `Audio/` and wipes the key.
     /// A failed write, during the recording or here, leaves the file in `Staging/` for the caller (`failed`).
-    private func endJournal(_ id: String) throws -> JournalEnd {
+    func endJournal(_ id: String, log: String = "history") throws -> JournalEnd {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { journal.fileKey.resetBytes(in: 0..<journal.fileKey.count) }
         if journal.failed {
@@ -789,7 +794,7 @@ extension LocalStore {
                 relativePath: finished, samples: journal.journaledSamples)
         } catch {
             try? journal.handle.close()
-            _ = recordJournalFailure(error)
+            _ = recordJournalFailure(error, log: log)
             return .failed(
                 recordingID: journal.recordingID, relativePath: journal.relativePath, frames: Int(journal.frameIndex))
         }
@@ -803,7 +808,7 @@ extension LocalStore {
     }
 
     /// After a journal with no audio committed: truncate the WAL, then unlink its file.
-    private func settleNoAudio(_ end: JournalEnd) async throws {
+    func settleNoAudio(_ end: JournalEnd) async throws {
         switch end {
         case .audio: return
         case .noAudio(_, let relativePath), .failed(_, let relativePath, _):
@@ -812,7 +817,7 @@ extension LocalStore {
         }
     }
 
-    private static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
+    static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
         switch end {
         case .audio(let recordingID, let frames, let bytes, let relativePath, _):
             try db.execute(
@@ -828,7 +833,7 @@ extension LocalStore {
     ) throws {
         let frame = try AudioFile.frame(
             index: journal.frameIndex, samples: samples, recordingID: journal.recordingUUID,
-            noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey))
+            noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey), format: journal.format)
         try writer(journal.handle, frame)
         journal.bytes += frame.count
         journal.frameIndex += 1
@@ -912,9 +917,15 @@ extension LocalStore {
     private func recoverJournal(_ item: InterruptedJournal, audioKey: Data, recovered: Bool = true) async throws
         -> Bool
     {
-        guard let recordingID = item.recordingID, let path = item.relativePath, let wrapped = item.wrappedKey,
-            let url = try? fileURL(path), fileManager.fileExists(atPath: url.path)
-        else {
+        guard let recordingID = item.recordingID, let stored = item.relativePath, let wrapped = item.wrappedKey else {
+            try await deleteDictationNow(id: item.dictationID)
+            return false
+        }
+        let finished = "Audio/\(recordingID).haloaudio"
+        // A finish that moved the file but whose commit failed or was cut off leaves the row naming `Staging/`
+        // while the file is already in `Audio/`.
+        let path = recordingFileExists(stored) ? stored : finished
+        guard let url = try? fileURL(path), fileManager.fileExists(atPath: url.path) else {
             try await deleteDictationNow(id: item.dictationID)
             return false
         }
@@ -922,7 +933,8 @@ extension LocalStore {
         do {
             var fileKey = try Self.unwrap(wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
+            frames = try AudioFile.readCompleteFrames(
+                from: url, fileKey: SymmetricKey(data: fileKey), context: .dictation)
         } catch {
             frames = nil
         }
@@ -942,8 +954,6 @@ extension LocalStore {
         // Protect before the move, so the move is the last file step before the commit.
         try protect(url, complete: Self.canApplyClassA, excludeBackup: false)
         try setMode(0o600, at: url)
-        let finished = "Audio/\(recordingID).haloaudio"
-        // A crash after the finish moved the file but before its commit leaves it in `Audio/` already.
         if path != finished {
             do {
                 try fileManager.moveItem(at: url, to: try fileURL(finished))
@@ -966,7 +976,7 @@ extension LocalStore {
         return true
     }
 
-    private func truncate(_ url: URL, to length: Int) throws {
+    func truncate(_ url: URL, to length: Int) throws {
         do {
             let size = try fileManager.attributesOfItem(atPath: url.path)[.size] as? NSNumber
             guard size?.intValue != length else { return }
@@ -1043,7 +1053,7 @@ extension LocalStore {
         return text
     }
 
-    private static func milliseconds(_ samples: Int) -> Int {
+    static func milliseconds(_ samples: Int) -> Int {
         samples * 1000 / SpeechAudioFormat.sampleRate
     }
 

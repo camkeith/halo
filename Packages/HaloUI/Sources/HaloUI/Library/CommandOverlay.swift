@@ -11,6 +11,10 @@ public struct PaletteContext: Equatable, Sendable {
     public var copyLastTranscriptHint: String?
     /// True while the dictation controller holds a last transcript.
     public var hasLastTranscript: Bool
+    /// True while a meeting records or is paused: the palette offers Stop Recording Meeting.
+    public var meetingOpen: Bool
+    /// The recorded Record Meeting chord as text, or nil when nothing is recorded.
+    public var recordMeetingHint: String?
     /// True while some Ask chat writes or waits, so Stop All can act (add-ask D16).
     public var askWorking: Bool
     /// The registered Quick Ask chord as text, or nil while it is not registered.
@@ -22,7 +26,7 @@ public struct PaletteContext: Equatable, Sendable {
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
         availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false,
         copyLastTranscriptHint: String? = nil, askWorking: Bool = false, quickAskHint: String? = nil,
-        canScrollToNow: Bool = false
+        canScrollToNow: Bool = false, meetingOpen: Bool = false, recordMeetingHint: String? = nil
     ) {
         self.registry = registry
         self.section = section
@@ -30,6 +34,8 @@ public struct PaletteContext: Equatable, Sendable {
         self.availableModes = availableModes ?? LibraryViewMode.modes(for: section)
         self.hasLastTranscript = hasLastTranscript
         self.copyLastTranscriptHint = copyLastTranscriptHint
+        self.meetingOpen = meetingOpen
+        self.recordMeetingHint = recordMeetingHint
         self.askWorking = askWorking
         self.quickAskHint = quickAskHint
         self.canScrollToNow = canScrollToNow
@@ -53,6 +59,8 @@ public enum PaletteCommand: Hashable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    case recordMeeting
+    case stopRecording
     case newChat
     case quickAsk
     case stopAllReplies
@@ -71,6 +79,8 @@ public enum PaletteCommand: Hashable, Sendable {
         case .openSettings: "Open Settings"
         case .diagnostics: "Halo Diagnostics"
         case .copyLastTranscript: "Copy Last Transcript"
+        case .recordMeeting: "Record Meeting"
+        case .stopRecording: "Stop Recording Meeting"
         case .newChat: "New Chat"
         case .quickAsk: "Quick Ask"
         case .stopAllReplies: "Stop All"
@@ -86,6 +96,7 @@ public enum PaletteCommand: Hashable, Sendable {
         case .searchLibrary: LibraryShortcuts.searchLibrary.display
         case .openSettings: LibraryShortcuts.settings.display
         case .copyLastTranscript: context.copyLastTranscriptHint
+        case .recordMeeting, .stopRecording: context.recordMeetingHint
         case .newChat: LibraryShortcuts.newAskChat.display
         case .quickAsk: context.quickAskHint
         case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .scrollToNow, .diagnostics, .stopAllReplies:
@@ -100,6 +111,9 @@ public enum PaletteCommand: Hashable, Sendable {
         let modes = context.availableModes
         if modes.count > 1 { commands += modes.map(PaletteCommand.viewAs) }
         commands.append(.searchLibrary)
+        if registry.shipped.contains(.meetings) {
+            commands.append(context.meetingOpen ? .stopRecording : .recordMeeting)
+        }
         if registry.shipped.contains(.trash) { commands.append(.showTrash) }
         if registry.shipped.contains(.folders) { commands.append(.newFolder) }
         if context.mode == .calendar && modes.contains(.calendar) {
