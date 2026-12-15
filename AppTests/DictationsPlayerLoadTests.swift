@@ -135,6 +135,9 @@ extension DictationsModelTests {
         #expect(!controller.canPerformPlayback(skip))
         #expect(player.loadedID == nil)
 
+        // A row opens from the drawn list. On macOS 27 a push made before the window's first frame, together with the
+        // section change, is lost; Open Dictations navigates before showing (the test below).
+        #expect(await eventually { controller.window.title == "Dictations" })
         library.state.open(.item(.dictation, key))
         #expect(await eventually { player.loadedID == key })
         #expect(controller.canPerformPlayback(skip))
@@ -145,5 +148,27 @@ extension DictationsModelTests {
         #expect(await eventually { model.state.detail?.player?.availability == .ready })
         library.state.back()
         #expect(await eventually { player.loadedID == nil })
+    }
+
+    /// Open from the status item, the bar, the island or a toast, on a window not yet shown: the detail stays pushed
+    /// and its recording loads. Showing first and navigating after lost the push on macOS 27.
+    @Test func openDictationsShowsTheDetailOnANewWindow() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let key = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 5))
+        let player = timingPlayer()
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber, player: player, dwellClock: TestClock())
+        let library = LibraryWindowModel(store: fixture.store, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        let controller = MainWindowController(model: library, dictations: model)
+        controller.window.setFrameAutosaveName("")
+        defer { controller.window.close() }
+
+        controller.showDictations(selecting: key)
+        #expect(await eventually { controller.window.title == "Dictation" })
+        #expect(await eventually { player.loadedID == key })
+        #expect(library.state.destination == .section(.dictations))
+        #expect(library.state.path == [.item(.dictation, key)])
     }
 }

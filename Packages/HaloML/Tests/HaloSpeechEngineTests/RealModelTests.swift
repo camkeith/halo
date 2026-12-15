@@ -1,7 +1,6 @@
 import AVFoundation
 import Foundation
 import HaloCore
-import Synchronization
 import Testing
 import os
 
@@ -193,10 +192,14 @@ struct RealModelTests {
         else { throw Failure(description: "the synthesizer produced no audio") }
         input.frameLength = AVAudioFrameCount(samples.count)
         inputData[0].update(from: samples, count: samples.count)
-        let pending = Mutex<AVAudioPCMBuffer?>(input)
+        // The converter calls its input block synchronously inside convert(to:error:withInputFrom:), as in
+        // AppleSpeechBackend. A captured Mutex here does not compile with Xcode 27.2 ("copy of noncopyable typed
+        // value").
+        nonisolated(unsafe) var pending: AVAudioPCMBuffer? = input
         var error: NSError?
         _ = converter.convert(to: output, error: &error) { _, status in
-            let next = pending.withLock { $0.take() }
+            let next = pending
+            pending = nil
             status.pointee = next == nil ? .endOfStream : .haveData
             return next
         }
