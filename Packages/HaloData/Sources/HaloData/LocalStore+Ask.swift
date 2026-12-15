@@ -620,10 +620,7 @@ extension LocalStore {
                     db, sql: "SELECT id FROM ask_conversation WHERE updated_at < ?", arguments: [cutoff])
                 return (ids.count, try AskStore.purge(db, conversationIDs: ids))
             }
-            if count > 0 || !paths.isEmpty {
-                try await self.requireFullTruncate()
-                try self.removePurgedAskAttachments(paths)
-            }
+            if count > 0 || !paths.isEmpty { await self.finishCommittedAskPurge(paths) }
             return count
         }
         HaloLog.store.notice("\(AskLogLine.retention(chats: deleted), privacy: .public)")
@@ -696,10 +693,7 @@ extension LocalStore {
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM ask_conversation")
                 return (ids.count, try AskStore.purge(db, conversationIDs: ids))
             }
-            if count > 0 || !paths.isEmpty {
-                try await self.requireFullTruncate()
-                try self.removePurgedAskAttachments(paths)
-            }
+            if count > 0 || !paths.isEmpty { await self.finishCommittedAskPurge(paths) }
             return count
         }
     }
@@ -754,15 +748,21 @@ extension LocalStore {
             let paths = try await self.write { db in
                 try AskStore.purge(db, conversationIDs: [id], requiringTrash: requiringTrash)
             }
-            do {
-                try self.beforeAskDeleteCheckpoint()
-                try await self.requireFullTruncate()
-                try self.removePurgedAskAttachments(paths)
-            } catch {
-                self.askDeleteCleanupPending = true
-                let reason = (error as? StoreError)?.reason ?? "unknown"
-                HaloLog.store.notice("ask delete cleanup deferred reason=\(reason, privacy: .public)")
-            }
+            await self.finishCommittedAskPurge(paths)
+        }
+    }
+
+    /// The WAL truncate and file removal after a committed chat purge. The chats are gone once the purge commits, so
+    /// a failure here defers the files to the sweep (retention and the next open) instead of reporting a refusal.
+    func finishCommittedAskPurge(_ paths: [String]) async {
+        do {
+            try beforeAskDeleteCheckpoint()
+            try await requireFullTruncate()
+            try removePurgedAskAttachments(paths)
+        } catch {
+            askDeleteCleanupPending = true
+            let reason = (error as? StoreError)?.reason ?? "unknown"
+            HaloLog.store.notice("ask delete cleanup deferred reason=\(reason, privacy: .public)")
         }
     }
 

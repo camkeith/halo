@@ -251,6 +251,43 @@ import Testing
         await store.close()
     }
 
+    enum BulkPurge: CaseIterable { case deleteAll, keepChats, emptyTrash }
+
+    /// Delete All Chats, Keep chats and Empty Trash commit their purge first. A checkpoint failure after that commit is
+    /// deferred to the sweep, as for one chat, and is not reported as a refusal.
+    @Test(arguments: BulkPurge.allCases)
+    func committedBulkPurgeDefersCleanupWhenCheckpointFails(_ purge: BulkPurge) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: true,
+            beforeAskDeleteCheckpoint: { throw StoreError.checkpointIncomplete })
+        try await store.open()
+        let draft = askDraft("erased contents")
+        let chat = try await askChat(store, text: "Erase me", drafts: [(draft, "Erase.txt")])
+        let filesBefore = attachmentFiles(fixture)
+        try #require(filesBefore.count == 1)
+
+        switch purge {
+        case .deleteAll:
+            #expect(try await store.deleteAllConversationsNow() == 1)
+        case .keepChats:
+            #expect(try await store.applyAskRetention(keepDays: 1, at: askEpoch.addingTimeInterval(3 * 86_400)) == 1)
+        case .emptyTrash:
+            try await store.trashConversation(id: chat.id, at: askEpoch)
+            try await store.emptyTrash()
+        }
+        #expect(try await store.conversation(id: chat.id) == nil)
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        #expect(attachmentFiles(fixture) == filesBefore)
+        #expect(await store.askDeleteCleanupPending)
+
+        try await store.runRetention(at: askEpoch)
+        #expect(attachmentFiles(fixture).isEmpty)
+        #expect(!(await store.askDeleteCleanupPending))
+        await store.close()
+    }
+
     @Test func renameIsJournaledAndReindexed() async throws {
         try await withAskStore { store, _ in
             let chat = try await askChat(store, text: "first title")

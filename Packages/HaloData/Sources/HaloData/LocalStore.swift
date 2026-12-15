@@ -416,7 +416,8 @@ public actor LocalStore {
     }
 
     /// Purges every trashed note and chat now, then checks one full WAL truncate, then removes the attachment files no
-    /// chat references any more. Not undoable.
+    /// chat references any more. Not undoable. With only chats in Trash, a cleanup failure after the purge commits is
+    /// deferred to the sweep, as for Delete Immediately.
     public func emptyTrash() async throws {
         try await exclusive {
             let ids = try await self.read { db in
@@ -434,8 +435,13 @@ public actor LocalStore {
                             db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL"))
                 }
             }
-            try await self.requireFullTruncate()
-            try self.removePurgedAskAttachments(paths)
+            if ids.isEmpty {
+                // Only chats were purged: like Delete Immediately, a cleanup failure after the commit is deferred.
+                await self.finishCommittedAskPurge(paths)
+            } else {
+                try await self.requireFullTruncate()
+                try self.removePurgedAskAttachments(paths)
+            }
         }
     }
 
