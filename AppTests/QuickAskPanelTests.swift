@@ -901,6 +901,31 @@ import Testing
         #expect(session.draft == "Unsent draft")
     }
 
+    /// The panel's SwiftUI content keeps escaping closures (the composer's observation scope, the occlusion
+    /// subscriber) for as long as it is mounted. They must not hold the controller, which owns the panel.
+    @Test func mountedQuickAskReleasesItsController() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let session = AskSession(
+            store: fixture.store,
+            runner: AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials))
+        weak var released: QuickAskController?
+        weak var releasedPanel: QuickAskPanel?
+        do {
+            let controller = QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+            released = controller
+            releasedPanel = controller.panel
+            controller.summon()
+            _ = try await field(in: controller.panel)
+            controller.hide()
+        }
+        try #require(
+            await eventually { released == nil && releasedPanel == nil },
+            "Quick Ask's mounted content kept its controller alive after the last owner let go.")
+    }
+
     @Test func idleSummonKeepsRunningChatThenStartsFreshWithItsDraft() async throws {
         _ = NSApplication.shared
         let fixture = try await TemporaryStore()

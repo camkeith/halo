@@ -1202,7 +1202,8 @@ actor AskRunner: AskQuitWork {
         Task {
             var updates = updates
             do {
-                while let sources = try await updates.next(), !Task.isCancelled {
+                // The iterator belongs to the runner; advance it on the runner instead of sending it away.
+                while let sources = try await updates.next(isolation: #isolation), !Task.isCancelled {
                     runs[chatID]?.preview.sources =
                         numbers.map { Self.renumberedSources(sources, using: $0) } ?? sources
                     publishPreview(in: chatID)
