@@ -394,13 +394,27 @@ extension LocalStore {
     private func observeAsk<Value: Equatable & Sendable>(
         _ fetch: @escaping @Sendable (Database) throws -> Value
     ) throws -> AsyncThrowingStream<Value, Error> {
-        guard let pool else { throw StoreError.notOpen }
+        guard let pool, !closingPool else { throw StoreError.notOpen }
+        let observations = askObservations
         return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { sink in
             let observation = ValueObservation.tracking(fetch).removeDuplicates().start(
                 in: pool, scheduling: .task,
                 onError: { sink.finish(throwing: $0) },
                 onChange: { sink.yield($0) })
-            sink.onTermination = { _ in observation.cancel() }
+            let id = observations.insert(observation) { sink.finish(throwing: StoreError.notOpen) }
+            sink.onTermination = { _ in observations.remove(id) }
+        }
+    }
+
+    /// Stops every Ask observation before the pool closes (issue #220), and ends each stream with `notOpen`.
+    /// GRDB queues an observation's first reader request on the reader pool's serial queue, and a cancelled
+    /// observation still opens a reader when that request runs. One more request on the same queue waits for every
+    /// request before it, so after this returns no observation opens a reader or reaches the writer.
+    func stopAskObservations() async {
+        let started = askObservations.stopAll()
+        guard let pool, started else { return }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            pool.asyncRead { _ in done.resume() }
         }
     }
 
@@ -1330,5 +1344,53 @@ enum AskStore {
                 memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [])
         }
         return details
+    }
+}
+
+/// The Ask observations a store started, kept until their streams end so closing the store can stop them first.
+final class AskObservations: Sendable {
+    private struct Live: Sendable {
+        let cancellable: AnyDatabaseCancellable
+        let end: @Sendable () -> Void
+    }
+
+    private struct State {
+        var nextID = 0
+        var live: [Int: Live] = [:]
+        var startedSinceStop = false
+    }
+
+    private let state = Mutex(State())
+
+    /// Keeps a started observation. `end` finishes its stream.
+    func insert(_ cancellable: AnyDatabaseCancellable, end: @escaping @Sendable () -> Void) -> Int {
+        state.withLock { state in
+            state.nextID += 1
+            state.live[state.nextID] = Live(cancellable: cancellable, end: end)
+            state.startedSinceStop = true
+            return state.nextID
+        }
+    }
+
+    /// Cancels the observation of a stream that ended.
+    func remove(_ id: Int) {
+        state.withLock { $0.live.removeValue(forKey: id) }?.cancellable.cancel()
+    }
+
+    /// Cancels every kept observation and ends its stream. Returns whether any observation started since the last
+    /// call, ended or not, because an ended one can still have its first reader request queued.
+    func stopAll() -> Bool {
+        let (live, started) = state.withLock { state in
+            defer {
+                state.live = [:]
+                state.startedSinceStop = false
+            }
+            return (Array(state.live.values), state.startedSinceStop)
+        }
+        for observation in live {
+            observation.cancellable.cancel()
+            observation.end()
+        }
+        return started
     }
 }
