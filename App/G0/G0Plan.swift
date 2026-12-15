@@ -30,6 +30,7 @@
             case "spin": SpinLoad()
             case "idle": IdleLoad(name: "control")
             case "meeting": speech.map { MeetingLoad(speech: $0, fixture: fixture) }
+            case LLMConditionLoad.askTwoStreams: LLMConditionLoad(condition: LLMConditionLoad.askTwoStreams)
             default: nil
             }
         }

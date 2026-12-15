@@ -43,6 +43,8 @@ public enum SearchScope: String, Sendable {
     case dictation
     case meeting
     case note
+    /// Ask chats (add-ask D14). A hit is the conversation; `SearchHit.versionID` names the matching message.
+    case chat
 }
 
 public enum SubjectKind: String, Sendable {
@@ -97,22 +99,22 @@ public struct LibraryRow: Equatable, Sendable {
     }
 }
 
-/// One note or meeting in Trash. Halo erases it 30 days after `trashedAt`, the retention rule `runRetention`
+/// One note, meeting or chat in Trash. Halo erases it 30 days after `trashedAt`, the retention rule `runRetention`
 /// applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it unless its audio window
 /// erases it first (add-meeting-capture D6).
 public struct TrashRow: Equatable, Sendable {
     public let id: String
+    public let kind: TrashKind
     public let title: String
     public let trashedAt: Date
     public let eraseAt: Date
-    public let kind: SearchScope
 
-    public init(id: String, title: String, trashedAt: Date, kind: SearchScope = .note) {
+    public init(id: String, kind: TrashKind = .note, title: String, trashedAt: Date) {
         self.id = id
+        self.kind = kind
         self.title = title
         self.trashedAt = trashedAt
         self.eraseAt = trashedAt.addingTimeInterval(StoreTime.retentionSeconds)
-        self.kind = kind
     }
 }
 
@@ -131,6 +133,7 @@ public actor LocalStore {
     static let meetingMigrationFormerNames: Set<String> = ["v4-meeting-capture", "v5-meeting-capture"]
     private static let migrationMeetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private static let migrationV6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
+    private static let migrationV6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -139,8 +142,17 @@ public actor LocalStore {
     let fileManager = FileManager.default
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
+    let includesAsk: Bool
+    /// Tests only: inject a failure immediately before synchronizing an attachment directory descriptor.
+    let beforeAskAttachmentDirectorySync: @Sendable (Int32) throws -> Void
+    /// Tests only: inject a failure after a single-chat purge commits, before truncating the WAL.
+    let beforeAskDeleteCheckpoint: @Sendable () throws -> Void
+    // The files and the live blob rows are the durable inputs for this sweep; open also reconstructs it.
+    var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
     private var relocationWriterLease: ShippingLibraryLease?
+    /// True while this store holds the library's writer lease, so it is the library's only writer.
+    var holdsWriterLease: Bool { relocationWriterLease != nil }
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -166,17 +178,24 @@ public actor LocalStore {
     /// Search statements run since open, for tests of cancellation.
     private(set) var searchStatementCount = 0
 
+    /// Every library runs the full schema, `v6-ask` included (add-ask D3).
     public init(root: URL, keys: any KeyStore) {
-        self.init(root: root, keys: keys, migrationTarget: nil)
+        self.init(root: root, keys: keys, migrationTarget: nil, includesAsk: true)
     }
 
+    /// Tests only: `includesAsk` false builds a library from before `v6-ask`, to check the upgrade path.
     init(
-        root: URL, keys: (any KeyStore)?, migrationTarget: String?,
-        requiresRelocationWriterLease: Bool = false
+        root: URL, keys: (any KeyStore)?, migrationTarget: String?, includesAsk: Bool = true,
+        requiresRelocationWriterLease: Bool = false,
+        beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in },
+        beforeAskDeleteCheckpoint: @escaping @Sendable () throws -> Void = {}
     ) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
+        self.includesAsk = includesAsk
+        self.beforeAskAttachmentDirectorySync = beforeAskAttachmentDirectorySync
+        self.beforeAskDeleteCheckpoint = beforeAskDeleteCheckpoint
         self.requiresRelocationWriterLease = requiresRelocationWriterLease
     }
 
@@ -371,9 +390,11 @@ public actor LocalStore {
         }
     }
 
-    /// Confirms one Library Trash row against current storage inside the purge transaction.
+    /// Confirms one Library Trash note or meeting against current storage inside the purge transaction. A chat
+    /// leaves Trash through `deleteConversation` (add-ask), so it returns false here, as a restored or already purged
+    /// item does.
     @discardableResult
-    public func deleteTrashedItem(id: String, kind: SearchScope) async throws -> Bool {
+    public func deleteTrashedItem(id: String, kind: TrashKind) async throws -> Bool {
         let handlers = derivedHandlers
         return try await exclusive {
             let paths = try await self.write { db -> [String]? in
@@ -391,7 +412,7 @@ public actor LocalStore {
                             != nil
                     else { return nil }
                     return try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
-                case .dictation: return nil
+                case .chat: return nil
                 }
             }
             guard let paths else { return false }
@@ -406,41 +427,56 @@ public actor LocalStore {
         try await deleteTrashedItem(id: id, kind: .note)
     }
 
-    /// Trashed notes and meetings, newest trash first. An empty title is Note or Meeting. The body and the
-    /// transcript are not read.
+    /// Trashed notes, meetings and chats, newest trash first. An empty title is Note, Meeting or Chat. No body,
+    /// transcript or message is read.
     public func trashRows() async throws -> [TrashRow] {
         try await exclusive {
-            try await self.read { db in
+            let chats =
+                self.includesAsk
+                ? """
+                UNION ALL
+                SELECT id, 'chat' AS kind, trashed_at,
+                  CASE WHEN trim(title) = '' THEN 'Chat' ELSE title END AS title
+                FROM ask_conversation
+                WHERE trashed_at IS NOT NULL
+                """ : ""
+            return try await self.read { db in
                 let rows = try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT 'note' AS kind, id, trashed_at,
+                        SELECT id, 'note' AS kind, trashed_at,
                           CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
                         FROM note
                         WHERE trashed_at IS NOT NULL
                         UNION ALL
-                        SELECT 'meeting' AS kind, id, trashed_at,
+                        SELECT id, 'meeting' AS kind, trashed_at,
                           CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
                         FROM meeting
                         WHERE trashed_at IS NOT NULL
+                        \(chats)
                         ORDER BY trashed_at DESC, id DESC
                         """)
                 return try rows.map { row in
                     let stamp: String = row["trashed_at"]
                     let kind: String = row["kind"]
-                    guard let trashedAt = StoreTime.date(from: stamp), let scope = SearchScope(rawValue: kind) else {
+                    guard let trashedAt = StoreTime.date(from: stamp), let kind = TrashKind(rawValue: kind) else {
                         throw StoreError.invalidJournal
                     }
-                    return TrashRow(id: row["id"], title: row["title"], trashedAt: trashedAt, kind: scope)
+                    return TrashRow(id: row["id"], kind: kind, title: row["title"], trashedAt: trashedAt)
                 }
             }
         }
     }
 
-    /// Purges every trashed note and meeting now, then checks one full WAL truncate. Not undoable.
-    public func emptyTrash() async throws {
+    /// Purges every trashed note, meeting and chat now, then checks one full WAL truncate, then unlinks the purged
+    /// meetings' audio files and removes the attachment files no chat references any more. Not undoable. A cleanup
+    /// failure after the chat purge commits defers the chats' files to the sweep, as for Delete Immediately; with notes
+    /// or meetings in Trash a failed truncate still throws. Returns the purged chat ids, so windows can let go of them.
+    /// `onChatsPurged` gets them as soon as that purge commits, before anything after it can throw.
+    @discardableResult
+    public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
         let handlers = derivedHandlers
-        try await exclusive {
+        return try await exclusive {
             let ids = try await self.read { db in
                 try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
             }
@@ -449,18 +485,41 @@ public actor LocalStore {
             }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
-            let paths = try await self.write { db -> [String] in
+            let (meetings, meetingPaths) = try await self.write { db -> ([String], [String]) in
                 let meetings = try String.fetchAll(db, sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL")
                 var paths: [String] = []
                 for id in meetings {
                     paths += try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
                 }
-                return paths
+                return (meetings, paths)
             }
-            try await self.requireFullTruncate()
-            for path in paths {
+            var chats: [String] = []
+            var paths: [String] = []
+            if self.includesAsk {
+                (chats, paths) = try await self.write { db in
+                    let chats = try String.fetchAll(
+                        db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL")
+                    return (chats, try AskStore.purge(db, conversationIDs: chats))
+                }
+                if !chats.isEmpty { await onChatsPurged?(chats) }
+            }
+            if !ids.isEmpty || !meetings.isEmpty {
+                // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
+                // wait for the sweep.
+                do {
+                    if !chats.isEmpty { try self.beforeAskDeleteCheckpoint() }
+                    try await self.requireFullTruncate()
+                } catch {
+                    if !paths.isEmpty { self.askDeleteCleanupPending = true }
+                    throw error
+                }
+            }
+            // Like Delete Immediately, a cleanup failure after the commit is deferred, not reported as a refusal.
+            await self.finishCommittedAskPurge(paths)
+            for path in meetingPaths {
                 try self.removeRelative(path)
             }
+            return chats
         }
     }
 
@@ -789,10 +848,11 @@ public actor LocalStore {
         }
     }
 
+    /// The migrations this library ran, in the order they were applied.
     public func migrationIdentifiers() async throws -> [String] {
         try await exclusive {
             try await self.read { db in
-                try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier")
+                try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
             }
         }
     }
@@ -931,15 +991,17 @@ public actor LocalStore {
 
     private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
         let stamp = StoreTime.string(from: time)
+        let includesAsk = includesAsk
         return try await write { db in
-            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp)
+            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp, includesAsk: includesAsk)
         }
     }
 
     private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
         let stamp = StoreTime.string(from: time)
+        let includesAsk = includesAsk
         return try await write { db in
-            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp)
+            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp, includesAsk: includesAsk)
         }
     }
 
@@ -1006,6 +1068,8 @@ public actor LocalStore {
     }
 
     func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
+        guard pool != nil else { throw StoreError.notOpen }
+        if scope == .chat, !includesAsk { return [] }
         let sql: String
         var arguments: StatementArguments = [query]
         switch scope {
@@ -1041,6 +1105,14 @@ public actor LocalStore {
                 JOIN note_fts ON note.rowid = note_fts.rowid
                 WHERE note_fts MATCH ? AND note.trashed_at IS NULL
                 """
+        case .chat:
+            sql = """
+                SELECT DISTINCT ask_conversation.id FROM ask_fts
+                JOIN ask_version ON ask_version.rowid = ask_fts.rowid
+                JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id
+                WHERE ask_fts MATCH ? AND ask_conversation.trashed_at IS NULL
+                """
         }
         do {
             let bound = arguments
@@ -1064,6 +1136,7 @@ public actor LocalStore {
         var groups: [SearchGroup] = []
         for kind in SearchQuery.orderedKinds(kinds) {
             if Task.isCancelled { return .cancelled }
+            if kind == .chat, !includesAsk { continue }
             guard let plan = query.plan(for: kind) else { continue }
             let (hitsStatement, countStatement) = LibrarySearch.statements(
                 kind: kind, plan: plan, range: range, calendar: calendar, limit: limit)
@@ -1110,6 +1183,8 @@ public actor LocalStore {
     }
 
     private func libraryRowsNow(_ scope: SearchScope) async throws -> [LibraryRow] {
+        guard pool != nil else { throw StoreError.notOpen }
+        if scope == .chat, !includesAsk { return [] }
         let sql: String
         switch scope {
         case .dictation:
@@ -1141,6 +1216,14 @@ public actor LocalStore {
                 FROM note
                 WHERE trashed_at IS NULL
                 ORDER BY created_at DESC, id DESC
+                """
+        case .chat:
+            // A chat's list date is its last activity.
+            sql = """
+                SELECT id, updated_at AS created_at, title
+                FROM ask_conversation
+                WHERE trashed_at IS NULL
+                ORDER BY updated_at DESC, id DESC
                 """
         }
         return try await read { db in
@@ -1314,9 +1397,10 @@ public actor LocalStore {
         let live = liveJournalIDs
         let notLive = Self.notLive("id", live)
         let handlers = derivedHandlers
+        let includesAsk = includesAsk
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
-        let (paths, deleted, shredded) = try await write { db -> ([String], Int, Int) in
+        let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
             let dictationIDs = try String.fetchAll(
                 db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND \(notLive)",
                 arguments: [stamp] + StatementArguments(live))
@@ -1383,12 +1467,24 @@ public actor LocalStore {
             for meetingID in trashedMeetings {
                 paths += try MeetingJournal.purge(db, meetingID: meetingID, handlers: handlers)
             }
+            var askPaths: [String] = []
+            if includesAsk {
+                askPaths = try AskStore.purge(
+                    db,
+                    conversationIDs: try String.fetchAll(
+                        db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+                        arguments: [trashCutoff]))
+            }
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
-            return (paths, dictationIDs.count, dictationAudio.count)
+            return (paths, askPaths, dictationIDs.count, dictationAudio.count)
         }
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
+        }
+        try removePurgedAskAttachments(askPaths)
+        if askDeleteCleanupPending {
+            try await sweepAttachments()
         }
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
     }
@@ -1461,6 +1557,7 @@ public actor LocalStore {
         // can still hold a wrapped file key in a freed page or the WAL.
         try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
         try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
+        if includesAsk { try await sweepAttachments() }
         let version = try await read { db in
             try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         }
@@ -1548,7 +1645,7 @@ public actor LocalStore {
 
     private func migrate() throws {
         guard let pool else { throw StoreError.notOpen }
-        let migrator = try Self.migrationPlan()
+        let migrator = try Self.migrationPlan(includesAsk: includesAsk)
         if let migrationTarget {
             try migrator.migrate(pool, upTo: migrationTarget)
         } else {
@@ -1557,7 +1654,7 @@ public actor LocalStore {
     }
 
     /// Shared with the release snapshot check so both paths use the same order and verified SQL resources.
-    static func migrationPlan() throws -> DatabaseMigrator {
+    static func migrationPlan(includesAsk: Bool = true) throws -> DatabaseMigrator {
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
         let v3 = try migrationSQL(name: "v3")
@@ -1600,12 +1697,20 @@ public actor LocalStore {
         migrator.registerMigration("v6-retry-previous") { db in
             try db.execute(sql: v6)
         }
-        // The v1 migration train (lead 2026-12-14): v6-retry-previous, then v6-ask (add-ask) registers here, before
-        // v6-meeting-capture, then v7-notes-editor, v8-speech-timing, v10-dictation-field-groups,
-        // v11-dictation-start-precision and v12-trash. The meeting migration touches the meeting and recording tables
-        // only, disjoint from v6-retry-previous (dictation) and the Ask tables, so either order is the same schema, and
-        // GRDB runs a migration registered before one already applied (a Debug library that took v6-meeting-capture
-        // before v6-retry-previous existed gains it at its next open).
+        if includesAsk {
+            let ask = try migrationSQL(name: "v6-ask")
+            let askDigest = SHA256.hash(data: Data(ask.utf8)).map { String(format: "%02x", $0) }.joined()
+            guard askDigest == Self.migrationV6AskDigest else { throw StoreError.cipherMismatch }
+            migrator.registerMigration("v6-ask") { db in
+                try db.execute(sql: ask)
+            }
+        }
+        // The v1 migration train (lead 2026-12-14): v6-retry-previous, v6-ask, then v6-meeting-capture, then
+        // v7-notes-editor, v8-speech-timing, v10-dictation-field-groups, v11-dictation-start-precision and v12-trash.
+        // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
+        // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
+        // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
+        // at its next open).
         migrator.registerMigration(Self.meetingMigration, merging: Self.meetingMigrationFormerNames) { db, applied in
             guard applied.isDisjoint(with: Self.meetingMigrationFormerNames) else { return }
             try db.execute(sql: meetings)
@@ -1644,6 +1749,7 @@ public actor LocalStore {
         if journalHandlerReady { return }
         derivedHandlers.append(JournalDerivedData())
         derivedHandlers.append(MeetingDerivedData())
+        if includesAsk { derivedHandlers.append(AskExcerptHandler()) }
         journalHandlerReady = true
     }
 

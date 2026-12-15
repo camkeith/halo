@@ -28,8 +28,9 @@
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
             meetings: MeetingsSettingsViewState = meetingsState(installed: false),
             language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
-            scrollTo offset: CGFloat? = nil, showsSparkleNotice: Bool = false,
-            updates: GeneralSettingsViewState.Updates? = nil, acknowledgementsRequest: Int = 0
+            scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
+            showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
+            acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -56,7 +57,8 @@
                     ?? modelsState(
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
-                actions: ModelsSettingsActions(), languageModels: language?.input, opening: modelsOpening
+                actions: ModelsSettingsActions(), languageModels: language?.input,
+                selectedLanguageModel: selectedLanguageModel, opening: modelsOpening
             )
             .environment(\.checkTrackFrozen, true)
             let privacy = PrivacySettingsView(
@@ -67,7 +69,7 @@
             if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
             let about = AboutSettingsView(
                 state: aboutState, actions: aboutActions, acknowledgementsRequest: acknowledgementsRequest)
-            let window = SettingsWindowController.makeWindow(tabs: [
+            var panes: [SettingsWindowController.Tab] = [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
                 .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
@@ -77,7 +79,9 @@
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
-            ])
+            ]
+            if let ask { panes.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 4) }
+            let window = SettingsWindowController.makeWindow(tabs: panes, selectedIndex: ask == nil ? 1 : 4)
             if startsAtBottom { scrollToEnd(window) }
             if let offset { scroll(window, to: offset) }
             return window
@@ -168,6 +172,84 @@
                 scrollsTo: DictationSettingsViewState.Shortcut.showHaloControls.id)
         }
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
+
+        /// Settings › Ask with no language model yet: Get Model…, defaults, web search None.
+        static func askDefaultsWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none))
+        }
+
+        /// Settings › Ask with models to choose from and the shortcut row.
+        static func askModelsWindow() -> NSWindow {
+            let choices: [AskSettingsView.ModelChoice] = [
+                .init(id: nil, title: "Same as main model (Qwen3.5 9B)"),
+                .init(id: "qwen35-4b", title: "Qwen3.5 4B"), .init(id: "qwen35-9b", title: "Qwen3.5 9B"),
+            ]
+            return window(dictation, ask: askPane(choices: choices, web: .none, shortcut: true))
+        }
+
+        /// Settings › Ask with SearXNG or Exa chosen, the leaves-this-Mac footer under them.
+        static func askWebWindow(_ provider: AskWebProviderSettings.Provider) -> NSWindow {
+            let window = window(dictation, ask: askPane(choices: [], web: provider))
+            scrollToEnd(window)
+            return window
+        }
+
+        /// macOS refused the Quick Ask chord: the sentence names it under the open recorder (add-ask D12).
+        static func askChordRefusedWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none, shortcut: true, refused: true))
+        }
+
+        /// Shortening Keep chats asks first with the count.
+        static func askRetentionWindow() -> NSWindow {
+            window(
+                dictation,
+                ask: askPane(
+                    choices: [], web: .none, keep: .ninetyDays,
+                    question: .init(choice: .ninetyDays, count: 12)))
+        }
+
+        static func askDeleteAllWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none, confirmsDeleteAll: true))
+        }
+
+        private final class FixtureCredentials: AskWebCredentialStore {
+            let saved: Bool
+            init(saved: Bool) { self.saved = saved }
+            func hasExaKey() throws -> Bool { saved }
+            func readExaKey() throws -> String? { saved ? "fixture" : nil }
+            func saveExaKey(_ key: String) throws {}
+            func removeExaKey() throws -> Bool { saved }
+        }
+
+        private static func askPane(
+            choices: [AskSettingsView.ModelChoice], web: AskWebProviderSettings.Provider, shortcut: Bool = false,
+            refused: Bool = false, keep: AskSettingsView.KeepChats = .forever,
+            question: AskSettingsView.RetentionQuestion? = nil, confirmsDeleteAll: Bool = false
+        ) -> AskSettingsView {
+            let suite = "halo-fixture-ask-web-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
+            defaults.removePersistentDomain(forName: suite)
+            let provider = AskWebProviderSettings(
+                defaults: defaults, credentials: FixtureCredentials(saved: web == .exa))
+            provider.select(web)
+            if web == .searxng { try? provider.saveInstance("https://search.example.org") }
+            let shortcutRows: AnyView? =
+                shortcut
+                ? AnyView(
+                    Group {
+                        Toggle("Ask from any app", isOn: .constant(true))
+                        LabeledContent("Quick Ask shortcut") { FixtureRecorder(text: refused ? "" : "⌃⌘K") }
+                        if refused {
+                            Text(AskSettingsHost.refusedLine("⌃⌘K")).font(.footnote)
+                        }
+                    }) : nil
+            return AskSettingsView(
+                modelChoices: choices, model: .constant(nil), idleTimeout: .constant(AskSettings.defaultIdleTimeout),
+                keepChats: .constant(keep), retentionQuestion: question,
+                storage: AskSettingsHost.storageLine(312_000_000), shortcut: shortcutRows,
+                webSearchSection: AnyView(AskWebProviderSettingsSection(settings: provider)), getModel: {},
+                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll)
+        }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(5, language: language, scrollTo: offset)
         }
@@ -184,6 +266,15 @@
             }
             return MeetingsPaneBuilder.state(settings: settings, calendar: .notDetermined, models: models)
         }
+
+        static func askGetModelWindow() -> NSWindow {
+            var facts = LanguageModelFixtures.none
+            facts.offerEnabled = false
+            let window = SettingsFixtures.window(dictation, language: facts, selectedLanguageModel: facts.tierDefaultID)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
+            return window
+        }
+
         /// Models in a check state (add-model-self-test D8), scrolled `down` points when the row is below the fold.
         static func modelsWindow(_ state: ModelsSettingsViewState, down: CGFloat? = nil) -> NSWindow {
             paneWindow(5, models: state, down: down)

@@ -10,6 +10,7 @@ import Testing
 @Suite @MainActor struct ShortcutCollisionTests {
     /// The shipping registry and the fixture registry with Notes (LibraryFixtures, D15).
     @Test(arguments: [
+        LibraryOwnerViews.liveRegistry,
         LibrarySectionRegistry.shipping,
         LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash]),
     ])
@@ -48,9 +49,20 @@ import Testing
             $0.status == .global && ["add-dictation", "add-meeting-capture", "improve-notch-island"].contains($0.owner)
         }
         let hotkeys = rows.compactMap { InAppShortcuts.hotkey($0.chord) }
+        // Quick Ask's ⌃⌘K is add-ask's global row, not add-dictation's (add-ask D12).
+        let dictation = DictationShortcuts.defaultChords.filter { $0.key != .quickAsk }
         #expect(hotkeys.count == rows.count, "a global row has a key the recorder cannot map")
-        #expect(Set(hotkeys) == Set(DictationShortcuts.defaultChords.values))
-        #expect(hotkeys.count == DictationShortcuts.defaultChords.count)
+        #expect(Set(hotkeys) == Set(dictation.values))
+        #expect(hotkeys.count == dictation.count)
+    }
+
+    @Test func askAddsChatDeletionWithoutNoteCommands() {
+        let fileMenu = withAppMenusKept { MainMenu.make(registry: .shipping) }
+            .item(withTitle: "File")?.submenu
+        #expect(fileMenu?.items.map(\.title) == ["Move to Trash", "Delete Immediately…"])
+        #expect(
+            fileMenu?.items.compactMap(ShortcutCollisions.chord)
+                == [LibraryShortcuts.moveToTrash, LibraryShortcuts.deleteChatImmediately])
     }
 
     /// improve-notch-island D20 (task 11.1): each notch default is the first candidate that no Halo action, no

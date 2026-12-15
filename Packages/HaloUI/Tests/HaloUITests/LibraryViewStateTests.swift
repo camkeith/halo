@@ -71,9 +71,9 @@ import Testing
         #expect(item.kind == .note && item.folderID == nil && item.tagIDs.isEmpty && item.preview == nil)
     }
 
-    @Test func shippingSidebarIsHomeMeetingsDictationsAndTrash() {
+    @Test func shippingSidebarIsHomeAskMeetingsAndDictations() {
         #expect(
-            LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Meetings", "Dictations", "Trash"])
+            LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Ask", "Meetings", "Dictations"])
         let copies: [(LibrarySection, String, String)] = [
             (.home, "Nothing here yet", "Meetings and dictations you make or record on this Mac appear here."),
             (
@@ -105,7 +105,7 @@ import Testing
         #expect(row.erasedText == "Erased in 16 days")
         #expect(row.trashedText == "Trashed 11/20/2026")
         #expect(row.trashedDate == "11/20/2026")
-        #expect(row.accessibilityLabel == "Q1 planning, note, Trashed 11/20/2026, Erased in 16 days")
+        #expect(row.accessibilityLabel == "Q1 planning, Note, Trashed 11/20/2026, Erased in 16 days")
         let almost = TrashRowState(
             id: "n", title: "Q1 planning", trashedAt: trashedAt,
             eraseAt: LibraryTestSupport.instant("2026-12-05T11:00:00Z"),
@@ -133,9 +133,10 @@ import Testing
         #expect(copies[0].sentence == "Hold Fn in any app and speak.")
         #expect(copies[0].action == .dictationSettings)
         #expect(copies[1].action?.title == "Dictation Settings…")
-        #expect(copies[2].title == "Couldn't open your library")
-        #expect(copies[2].sentence == "Your dictations are still on this Mac.")
-        #expect(copies[2].action?.title == "Try Again")
+        let unavailable = EmptyStateCopy.unavailable(registry: .shipping)
+        #expect(unavailable.title == "Couldn't open your library")
+        #expect(unavailable.sentence == "Your chats, meetings and dictations are still on this Mac.")
+        #expect(unavailable.action?.title == "Try Again")
         let fixture = EmptyStateCopy.section(.home, registry: LibraryTestSupport.fixtureRegistry, keyName: "Fn")
         #expect(fixture.sentence == "Notes and dictations you make on this Mac appear here.")
         #expect(
@@ -146,7 +147,7 @@ import Testing
         #expect(full.title == "Your Mac is out of space")
         #expect(
             full.sentence
-                == "Your meetings and dictations are still on this Mac. Free up some space, then try again.")
+                == "Your chats, meetings and dictations are still on this Mac. Free up some space, then try again.")
         #expect(full.action == .tryAgain)
     }
 
@@ -205,11 +206,16 @@ import Testing
 
     @Test func noResultActionsFollowTheScope() {
         let now = LibraryTestSupport.now
-        let dictationsOnly = SearchResultsState(
+        let shipping = SearchResultsState(
             query: "x", groups: [SearchGroupValue(kind: .dictation, hits: [], total: 0)], problems: [],
-            section: .dictations, registry: LibrarySectionRegistry(shipped: [.home, .dictations]), kinds: [.dictation],
-            range: nil, calendar: enUS, now: now)
-        #expect(dictationsOnly.noResult == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: nil))
+            section: .dictations, registry: .shipping, kinds: [.dictation], range: nil, calendar: enUS, now: now)
+        #expect(
+            shipping.noResult
+                == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: .searchEverything))
+        let dictationsOnly = SearchResultsState(
+            query: "x", groups: [], problems: [], section: .dictations, registry: .init(shipped: [.home, .dictations]),
+            kinds: [.dictation], range: nil, calendar: enUS, now: now)
+        #expect(dictationsOnly.noResult?.action == nil)
         let fixture = SearchResultsState(
             query: "x", groups: [], problems: [], section: .dictations, registry: LibraryTestSupport.fixtureRegistry,
             kinds: [.dictation], range: nil, calendar: enUS, now: now)

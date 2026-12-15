@@ -23,8 +23,8 @@
         static let registry = LibrarySectionRegistry(
             shipped: [.home, .notes, .meetings, .dictations, .folders, .tags, .trash])
 
-        /// What users get in this build: Home, Meetings, Dictations and Trash.
-        static let shipping = LibrarySectionRegistry.shipping
+        /// What users get in this build: Home, Meetings and Dictations (Ask needs a library, which fixtures have not).
+        static let shipping = LibraryOwnerViews.liveRegistry
 
         static let folders = [
             LibraryFolder(id: "folder-work", parentID: nil, name: "Work", noteCount: 4),

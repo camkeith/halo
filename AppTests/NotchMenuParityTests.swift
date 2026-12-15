@@ -140,6 +140,19 @@ import Testing
         }
     }
 
+    /// Quick Ask's dial control and the menu's Ask Halo… row are one parity pair (add-ask D22, D40); the menu shows
+    /// the chord only while Quick Ask's shortcut is registered.
+    @Test func quickAskRowMatchesTheDialControl() throws {
+        let menu = Self.menu(Dictation())
+        menu.installQuickAsk(
+            shortcut: nil, lookup: .fixed(),
+            actions: .init(summon: {}, continueChat: { nil }, openChat: { _ in }, openAsk: {}))
+        let item = try #require(menu.quickAskItem)
+        #expect(item.title == DialCatalog.menuTitle(.quickAsk))
+        #expect(!item.isHidden)
+        #expect(item.keyEquivalent.isEmpty)
+    }
+
     @Test func theMenuCarriesTheNotchsToolsAndNoMeetingRow() {
         let menu = Self.menu(Dictation(engine: .ultra))
         let titles = StatusItemTests.titles(menu)

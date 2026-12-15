@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Trash (design.md D13): newest trash first, the title over "Trashed <date>" and when Halo erases the note or the
-/// meeting (a meeting keeps its audio in Trash and Restore returns it, add-meeting-capture D6).
+/// Trash: newest trash first, the title over the kind, "Trashed <date>" and when Halo erases the item. A meeting keeps
+/// its audio in Trash and Restore returns it (add-meeting-capture D6).
 /// Restore, Delete Now… and Empty Trash… from the context menu; Restore and Empty Trash… from the toolbar; Delete
 /// Now… also on the Delete key. Empty: "Trash is
 /// empty" with no button, because there is nothing to act on.
@@ -29,28 +29,31 @@ struct TrashView: View {
             }
             .libraryListChrome(hoveredRow: rows.firstIndex { $0.id == hoveredRowID })
             .contextMenu(forSelectionType: String.self) { ids in
-                let trashed = rows.filter { ids.contains($0.id) }.map(\.id)
-                Button("Restore") { actions.restore(trashed) }
-                    .disabled(trashed.isEmpty)
-                if trashed.count == 1, let id = trashed.first {
-                    Button("Delete Now…") { state.alert = .deleteNow(rowID: id) }
+                let rows = state.restorableTrashRows(in: ids)
+                if !rows.isEmpty {
+                    Button(rows.first?.kind == .chat ? "Put Back" : "Restore") { actions.restore(rows.map(\.id)) }
                 }
-                Divider()
-                Button("Empty Trash…") { state.alert = .emptyTrash }
+                if rows.count == 1, let row = rows.first {
+                    Button("Delete Now…") { state.alert = .deleteNow(id: row.itemID, kind: row.kind) }
+                }
+                if state.allowsEmptyTrash {
+                    Divider()
+                    Button("Empty Trash…") { state.alert = .emptyTrash }
+                }
             }
             .onKeyPress(phases: .down) { press in
                 // AppKit's table can send backward Delete as DEL.
                 let isDelete = press.key == .delete || press.key == .deleteForward || press.characters == "\u{7F}"
                 let plain = press.modifiers.intersection([.command, .shift, .option, .control]).isEmpty
                 guard isDelete, plain, state.alert == nil, state.selection.count == 1,
-                    let rowID = state.selectedTrashIDs.first
+                    let rowID = state.selection.first,
+                    let row = state.trashRows.first(where: { $0.id == rowID })
                 else { return .ignored }
-                state.alert = .deleteNow(rowID: rowID)
+                state.alert = .deleteNow(id: row.itemID, kind: row.kind)
                 return .handled
             }
         }
     }
-
 }
 
 /// Trash's toolbar actions: Restore acts on the selection; Empty Trash… on everything, as a text button as in Finder,
@@ -60,15 +63,16 @@ struct TrashToolbar: ToolbarContent {
     let actions: LibraryActions
 
     var body: some ToolbarContent {
-        let trashed = state.selectedTrashIDs
+        let rows = state.restorableTrashRows(in: state.selection)
+        let restoreTitle = rows.first?.kind == .chat ? "Put Back" : "Restore"
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                actions.restore(trashed)
+                actions.restore(rows.map(\.id))
             } label: {
-                Label("Restore", systemImage: "arrow.uturn.backward")
+                Label(restoreTitle, systemImage: "arrow.uturn.backward")
             }
-            .help("Restore")
-            .disabled(trashed.isEmpty)
+            .help(restoreTitle)
+            .disabled(rows.isEmpty)
             Button {
                 state.alert = .emptyTrash
             } label: {
@@ -76,7 +80,7 @@ struct TrashToolbar: ToolbarContent {
                     .labelStyle(.titleOnly)
             }
             .help("Erase everything in the Trash")
-            .disabled(state.trash.isEmpty)
+            .disabled(!state.allowsEmptyTrash)
         }
     }
 }

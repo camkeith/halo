@@ -25,6 +25,20 @@
             #expect(G0Plan.makeLoad("idle")?.name == "control")
         }
 
+        /// Ask's chat load (add-ask task 13.7) is a G0 load name that resolves to the language model load.
+        @Test func askTwoStreamsResolvesToLLMLoad() throws {
+            let load = try #require(G0Plan.makeLoad("ask-two-streams"))
+            #expect(load is LLMConditionLoad)
+            #expect(load.name == "ask-two-streams")
+            #expect(load.steps().isEmpty)
+            let plan = try G0Plan.read(
+                Data(Self.planJSON.replacingOccurrences(of: "\"spin\"", with: "\"ask-two-streams\"").utf8))
+            #expect(plan.load == "ask-two-streams")
+            // An empty store has no model to load.
+            let empty = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            #expect(LLMConditionLoad.installedModel(root: empty) == nil)
+        }
+
         @Test func refusesAnUnusablePlan() {
             for broken in [
                 Self.planJSON.replacingOccurrences(of: "\"spin\"", with: "\"gpu\""),

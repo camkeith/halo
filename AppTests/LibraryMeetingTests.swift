@@ -202,7 +202,7 @@ import Testing
         let delete = try #require(menu.item(withTitle: "Delete Now…"))
         #expect(model.state.alert == nil)
         menu.performActionForItem(at: menu.index(of: delete))
-        #expect(model.state.alert == .deleteNow(rowID: target))
+        #expect(model.state.alert == .deleteNow(id: id, kind: kind))
         #expect(!window.isVisible)
     }
 

@@ -79,6 +79,7 @@ import Testing
                     case .dictations: [.openDictations]
                     case .recent: [.toggleRecent]
                     case .microphone: [.chooseMicrophone]
+                    case .quickAsk: [.openQuickAsk]
                     case .more: [.showMore]
                     case .close: [.closeNotice(presentationID: nil)]
                     case .noticeAction:
@@ -183,7 +184,7 @@ import Testing
             (.start, "Start Dictation"), (.insert, "Insert Now"), (.pause, "Pause Dictation"),
             (.cancel, "Cancel Dictation"), (.paste, "Paste Last Transcript"), (.copy, "Copy Last Transcript"),
             (.pasteSpoken, "Paste Last Transcript as Spoken"), (.undoAIEdit, "Undo AI Edit"),
-            (.dictations, "Open Dictations"), (.microphone, "Microphone"),
+            (.dictations, "Open Dictations"), (.microphone, "Microphone"), (.quickAsk, "Ask Halo…"),
         ]
         for (id, title) in expected {
             #expect(DialCatalog.menuTitle(id) == title)
@@ -193,7 +194,7 @@ import Testing
         for exempt in [DialControlID.more, .close, .noticeAction, .statusFigure, .recent] {
             #expect(DialCatalog.menuTitle(exempt) == nil)
         }
-        #expect(DialControlID.allCases.filter { DialCatalog.menuTitle($0) != nil }.count == 10)
+        #expect(DialControlID.allCases.filter { DialCatalog.menuTitle($0) != nil }.count == 11)
     }
 
     @Test func unpasteableLastDictationLeavesSlotsTwoToFourEmpty() {

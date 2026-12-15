@@ -37,7 +37,7 @@ public struct MainWindowView: View {
                     max: HaloTokens.Layout.sidebarMax
                 )
         } detail: {
-            NavigationStack(path: $state.path) {
+            NavigationStack(path: stackPath) {
                 LibraryDetailRoot(
                     state: $state, actions: actions, ownerView: ownerView, searchPresented: searchPresented,
                     canOpen: canOpen
@@ -49,6 +49,8 @@ public struct MainWindowView: View {
                     itemView(route)
                 }
             }
+            // Ask owns its routes. Do not let its empty stack write back over a pushed library item.
+            .id(ownsAsk)
             .overlay(alignment: .top) {
                 overlay.animation(overlayAnimation, value: state.overlay)
             }
@@ -64,7 +66,7 @@ public struct MainWindowView: View {
                 }
             }
         }
-        .searchable(text: $state.lens.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
+        .searchable(text: searchText, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
         .onChange(of: state.focusSearchRequest) {
             searchPresented = true
@@ -103,9 +105,29 @@ public struct MainWindowView: View {
         .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
     }
 
+    private var searchText: Binding<String> {
+        Binding(
+            get: { state.lens.query },
+            set: { text in
+                guard state.lens.query != text else { return }
+                if state.showsOwnedChat, !text.trimmingCharacters(in: .whitespaces).isEmpty { state.back() }
+                state.lens.query = text
+            })
+    }
+
+    /// Ask routes inside its owner so its first send can dock the existing composer instead of replacing it.
+    private var stackPath: Binding<[LibraryRoute]> {
+        ownsAsk ? .constant([]) : $state.path
+    }
+
+    private var ownsAsk: Bool {
+        state.destination == .section(.ask) && state.ownedSections.contains(.ask)
+    }
+
     /// A dictation always has the built-in item view; any other kind opens only when its owner supplies one (D3).
     private func canOpen(_ route: LibraryRoute) -> Bool {
         guard case .item(let kind, let id) = route else { return false }
+        if kind == .chat { return state.ownedSections.contains(.ask) && state.registry.shipped.contains(.ask) }
         return kind == .dictation || ownerView(.item(kind, id)) != nil
     }
 
@@ -124,6 +146,9 @@ public struct MainWindowView: View {
             } else {
                 Ground()
             }
+        case .askChatList:
+            // The Ask owner draws this route inside its own stack.
+            Ground()
         }
     }
 
@@ -194,11 +219,16 @@ public struct MainWindowView: View {
                 state.select(.section(.tags))
             }
             actions.deleteTag(id)
-        case .deleteNow(let id):
-            actions.deleteNow(id)
+        case .deleteNow(let id, let kind):
+            let rowID = LibraryWindowState.rowID(kind, id)
+            state.selection.remove(rowID)
+            actions.deleteNow(rowID)
         case .emptyTrash:
+            guard state.allowsEmptyTrash else { return }
             state.selection = []
             actions.emptyTrash()
+        case .deleteChat(let id, _):
+            actions.deleteChat(id)
         }
     }
 }
@@ -286,9 +316,11 @@ private struct LibraryDetailRoot: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if state.lens.showsClear { LensBar(state: $state) }
             }
-        } else if state.isSearching {
+        } else if state.isSearching && !state.showsOwnedChat {
             // A query over a library that could not be read: why, with Try Again (D20).
             collection
+        } else if let owned, state.section == .ask {
+            owned
         } else if let owned, state.mode == .timeline || !hasCollection {
             ownedTimeline(owned)
         } else if state.destination == .section(.trash) {

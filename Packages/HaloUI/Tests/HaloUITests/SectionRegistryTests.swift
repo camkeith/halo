@@ -19,17 +19,36 @@ import Testing
 
     @Test func shippingOrderAndDigits() {
         let shipping = LibrarySectionRegistry.shipping
-        // Meetings and Trash ship with add-meeting-capture; Trash is in the library group, with no digit.
-        #expect(shipping.visibleSections == [.home, .meetings, .dictations, .trash])
+        // Ask ships with add-ask and Meetings with add-meeting-capture. Trash is in the library group, with no digit,
+        // and shows only while it holds something.
+        #expect(shipping.visibleSections == [.home, .ask, .meetings, .dictations])
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
-        #expect(shipping.primaryShortcutDigit(for: .meetings) == 2)
-        #expect(shipping.primaryShortcutDigit(for: .dictations) == 3)
+        #expect(shipping.primaryShortcutDigit(for: .ask) == 2)
+        #expect(shipping.primaryShortcutDigit(for: .meetings) == 3)
+        #expect(shipping.primaryShortcutDigit(for: .dictations) == 4)
         #expect(shipping.primaryShortcutDigit(for: .trash) == nil)
         #expect(shipping.section(forDigit: 1) == .home)
-        #expect(shipping.section(forDigit: 2) == .meetings)
-        #expect(shipping.section(forDigit: 3) == .dictations)
-        for digit in 4...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(shipping.section(forDigit: 2) == .ask)
+        #expect(shipping.section(forDigit: 3) == .meetings)
+        #expect(shipping.section(forDigit: 4) == .dictations)
+        for digit in 5...9 { #expect(shipping.section(forDigit: digit) == nil) }
         #expect(shipping.primaryShortcutDigit(for: .notes) == nil)
+    }
+
+    @Test func askRegistersChatRoutesWithoutPuttingChatsOnHome() {
+        let chat = ItemKind(rawValue: "chat")
+        #expect(chat?.section == .ask)
+        #expect(chat?.plural == "chats")
+        #expect(LibrarySection.ask.itemKind == chat)
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .ask).map(\.rawValue) == ["chat"])
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.meeting, .dictation])
+    }
+
+    @Test func trashVisibilityFollowsThePassedCount() {
+        for registry in [LibrarySectionRegistry.shipping, fixture] {
+            #expect(!registry.visibleSections(in: .library, trashCount: 0).contains(.trash))
+            #expect(registry.visibleSections(in: .library, trashCount: 1).contains(.trash))
+        }
     }
 
     @Test func allNineFollowSynthesis55() {
@@ -54,7 +73,7 @@ import Testing
     }
 
     @Test func noNoteKindUnderShipping() {
-        #expect(LibrarySectionRegistry.shipping.visibleKinds == [.meeting, .dictation])
+        #expect(Set(LibrarySectionRegistry.shipping.visibleKinds.map(\.rawValue)) == ["meeting", "dictation", "chat"])
         #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.meeting, .dictation])
         #expect(LibrarySectionRegistry.shipping.kinds(in: .notes).isEmpty)
         #expect(fixture.visibleKinds == [.note, .dictation])

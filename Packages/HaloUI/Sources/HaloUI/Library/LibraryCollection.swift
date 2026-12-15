@@ -189,7 +189,7 @@ extension LibraryViewState {
         case .meeting:
             if item.inPerson { return "In person" }
             return item.appName.flatMap { $0.isEmpty ? nil : $0 }
-        case .note:
+        case .note, .chat:
             return nil
         }
     }
@@ -197,11 +197,11 @@ extension LibraryViewState {
     /// A dictation's app, then its length and its marker or fineness, worded as the Dictations list words them
     /// (add-dictation-history D10); a meeting's source, duration and phase.
     static func dictationFacts(_ item: LibraryItem, showFineness: Bool) -> [String] {
-        guard item.kind != .note else { return [] }
+        guard item.kind == .dictation || item.kind == .meeting else { return [] }
         return [source(item)].compactMap { $0 } + dictationLedger(item, showFineness: showFineness).words
     }
 
-    /// A dictation's or a meeting's trailing column; empty for notes.
+    /// A dictation's or a meeting's trailing column; empty for notes and chats.
     static func dictationLedger(_ item: LibraryItem, showFineness: Bool) -> DictationLedger {
         switch item.kind {
         case .dictation:
@@ -210,7 +210,7 @@ extension LibraryViewState {
                 recovered: item.recovered, fineness: item.fineness, showFineness: showFineness)
         case .meeting:
             DictationLedger(meetingMilliseconds: item.audioMilliseconds, phase: item.meetingPhase)
-        case .note:
+        case .note, .chat:
             DictationLedger()
         }
     }

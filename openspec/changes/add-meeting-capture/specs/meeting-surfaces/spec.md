@@ -153,12 +153,16 @@ Option-Cmd-R (configurable, a `KeyboardShortcuts` name in `HaloPlatform`) SHALL 
 - **WHEN** the owner records Option-Cmd-R for the dictation toggle
 - **THEN** the recorder refuses it as already used by Record meeting
 
-### Requirement: Status menu and island dial
-The status menu SHALL show a disabled header "Recording <h:mm:ss>" or "Paused <h:mm:ss>" in Martian Mono while a meeting is open, Record Meeting or Stop Recording Meeting with the shortcut, Pause Meeting or Resume Meeting, Open Meeting, and "Record <App> call" during an offer; the status item SHALL show its capture dot (never gold) while recording. The island dial's Record a meeting control and the status item's `recordMeeting` action SHALL start or stop a meeting.
+### Requirement: Status menu and Record Meeting commands
+The status menu SHALL show a disabled header "Recording <h:mm:ss>" or "Paused <h:mm:ss>" in Martian Mono while a meeting is open, Record Meeting or Stop Recording Meeting with the shortcut, Pause Meeting or Resume Meeting, Open Meeting, and "Record <App> call" during an offer; the status item SHALL show its capture dot (never gold) while recording. The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start or stop a meeting. The notch dial has no meeting tool.
 
 #### Scenario: Dead control fixed
-- **WHEN** the owner clicks the island dial's Record a meeting control
+- **WHEN** the owner chooses Record Meeting in the status menu while no meeting records
 - **THEN** a meeting starts (or the first-use window opens)
+
+#### Scenario: Shortcut reaches the coordinator
+- **WHEN** the owner presses Option-Cmd-R while dictation is idle and no meeting records
+- **THEN** `DictationController.onRecordMeeting` runs and a meeting starts (or the first-use window opens)
 
 #### Scenario: Menu header
 - **WHEN** a meeting has recorded for 12 minutes and 4 seconds

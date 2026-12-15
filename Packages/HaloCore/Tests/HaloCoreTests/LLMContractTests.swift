@@ -64,6 +64,30 @@ import Testing
         try Self.roundTrip(QuickCheckResult(passed: false, failure: "<think>", stages: ["B": 4, "B0": 900, "C": 80]))
         try Self.roundTrip(Self.measurement)
         try Self.roundTrip(LLMAck())
+        let id = UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!
+        let phases: [LLMPhase] = [
+            .loading(fraction: 0.25), .waitingForMemory, .pausedForDictation, .waitingForTurn, .prefill, .writing,
+        ]
+        for phase in phases {
+            try Self.roundTrip(phase)
+            try Self.roundTrip(LLMStreamEvent(requestID: id, sequence: 3, kind: .phase(phase)))
+        }
+        let text = LLMStreamEvent(requestID: id, sequence: 4, kind: .text("caf\u{E9} [1]"))
+        try Self.roundTrip(text)
+        #expect(try LLMStreamEvent(jsonData: text.jsonData()) == text)
+    }
+
+    /// The streaming seam leaves `LLMRequest` as it was (add-ask D6): the fixture is the base branch's encoding.
+    @Test func requestEncodesAsOnTheBaseBranch() throws {
+        let request = LLMRequest(
+            id: UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!, role: .agent,
+            messages: [LLMMessage(role: .system, content: "Be brief."), LLMMessage(role: .user, content: "Hi")],
+            maxTokens: 1_024, temperature: 0.5)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let fixture =
+            #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","maxTokens":1024,"messages":[{"content":"Be brief.","role":"system"},{"content":"Hi","role":"user"}],"role":"agent","temperature":0.5}"#
+        #expect(String(decoding: try encoder.encode(request), as: UTF8.self) == fixture)
     }
 
     @Test func repliesCarryAValueOrAServiceError() throws {

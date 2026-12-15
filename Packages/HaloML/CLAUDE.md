@@ -68,7 +68,14 @@ The term-recall harness's stage 1, `PersonalizationRecallTests` (add-personaliza
 Two more opt-in suites live in `HaloLLMEngineTests`; CI sets neither variable and both report Skipped in a default run:
 
 - `LLMRealModelTests`: `TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test`. Reads the installed language models (Qwen3.5-4B required, the 9B and the 35B-A3B used when installed), never writes or downloads; cases `loaderParity`, `generateRoundTrip`, `okProtocol`, `quickCheckPasses`, `speedCheckRates`, `preemptionAtStepBoundary`, `guardPausesDecode`, `fitRefit`. It skips a model that admission would not let run beside what the Mac is doing.
+- `AskRealModelTests`: `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` (add-ask 13.6). Qwen3.5-4B required; runs on the largest installed tier default that admission lets run now. Prints Ask's first token for a one-step answer, a six-turn follow-up's first token with full prefill, and two streams' decode rates with each stream's longest gap, bounded by D5's quantum plus one step and 100 ms. Prints figures only; never in CI.
 - `NoCopyBufferTests`: `TEST_RUNNER_HALO_GPU_TESTS=1 make test`. Wraps page-aligned buffers in MLX arrays on the GPU and checks that no copy happens (add-llm-service D7).
+
+## Ask (add-ask)
+
+- Streaming: `ModelManager` and `Generator` emit text events per decode step through `LLMServiceResponder`'s one-way sink (`StreamingText` keeps UTF-8 boundaries); `generateStreaming` replies with the final `LLMResult`, which stays authoritative.
+- Fair share: Ask's concurrent interactive streams take turns at step boundaries without a reservation ledger; a run waiting for admission does not hold the GPU gate.
+- Prefix reuse (a conversation cache) is deferred (add-ask D6, K2): every reply prefills its whole prompt.
 
 ## Rules
 

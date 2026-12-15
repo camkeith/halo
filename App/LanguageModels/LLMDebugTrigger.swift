@@ -12,7 +12,9 @@
     /// - `-HaloLLMDemo preemption`: a 16k-token `notes` request and, 1 s later, an interactive prompt; quit when both
     ///   finish. The service logs `llm preempted background` and `llm resumed`.
     /// - `-HaloLLMPressure warning|critical`: the service runs its pressure handler (a Release service ignores it).
-    /// - `-HaloLLMLoad background-prefill|switch-loop|load-loop`: a G0 load condition until the app quits.
+    /// - `-HaloLLMLoad background-prefill|switch-loop|load-loop|ask-two-streams`: a G0 load condition until the app
+    ///   quits. `ask-two-streams` is Ask's chat load (add-ask K8): two interactive streaming requests at once, in a
+    ///   loop; `make g0 G0_LOAD=ask-two-streams` runs it as the G0 load (`LLMConditionLoad`).
     enum LLMDebugTrigger {
         /// About 16k tokens of filler for the background request.
         static let fillerSentence = "The committee reviewed the quarterly figures and agreed to meet again next week. "
@@ -115,6 +117,24 @@
             }
         }
 
+        /// Two interactive streaming requests at once, as two Ask chats write, until cancelled. Events are dropped:
+        /// the load only keeps the GPU busy the way Ask does.
+        static func askTwoStreams(client: LLMServiceClient) async {
+            func stream(_ index: Int) async -> Bool {
+                let request = LLMRequest(
+                    role: .agent,
+                    messages: [
+                        LLMMessage(role: .user, content: "Write a short paragraph about meeting \(index) of the week.")
+                    ], maxTokens: 256)
+                return (try? await client.generateStreaming(request) { _ in }) != nil
+            }
+            while !Task.isCancelled {
+                async let first = stream(1)
+                async let second = stream(2)
+                guard await first, await second else { return fail("generateStreaming") }
+            }
+        }
+
         private static func backgroundRequest() -> LLMRequest {
             let text = String(repeating: fillerSentence, count: fillerRepeats)
             return LLMRequest(
@@ -179,6 +199,9 @@
                     guard await activate(pair[index % 2], loadNow: true, client: client) else { return }
                     index += 1
                 }
+            case LLMConditionLoad.askTwoStreams:
+                guard let spec, await activate(spec, loadNow: true, client: client) else { return }
+                await askTwoStreams(client: client)
             case "load-loop":
                 guard let largest = installed.max(by: { $0.totalBytes < $1.totalBytes }) else {
                     return fail("no installed model")

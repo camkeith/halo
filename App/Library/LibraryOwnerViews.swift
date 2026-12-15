@@ -7,18 +7,24 @@ import SwiftUI
 /// `add-meeting-capture` owns the meeting item view (its page, D16) once the library opens meetings; the Meetings
 /// section root is the library's own list.
 enum LibraryOwnerViews {
+    /// A window with no library (a test host's own launch) has no Ask, which needs the library for its chats.
+    nonisolated static let liveRegistry = LibrarySectionRegistry(
+        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
+
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
     static let sections: Set<LibrarySection> = [.dictations]
 
-    /// The live owners. Without a Dictations model (a test host, a snapshot run) every reference keeps the built-in
-    /// view.
-    static func make(library: LibraryWindowModel, dictations: DictationsModel?)
+    /// Missing owners leave their references to the built-in view.
+    static func make(library: LibraryWindowModel, dictations: DictationsModel?, ask: AskSession? = nil)
         -> @MainActor (LibraryItemRef) -> AnyView?
     {
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
         return { [weak library] ref in
             switch ref {
+            case .section(.ask):
+                guard let ask, let library else { return nil }
+                return AnyView(AskOwnerView(session: ask, library: library, dictations: dictations))
             case .section(.dictations):
                 guard let dictations, let actions else { return nil }
                 return AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))

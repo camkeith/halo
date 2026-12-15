@@ -25,10 +25,12 @@ public struct LibraryActions {
     public var deleteFolder: @MainActor (_ id: String) -> Void
     public var renameTag: @MainActor (_ id: String, _ path: String) -> Void
     public var deleteTag: @MainActor (_ id: String) -> Void
-    /// Restore and Delete Now take the kind-prefixed IDs of the displayed Trash rows (D13).
+    /// Trash (D13). Restore and Delete Now take kind-qualified Trash row IDs.
     public var restore: @MainActor ([String]) -> Void
     public var deleteNow: @MainActor (String) -> Void
     public var emptyTrash: @MainActor () -> Void
+    /// Erases a chat that is not in Trash, after Delete Immediately… was confirmed (add-ask D14).
+    public var deleteChat: @MainActor (_ id: String) -> Void
 
     public init(
         copyDictations: @escaping @MainActor ([String]) -> Void = { _ in },
@@ -48,7 +50,8 @@ public struct LibraryActions {
         deleteTag: @escaping @MainActor (String) -> Void = { _ in },
         restore: @escaping @MainActor ([String]) -> Void = { _ in },
         deleteNow: @escaping @MainActor (String) -> Void = { _ in },
-        emptyTrash: @escaping @MainActor () -> Void = {}
+        emptyTrash: @escaping @MainActor () -> Void = {},
+        deleteChat: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.copyDictations = copyDictations
         self.tryAgain = tryAgain
@@ -68,6 +71,7 @@ public struct LibraryActions {
         self.restore = restore
         self.deleteNow = deleteNow
         self.emptyTrash = emptyTrash
+        self.deleteChat = deleteChat
     }
 
     /// Does nothing: snapshots and previews.

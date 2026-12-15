@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 import HaloCore
+import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
@@ -10,6 +11,137 @@ import SwiftUI
 import Testing
 
 @testable import Halo
+
+@MainActor extension AskSettingsTests {
+    @Test func askSettingsShowsItsRowsOverTheOwnerLibrary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let app = AppDelegate()
+        app.configureLibrary(
+            service: NoGeneration(), tier: .essentials, defaults: LibraryTestStore.defaults(),
+            makeStore: { fixture.store })
+        let suite = "halo-ask-settings-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let provider = AskWebProviderSettings(defaults: defaults, credentials: AskWebKeychain(bundleIdentifier: suite))
+        #expect(provider.provider == .none)
+        app.installAskWebProviderSettings(provider) { _ in
+            Issue.record("Provider Settings must issue zero searches")
+            throw CancellationError()
+        }
+        try provider.saveInstance("https://search.fixture.invalid")
+        provider.select(.searxng)
+        let attachment = AskDraftAttachment(data: Data(repeating: 65, count: 2_000_000), kind: "file")
+        let chat = AskThread.start(
+            text: "Settings storage fixture", attachments: [.init(blobHash: attachment.hash, name: "fixture.bin")],
+            lookIn: AskScope(shipped: [.dictations, .chats]), at: .now)
+        try await fixture.store.createConversation(
+            id: chat.id, firstVersion: try #require(chat.selectedPath().first), attachments: [attachment], at: .now)
+
+        let controller = app.makeSettingsWindow(SettingsWindowTests.sources(.init()))
+        controller.show(tab: "Ask")
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let labels = tabs.tabViewItems.map(\.label)
+        let selected = tabs.selectedTabViewItemIndex
+        try #require(labels[selected] == "Ask")
+        #expect(
+            labels == [
+                "General", "Dictation", "Dictionary", "Snippets", "Ask", "Models", "Privacy", "Advanced", "About",
+            ])
+        let pane = try #require(tabs.tabViewItems[selected].viewController?.view)
+        let deadline = ContinuousClock.now + .seconds(4)
+        var copy = mountedCopy(in: pane)
+        while !copy.contains("Chats use 2 MB on this Mac") && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            copy = mountedCopy(in: pane)
+        }
+        // The rows mounted in the first screen of the form; the footer and Delete All Chats… below it are covered by
+        // `webSearchFooterSaysItLeavesTheMac` and the `ask-settings-*` snapshots.
+        for value in ["15 minutes", "Forever", "Chats use 2 MB on this Mac", "SearXNG"] {
+            #expect(copy.contains(value), "missing \(value)")
+        }
+        #expect(copy.contains("https://search.fixture.invalid"))
+        #expect(AskSettingsHost.storageLine(312_000_000) == "Chats use 312 MB on this Mac")
+    }
+
+    @Test func chordRefusedShowsSentenceAndRecorder() throws {
+        let defaults = LibraryTestStore.defaults()
+        let state = QuickAskChordState(defaults: defaults)
+        state.seen = true
+        state.checked = true
+        let refused = QuickAskShortcut(
+            state: state,
+            registration: QuickAskRegistration(
+                register: { _ in }, unregister: {}, hasShortcut: { true }, isEnabled: { false }),
+            onPress: {})
+        refused.apply()
+        #expect(refused.quickAskChordRefused)
+        #expect(!refused.isRegistered)
+        #expect(AskSettingsHost.refusedLine("⌃⌘K") == "macOS didn't accept ⌃⌘K. Record another shortcut.")
+        #expect(AskSettingsHost.refusedLine(nil) == "macOS didn't accept that shortcut. Record another shortcut.")
+    }
+
+    @Test func askSettingsDefaultsAndReset() throws {
+        let defaults = LibraryTestStore.defaults()
+        let settings = AskSettings(defaults: defaults)
+        #expect(settings.idleTimeout == .fifteenMinutes)
+        #expect(settings.keepChats == .forever)
+        settings.idleTimeout = .never
+        settings.keepChats = .ninetyDays
+        let reread = AskSettings(defaults: defaults)
+        #expect(reread.idleTimeout == .never)
+        #expect(reread.keepChats == .ninetyDays)
+        reread.reset()
+        #expect(AskSettings(defaults: defaults).keepChats == .forever)
+        #expect(AskSettings(defaults: defaults).idleTimeout == .fifteenMinutes)
+    }
+
+    @Test func retentionQuestionNamesTheCount() {
+        #expect(
+            AskSettingsView.RetentionQuestion(choice: .ninetyDays, count: 12).title
+                == "Delete 12 chats older than 90 days?")
+        #expect(
+            AskSettingsView.RetentionQuestion(choice: .thirtyDays, count: 1).title
+                == "Delete 1 chat older than 30 days?")
+        #expect(AskSettingsView.KeepChats.forever.days == nil)
+        #expect(AskSettingsView.KeepChats.oneYear.days == 365)
+    }
+
+    @Test func webSearchFooterSaysItLeavesTheMac() {
+        #expect(AskWebProviderSettingsSection.footer(.none).hasPrefix("Off."))
+        #expect(AskWebProviderSettingsSection.footer(.exa).hasPrefix("Leaves this Mac"))
+        #expect(AskWebProviderSettingsSection.footer(.searxng).contains("SearXNG"))
+    }
+
+    private func mountedCopy(in root: NSView) -> String {
+        root.layoutSubtreeIfNeeded()
+        var pending: [Any] = [root]
+        var visited = Set<ObjectIdentifier>()
+        var strings: [String] = []
+        while let next = pending.popLast() {
+            guard let element = next as? any NSAccessibilityProtocol,
+                visited.insert(ObjectIdentifier(element)).inserted
+            else { continue }
+            strings += [element.accessibilityLabel(), element.accessibilityValue() as? String].compactMap { $0 }
+            pending.append(contentsOf: element.accessibilityChildren() ?? [])
+            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
+        }
+        return strings.joined(separator: "\n")
+    }
+
+    private actor NoGeneration: AskStreamingService {
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            Issue.record("Settings should not generate an answer")
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+}
 
 /// The Settings window as a whole window (add-dictation design.md D11, D17): its token size and style, the two tabs,
 /// one window however often it opens, each pane's form filling the window under the toolbar, the ground color under

@@ -1,24 +1,24 @@
 import Foundation
 
-/// One Trash row (design.md D13): the title, "Trashed <date>" and when Halo erases the note. The erase instant is
+/// One Trash row: the title, kind, "Trashed <date>" and when Halo erases the item. The erase instant is
 /// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
 /// it are SF Pro.
 public struct TrashRowState: Equatable, Sendable, Identifiable {
     public let itemID: String
+    public let kind: ItemKind
     public var id: String { LibraryWindowState.rowID(kind, itemID) }
     public let title: String
     /// The trash date alone ("12/03/2026").
     public let trashedDate: String
     public let erasedText: String
-    public let kind: ItemKind
 
     public init(
         id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
         kind: ItemKind = .note
     ) {
         itemID = id
-        self.title = title
         self.kind = kind
+        self.title = title
         trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
         let remaining = eraseAt.timeIntervalSince(now)
         if remaining < 24 * 3600 {
@@ -32,8 +32,9 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     /// "Trashed 12/03/2026".
     public var trashedText: String { "Trashed " + trashedDate }
 
-    /// "Vendor call, meeting, Trashed 12/02/2026, Erased in 28 days": the kind, since Trash holds notes and meetings.
-    public var accessibilityLabel: String { "\(title), \(kind.singular), \(trashedText), \(erasedText)" }
+    public var accessibilityLabel: String {
+        "\(title), \(kind.title), \(trashedText), \(erasedText)"
+    }
 }
 
 /// One search hit as the window receives it (mirrors `HaloData.SearchHit`). The excerpt marks matches with
@@ -44,13 +45,16 @@ public struct SearchHitValue: Equatable, Sendable {
     public let title: String
     public let createdAt: Date
     public let excerpt: String?
+    public let versionID: String?
 
-    public init(id: String, kind: ItemKind, title: String, createdAt: Date, excerpt: String?) {
+    public init(id: String, kind: ItemKind, title: String, createdAt: Date, excerpt: String?, versionID: String? = nil)
+    {
         self.id = id
         self.kind = kind
         self.title = title
         self.createdAt = createdAt
         self.excerpt = excerpt
+        self.versionID = versionID
     }
 }
 
@@ -109,6 +113,7 @@ public struct SearchResultRow: Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public let time: String
     public let excerpt: [ExcerptRun]?
+    public let versionID: String?
     public let accessibilityLabel: String
 }
 
@@ -170,6 +175,7 @@ public struct SearchResultsState: Equatable, Sendable {
                     return SearchResultRow(
                         id: "\(hit.kind.rawValue):\(hit.id)", itemID: hit.id, kind: hit.kind, title: hit.title,
                         createdAt: hit.createdAt, time: time, excerpt: hit.excerpt.map(Excerpt.runs),
+                        versionID: hit.versionID,
                         accessibilityLabel: LibraryViewState.rowLabel(time: time, title: hit.title, kind: hit.kind))
                 }
                 let capped =
@@ -293,8 +299,8 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 action: nil)
         default:
             // With only dictations, Home is where a new user lands: say how to dictate, as Dictations does.
-            if registry.visibleKinds == [.dictation] { return dictations(keyName: keyName) }
-            let kinds = registry.visibleKinds.sorted()
+            if registry.kinds(in: .home) == [.dictation] { return dictations(keyName: keyName) }
+            let kinds = registry.kinds(in: .home).sorted()
             let verb = kinds == [.meeting] ? "record" : kinds.contains(.meeting) ? "make or record" : "make"
             let names = list(kinds.map(\.plural))
             return EmptyStateCopy(

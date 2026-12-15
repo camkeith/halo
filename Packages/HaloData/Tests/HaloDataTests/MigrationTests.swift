@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import GRDB
+import HaloCore
 import Testing
 
 @testable import HaloData
@@ -13,9 +14,15 @@ import Testing
     private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
     private let v6Digest = "eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8"
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
+    private let v6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
+    /// `migrationIdentifiers()` reads them in the order they were applied: the v1 train's registration order.
     private let identifiers = [
-        // `migrationIdentifiers()` reads them sorted by name, not in registration order.
-        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-meeting-capture", "v6-retry-previous",
+        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
+        "v6-meeting-capture",
+    ]
+    private let askTables = [
+        "ask_conversation", "ask_turn", "ask_version", "ask_reply", "ask_source", "ask_blob",
+        "ask_version_attachment",
     ]
     private let personalizationTables = [
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
@@ -326,6 +333,103 @@ import Testing
         let again = try #require(try await store.dictation(id: id))
         #expect(again.shownText == "After the retry.")
         #expect(again.cleanupModel == "rules")
+    }
+
+    @Test func v6AskTextMatchesThePin() throws {
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v6-ask.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == v6AskDigest)
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(text.contains("INSERT INTO ask_fts(ask_fts, rank) VALUES('secure-delete', 1);"))
+    }
+
+    /// Every library runs `v6-ask` right after `v6-retry-previous` (add-ask D3, the wave 1 order).
+    @Test func ownerLibraryRunsAskAfterRetryPreviousInOrder() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        // The owner's develop library stops at v6-retry-previous; v6-meeting-capture comes after v6-ask.
+        let old = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: "v6-retry-previous", includesAsk: false)
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(6)))
+        let now = Date()
+        let dictation = try await old.insertDictation(
+            rawText: "owner library marker", cleanedText: nil, bundleID: nil, createdAt: now)
+        let note = try await old.insertNote(title: "Trashed", body: "Synthetic note", createdAt: now)
+        try await old.trashNote(id: note, at: now)
+        await old.close()
+
+        let store = LocalStore(root: fixture.root, keys: fixture.keys)
+        try await store.open()
+        let order = try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(order == identifiers)
+        let hasAskTables = try await store.withDatabase { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name GLOB 'ask_*')")
+        }
+        #expect(hasAskTables == true)
+        #expect(try await store.dictationRawText(id: dictation) == "owner library marker")
+        #expect(try await store.trashRows().map(\.id) == [note])
+        await store.close()
+
+        let reopened = LocalStore(root: fixture.root, keys: fixture.keys)
+        try await reopened.open()
+        #expect(try await reopened.migrationIdentifiers() == identifiers)
+        try await reopened.emptyTrash()
+        #expect(try await reopened.trashRows().isEmpty)
+    }
+
+    @Test func aV5StoreRunsV6AskOnceAndKeepsItsRows() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let dictation = try await old.insertDictation(
+            rawText: "before ask", cleanedText: "Before ask.", bundleID: nil, createdAt: Date())
+        let note = try await old.insertNote(title: "Kept", body: "note before ask", createdAt: Date())
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        await store.close()
+        let again = fixture.store()
+        try await again.open()
+        #expect(try await again.migrationIdentifiers() == identifiers)
+        #expect(try await again.dictationRawText(id: dictation) == "before ask")
+        #expect(try await again.noteBody(id: note) == "note before ask")
+        let tables = askTables
+        let counts = try await again.withDatabase { db in
+            try tables.map { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? -1 }
+        }
+        #expect(counts == Array(repeating: 0, count: tables.count))
+    }
+
+    @Test func aStreamingFlushDoesNotTouchTheChatIndex() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let when = Date(timeIntervalSince1970: 1_796_000_000)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "what did I promise", sentAt: when,
+            lookIn: AskScope(shipped: [.dictations]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: when)
+        let reply = try await store.beginReply(versionID: version.id, at: when)
+        let indexed = { () async throws -> String? in
+            try await store.withDatabase { db in
+                try String.fetchOne(db, sql: "SELECT halo_words FROM ask_fts")
+            }
+        }
+        try await store.updateReplyText(id: reply, text: "zanzibarflush partial")
+        #expect(try await indexed() == nil)
+        #expect(try await store.search(.chat, query: "zanzibarflush").isEmpty)
+        try await store.finishReply(
+            id: reply, state: .done, text: "zanzibarflush final", modelID: nil, durationMs: 10, sources: [], at: when)
+        #expect(try await indexed() == "zanzibarflush final")
+        #expect(try await store.search(.chat, query: "zanzibarflush") == [chat])
     }
 
     @Test func aV4DictationMigratesToV5WithEmptyPersonalization() async throws {

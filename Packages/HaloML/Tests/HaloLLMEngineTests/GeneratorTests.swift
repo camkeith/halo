@@ -123,6 +123,78 @@ import Testing
         #expect(output.finish == .stop)
     }
 
+    /// Text streams as stable suffixes (add-ask D4). The fake tokenizer is byte level, so every multi-byte
+    /// character is split across tokens; each step moves the fake clock 10 ms.
+    @Test func streamedTextIsTheFinalDecodeInWholeCharactersAtMostEvery50Milliseconds() async throws {
+        let clock = ManualClock()
+        log.onStep.withLock { $0 = { _, _ in clock.advance(by: .milliseconds(10)) } }
+        let reply = Array(
+            "Caf\u{E9} na\u{EF}ve, \u{1F44B} \u{4F60}\u{597D}! e\u{301}t\u{E9} r\u{E9}sum\u{E9} done.".utf8
+        ).map(Int.init)
+        let decode: ([Int]) -> String = { String(decoding: $0.map(UInt8.init), as: UTF8.self) }
+        let events = Recorder<(kind: LLMStreamEvent.Kind, at: ContinuousClock.Instant)>()
+        let output = try await Generator(gate: gate, now: clock.now).run(
+            runner: FakeRunner(log: log, reply: reply), prompt: prompt(600),
+            parameters: GenerationParameters(
+                maxTokens: 200, stopTokens: [FixtureTokenizer.imEnd], role: .agent, stepTokens: 512),
+            stream: GenerationStream(decode: decode, send: { events.append(($0, clock.now())) }))
+
+        #expect(output.finish == .stop)
+        let texts = events.all.compactMap { event -> (String, ContinuousClock.Instant)? in
+            if case .text(let text) = event.kind { return (text, event.at) }
+            return nil
+        }
+        #expect(texts.count > 2)
+        #expect(texts.map(\.0).joined() == decode(output.tokens))
+        for (text, _) in texts {
+            #expect(!text.isEmpty)
+            #expect(!text.unicodeScalars.contains("\u{FFFD}"))
+        }
+        // Every event but the final flush comes at least 50 ms after the one before it.
+        for index in texts.indices.dropFirst().dropLast() {
+            #expect(texts[index].1 - texts[index - 1].1 >= .milliseconds(50))
+        }
+        let phases = events.all.compactMap { event -> LLMPhase? in
+            if case .phase(let phase) = event.kind { return phase }
+            return nil
+        }
+        #expect(phases == [.prefill, .writing])
+    }
+
+    @Test func phasesFollowTheGuardAndPreemption() async throws {
+        let events = Recorder<LLMStreamEvent.Kind>()
+        let yields = Mutex(0)
+        await gate.setGuard(held: true, sequence: 1)
+        let gate = gate
+        let release = Task {
+            while !events.all.contains(.phase(.pausedForDictation)) { try await Task.sleep(for: .milliseconds(5)) }
+            await gate.setGuard(held: false, sequence: 2)
+        }
+        let output = try await Generator(
+            gate: gate,
+            yieldIfPreempted: { _ in
+                yields.withLock { count in
+                    count += 1
+                    return count == 2
+                }
+            }
+        ).run(
+            runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt(1_000),
+            parameters: GenerationParameters(
+                maxTokens: 10, stopTokens: [FixtureTokenizer.imEnd], role: .agent, stepTokens: 512),
+            stream: GenerationStream(
+                decode: { String(decoding: $0.map(UInt8.init), as: UTF8.self) }, send: { events.append($0) }))
+        try await release.value
+
+        #expect(output.guardWaits == 1)
+        #expect(output.preemptions == 1)
+        #expect(
+            events.all == [
+                .phase(.prefill), .phase(.pausedForDictation), .phase(.prefill), .phase(.prefill), .phase(.writing),
+                .text("O"), .text("K"),
+            ])
+    }
+
     /// The production runner drives a tiny random `qwen3` model on MLX's CPU device to the same greedy tokens as
     /// mlx-swift-lm's `TokenIterator`. Skipped where MLX cannot build a CPU kernel (`MLXCPUCompile`).
     @Test(.enabled(if: MLXCPUCompile.available, "MLX cannot compile a CPU kernel on this machine"))

@@ -16,14 +16,16 @@ enum ShortcutSheetInputs {
     @MainActor
     static func make(
         settings: DictationSettings, globeActs: Bool, lookup: ShortcutLookup, registry: LibrarySectionRegistry,
-        voiceOverRunning: Bool = false
+        voiceOverRunning: Bool = false, quickAskRegistered: Bool = false
     ) -> ShortcutSheet {
         let availableKey =
             voiceOverRunning
             ? settings.availableInstructionKey(voiceOverRunning: true)
             : settings.instructedKey(globeActs: globeActs)
         let key = availableKey ?? settings.key
-        let others = ShortcutAction.allCases.filter { !named.contains($0) }.compactMap { action in
+        // Quick Ask's chord works only once `QuickAskShortcut` registered it (add-ask D12).
+        let shown = ShortcutAction.allCases.filter { !named.contains($0) && ($0 != .quickAsk || quickAskRegistered) }
+        let others = shown.compactMap { action in
             lookup.menuKey(action).map {
                 ShortcutSheet.Recorded(id: action.rawValue, title: action.title, chord: chord($0))
             }

@@ -570,6 +570,57 @@ import Testing
         }
     }
 
+    /// Ask's rows (add-ask D7): Ask Halo…, Continue: {title} only while Quick Ask holds a hidden chat, and the
+    /// running row only after 30 s of work.
+    @Test func askRowsShowContinueAndTheRunningCountAfterThirtySeconds() {
+        let menu = StatusItemController.Menu()
+        var continued: [String] = []
+        var summons = 0
+        var opened = 0
+        var held: (id: String, title: String)? = nil
+        menu.installQuickAsk(
+            shortcut: nil, lookup: .fixed(),
+            actions: .init(
+                summon: { summons += 1 }, continueChat: { held }, openChat: { continued.append($0) },
+                openAsk: { opened += 1 }))
+        let askIndex = menu.menu.indexOfItem(withTitle: "Ask Halo…")
+        #expect(askIndex >= 0)
+        menu.refreshAskRows()
+        #expect(menu.continueItem.isHidden)
+        #expect(menu.askRunningItem.isHidden)
+
+        held = ("chat-1", "Pricing review")
+        menu.refreshAskRows()
+        #expect(!menu.continueItem.isHidden)
+        #expect(menu.continueItem.title == "Continue: Pricing review")
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.continueItem))
+        #expect(continued == ["chat-1"])
+
+        let start = Date(timeIntervalSince1970: 1_000)
+        menu.setAskActivity(["a": .writing(since: start), "b": .queued(position: 1, predecessor: "a")], now: start)
+        #expect(menu.askRunningItem.isHidden)
+        menu.refreshAskRows(now: start.addingTimeInterval(29))
+        #expect(menu.askRunningItem.isHidden)
+        menu.refreshAskRows(now: start.addingTimeInterval(30))
+        #expect(!menu.askRunningItem.isHidden)
+        #expect(menu.askRunningItem.title == "Writing in 1 chat, 1 waiting")
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.askRunningItem))
+        #expect(opened == 1)
+        menu.setAskActivity([:], now: start.addingTimeInterval(31))
+        #expect(menu.askRunningItem.isHidden)
+        menu.menu.performActionForItem(at: askIndex)
+        #expect(summons == 1)
+    }
+
+    @Test func askRunningTitleWording() {
+        let now = Date()
+        typealias M = StatusItemController.Menu
+        #expect(M.askRunningTitle([:]) == nil)
+        #expect(M.askRunningTitle(["a": .writing(since: now)]) == "Writing in 1 chat")
+        #expect(M.askRunningTitle(["a": .writing(since: now), "b": .writing(since: now)]) == "Writing in 2 chats")
+        #expect(M.askRunningTitle(["a": .waitingForModel]) == "1 chat waiting")
+    }
+
     // MARK: Keys in the menu bar menu (add-onboarding-shortcuts D13, task 8.2)
 
     static let pause = MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift])

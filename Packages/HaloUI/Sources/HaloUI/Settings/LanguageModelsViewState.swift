@@ -170,6 +170,8 @@ public struct LanguageModelsInput: Sendable, Equatable {
 
     /// `LanguageModelOffer.isEnabled`: Download, Best for this Mac and Use as Main Model.
     public var offerEnabled: Bool
+    /// Settings › Privacy › Offline is on, so no model can download now; the section says so instead.
+    public var modelDownloadsOffline = false
     public var memory: Memory
     /// Every language model: the registry's, then catalog builds.
     public var models: [Model]
@@ -309,6 +311,8 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     public var showsSection: Bool
     public var rows: [Row]
     public var pickRow: PickRow?
+    /// Why nothing can download now (Offline), in place of the footer cartouche.
+    public var downloadNotice: String?
     /// The section's footer cartouche, when anything in it can download.
     public var showsLeavesMac: Bool
     public var best: BestBlock?
@@ -320,7 +324,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     public var storedBytes: Int64
 
     public static let sectionTitle = "Language models"
-    public static let caption = "Language models run on this Mac. No feature in this version of Halo sends them text."
+    public static let caption = "Language models run on this Mac. Ask uses them to answer from your library."
     public static let bestTitle = "Best for this Mac"
     public static let seeAll = "See All"
     public static let catalogTitle = "Language models Halo has tested"
@@ -340,18 +344,31 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     /// The no-model row's line; the speech rows above use "Recommended for this Mac." (review finding).
     public static let pickRecommendation = "Recommended language model for this Mac."
 
-    public static func make(_ input: LanguageModelsInput) -> LanguageModelsViewState {
+    public static func make(_ input: LanguageModelsInput, selectedID: String? = nil) -> LanguageModelsViewState {
         let byID = Dictionary(input.models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let listed = input.models.filter { $0.phase != .missing || $0.unavailableReason != nil }
-        let rows = listed.map { row($0, input: input) }
+        // An explicit Ask deep link can reveal its one target without opening the general offer gate.
+        let listed = input.models.filter { $0.id == selectedID || $0.phase != .missing || $0.unavailableReason != nil }
+        let rows = listed.map { model in
+            var input = input
+            if model.id == selectedID {
+                switch model.phase {
+                case .missing, .needsDisk: input.offerEnabled = true
+                default: break
+                }
+            }
+            return row(model, input: input)
+        }
         let pickRow = input.offerEnabled && listed.isEmpty ? input.pickID.flatMap { byID[$0] }.map(pick(input)) : nil
         let showsSection = !rows.isEmpty || pickRow != nil
-        let downloads = pickRow != nil || rows.contains { $0.actions.contains(where: Self.downloadActions.contains) }
+        let downloads =
+            !input.modelDownloadsOffline
+            && (pickRow != nil || rows.contains { $0.actions.contains(where: Self.downloadActions.contains) })
         return LanguageModelsViewState(
             macAddition: macAddition(input.memory, offered: input.offerEnabled || !listed.isEmpty),
             showsSection: showsSection,
             rows: rows,
             pickRow: pickRow,
+            downloadNotice: input.modelDownloadsOffline ? ModelDownloadCopy.offlineLine : nil,
             showsLeavesMac: downloads,
             best: pickRow == nil ? best(input, byID: byID) : nil,
             catalogRows: catalogOrder(input).map { bestRow($0, input: input) },
@@ -411,7 +428,9 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     // MARK: Rows
 
     private static func row(_ model: LanguageModelsInput.Model, input: LanguageModelsInput) -> Row {
-        let actions = actions(model, input: input)
+        let actions = actions(model, input: input).filter {
+            !input.modelDownloadsOffline || $0 != .download && $0 != .resume && $0 != .redownload
+        }
         let state = stateWords(model, input: input)
         let status = status(model, input: input)
         let ready = model.phase == .ready
@@ -598,7 +617,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
                 recommendation: input.pickChecked ? pickRecommendation : nil,
                 downloadTitle: input.pickChecked
                     ? "Download \(model.name) · \(gigabytes(model.bytes))" : "Select a model",
-                downloadEnabled: input.pickChecked)
+                downloadEnabled: input.pickChecked && !input.modelDownloadsOffline)
         }
     }
 
@@ -668,7 +687,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
         let evidence = parts.joined(separator: " · ")
         return BestRow(
             id: model.id, name: model.name, evidence: evidence, installState: state,
-            canDownload: state == nil && input.offerEnabled && fit?.fits != false,
+            canDownload: state == nil && input.offerEnabled && !input.modelDownloadsOffline && fit?.fits != false,
             accessibilityLabel: ([model.name, evidence, state].compactMap { $0 }).joined(separator: ", "))
     }
 

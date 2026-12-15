@@ -15,7 +15,9 @@ enum MainMenu {
     static let disabledDictationKey = "NSDisabledDictationMenuItem"
 
     /// `checksForUpdates` adds Check for Updates…, only in a build that can update (add-release-pipeline D6).
-    static func make(registry: LibrarySectionRegistry = .shipping, checksForUpdates: Bool = false) -> NSMenu {
+    static func make(registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry, checksForUpdates: Bool = false)
+        -> NSMenu
+    {
         // Halo's windows never use tabs, so AppKit must not add Show Tab Bar, Show All Tabs, the tab items and Merge
         // All Windows to the View and Window menus (QA round 1 F5: no dead controls).
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -43,18 +45,34 @@ enum MainMenu {
         NSApp.helpMenu = helpMenu
 
         let mainMenu = NSMenu()
-        // The File menu holds only note commands, so it exists only when Notes ship.
-        let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
+        let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
+        let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
         let menus =
-            [appMenu(checksForUpdates: checksForUpdates)] + fileMenu + [
-                editMenu(), viewMenu(registry: registry), controlsMenu(), windowMenu, helpMenu,
-            ]
+            [appMenu(checksForUpdates: checksForUpdates)] + fileMenu + [editMenu(), viewMenu(registry: registry)]
+            + askMenus + [controlsMenu(), windowMenu, helpMenu]
         for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
         }
         return mainMenu
+    }
+
+    private static func askMenu() -> NSMenu {
+        menu(
+            "Ask",
+            [
+                chordItem("Ask About This", #selector(AppDelegate.askAboutThis(_:)), LibraryShortcuts.askAboutThis),
+                chordItem("New Chat", #selector(AppDelegate.newAskChat(_:)), LibraryShortcuts.newAskChat),
+                chordItem(
+                    "Attach Files…", #selector(MainWindowController.attachAskFiles(_:)),
+                    LibraryShortcuts.attachAskFiles),
+                chordItem(
+                    "Copy Answer", #selector(MainWindowController.copyAskAnswer(_:)), LibraryShortcuts.copyAnswer),
+                chordItem(
+                    "Stop Reply", #selector(MainWindowController.stopAskReply(_:)), LibraryShortcuts.stopAskReply),
+                item("Stop All", #selector(AppDelegate.stopAllAskReplies(_:))),
+            ])
     }
 
     private static func appMenu(checksForUpdates: Bool) -> NSMenu {
@@ -97,16 +115,25 @@ enum MainMenu {
             ])
     }
 
-    private static func fileMenu() -> NSMenu {
-        menu(
-            "File",
-            [
+    private static func fileMenu(registry: LibrarySectionRegistry) -> NSMenu {
+        var items: [NSMenuItem] = []
+        if registry.showsNoteActions {
+            items += [
                 chordItem("Open Quickly…", #selector(AppDelegate.openQuickly(_:)), LibraryShortcuts.openQuickly),
                 item("New Folder…", #selector(AppDelegate.newLibraryFolder(_:))),
                 .separator(),
+            ]
+        }
+        items.append(
+            chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
+        )
+        if registry.shipped.contains(.ask) {
+            items.append(
                 chordItem(
-                    "Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash),
-            ])
+                    "Delete Immediately…", #selector(MainWindowController.deleteChatImmediately(_:)),
+                    LibraryShortcuts.deleteChatImmediately))
+        }
+        return menu("File", items)
     }
 
     /// The visible primary sections with Command-digits by position, the modes some visible section offers, Back and
