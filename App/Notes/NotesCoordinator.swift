@@ -737,7 +737,7 @@ import Synchronization
 }
 
 /// A discard's answer to "still wanted?", set by an open of the note and read inside the store's transaction.
-final class DiscardVeto: Sendable {
+nonisolated final class DiscardVeto: Sendable {
     private let vetoed = Mutex(false)
 
     func veto() { vetoed.withLock { $0 = true } }
