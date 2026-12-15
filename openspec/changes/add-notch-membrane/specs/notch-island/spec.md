@@ -1,0 +1,168 @@
+# Spec Delta: notch-island
+
+## ADDED Requirements
+
+### Requirement: The notch senses an approaching pointer
+On the notched built-in display where the island is allowed, Halo SHALL sense the pointer within the approach band, every point closer than 72 pt to the camera housing, through one approach window that covers the band's bounding box (the housing grown by 72 pt to the left, right and below, clipped to the screen) and carries one tracking area for motion, entry and exit. Its frame SHALL change only when the notch metrics change. No other display SHALL get an approach window.
+
+#### Scenario: Window size on this Mac
+- **GIVEN** a notch 185 pt wide and 32 pt tall centred at x 863.5 on a screen whose top edge is at y 1117
+- **WHEN** the approach window is placed
+- **THEN** its frame is x 699, y 1013, 329 pt wide and 104 pt tall
+
+#### Scenario: Pointer on an external display
+- **WHEN** the pointer moves on an external display
+- **THEN** no approach window exists there and Halo receives no event for that motion
+
+### Requirement: The approach window stays out of the way
+The approach window SHALL be a borderless, nonactivating panel at level 27 that never becomes key or main, joins all Spaces beside full-screen apps and outside the window cycle, uses a non-zero alpha fill no higher than 0.01, sets `sharingType` to none, registers no dragged types and is not an accessibility element.
+
+#### Scenario: Window properties
+- **WHEN** a hosted test inspects the approach window after each gate change
+- **THEN** it ignores mouse events, cannot become key or main, has an alpha above 0 and at most 0.01, and registers no dragged types
+
+### Requirement: The lower edge swells toward the pointer
+While the pointer is in the approach band, the notch's lower edge SHALL swell toward it by a closeness c that is 0 at the band's outer edge, 1 at the housing, and follows a smoothstep of the remaining distance. The swell SHALL be a Gaussian bump of at most 7 pt with a 26 pt sigma, centred on the pointer's x clamped away from the bottom corners, tapering to flat at the corners, at 35 percent while the pointer is level with the housing and full once it is 1.2 housing heights down.
+
+#### Scenario: Straight below the notch
+- **WHEN** the pointer is 36 pt directly below the housing's centre on this Mac
+- **THEN** the lower edge bulges 3.5 pt under the pointer, the right side leans out 2 pt and the left side 0.5 pt
+
+#### Scenario: Beside the notch in the menu bar
+- **WHEN** the pointer is in the menu bar 36 pt right of the housing, 15 pt below the screen's top edge
+- **THEN** the bulge is about 1.3 pt, centred 67.9 pt right of the notch axis, and the right side leans more than the left
+
+#### Scenario: Outside the band
+- **WHEN** the pointer is 72 pt or more from the housing
+- **THEN** nothing is drawn at the notch
+
+### Requirement: The sides lean toward the pointer
+With the same closeness, the side nearer the pointer SHALL lean out up to 4 pt and the far side up to 1 pt, and the ears and corners SHALL grow in with it, so the shape at closeness 0 is the housing alone. Nothing SHALL change above the housing's top edge.
+
+#### Scenario: Approach from the left
+- **WHEN** the pointer is 20 pt left of the housing and 10 pt below its lower edge
+- **THEN** the left side leans out more than the right side, and the ears grow in on both sides
+
+#### Scenario: First frame of an approach
+- **WHEN** the pointer enters the band at its outer edge
+- **THEN** the first drawn frame adds no ears and no visible black beyond the housing
+
+### Requirement: The membrane moves on one critically damped spring
+Every change of the swell, its centre, the lean, the ears and the corners SHALL move together on the `membrane` spring (0.24 s, no bounce), retargeted from the current position and velocity, without overshoot, wobble or flex. The bulge SHALL glide along with the pointer rather than jump. Keyframes SHALL be sampled at most once per display frame.
+
+#### Scenario: Pointer stops near the notch
+- **WHEN** the pointer moves into the band and stops
+- **THEN** the swell reaches its target within half a device pixel in about 0.2 s and never passes it
+
+#### Scenario: Pointer jumps across the axis
+- **WHEN** the pointer moves from 40 pt left of the axis to 40 pt right of it within the band
+- **THEN** the bulge's centre and the lean move across continuously, with no frame where the swell jumps
+
+### Requirement: Passing and parked pointers do not swell the notch
+A sample that the sweep filter classes as a pass (within the last 50 ms, horizontal speed over twice the vertical and over 150 pt/s) SHALL force closeness to 0. Only a motion sample that arrives after the latest shape or state change the pointer did not cause SHALL draw a swell; a pointer resting in the band when the island returns to rest SHALL draw nothing until it moves.
+
+#### Scenario: Sweep along the menu bar
+- **WHEN** the pointer crosses the band horizontally at 400 pt/s
+- **THEN** nothing swells
+
+#### Scenario: Parked through a dictation
+- **WHEN** the pointer rests in the band without moving while a dictation runs and the island returns to rest
+- **THEN** no swell appears until the pointer moves
+
+### Requirement: The membrane hands off to Aware unchanged
+The housing SHALL remain the sensor's: Aware, the dwell, the rest commit, a click and the dial SHALL be armed and decided exactly as without the membrane, and motion in the swell SHALL NOT arm them. When Aware commits, the shape SHALL move from the swell's current shape and velocity to Aware on Aware's `detent` spring. When Aware or the dial closes by pointer while the pointer is in the band, the shape SHALL return to the swell for the current pointer instead of to rest.
+
+#### Scenario: Reaching into the housing
+- **WHEN** the pointer approaches from below, enters the housing and slows
+- **THEN** the swell flattens into Aware's lean without a jump, at the same moment Aware would appear without the membrane
+
+#### Scenario: Leaving Aware downward
+- **WHEN** Aware retracts because the pointer left the housing downward and stays 20 pt below it
+- **THEN** the shape settles on the swell for that pointer, not on the bare housing
+
+### Requirement: Clicks pass through the approach band
+The approach window SHALL never take a click. Every click in the band outside the shape Halo is drawing SHALL reach the menu bar, status item or window underneath.
+
+#### Scenario: Menu title beside the notch
+- **WHEN** the pointer is in the band beside the housing, the notch is leaning toward it, and the user clicks a menu title there
+- **THEN** the menu opens and Halo receives no click
+
+#### Scenario: Click just outside the swell
+- **WHEN** the user clicks 2 pt below the drawn bulge, inside the band
+- **THEN** the click reaches the window underneath
+
+### Requirement: Only the drawn swell takes a click
+While the swell is drawn, the hull panel SHALL accept a click only inside the drawn shape, outside the housing (which stays the sensor's) and outside the covered menu bar bands, by the existing point-in-path test against the presented shape. A click on the swell SHALL open the dial as a click on the housing does.
+
+#### Scenario: Click on the swell
+- **WHEN** the user clicks the black bulge below the housing
+- **THEN** the dial opens as it does for a click on the housing
+
+#### Scenario: Lean over the menu bar
+- **WHEN** neither menu bar gap is known and the user clicks the black lean beside the housing in the menu bar
+- **THEN** the click reaches the status item or menu underneath
+
+### Requirement: The membrane respects open menus and held buttons
+On entering the band, Halo SHALL check once, off the main thread, whether a pop-up menu is on screen, and SHALL draw no swell until that answer arrives. A pop-up menu on screen, a mouse button held, or another app beginning menu tracking SHALL relax the swell and keep it flat until the pointer leaves the band and enters it again with no menu open. Halo SHALL NOT read the window list on every pointer sample.
+
+#### Scenario: Menu open while approaching
+- **WHEN** a menu bar menu is open and the pointer moves into the band
+- **THEN** nothing swells
+
+#### Scenario: Menu opened through the band
+- **WHEN** the notch is leaning toward the pointer and the user clicks a menu title beside it
+- **THEN** the swell relaxes and stays flat while the menu is open
+
+### Requirement: Where the membrane does not show
+The membrane SHALL NOT show, and the approach window SHALL be ordered out, when the notch opens only on click (a full-screen app, full-screen state unknown, an auto-hiding menu bar, or "Open the notch: On click"), with Reduce Motion on, while any other notch shape is drawn (capture wings from warming through Ready, Aware, the dial, the hub, a notch notice, the Ask ring), while Hide While Presenting is on, while Halo is hidden, on the lock screen, or when the island is not the surface.
+
+#### Scenario: Open the notch on click
+- **WHEN** "Open the notch" is On click and the pointer approaches the notch
+- **THEN** nothing swells, and a click on the housing still opens the dial
+
+#### Scenario: Reduce Motion
+- **WHEN** Reduce Motion is on and the pointer approaches the notch
+- **THEN** nothing swells and no approach window exists, and Aware still cross-fades when the pointer reaches the housing
+
+#### Scenario: Dictating
+- **WHEN** a dictation is capturing and the pointer moves into the band
+- **THEN** the capture wings keep their own hover behaviour and nothing swells
+
+### Requirement: The hotkey wins over the membrane
+The dictation hotkey SHALL preempt a drawn swell in the same frame, the capture wings growing from the swell's current shape, and the approach window SHALL be ordered out only after the first wing frame is on screen. A toast posted while only the swell is drawn SHALL play no outline cue.
+
+#### Scenario: Hotkey while the notch swells
+- **WHEN** the user presses the dictation key while the notch is swelling toward the pointer
+- **THEN** the capture wings grow from the current shape within two display frames and the swell does not return while capturing
+
+#### Scenario: Toast while the notch swells
+- **WHEN** a toast posts while only the swell is drawn
+- **THEN** the toast shows and the notch plays no cue on its outline
+
+### Requirement: The membrane costs nothing at rest
+At rest, and while the pointer is still or moves anywhere outside the approach band on any display, the island SHALL run no display link, timer, poll or mouse monitor and SHALL cause no wakeups beyond today's rest; the membrane SHALL add only the approach window and its one tracking area.
+
+#### Scenario: Pointer moving elsewhere
+- **WHEN** the pointer moves continuously for 60 s more than 72 pt from the housing
+- **THEN** Halo's CPU time and wakeups equal those with the membrane gate closed, within measurement noise
+
+### Requirement: The membrane's cost inside the band is bounded
+Inside the approach band Halo SHALL wake once per pointer event plus hull frames until the swell settles, SHALL install the hit tester's monitors only while the swell is drawn, and SHALL return to the rest cost within 0.5 s of the pointer leaving the band. Halo SHALL emit one `membraneStep` signpost in the `latency` category per retarget.
+
+#### Scenario: After leaving the band
+- **WHEN** the pointer leaves the band and 0.5 s pass
+- **THEN** no event monitor, display link or timer of the island is installed and the hull panel is ordered out
+
+### Requirement: Membrane accessibility and contrast
+The membrane SHALL post no announcement and change no accessibility value. Under Increase Contrast the swell SHALL carry Aware's 1 pt `border-hc-dark` lower edge along its drawn lower edge, faded in with closeness.
+
+#### Scenario: VoiceOver user approaches the notch
+- **WHEN** VoiceOver is running and the pointer moves into the band
+- **THEN** nothing is announced and the accessibility tree is unchanged
+
+### Requirement: The Open the notch row describes the membrane
+"Open the notch: On hover" SHALL include the membrane and "On click" SHALL turn it off; Halo SHALL NOT add a separate membrane toggle while the membrane's cost outside the band is zero. The On-hover footnote SHALL say that the notch leans toward the pointer as it approaches.
+
+#### Scenario: Reading the footnote
+- **WHEN** the user opens Settings › Dictation › Notch with Open the notch set to On hover and Show Halo Controls on its default ⌃⇧⌘N
+- **THEN** the footnote reads "Point at the notch, or press ⌃⇧⌘N, for Paste, Copy and more. As you approach, the notch leans toward the pointer. Full-screen apps and an auto-hiding menu bar always open on click."
