@@ -31,10 +31,13 @@ public struct HubModelFileSource: ModelFileSource {
     }
 
     /// An ephemeral session with no `URLCache`, so no model file or Hub response lands in `URLCache.shared`.
-    private static func uncachedConfiguration() -> URLSessionConfiguration {
+    /// `Accept-Language` is fixed to `en`, so a request does not carry the user's preferred languages and region
+    /// (CFNetwork would otherwise send them; the Privacy Policy's model download wording relies on this).
+    static func uncachedConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpAdditionalHeaders = ["Accept-Language": "en"]
         return configuration
     }
 

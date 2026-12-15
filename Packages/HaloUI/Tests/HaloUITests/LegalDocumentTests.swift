@@ -54,6 +54,49 @@ import Testing
         }
     }
 
+    @Test func sectionLinksKeepTheirAnchorAndHeadingsGetGitHubAnchors() {
+        let document = LegalDocument.parse(sample)
+        let links = document.blocks.flatMap(\.inlines).compactMap { inline -> LegalDocument.Link? in
+            if case .link(let link) = inline.style { return link }
+            return nil
+        }
+        #expect(links.contains { $0.target == .document("privacy") && $0.anchor == "what-leaves-your-mac" })
+        #expect(links.contains { $0.target == .document("terms") && $0.anchor == nil })
+        #expect(document.blocks.contains { $0.anchor == "what-leaves-your-mac" })
+        #expect(
+            LegalDocument.anchor(for: "Third-party models, components and services")
+                == "third-party-models-components-and-services")
+        #expect(
+            LegalDocument.anchor(for: "Ask, Halo's agent, and connected tools") == "ask-halos-agent-and-connected-tools"
+        )
+        let repeated = LegalDocument.parse("# T\n\n## Contact\n\n## Contact\n")
+        #expect(repeated.blocks.compactMap(\.anchor) == ["t", "contact", "contact-1"])
+    }
+
+    /// Every `privacy.md#x` and `terms.md#x` link in both bundled documents names a heading in that document, so a
+    /// section link inside Halo always lands somewhere (update-legal-terms, audit round 6, finding 6).
+    @Test func everyBundledSectionLinkResolvesToAHeading() throws {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var documents: [String: LegalDocument] = [:]
+        for name in ["privacy", "terms"] {
+            let text = try String(contentsOf: root.appending(path: "App/Resources/Legal/\(name).md"), encoding: .utf8)
+            documents[name] = LegalDocument.parse(text)
+        }
+        var checked = 0
+        for (name, document) in documents {
+            for inline in document.blocks.flatMap(\.inlines) {
+                guard case .link(let link) = inline.style, case .document(let target) = link.target,
+                    let anchor = link.anchor
+                else { continue }
+                checked += 1
+                let anchors = Set(documents[target]?.blocks.compactMap(\.anchor) ?? [])
+                #expect(anchors.contains(anchor), "\(name).md links to \(target).md#\(anchor)")
+            }
+        }
+        #expect(checked > 20)
+    }
+
     @Test func bundledPolicyDescribesThisBuild() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -64,14 +107,20 @@ import Testing
         let bundledTerms = try String(contentsOf: root.appending(path: "App/Resources/Legal/terms.md"), encoding: .utf8)
         #expect(privacy == bundledPrivacy)
         #expect(terms == bundledTerms)
+        // Storage details live in the Privacy Policy; the Terms say it in plain words and point there
+        // (update-legal-terms, audit round 2, finding 17).
+        #expect(privacy.contains("UserDefaults"))
+        #expect(privacy.contains("last transcript"))
+        #expect(privacy.contains("in memory"))
+        #expect(privacy.contains("keeps your dictations and their audio in an encrypted library on your Mac"))
+        #expect(privacy.contains("30 days unless you change it"))
+        #expect(privacy.contains("dictation history"))
+        let termsStorage =
+            "keeps your dictations, and their audio (by default for a shorter time), in an encrypted library"
+        #expect(terms.contains(termsStorage))
+        #expect(terms.contains("[Privacy Policy](privacy.md)"))
         for text in [privacy, terms] {
-            #expect(text.contains("UserDefaults"))
-            #expect(text.contains("last transcript"))
-            #expect(text.contains("in memory"))
             #expect(text.contains("encrypted library"))
-            #expect(text.contains("keeps your dictations and their audio in an encrypted library on your Mac"))
-            #expect(text.contains("30 days unless you change it"))
-            #expect(text.contains("dictation history"))
             #expect(text.contains("no recovery-key screen"))
             #expect(text.contains("Offline in Settings › Privacy pauses managed model downloads"))
             #expect(!text.contains("not written into that library"))
@@ -89,7 +138,7 @@ import Testing
         #expect(privacy.contains("while you speak"))
         #expect(privacy.contains("Halo never types recovered words into an app."))
         #expect(privacy.contains("**Keep dictations** is 30 days"))
-        #expect(privacy.contains("**Keep dictation audio** is Same as dictations"))
+        #expect(privacy.contains("**Keep dictation audio** is 7 days"))
         #expect(privacy.contains("**Delete All Dictations**"))
         #expect(privacy.contains("removes its words from the search index"))
         #expect(privacy.contains("local snapshots of your disk for up to 24 hours"))
@@ -104,9 +153,20 @@ import Testing
         #expect(!privacy.contains("it is not written into a note"))
         #expect(!privacy.contains("**Version history** would"))
         #expect(!privacy.contains("This build does not keep a dictation history."))
+        // No absolute promise that a crash cannot lose a dictation (audit round 6, finding 1).
+        #expect(!privacy.contains("cannot lose"))
         #expect(!privacy.contains("**Dictation history** would be kept"))
         #expect(!privacy.contains("**Dictation audio** would be kept"))
         #expect(terms.contains("[Keeping and deleting data](privacy.md#keeping-and-deleting-data)"))
+        // add-trash-everywhere D12, folded in by update-legal-terms D8: Trash for dictations is current, not
+        // planned, and the ways to erase sooner are named.
+        for words in ["Put Back", "Delete Immediately", "Delete Now", "Empty Trash", "Erase Immediately"] {
+            #expect(privacy.contains(words), "\(words)")
+        }
+        #expect(!privacy.contains("**Trash for dictations** is designed"))
+        #expect(terms.contains("a deleted item waits in Trash for up to 30 days"))
+        // add-notes-editor: Offline also stops remote images in notes.
+        #expect(privacy.contains("stops remote images in notes from loading"))
     }
 
     @Test func legalScopeRequirementDescribesTheCurrentBuild() throws {

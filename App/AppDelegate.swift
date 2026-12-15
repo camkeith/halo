@@ -1442,6 +1442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // A copy that failed its check is replaced through staging; otherwise the download starts or
                     // resumes the way Download Models does.
                     if case .failed = coordinator?.readiness[id] {
+                        onboardingInstalls?.unskip(id)
                         _ = coordinator?.redownload(id)
                         return
                     }
@@ -1452,6 +1453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 selfTests: selfTests,
                 languageModels: languageModels,
+                onboardingInstalls: onboardingInstalls,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()

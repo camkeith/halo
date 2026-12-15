@@ -54,6 +54,18 @@ import Testing
         }
     }
 
+    /// A space failure gives its kind only: the byte counts include the volume's free space, which the Privacy Policy
+    /// says Halo never stores or copies out (update-legal-terms, audit round 4, finding 5).
+    @Test func spaceFailureReportHasNoByteCounts() {
+        var inputs = Self.inputs
+        inputs.readiness[ModelRegistry.s1MiniQ4KM.id] = .failed(
+            .insufficientSpace(requiredBytes: 2_173_741_824, availableBytes: 1_500_000_000))
+        let text = DiagnosticsInputs.reportText(inputs)
+        #expect(text.contains("model.s1-mini-q4km=failed space\n"))
+        #expect(!text.contains("2173741824"))
+        #expect(!text.contains("1500000000"))
+    }
+
     @Test func reportHasTheCleanupCodeAndNoText() {
         var inputs = Self.inputs
         inputs.speech?.cleanup = .failed(description: "llama load failed at /Users/someone/Models")

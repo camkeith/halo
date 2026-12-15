@@ -60,7 +60,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
             self.needsLibrary = needsLibrary
         }
 
-        /// 30 days (synthesis section 11), audio with the dictation, every audio choice offered.
+        /// 30 days (synthesis section 11), audio for 7 days, every audio choice offered.
         public static let defaults = History(
             keep: defaultKeep, audio: defaultAudio, audioChoices: audioOptions.map(\.id))
     }
@@ -116,8 +116,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         "Stops model downloads and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
         "Model downloads. Halo downloads speech, cleanup, word boosting and meeting models from huggingface.co when "
-        + "you choose Download or Re-download."
-    public static let dataTitle = "On this Mac"
+        + "you choose Download or Re-download."    public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
     public static let personalizationLine =
         "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text Halo reads on "
@@ -131,8 +130,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         "Reset every Dictation setting (shortcuts, microphone, cleanup and learning included), the speech engine "
         + "choice, dictation history and Ask to their defaults? Web search turns off and its saved address and key "
         + "are removed. Your dictionary, snippets, chats and downloaded models stay, and Halo asks before deleting "
-        + "any dictation."
-    public static let policyTitle = "Privacy Policy"
+        + "any dictation."    public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
 
     public static let historyTitle = "Dictation history"
@@ -208,7 +206,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     ]
 
     public static let defaultKeep = "thirtyDays"
-    public static let defaultAudio = "sameAsDictations"
+    public static let defaultAudio = "sevenDays"
 
     /// "Delete 12 dictations older than 7 days now?"
     public static func shortenDictations(count: Int, window: String) -> String {
@@ -218,6 +216,16 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     /// "Delete the audio of 12 dictations older than 24 hours now? The text stays."
     public static func shortenAudio(count: Int, window: String) -> String {
         "Delete the audio of \(count) \(count == 1 ? "dictation" : "dictations") older than \(window) now? The text stays."
+    }
+
+    /// Reset Settings when it would delete both: "Delete 3 dictations older than 30 days, and the audio of 5 more
+    /// older than 7 days, now? The text of those 5 stays."
+    public static func shortenDictationsAndAudio(
+        count: Int, window: String, audioCount: Int, audioWindow: String
+    ) -> String {
+        "Delete \(count) \(count == 1 ? "dictation" : "dictations") older than \(window), and the audio of "
+            + "\(audioCount) more older than \(audioWindow), now? The text of "
+            + "\(audioCount == 1 ? "that one" : "those \(audioCount)") stays."
     }
 
     /// Until transcribed deletes the audio of every transcribed dictation.

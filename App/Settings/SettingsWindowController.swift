@@ -77,6 +77,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        var onboardingInstalls: OnboardingInstalls? = nil
         var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
@@ -114,6 +115,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     static var contentSize: NSSize {
         NSSize(width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight)
+    }
+
+    /// Removes downloaded models and marks each as removed, so the launch resume does not download it again.
+    static func removeModels(
+        _ ids: [ModelSpec.ID], using installs: OnboardingInstalls?, coordinator: (any ModelInstalling)?
+    ) async {
+        // Withhold the entire batch before a deletion can yield to the running install sequence.
+        for id in ids { installs?.skip(id) }
+        guard let remover = installs?.installer ?? coordinator else { return }
+        for id in ids { await remover.remove(id) }
     }
 
     /// A window over the panes; the live window, the snapshot fixtures and tests use it. `selectedIndex` 1 is Dictation.
@@ -799,8 +810,10 @@ private struct ModelsHost: View {
                 modelDownloadsOffline: sources.network?.isOffline ?? false),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
-                // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
-                download: { sources.coordinator?.requestDownload($0) },
+                download: { id in
+                    sources.onboardingInstalls?.unskip(id)
+                    sources.coordinator?.requestDownload(id)
+                },
                 verify: { id in
                     let coordinator = sources.coordinator
                     Task { await coordinator?.verify(id) }
@@ -1009,11 +1022,15 @@ struct PrivacyHost: View {
                     // launch's resume until downloaded again.
                     sources.removeModels(ModelRegistry.all.map(\.id))
                     let coordinator = sources.coordinator
+                    let installs = sources.onboardingInstalls
                     let llm = sources.languageModels
-                    let specs = ModelRegistry.meetings + (llm?.specs ?? [])
-                    for spec in llm?.specs ?? [] { llm?.removing(spec.id) }
+                    let languageSpecs = llm?.specs ?? []
+                    for spec in languageSpecs { llm?.removing(spec.id) }
                     Task {
-                        for spec in specs { await coordinator?.remove(spec.id) }
+                        // Only the setup models join the launch resume, so only they are marked as removed.
+                        await SettingsWindowController.removeModels(
+                            ModelRegistry.all.map(\.id), using: installs, coordinator: coordinator)
+                        for spec in languageSpecs { await coordinator?.remove(spec.id) }
                     }
                 },
                 resetSettings: { sources.resetSettings() },

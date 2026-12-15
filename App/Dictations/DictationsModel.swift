@@ -507,8 +507,11 @@ extension DictationsStore {
         if record.audioUnreadable || failedAudioID == record.id { return .unreadable }
         if record.hasAudio { return .available }
         guard record.state == .done else { return .unreadable }
-        // The window that deleted the audio is not stored, and the current setting may differ from it (QA F8).
-        return .deleted
+        if settings.audio == .untilTranscribed { return .deletedWhenTranscribed }
+        // A stored audio time the window does not offer is clamped to the window, as Settings shows it.
+        let shown = settings.audioChoices.contains(settings.audio) ? settings.audio : .sameAsDictations
+        let window = shown == .sameAsDictations ? settings.keep.title : shown.title
+        return .deletedAfter(window)
     }
 
     private func languageName(_ raw: String?) -> String? {
