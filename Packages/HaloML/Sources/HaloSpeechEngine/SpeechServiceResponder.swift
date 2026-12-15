@@ -71,10 +71,11 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
-    /// Never starts a load: the app follows loads already running with it (QA DIAG-5).
+    /// Never starts a load: a check waits with it (add-model-self-test D2 step 2) and the app follows loads already
+    /// running (QA DIAG-5).
     public func status(withReply reply: @escaping @Sendable (Data) -> Void) {
         Task {
-            let status = await engine.status
+            let status = await engine.currentStatus()
             reply((try? status.jsonData()) ?? Data())
         }
     }

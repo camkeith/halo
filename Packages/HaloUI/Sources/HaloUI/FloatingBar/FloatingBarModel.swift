@@ -30,6 +30,21 @@ public enum FloatingBarMotion {
     public static let streakWidths: (CGFloat, CGFloat, CGFloat) = (2.4, 1.4, 0.7)
     /// Push-to-talk shows the timer only after this long. Labeled modes show it at once.
     public static let pushToTalkTimer: TimeInterval = 5
+    /// Writing says why it is slow only after this long, so a normal dictation never shows the words
+    /// (add-model-self-test D16).
+    public static let gettingReadyDelay: TimeInterval = 1
+}
+
+/// Words the Writing state adds when a dictation waits on something the user should know about.
+public enum FloatingBarWritingNote: Equatable, Sendable {
+    /// The speech model is being prepared again after a macOS update (add-model-self-test D16, magic audit T23).
+    case afterMacOSUpdate
+
+    public var text: String {
+        switch self {
+        case .afterMacOSUpdate: "Getting ready after the macOS update"
+        }
+    }
 }
 
 /// What the bar is showing. `labeled` is toggle or hands-free; push-to-talk stays narrow.
@@ -62,13 +77,19 @@ public struct FloatingBarInput: Equatable, Sendable {
     public var at: Date
     /// Keep the live mark but omit the reading and controls for the hidden-status-item fallback.
     public var markOnly: Bool
+    /// The speech model is being prepared again after a macOS update, so a dictation that is Writing may take
+    /// longer (add-model-self-test D16).
+    public var gettingReady: Bool
 
-    public init(kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date, markOnly: Bool = false) {
+    public init(
+        kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date, markOnly: Bool = false, gettingReady: Bool = false
+    ) {
         self.kind = kind
         self.levelDBFS = levelDBFS
         self.reduceMotion = reduceMotion
         self.at = at
         self.markOnly = markOnly
+        self.gettingReady = gettingReady
     }
 }
 
@@ -83,6 +104,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var frozenElapsed: TimeInterval?
     public var finalizingSince: Date?
     public fileprivate(set) var markOnly = false
+    /// Words Writing adds after `FloatingBarMotion.gettingReadyDelay`; nil in every other state.
+    public var writingNote: FloatingBarWritingNote?
 
     public init(
         kind: FloatingBarKind = .hidden,
@@ -91,7 +114,8 @@ public struct FloatingBarModel: Equatable, Sendable {
         reduceMotion: Bool = false,
         startedAt: Date? = nil,
         frozenElapsed: TimeInterval? = nil,
-        finalizingSince: Date? = nil
+        finalizingSince: Date? = nil,
+        writingNote: FloatingBarWritingNote? = nil
     ) {
         self.kind = kind
         self.fill = fill
@@ -100,16 +124,23 @@ public struct FloatingBarModel: Equatable, Sendable {
         self.startedAt = startedAt
         self.frozenElapsed = frozenElapsed
         self.finalizingSince = finalizingSince
+        self.writingNote = writingNote
     }
 
     public static let hidden = FloatingBarModel()
 
     /// The state's size before any timer passes an hour.
-    public var size: CGSize { FloatingBarFrame.size(for: kind) }
+    public var size: CGSize { noteSize ?? FloatingBarFrame.size(for: kind) }
+
+    /// Writing with words takes the notice width at bar height (add-model-self-test D16).
+    private var noteSize: CGSize? {
+        guard case .writing = kind, writingNote != nil else { return nil }
+        return CGSize(width: FloatingBarFrame.noticeSize.width, height: FloatingBarFrame.barHeight)
+    }
 
     /// The bar's size at `date`: a labeled bar widens once its timer reads h:mm:ss.
     public func size(at date: Date) -> CGSize {
-        FloatingBarFrame.size(for: kind, pastAnHour: elapsed(at: date) >= FloatingBarFrame.hour)
+        noteSize ?? FloatingBarFrame.size(for: kind, pastAnHour: elapsed(at: date) >= FloatingBarFrame.hour)
     }
 
     /// The notice on the card, or nil when the bar shows a dictation.
@@ -141,7 +172,7 @@ public struct FloatingBarModel: Equatable, Sendable {
         guard !markOnly else { return nil }
         return switch kind {
         case .listening(let labeled): labeled ? "Listening" : nil
-        case .writing(let labeled): labeled ? "Writing" : nil
+        case .writing(let labeled): writingNote?.text ?? (labeled ? "Writing" : nil)
         case .paused: "Paused"
         case .ready, .notice, .hidden: nil
         }
@@ -150,7 +181,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var accessibilityLabel: String {
         switch kind {
         case .listening: "Listening"
-        case .writing: "Writing"
+        case .writing: writingNote.map { "Writing. \($0.text)" } ?? "Writing"
         case .paused: "Dictation paused"
         case .ready: "Text inserted"
         case .notice(let notice):
@@ -161,7 +192,8 @@ public struct FloatingBarModel: Equatable, Sendable {
 
     public var usesNarrowWidth: Bool {
         switch kind {
-        case .listening(false), .writing(false), .ready(false): true
+        case .writing(false): writingNote == nil
+        case .listening(false), .ready(false): true
         default: false
         }
     }
@@ -362,6 +394,7 @@ public enum FloatingBarReducer {
         var next = model
         next.reduceMotion = input.reduceMotion
         next.markOnly = input.markOnly
+        next.writingNote = nil
         let fraction = fillFraction(input.levelDBFS)
         switch input.kind {
         case .idle:
@@ -397,6 +430,9 @@ public enum FloatingBarReducer {
             if waited + 0.000_000_1 >= FloatingBarMotion.writingDelay {
                 next.kind = .writing(labeled: labeled)
                 next.showStreak = !input.reduceMotion
+                if input.gettingReady, waited + 0.000_000_1 >= FloatingBarMotion.gettingReadyDelay {
+                    next.writingNote = .afterMacOSUpdate
+                }
             } else {
                 next.kind = .listening(labeled: labeled)
                 next.showStreak = false

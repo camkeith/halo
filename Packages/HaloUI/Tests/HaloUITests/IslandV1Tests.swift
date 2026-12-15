@@ -370,3 +370,53 @@ import Testing
         #expect(!IslandDragPolicy.dragWakesNotch)
     }
 }
+
+/// Writing says why after a macOS update (add-model-self-test D16, magic audit T23).
+@Suite struct IslandGettingReadyTests {
+    private func writing() -> IslandMachine {
+        var machine = IslandMachine()
+        machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: "Notes"))
+        machine.handle(.release(over150ms: true))
+        return machine
+    }
+
+    @Test func writingSaysWhy() {
+        var machine = writing()
+        #expect(machine.accessibilityValue == "Writing")
+        let before = machine
+        let step = machine.handle(.gettingReady)
+        #expect(step.capture == .writing)
+        #expect(step.token == .none)
+        #expect(before != machine)
+        #expect(machine.accessibilityValue == "Writing, getting ready after the macOS update")
+    }
+
+    @Test func onlyWritingTakesTheWords() {
+        var machine = IslandMachine()
+        machine.handle(.gettingReady)
+        #expect(machine.gettingReady == false)
+        machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: nil))
+        machine.handle(.gettingReady)
+        #expect(machine.accessibilityValue == "Listening")
+    }
+
+    @Test func theWordsEndWithWriting() {
+        var machine = writing()
+        machine.handle(.gettingReady)
+        machine.handle(.pasteDispatched(appName: "Notes"))
+        #expect(machine.gettingReady == false)
+        #expect(machine.accessibilityValue == "Text inserted")
+    }
+
+    /// Hide Halo keeps the words for Show Halo while the same dictation still writes, and drops them when it ends.
+    @Test func hidingKeepsTheWordsOnlyWhileWriting() {
+        var machine = writing()
+        machine.handle(.hide)
+        machine.handle(.gettingReady)
+        machine.handle(.show)
+        #expect(machine.accessibilityValue == "Writing, getting ready after the macOS update")
+        machine.handle(.hide)
+        machine.handle(.ended)
+        #expect(machine.gettingReady == false)
+    }
+}

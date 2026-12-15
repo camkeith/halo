@@ -75,8 +75,11 @@
         static let s1Mini = ModelRegistry.s1MiniQ4KM
         static let storeFolder = URL(filePath: "/Models")
 
-        static func row(_ spec: ModelSpec, _ readiness: ModelReadiness?, consent: Bool = true) -> LedgerRow {
-            LedgerRow.make(spec: spec, readiness: readiness, consent: consent, meter: nil, engine: .ready)
+        static func row(
+            _ spec: ModelSpec, _ readiness: ModelReadiness?, consent: Bool = true,
+            check: ModelCheckPhase? = .passed(milliseconds: nil, engine: nil), route: CheckRoute = .none
+        ) -> LedgerRow {
+            LedgerRow.make(spec: spec, readiness: readiness, consent: consent, meter: nil, check: check, route: route)
         }
 
         /// A download at a fixed 38.2 MB/s, with the time left that rate gives.
@@ -92,13 +95,30 @@
         /// 412.3 of 632.2 MB at 38.2 MB/s, 0:06 left.
         static var ultraDownloading: LedgerRow { downloadingRow(ultra, completed: 412_300_000) }
 
-        static var ultraLoading: LedgerRow {
-            LedgerRow.make(spec: ultra, readiness: .ready(storeFolder), consent: true, meter: nil, engine: .loading)
+        // Model checks on this Mac (add-model-self-test D8, D15). A running check began 7 s ago, so its row shows
+        // the travelling segment and the elapsed timer; snapshots draw the segment frozen at its first frame.
+        static let v2 = ModelRegistry.parakeetV2
+        static var checkStart: Date { Date() - 7 }
+
+        static func checked(_ spec: ModelSpec, _ check: ModelCheckPhase, route: CheckRoute = .none) -> LedgerRow {
+            row(spec, .ready(storeFolder), check: check, route: route)
         }
 
-        static var ultraEngineFailed: LedgerRow {
-            LedgerRow.make(spec: ultra, readiness: .ready(storeFolder), consent: true, meter: nil, engine: .failed)
+        static var ultraQueued: LedgerRow { checked(ultra, .queued) }
+        static var ultraChecking: LedgerRow { checked(ultra, .checking(since: checkStart)) }
+        static var ultraPassed: LedgerRow { checked(ultra, .passed(milliseconds: 70, engine: .ultra)) }
+        static var s1MiniQueued: LedgerRow { checked(s1Mini, .queued) }
+        static var s1MiniChecking: LedgerRow { checked(s1Mini, .checking(since: checkStart)) }
+        static var s1MiniPassed: LedgerRow { checked(s1Mini, .passed(milliseconds: 190, engine: nil)) }
+        static var v2Checking: LedgerRow { checked(v2, .checking(since: checkStart)) }
+        static var v2Passed: LedgerRow { checked(v2, .passed(milliseconds: 90, engine: .parakeetV2)) }
+
+        /// Parakeet Ultra's check failed with `failure`; `route` is what dictation does about it (D9).
+        static func ultraCheckFailed(_ failure: ModelSelfTestFailure, route: CheckRoute = .none) -> LedgerRow {
+            checked(ultra, .failed(failure), route: route)
         }
+
+        static var ultraEngineFailed: LedgerRow { ultraCheckFailed(.loadFailed) }
 
         static var ultraDownloadFailed: LedgerRow {
             row(ultra, .failed(.download(description: "offline")))
@@ -107,11 +127,36 @@
         static var notDownloaded: [LedgerRow] { [row(ultra, nil, consent: false), row(s1Mini, nil, consent: false)] }
         static var downloading: [LedgerRow] { [ultraDownloading, row(s1Mini, nil)] }
         static var verifying: [LedgerRow] { [row(ultra, .verifying), row(s1Mini, nil)] }
-        static var loading: [LedgerRow] {
-            [ultraLoading, downloadingRow(s1Mini, completed: 96_400_000)]
-        }
-        static var ready: [LedgerRow] { [row(ultra, .ready(storeFolder)), row(s1Mini, .ready(storeFolder))] }
+        static var checking: [LedgerRow] { [ultraChecking, s1MiniQueued] }
+        static var ready: [LedgerRow] { [ultraPassed, s1MiniPassed] }
         static var failed: [LedgerRow] { [ultraDownloadFailed, row(s1Mini, nil)] }
+        /// Ultra didn't pass; Parakeet v2 passed, so dictation routes around Ultra to it.
+        static var checkFailedFallbackPassed: [LedgerRow] {
+            [
+                ultraCheckFailed(.transcriptMismatch, route: .routed(engine: .parakeetV2, seconds: 0.09)),
+                s1MiniPassed, v2Passed,
+            ]
+        }
+        /// Ultra couldn't start and nothing later passed: "Use Apple Speech" with Check Again.
+        static var checkFailedApple: [LedgerRow] {
+            [ultraCheckFailed(.loadFailed, route: .offer(.appleSpeech)), s1MiniPassed]
+        }
+        /// Ultra didn't pass and no fallback is available: Check Again only.
+        static var checkFailedNoFallback: [LedgerRow] { [ultraCheckFailed(.transcriptMismatch), s1MiniPassed] }
+        /// "Use Apple Speech" was pressed: its check runs on Ultra's failed row.
+        static var fallbackChecking: [LedgerRow] {
+            [
+                ultraCheckFailed(
+                    .transcriptMismatch, route: .fallbackChecking(engine: .appleSpeech, since: checkStart)),
+                s1MiniPassed,
+            ]
+        }
+        /// Ultra and the Apple Speech fallback both failed.
+        static var fallbackFailed: [LedgerRow] {
+            [ultraCheckFailed(.transcriptMismatch, route: .alsoFailed(.appleSpeech)), s1MiniPassed]
+        }
+        /// S1-mini didn't pass, so cleanup stays on the rules (D10).
+        static var cleanupCheckFailed: [LedgerRow] { [ultraPassed, checked(s1Mini, .failed(.cleanupFailed))] }
 
         // MARK: Onboarding inputs (design.md D13, D15)
 
@@ -448,7 +493,9 @@
             tryIt(.waitingForModel(.notDownloaded), ledger: notDownloaded)
         }
         static var tryEngineFailed: OnboardingInputs {
-            tryIt(.waitingForModel(.engineFailed), ledger: [ultraEngineFailed, row(s1Mini, .ready(storeFolder))])
+            tryIt(
+                .waitingForModel(.engineFailed(engine: ultra.displayName, failure: .couldNotStart)),
+                ledger: [ultraEngineFailed, row(s1Mini, .ready(storeFolder))])
         }
         static var tryReady: OnboardingInputs { tryIt(.ready) }
         /// The Microphone is allowed but no input device is connected.
@@ -488,7 +535,23 @@
                 .result(
                     text: transcript, hallmark: TryPhase.hallmark(engine: engine, seconds: latency),
                     caption: TryPhase.fallbackCaption(engine: engine)),
-                ledger: [ultraLoading, row(s1Mini, .ready(storeFolder))])
+                ledger: [ultraQueued, row(s1Mini, .ready(storeFolder))])
+        }
+
+        /// Try it waits while Parakeet Ultra's check runs on the plate (add-model-self-test D9).
+        static var tryChecking: OnboardingInputs {
+            tryIt(.waitingForModel(.loading(engine: ultra.displayName)), ledger: checking)
+        }
+        /// Parakeet v2 is chosen in Settings, so Try it waits for its check.
+        static var tryWaitingV2: OnboardingInputs {
+            tryIt(
+                .waitingForModel(.loading(engine: v2.displayName)), ledger: [ultraPassed, s1MiniPassed, v2Checking])
+        }
+        /// Ultra didn't pass and Apple Speech is offered, so "Use Apple Speech" is Try it's primary action.
+        static var tryCheckFailedFallback: OnboardingInputs {
+            tryIt(
+                .waitingForModel(.engineFailed(engine: ultra.displayName, failure: .didNotPass)),
+                ledger: [ultraCheckFailed(.transcriptMismatch, route: .offer(.appleSpeech)), s1MiniPassed])
         }
 
         /// The ledger's states, shown on the Microphone step.
@@ -583,6 +646,13 @@
 
         static var complete: OnboardingInputs {
             inputs(.complete, granted, ledger: ready) {
+                $0.fastestTest = latency
+                $0.anywhereResult = .tested(seconds: anywhereLatency)
+            }
+        }
+        /// S1-mini's check still runs when the user reaches Complete.
+        static var completeCheckPending: OnboardingInputs {
+            inputs(.complete, granted, ledger: [ultraPassed, s1MiniChecking]) {
                 $0.fastestTest = latency
                 $0.anywhereResult = .tested(seconds: anywhereLatency)
             }

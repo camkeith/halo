@@ -122,7 +122,8 @@ import Testing
         popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
         dialPinned: @escaping @MainActor (Bool) -> Void = { _ in },
         copyRow: @escaping @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in },
-        perform: @escaping @MainActor (DialAction) -> Bool = { _ in false }
+        perform: @escaping @MainActor (DialAction) -> Bool = { _ in false },
+        gettingReady: @escaping @MainActor () -> Bool = { false }
     ) {
         let canvas = canvas
         let log = AnnouncementLog()
@@ -155,6 +156,7 @@ import Testing
         deps.copyRow = copyRow
         deps.perform = perform
         deps.download = download
+        deps.gettingReady = gettingReady
         if let gaps { deps.gapsPeriodic = { gaps.setPeriodic($0) } }
         host = IslandHost(deps)
         var snapshot = IslandHost.Snapshot()

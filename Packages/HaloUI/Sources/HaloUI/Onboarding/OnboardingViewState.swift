@@ -54,17 +54,27 @@ public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
     }
 }
 
-/// Why Try it waits for the speech engine, from the ledger (design.md D10 "Readiness").
-public enum WaitReason: String, Sendable, Equatable, CaseIterable {
-    case notDownloaded, downloading, loading, downloadFailed, engineFailed
+/// Why Try it waits for the speech engine, from the ledger (design.md D10 "Readiness"). `engine` is the display
+/// name of the engine Try it will use, so the line matches its ledger row (add-model-self-test D9).
+public enum WaitReason: Sendable, Equatable {
+    /// How the engine's check failed: `couldNotStart` for a load failure or timeout, `didNotPass` for the rest.
+    public enum Failure: Sendable, Equatable, CaseIterable {
+        case couldNotStart, didNotPass
+    }
+
+    case notDownloaded, downloading
+    case loading(engine: String)
+    case downloadFailed
+    case engineFailed(engine: String, failure: Failure)
 
     public var line: String {
         switch self {
         case .notDownloaded: "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."
         case .downloading: "Waiting for the speech model to finish downloading."
-        case .loading: "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."
+        case .loading(let engine): "\(engine) is starting on this Mac. The first start takes up to a minute."
         case .downloadFailed: "The speech model didn't download. Try Again starts the download again."
-        case .engineFailed: "Parakeet Ultra couldn't start."
+        case .engineFailed(let engine, .couldNotStart): "\(engine) couldn't start on this Mac."
+        case .engineFailed(let engine, .didNotPass): "\(engine) didn't pass its check on this Mac."
         }
     }
 }
@@ -79,8 +89,8 @@ public enum TryPhase: Sendable, Equatable {
     /// `level` in dBFS, `elapsed` in seconds.
     case listening(level: Double, elapsed: Double, handsFree: Bool)
     case writing
-    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra;
-    /// `spoken` the words as spoken when cleanup changed them, shown under the result (add-dictation-cleanup D15).
+    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` while
+    /// Ultra loads; `spoken` the words as spoken when cleanup changed them, shown under the result (add-dictation-cleanup D15).
     case result(text: String, hallmark: String, caption: String?, spoken: String? = nil)
     /// One of the three message lines below.
     case message(String)
@@ -179,19 +189,27 @@ public struct AnywherePanelContent: Sendable, Equatable {
     public static let backToHaloTitle = "Back to Halo"
 }
 
-/// One model on the plate's ledger (design.md D8).
+/// One model on the plate's ledger (design.md D8; the check states are add-model-self-test D8).
 public struct LedgerRow: Sendable, Equatable, Identifiable {
     public enum Phase: Sendable, Equatable {
         case notDownloaded(totalBytes: Int64)
+        /// The download is queued.
         case queued(totalBytes: Int64)
         case downloading(completed: Int64, total: Int64, bytesPerSecond: Double?, secondsLeft: Double?)
         case verifying
-        case loading
+        /// Verified, waiting for its check on this Mac.
+        case checkQueued
+        /// The check's own work began at `since`.
+        case checking(since: Date)
         case ready(hallmark: String)
+        /// The download failed: Try Again downloads again.
         case failed(message: String)
+        /// The files are verified but the model did not pass its check: Check Again, and the fallback button when
+        /// `fallbackTitle` is set. `fallbackChecking` is when the fallback's own check began, while it runs.
+        case checkFailed(message: String, fallbackTitle: String?, fallbackChecking: Date?)
     }
 
-    /// The model id, passed back to `retryModel` and `toggleModel`.
+    /// The model id, passed back to `retryModel`, `toggleModel`, `checkModelAgain` and `useFallback`.
     public var id: String
     public var name: String
     public var phase: Phase
@@ -199,13 +217,73 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
     public var role: String
     /// Whether this not-yet-downloaded model is in the checklist selection.
     public var checked: Bool
+    /// Seconds a passed check measured on this Mac; nil when nothing was measured.
+    public var seconds: Double?
+    /// The check timed the cleanup model's answer rather than end of speech to text.
+    public var cleanup: Bool
+    /// The row keeps its sentence but shows no Check Again or fallback button, because the step's own buttons
+    /// offer them (Try it while it waits on this row's failed check).
+    public var actionsHidden = false
 
-    public init(id: String, name: String, phase: Phase, role: String = "", checked: Bool = true) {
+    public init(
+        id: String, name: String, phase: Phase, role: String = "", checked: Bool = true, seconds: Double? = nil,
+        cleanup: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.phase = phase
         self.role = role
         self.checked = checked
+        self.seconds = seconds
+        self.cleanup = cleanup
+    }
+
+    /// "0.07 s": the measured time of a ready row.
+    public var measured: String? {
+        guard case .ready = phase, let seconds else { return nil }
+        return ModelCheckCopy.seconds(seconds)
+    }
+
+    /// The help tag of a ready row with a measured time.
+    public var help: String? {
+        guard case .ready = phase, let seconds else { return nil }
+        return ModelCheckCopy.passedHelp(seconds: seconds, cleanup: cleanup)
+    }
+
+    /// When the row draws the check track: its own check, or its fallback's while that runs.
+    public var checkingSince: Date? {
+        switch phase {
+        case .checking(let since): since
+        case .checkFailed(_, _, let fallback?): fallback
+        default: nil
+        }
+    }
+
+    /// The control on the row's trailing side: a failed download offers Try Again (download again), a failed
+    /// check offers Check Again and never Try Again, and a model on this Mac offers removal, with the check glyph
+    /// once it is ready.
+    public enum Control: Sendable, Equatable {
+        case none, tryAgain, checkAgain
+        /// The glyph says where the model stands: the ready check only once its check passed, the pending glyph while
+        /// it waits or is checked.
+        case remove(HealthStatus)
+    }
+
+    public var control: Control {
+        if actionsHidden { return .none }
+        return switch phase {
+        case .failed: .tryAgain
+        case .checkFailed: .checkAgain
+        case .ready: .remove(.ready)
+        case .checkQueued, .checking: .remove(.pending)
+        case .notDownloaded, .queued, .downloading, .verifying: .none
+        }
+    }
+
+    /// The fallback button's title, while no fallback check is running.
+    public var fallbackTitle: String? {
+        guard !actionsHidden, case .checkFailed(_, let title?, nil) = phase else { return nil }
+        return title
     }
 
     /// A checkbox row: the model is not downloaded yet, so the list button is its only download control.
@@ -235,15 +313,16 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
             ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
     }
 
-    /// The Martian Mono status line; nil when the row shows a hallmark or a failure sentence instead.
+    /// The Martian Mono status line: "ready · 0.07 s" (or "ready") over the hallmark; nil while a check is queued
+    /// or running (the track and the timer show it) and when the row shows a failure sentence instead.
     public var statusText: String? {
         switch phase {
         case .notDownloaded(let total), .queued(let total): Self.megabytes(total)
         case .downloading(let completed, let total, _, _):
             "\(String(format: "%.1f", Double(completed) / 1_000_000)) / \(Self.megabytes(total))"
         case .verifying: "verifying SHA-256"
-        case .loading: "loading"
-        case .ready, .failed: nil
+        case .ready: measured.map { "ready · \($0)" } ?? "ready"
+        case .checkQueued, .checking, .failed, .checkFailed: nil
         }
     }
 
@@ -267,38 +346,30 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
         case .queued(let total): "Queued, \(Self.megabytes(total))"
         case .downloading: [statusText, rateText].compactMap { $0 }.joined(separator: ", ")
         case .verifying: "Verifying SHA-256"
-        case .loading: "Loading"
-        case .ready(let hallmark): hallmark
+        case .checkQueued: ModelCheckCopy.waiting
+        case .checking: ModelCheckCopy.checking
+        case .ready(let hallmark): help ?? hallmark
         case .failed(let message): message
+        case .checkFailed(let message, _, _): message
         }
     }
 
-    /// The files are on this Mac: verified, or the engine is starting from those files.
+    /// The files are on this Mac: verified, waiting for or in their check, or ready.
     public var isDownloaded: Bool {
         switch phase {
-        case .ready, .loading: true
+        case .ready, .checkQueued, .checking, .checkFailed: true
         default: false
-        }
-    }
-
-    /// The glyph beside the remove control: the ready check only once the model is ready; a model that is still
-    /// loading shows the pending glyph. Nil when the row has no remove control.
-    public var removalStatus: HealthStatus? {
-        switch phase {
-        case .ready: .ready
-        case .loading: .pending
-        default: nil
         }
     }
 
     /// The icon-only remove control's tooltip; the ellipsis says a confirmation follows.
     public var removeHelp: String { "Remove \(name)\u{2026}" }
 
-    /// Posted when the row changes to it: download completion and failures.
+    /// Posted when the row changes to it: completion, a passed check and failures.
     public var announcement: String? {
         switch phase {
         case .ready: "\(name) is ready."
-        case .failed(let message): message
+        case .failed(let message), .checkFailed(let message, _, _): message
         default: nil
         }
     }
@@ -345,6 +416,9 @@ public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
     case getStarted, downloadLater, allowMicrophone, waitingForMacOS, `continue`, openSoundSettings
     case openSystemSettings, notNow, allowAllApps, keepChosenApps, quitAndReopen, skip, tryAgain, openHalo
     case holdToTalk, openKeyboardSettings, downloadModels, openPracticeNote, allowTyping
+    /// Try it's engine failed its check (add-model-self-test D9). `useFallback` shows the fallback's own title
+    /// ("Use Apple Speech") through `primaryTitle`.
+    case checkAgain, useFallback
 
     public var title: String {
         switch self {
@@ -367,6 +441,8 @@ public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
         case .downloadModels: "Download Models"
         case .openPracticeNote: "Open a Practice Note"
         case .allowTyping: "Allow Typing"
+        case .checkAgain: ModelCheckCopy.checkAgainTitle
+        case .useFallback: "Use Another Engine"
         }
     }
 }
@@ -599,6 +675,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
+            if case .waitingForModel(.engineFailed) = tryPhase { return "The speech model needs another try." }
             if dictationKeyBlockedByVoiceOver { return "Try dictation here." }
             return "Hold \(keyName) and say hello."
         case .shortcuts:
@@ -909,7 +986,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch tryPhase {
             case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
             case .noInputDevice: return .openSoundSettings
-            case .waitingForModel(.engineFailed), .waitingForModel(.downloadFailed), .message: return .tryAgain
+            case .waitingForModel(.engineFailed): return tryFallback == nil ? .checkAgain : .useFallback
+            case .waitingForModel(.downloadFailed), .message: return .tryAgain
             case .waitingForModel(.notDownloaded): return .downloadModels
             case .result: return .continue
             case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
@@ -970,6 +1048,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch tryPhase {
             case .listening, .writing: return []
             case .result: return [.tryAgain]
+            case .waitingForModel(.engineFailed) where tryFallback != nil: return [.skip, .checkAgain]
             default: return [.skip]
             }
         case .shortcuts:
@@ -1001,7 +1080,29 @@ public struct OnboardingViewState: Sendable, Equatable {
         switch primaryButton {
         case .holdToTalk: holdToTalkTitle
         case .downloadModels: selectedDownloadTitle
+        case .useFallback: tryFallback?.fallbackTitle
         default: primaryButton?.title
+        }
+    }
+
+    /// The ledger row whose fallback Try it offers: the row of the engine Try it waits on, when its check failed
+    /// and a fallback button is offered (add-model-self-test D9). Its fallback is then Try it's primary action.
+    public var tryFallback: LedgerRow? {
+        guard currentStep == .tryIt, case .waitingForModel(.engineFailed(let engine, _)) = tryPhase else { return nil }
+        return ledger.first { $0.name == engine && $0.fallbackTitle != nil }
+    }
+
+    /// The ledger as the plate draws it. While Try it waits on a failed check, its footer offers Check Again and the
+    /// fallback, so that row keeps its sentence and drops its own buttons: each action shows once.
+    public var plateLedger: [LedgerRow] {
+        guard currentStep == .tryIt, case .waitingForModel(.engineFailed(let engine, _)) = tryPhase else {
+            return ledger
+        }
+        return ledger.map { row in
+            guard row.name == engine, case .checkFailed = row.phase else { return row }
+            var row = row
+            row.actionsHidden = true
+            return row
         }
     }
 
@@ -1136,7 +1237,12 @@ public struct OnboardingActions: Sendable {
     public var toggleRecording: @MainActor @Sendable () -> Void
     public var cancelRecording: @MainActor @Sendable () -> Void
     public var tryAgain: @MainActor @Sendable () -> Void
+    /// A ledger row's Try Again after a failed download: downloads the model again.
     public var retryModel: @MainActor @Sendable (String) -> Void
+    /// A ledger row's Check Again after a failed check (add-model-self-test D8).
+    public var checkModelAgain: @MainActor @Sendable (String) -> Void
+    /// The fallback button of the failed model with this id (add-model-self-test D9).
+    public var useFallback: @MainActor @Sendable (String) -> Void
     /// Confirmed removal of a downloaded model.
     public var removeModel: @MainActor @Sendable (String) -> Void
     /// The checklist and Try it's download primary. Downloads only the checked models.
@@ -1168,6 +1274,8 @@ public struct OnboardingActions: Sendable {
         cancelRecording: @escaping @MainActor @Sendable () -> Void = {},
         tryAgain: @escaping @MainActor @Sendable () -> Void = {},
         retryModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        checkModelAgain: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        useFallback: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         removeModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadModels: @escaping @MainActor @Sendable () -> Void = {},
         toggleModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -1191,6 +1299,8 @@ public struct OnboardingActions: Sendable {
         self.cancelRecording = cancelRecording
         self.tryAgain = tryAgain
         self.retryModel = retryModel
+        self.checkModelAgain = checkModelAgain
+        self.useFallback = useFallback
         self.removeModel = removeModel
         self.downloadModels = downloadModels
         self.toggleModel = toggleModel
@@ -1203,14 +1313,17 @@ public struct OnboardingActions: Sendable {
     }
 
     /// Runs a button's action: named buttons run their own action, the rest the step's primary or secondary.
-    @MainActor public func perform(_ button: OnboardingButton, asPrimary: Bool) {
+    /// Try it's Check Again runs `tryAgain`, which checks the engine Try it waits on again; `useFallback` needs
+    /// the failed model's id (`OnboardingViewState.tryFallback`).
+    @MainActor public func perform(_ button: OnboardingButton, asPrimary: Bool, modelID: String? = nil) {
         switch button {
         case .notNow, .skip: notNow()
         case .keepChosenApps: keepChosenApps()
         case .quitAndReopen: quitAndReopen()
         case .openSoundSettings: openSoundSettings()
         case .openKeyboardSettings: openKeyboardSettings()
-        case .tryAgain: tryAgain()
+        case .tryAgain, .checkAgain: tryAgain()
+        case .useFallback: if let modelID { useFallback(modelID) }
         case .holdToTalk: toggleRecording()
         case .downloadModels: downloadModels()
         case .waitingForMacOS: break

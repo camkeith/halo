@@ -38,6 +38,10 @@ private final class GuardState: Sendable {
 /// (add-llm-service D9, D12).
 @MainActor @Observable public final class ResourceCoordinator {
     public private(set) var readiness: [ModelSpec.ID: ModelReadiness]
+    /// How many installs of each model completed as `.ready` in this process: a fresh install, a repair, or a
+    /// Re-download. `refresh()` and `verify(_:)` never change it, nor does `install(_:)` returning early for a model
+    /// that is already ready (add-model-self-test D6).
+    public private(set) var installCompletions: [ModelSpec.ID: Int] = [:]
 
     /// One queued download; `paused` entries wait for `resume(_:)`.
     private struct QueueEntry: Codable, Equatable {
@@ -183,7 +187,10 @@ private final class GuardState: Sendable {
             installs[id] = nil
             // A paused download stops like a cancelled one and reads its queue state instead of `.missing`.
             if outcome == .missing, let queued = queuedReadiness(id) { outcome = queued }
-            if self.epochs[id] == epoch { set(outcome, for: id) }
+            if self.epochs[id] == epoch {
+                set(outcome, for: id)
+                if case .ready = outcome { installCompletions[id, default: 0] += 1 }
+            }
             installEnded(id)
         }
         installs[id] = (token, task)

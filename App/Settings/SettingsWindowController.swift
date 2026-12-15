@@ -41,6 +41,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var dictationRunning: @MainActor () -> Bool
         var inactiveSeconds: @MainActor () -> TimeInterval
         var environment: @MainActor () -> InputEnvironment
+        /// The speech service's latest status, whoever read it (observable through `LatestSpeechStatus`).
+        var speech: @MainActor () -> SpeechServiceStatus?
         /// Asks the speech service for its status and starts any load not running yet (`prepare`).
         var fetchSpeech: @MainActor () async -> SpeechServiceStatus?
         /// Reads the speech service's status without starting a load, to follow loads already running (`status`).
@@ -63,6 +65,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var removeModels: @MainActor ([ModelSpec.ID]) -> Void
         var downloadChoice: DownloadChoice
         var coordinator: ResourceCoordinator?
+        /// Each model's check on this Mac (observable; add-model-self-test D8). Nil in a test host.
+        var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
         var ask: AskSettingsHost.Sources? = nil
@@ -162,7 +166,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.sources = sources
         super.init()
         let coordinator = sources.coordinator
-        let live = live
         let boosting = ModelRegistry.parakeetCtc110m.id
         dictionary = DictionaryPaneModel(
             environment: DictionaryPaneModel.Environment(
@@ -170,7 +173,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 language: { sources.settings.language },
                 boosting: {
                     DictionaryPaneModel.boosting(
-                        readiness: coordinator?.readiness[boosting], service: live.speech?.boosting)
+                        readiness: coordinator?.readiness[boosting], service: sources.speech()?.boosting)
                 },
                 // A paused download resumes and a queued one stays in place behind the running one (D12, MODELS-8).
                 downloadBoosting: { coordinator?.requestDownload(boosting) },
@@ -466,7 +469,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 first = false
                 let status = await ask()
                 guard let self, !Task.isCancelled else { return }
-                if let status { live.speech = status }
                 let boosting = boostingStarting(status) && boostingPolls < 30
                 if boosting { boostingPolls += 1 }
                 guard status?.engines[.ultra] == .loading || status?.cleanup == .loading || boosting else { break }
@@ -585,11 +587,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// What the live window holds besides the observable sources: the devices, the speech status, the login item, the
-/// meter's level and the Acknowledgements requests.
+/// What the live window holds besides the observable sources: the devices, the login item, the meter's level and the Acknowledgements requests.
 @Observable final class SettingsLive {
     var environment = InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
-    var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
     var selectedLanguageModel: ModelSpec.ID?
@@ -635,7 +635,7 @@ private struct DictationHost: View {
             settings: sources.settings, personalization: sources.personalization, report: sources.report(),
             environment: live.environment,
             listener: sources.listener(), backgroundDelivery: sources.backgroundDelivery(),
-            inactiveSeconds: sources.inactiveSeconds(), speech: live.speech,
+            inactiveSeconds: sources.inactiveSeconds(), speech: sources.speech(),
             ultraDownloading: sources.ultraDownloading(),
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
@@ -671,8 +671,9 @@ private struct ModelsHost: View {
     var body: some View {
         ModelsSettingsView(
             state: ModelsPaneBuilder.state(
-                settings: sources.settings, speech: live.speech, coordinator: sources.coordinator,
-                choice: sources.downloadChoice, modelDownloadsOffline: sources.network?.isOffline ?? false),
+                settings: sources.settings, speech: sources.speech(), coordinator: sources.coordinator,
+                selfTests: sources.selfTests, choice: sources.downloadChoice,
+                modelDownloadsOffline: sources.network?.isOffline ?? false),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
                 // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
@@ -691,7 +692,9 @@ private struct ModelsHost: View {
                     sources.removeModels([id])
                 },
                 toggle: { sources.downloadChoice.toggle($0) },
-                downloadSelected: { sources.downloadModels() }),
+                downloadSelected: { sources.downloadModels() },
+                checkAgain: { sources.selfTests?.checkAgain($0) },
+                useFallback: { sources.selfTests?.useFallback(for: $0) }),
             languageModels: sources.languageModels.map {
                 var input = LanguageModelFacts.live($0, resources: sources.coordinator).input
                 input.modelDownloadsOffline = sources.network?.isOffline ?? false

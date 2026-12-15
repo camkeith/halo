@@ -318,6 +318,39 @@ extension SpeechServiceClient {
         withExtendedLifetime(delegate) {}
     }
 
+    @Test("a selfTest finish records no endOfSpeechToText interval")
+    func selfTestFinishSkipsTheDictationLatencyInterval() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let intervals = OSAllocatedUnfairLock(initialState: [String]())
+        let client = SpeechServiceClient(
+            endpoint: listener.endpoint,
+            latencyInterval: { name in
+                { intervals.withLock { $0.append("\(name)") } }
+            })
+
+        let session = UUID()
+        _ = try await client.beginSession(
+            SpeechSessionRequest(sessionID: session, language: .en, kind: .selfTest, preferredEngine: .ultra))
+        let transcript = try await client.finishSession(sessionID: session, kind: .selfTest)
+        #expect(transcript == RecordingSpeechResponder.transcript)
+        #expect(intervals.withLock { $0 }.isEmpty)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test("status reads the service without a prepare") func statusSendsNoPrepare() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        #expect(try await client.status() == RecordingSpeechResponder.status)
+        let record = responder.record.withLock { $0 }
+        #expect(record.statuses == 1)
+        #expect(record.prepares == 0)
+        withExtendedLifetime(delegate) {}
+    }
+
     @Test func serviceErrorsAreThrownAsIs() async throws {
         let (delegate, listener) = Self.serve(RecordingSpeechResponder())
         defer { listener.invalidate() }
@@ -562,6 +595,8 @@ extension SpeechServiceClient {
 
         let launch = try await client.prepare()
         #expect(launch.engines == [.ultra: .loading, .parakeetV2: .loading])
+        // Every answer reaches the one latest status before its caller gets it (add-model-self-test D9).
+        #expect(await client.latest.value == launch)
         let noted = OSAllocatedUnfairLock<[SpeechServiceStatus]>(initialState: [])
         await client.followLoads(from: launch, interval: .milliseconds(5)) { status in
             noted.withLock { $0.append(status) }
@@ -569,11 +604,30 @@ extension SpeechServiceClient {
 
         let statuses = noted.withLock { $0 }
         #expect(statuses.last?.engines == [.ultra: .ready, .parakeetV2: .notInstalled])
+        #expect(await client.latest.value == statuses.last)
         #expect(statuses.dropLast().allSatisfy { $0.isLoading })
         #expect(statuses.count == 3)
         let counts = responder.state.withLock { ($0.prepares, $0.statuses) }
         #expect(counts.0 == 1)
         #expect(counts.1 == 3)
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// The relaunched service loads its models again, so readers stop trusting the old service's ready engines.
+    @Test func anInterruptionsPrepareReachesTheLatestStatus() async throws {
+        let responder = LoadingSpeechResponder(ultraReads: 0)
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        _ = try await client.status()
+        await client.latest.note(SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]))
+        await client.interrupt()
+        for _ in 0..<1_000 where await client.latest.value?.isLoading != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await client.latest.value?.engines == [.ultra: .loading, .parakeetV2: .loading])
         withExtendedLifetime(delegate) {}
     }
 

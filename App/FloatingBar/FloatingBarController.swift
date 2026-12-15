@@ -108,10 +108,14 @@ enum FloatingBarStateMap {
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?
+    private var gettingReadyTask: Task<Void, Never>?
     /// Syncs once when a running timer reaches an hour, so the bar widens for h:mm:ss.
     private var hourTask: Task<Void, Never>?
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
     nonisolated(unsafe) private var displayObserver: NSObjectProtocol?
+    /// Whether the speech model is being prepared again after a macOS update (add-model-self-test D16); the app
+    /// binds it to the model checks.
+    var gettingReady: @MainActor () -> Bool = { false }
 
     init(
         dictation: DictationController, notices: NoticeCenter,
@@ -190,11 +194,12 @@ enum FloatingBarStateMap {
             hideImmediately()
             return
         }
-        let input = FloatingBarStateMap.input(
+        var input = FloatingBarStateMap.input(
             state, presentation: presentation, notice: notice?.notice,
             levelDBFS: dictation.level,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             at: Date())
+        if case .finalizing = input.kind { input.gettingReady = gettingReady() }
         if input.markOnly, input.kind == .idle {
             hideImmediately()
             return
@@ -202,12 +207,14 @@ enum FloatingBarStateMap {
         if let snapshot = listeningSnapshot(before: input) {
             model = FloatingBarReducer.step(model, snapshot)
         }
+        let noteBefore = model.writingNote
         model = FloatingBarReducer.step(model, input)
+        if let note = model.writingNote, noteBefore == nil { notices.announce(note.text) }
         if case .finalizing = input.kind {
             scheduleWritingCheck()
+            if input.gettingReady { scheduleGettingReadyCheck() }
         } else {
-            writingTask?.cancel()
-            writingTask = nil
+            cancelWritingChecks()
         }
         scheduleHourCheck()
         let suppressed = hide.note(session: FloatingBarStateMap.sessionID(state))
@@ -223,8 +230,7 @@ enum FloatingBarStateMap {
 
     private func hideImmediately() {
         model = .hidden
-        writingTask?.cancel()
-        writingTask = nil
+        cancelWritingChecks()
         hourTask?.cancel()
         hourTask = nil
         panel?.orderOutImmediately()
@@ -252,6 +258,23 @@ enum FloatingBarStateMap {
             guard !Task.isCancelled else { return }
             await MainActor.run { self?.sync() }
         }
+    }
+
+    /// A second check once Writing has lasted `gettingReadyDelay`, only while the model is being prepared (D16).
+    private func scheduleGettingReadyCheck() {
+        guard gettingReadyTask == nil else { return }
+        gettingReadyTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FloatingBarMotion.gettingReadyDelay))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.sync() }
+        }
+    }
+
+    private func cancelWritingChecks() {
+        writingTask?.cancel()
+        writingTask = nil
+        gettingReadyTask?.cancel()
+        gettingReadyTask = nil
     }
 
     private func present(_ model: FloatingBarModel) {

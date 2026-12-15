@@ -89,6 +89,29 @@ import Testing
         #expect(!attention(Self.report(), readiness: downloading, consent: true))
     }
 
+    // MARK: Failed checks (add-model-self-test D11)
+
+    @Test("failedChecks raises attention for a selected model") func failedCheckOfASelectedModel() {
+        let ultra = ModelRegistry.parakeetUltra.id
+        #expect(
+            needsAttention(
+                report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true,
+                failedChecks: [ultra]))
+    }
+
+    @Test("failedChecks of an unselected model does not raise attention") func failedCheckOfAnUnselectedModel() {
+        #expect(
+            !needsAttention(
+                report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true,
+                selectedModelIDs: ModelRegistry.onboarding.map(\.id),
+                failedChecks: [ModelRegistry.parakeetV2.id, ModelSelfTestStore.appleSpeechID]))
+    }
+
+    @Test("a passed check does not raise attention") func passedCheckNeedsNothing() {
+        #expect(
+            !needsAttention(
+                report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true, failedChecks: []))
+    }
     /// A word boosting check that was never downloaded, and a first-run model removed in Settings (which the
     /// launch resume leaves out), do not keep "Halo Needs Attention" up forever (review of #184).
     @Test func removedAndSettingsOnlyModelsNeedNoAttention() {

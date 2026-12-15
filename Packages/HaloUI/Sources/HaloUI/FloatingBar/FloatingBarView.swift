@@ -72,9 +72,11 @@ public struct FloatingBarView: View {
             HStack(spacing: HaloTokens.Spacing.sm) {
                 well
                 if let label = model.visibleLabel {
+                    // A Writing note reads quieter than a state name (add-model-self-test D16).
+                    let tone = model.writingNote == nil ? HaloTokens.Color.ink : HaloTokens.Color.ink2
                     Text(label)
                         .haloTextStyle(HaloTokens.Typography.label)
-                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .foregroundStyle(tone.color)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)

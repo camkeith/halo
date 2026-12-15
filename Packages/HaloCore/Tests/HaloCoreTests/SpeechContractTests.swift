@@ -53,6 +53,23 @@ import Testing
         #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).kind == .dictation)
     }
 
+    @Test("selfTest request round trip") func selfTestRequestRoundTrip() throws {
+        let request = SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .selfTest, preferredEngine: .ultra)
+        let decoded = try SpeechSessionRequest(jsonData: request.jsonData())
+        #expect(decoded == request)
+        #expect(decoded.kind == .selfTest)
+        #expect(SpeechSessionKind(rawValue: "selfTest") == .selfTest)
+        let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000003","language":"en"}"#
+        #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).kind == .dictation)
+    }
+
+    @Test("status reply round trip") func statusReplyRoundTrip() throws {
+        let status = SpeechServiceStatus(
+            engines: [.ultra: .failed(description: "load"), .parakeetV2: .loading, .appleSpeech: .ready],
+            appleLanguages: [.en], cleanup: .ready)
+        #expect(try SpeechServiceStatus(jsonData: status.jsonData()) == status)
+    }
+
     @Test func wordTimesAreOptInAndOlderPayloadsDecode() throws {
         let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000003","language":"en","kind":"history"}"#
         #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).wordTimes == false)

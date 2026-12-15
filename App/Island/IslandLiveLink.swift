@@ -125,6 +125,8 @@ struct IslandFullScreenState {
         var hasCommittedTranscript: @MainActor (UUID) async -> Bool = { _ in false }
         /// Quick Ask's dial control while Ask is available (add-ask); nil leaves its slot empty.
         var quickAsk: @MainActor () -> DialInputs.QuickAsk? = { nil }
+        /// The speech model is being prepared again after a macOS update (add-model-self-test D16).
+        var gettingReady: @MainActor () -> Bool = { false }
         var silenceClock: any InsertionClock = SystemInsertionClock()
         var microphoneAllowed: @MainActor () -> Bool = {
             AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -205,6 +207,7 @@ struct IslandFullScreenState {
         deps.openRow = sources.openRow
         deps.copyRow = sources.copyRow
         deps.download = { NotchDownload.sample(sources.readiness(), language: sources.settings.language) }
+        deps.gettingReady = sources.gettingReady
         deps.dialPinned = { pinned in controller.setDialPinned(pinned) }
         let settings = sources.settings
         deps.presentingHintSeen = { settings.presentingHintShown = true }

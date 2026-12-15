@@ -72,13 +72,14 @@ import Testing
         copyClock: any Clock<Duration> = ContinuousClock(),
         chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" },
         status: @escaping @Sendable () async -> SpeechServiceStatus? = { Self.status },
+        checks: [SpeechEngineID: SpeechEngineCheck] = [:],
         libraryTryAgain: @escaping @MainActor () -> Void = {},
         dwellClock: any Clock<Duration> = ContinuousClock(), showsDetail: Bool = false
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
         let model = DictationsModel(
-            retry: DictationRetry(speech: speech, status: status),
+            retry: DictationRetry(speech: speech, checks: checks, status: status),
             player: player
                 ?? TranscriptPlayer(
                     output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
@@ -488,6 +489,24 @@ import Testing
         #expect(model.state.detail?.shownText == "zebra quartz")
         #expect(model.libraryInputs.rowDates?.count == 1)
         #expect(reopened.count == 0)
+    }
+
+    /// Transcribe and the failure notice's Retry go around a failed check as dictation does (add-model-self-test D9).
+    @Test(arguments: [true, false]) func theFirstPassGoesAroundAFailedCheck(inPlace: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await untranscribed(fixture.store)
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([.success("the right words")]).transcriber,
+            checks: [.ultra: .failed(.transcriptMismatch), .appleSpeech: .passed])
+        if inPlace {
+            #expect(await model.retryInPlace(id: id) != nil)
+        } else {
+            await model.transcribe(id: id)
+        }
+        let stored = try #require(try await fixture.store.dictation(id: id))
+        #expect(stored.rawText == "the right words")
+        #expect(stored.engine == SpeechEngineID.appleSpeech.rawValue)
     }
 
     @Test(arguments: [true, false]) func inPlaceRetryReturnsOnlyItsOwnCommit(firstPassWins: Bool) async throws {

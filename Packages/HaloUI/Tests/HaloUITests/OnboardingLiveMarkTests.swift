@@ -44,7 +44,7 @@ import Testing
             (tryIt(.result(text: "Hello", hallmark: "h", caption: nil)), .inserted, "try result"),
             (tryIt(.message(TryPhase.tooShortMessage)), .notice(NoticeCatalog.d11()), "try message"),
             (tryIt(.ready), nil, "try ready"),
-            (tryIt(.waitingForModel(.loading)), nil, "try waiting"),
+            (tryIt(.waitingForModel(.loading(engine: "Parakeet Ultra"))), nil, "try waiting"),
             (tryIt(.microphoneNeeded(denied: false)), nil, "try microphone needed"),
             (tryIt(.noInputDevice), nil, "try no device"),
             (state(.welcome), nil, "welcome"),

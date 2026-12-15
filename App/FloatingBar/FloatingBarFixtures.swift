@@ -7,6 +7,9 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
+            /// Push-to-talk Writing after 1 s while the speech model recompiles after a macOS update
+            /// (add-model-self-test D16).
+            case gettingReady
             // improve-notch-island task 15.1: the card's longest notices and O16's capture-only state.
             case noticeD12, noticeB2Long, noticeD5Word, noticeM4, pttHiddenIndicator
             /// A dictation refused at a password field (fix-secure-field-history D5).
@@ -54,6 +57,10 @@
                 return FloatingBarModel(kind: .notice(NoticeCatalog.d2()))
             case .recovered:
                 return FloatingBarModel(kind: .notice(NoticeCatalog.l1(count: 2)))
+            case .gettingReady:
+                return FloatingBarModel(
+                    kind: .writing(labeled: false), fill: 0.72, showStreak: true, startedAt: started,
+                    writingNote: .afterMacOSUpdate)
             case .secureField:
                 return FloatingBarModel(kind: .notice(NoticeCatalog.d9()))
             case .noticeD12:

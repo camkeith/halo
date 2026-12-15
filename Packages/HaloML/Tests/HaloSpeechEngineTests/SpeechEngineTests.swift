@@ -291,6 +291,53 @@ import Testing
         #expect(ultra.calls.withLock { $0.transcribePriorities.last } == .utility)
     }
 
+    // MARK: Model self-test (add-model-self-test D2, D5)
+
+    @Test("selfTest session runs on historyPass") func selfTestSessionRunsOnHistoryPass() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let engine = makeEngine(makeLoader())
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        let (id, session) = try await engine.beginSession(language: .en, kind: .selfTest, preferred: .ultra).get()
+        #expect(id == .ultra)
+        #expect(await (session as? DictationSession)?.jobKind == .historyPass)
+
+        clock.advance(by: .seconds(2))
+        await session.append([Float](repeating: 0, count: 1_600))
+        await eventually("re-warm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
+        #expect(ultra.calls.withLock { $0.prewarmPriorities.last } == .utility)
+
+        // Detached low, like historySessionFinalRunsAsAHistoryPass: awaiting from the suite would escalate it.
+        let done = Mutex(false)
+        Task.detached(priority: .low) {
+            _ = try await session.finish()
+            done.withLock { $0 = true }
+        }
+        await eventually("selfTest final ran") { done.withLock { $0 } }
+        #expect(ultra.calls.withLock { $0.transcribePriorities.last } == .utility)
+    }
+
+    @Test("status read after a failed load reports failed and starts no load")
+    func statusReadAfterAFailedLoadStartsNoLoad() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let loader = makeLoader(failing: [.ultra])
+        let engine = makeEngine(loader)
+        _ = await engine.prepare()
+        await eventually("ultra failed") { await failure(engine, .ultra) != nil }
+
+        for _ in 0..<3 {
+            let status = await engine.currentStatus()
+            let failed = if case .failed = status.engines[.ultra] { true } else { false }
+            #expect(failed)
+            #expect(status.appleLanguages == [.en])
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loader.loads.withLock { $0.map(\.engine) } == [.ultra])
+        #expect(await failure(engine, .ultra) != nil)
+    }
+
     // MARK: Word boosting (add-personalization D6)
 
     private func makeBoostedEngine(_ backend: FakeBoostBackend, deadline: @escaping BoostDeadline) -> SpeechEngine {

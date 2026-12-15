@@ -154,7 +154,7 @@ import Testing
     }
 
     @Test func theMenuCarriesTheNotchsToolsAndNoMeetingRow() {
-        let menu = Self.menu(Dictation(speech: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [])))
+        let menu = Self.menu(Dictation(engine: .ultra))
         let titles = StatusItemTests.titles(menu)
         #expect(
             titles == [
