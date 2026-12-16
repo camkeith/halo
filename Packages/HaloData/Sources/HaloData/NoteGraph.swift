@@ -143,11 +143,12 @@ enum NoteGraph {
         var taint: TaintLabel
     }
 
-    private static func writeEdges(
+    static func writeEdges(
         _ db: Database, noteID: String, links: [IndexedLink], versionID: String?, instant: String, author: String
     ) throws {
         let source = noteKey(noteID)
         let runs = try TaintRuns.load(db, versionID: versionID)
+        let imported = links.isEmpty ? nil : try VaultImportNote.targets(db, versionID: versionID)
         var resolved: [String: String] = [:]
         var order: [String] = []
         var desired: [String: (destination: String, type: String, first: IndexedLink, all: [Occurrence])] = [:]
@@ -155,7 +156,12 @@ enum NoteGraph {
             let embed = link.kind == .embed
             let cacheKey = (embed ? "embed\u{0}" : "") + link.targetKey
             let destination: String
-            if let known = resolved[cacheKey] {
+            if let imported {
+                // A miss is also a decision. Do not resolve by title, alias, ghost or attachment name.
+                let range = NSRange(location: link.start, length: link.end - link.start)
+                guard let target = imported[range] else { continue }
+                destination = noteKey(target)
+            } else if let known = resolved[cacheKey] {
                 destination = known
             } else {
                 destination =

@@ -37,7 +37,8 @@ enum ChangeJournal {
     /// ordinary note (add-notes-editor D16).
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
-        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
+        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil,
+        noteID: String = LocalStore.newID()
     ) throws -> String {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
         try Folders.requireFolder(db, id: folderID)
@@ -58,7 +59,6 @@ enum ChangeJournal {
                     try TaintRuns.stored(
                         previousBody: "", previousRuns: [], nextBody: body, claimed: $0, author: .owner))
             } ?? "[]"
-        let noteID = UUID().uuidString.lowercased()
         try db.execute(
             sql: """
                 INSERT INTO note (
