@@ -10,6 +10,19 @@ import Testing
         #expect(VaultLinks.resolve("plan.md", from: "Work/Today.md", among: notes) == .note("Plan.md"))
     }
 
+    @Test func theNearestEqualPathWins() {
+        let plans = ["Home/Plan.md", "Work/Plan.md"]
+        #expect(VaultLinks.resolve("Plan", from: "Work/Today.md", among: plans) == .note("Work/Plan.md"))
+    }
+
+    @Test func importRewritesTheNearestPlanWithoutTouchingTheLibraryTitle() {
+        let before = "See [[Plan#Budget|budget]].\n"
+        let change = VaultLinks.rewritingImport(
+            in: before, from: "Work/Today.md", notes: ["Home/Plan.md", "Work/Plan.md", "Work/Today.md"],
+            taken: ["plan"])
+        #expect(change.text == "See [[Plan (Work)#Budget|budget]].\n")
+    }
+
     @Test func equalShortestPathsStayTied() {
         let tied = ["Work/Plan.md", "Home/Plan.md"]
         #expect(VaultLinks.resolve("Plan", from: "Other/Today.md", among: tied) == .tied)

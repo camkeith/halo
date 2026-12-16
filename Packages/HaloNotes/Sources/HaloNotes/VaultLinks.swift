@@ -13,7 +13,8 @@ public enum VaultLinkTarget: Sendable, Equatable {
 
 /// Resolves Obsidian-style link targets against a batch of source notes.
 /// Explicit paths are vault-root relative, except `./` and `../`, which start
-/// at the referring note's folder. A bare name uses the shortest matching path.
+/// at the referring note's folder. A bare name uses the shortest path, and the
+/// note nearest the referrer when two paths are equally short.
 public enum VaultLinks {
     public static func resolve(_ target: String, from referring: String, among notes: [String]) -> VaultLinkTarget {
         let indexed = notes.compactMap { path -> (path: String, components: [String])? in
@@ -28,16 +29,33 @@ public enum VaultLinks {
             return matches.isEmpty ? .unresolved : .tied
         }
         guard let name = noteKey(target) else { return .unresolved }
+        let here = folder(of: referring)
         let matches = indexed.filter { noteKey($0.components.last ?? "") == name }
         let shortest = matches.min { lhs, rhs in
             if lhs.components.count != rhs.components.count { return lhs.components.count < rhs.components.count }
+            let left = distance(lhs.components, from: here)
+            let right = distance(rhs.components, from: here)
+            if left != right { return left < right }
             return lhs.path.utf8.count < rhs.path.utf8.count
         }
+        guard let shortest else { return .unresolved }
         let winners = matches.filter {
-            $0.components.count == shortest?.components.count && $0.path.utf8.count == shortest?.path.utf8.count
+            $0.components.count == shortest.components.count
+                && distance($0.components, from: here) == distance(shortest.components, from: here)
+                && $0.path.utf8.count == shortest.path.utf8.count
         }
         if winners.count == 1, let only = winners.first { return .note(only.path) }
-        return winners.isEmpty ? .unresolved : .tied
+        return .tied
+    }
+
+    /// Assigns titles, then rewrites resolved links to those titles. Resolution uses
+    /// the source paths, so a folder suffix does not change which note a link means.
+    public static func rewritingImport(
+        in text: String, from referring: String, notes: [String], taken: Set<String> = []
+    ) -> TextChange {
+        let titles = Dictionary(
+            uniqueKeysWithValues: VaultTitles.assign(notes, taken: taken).map { ($0.path, $0.title) })
+        return rewritingResolved(in: text, from: referring, among: notes) { titles[$0] ?? $0 }
     }
 
     /// Replaces only the given ranges. Bytes outside them, including line endings, stay put.
@@ -62,6 +80,19 @@ public enum VaultLinks {
 
     private static func isSafeTarget(_ text: String) -> Bool {
         !text.isEmpty && !text.contains { "[]|#\n\r".contains($0) }
+    }
+
+    private static func folder(of path: String) -> [String] {
+        path.split(separator: "/").dropLast().map(String.init)
+    }
+
+    /// Steps up to the shared folder, then down to the note.
+    private static func distance(_ components: [String], from here: [String]) -> Int {
+        let parent = components.dropLast().map { TitleKey.make($0) }
+        let folder = here.map { TitleKey.make($0) }
+        var shared = 0
+        while shared < parent.count, shared < folder.count, parent[shared] == folder[shared] { shared += 1 }
+        return (parent.count - shared) + (folder.count - shared)
     }
 
     private static func isExplicit(_ target: String) -> Bool {
