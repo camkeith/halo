@@ -112,6 +112,29 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
     public var id: Self { self }
 }
 
+/// The notice after a Move to Trash (add-trash-everywhere D7): "Moved to Trash" with Undo at the bottom of the
+/// detail column for 8 seconds. `serial` tells one notice from the next with the same words, so a new delete
+/// restarts the timer.
+public struct LibraryUndoNotice: Equatable, Sendable {
+    public static let duration: TimeInterval = 8
+    public static let spoken = "Moved to Trash. Command-Z undoes it."
+
+    public let text: String
+    public let serial: Int
+
+    public init(text: String, serial: Int) {
+        self.text = text
+        self.serial = serial
+    }
+
+    /// "Moved to Trash" for one item, "Moved 3 dictations to Trash" or "Moved 4 items to Trash" for more.
+    public static func movedToTrash(_ kinds: [ItemKind], serial: Int) -> LibraryUndoNotice {
+        guard kinds.count > 1 else { return LibraryUndoNotice(text: "Moved to Trash", serial: serial) }
+        let count = Set(kinds).count == 1 ? kinds[0].count(kinds.count) : "\(kinds.count) items"
+        return LibraryUndoNotice(text: "Moved \(count) to Trash", serial: serial)
+    }
+}
+
 /// A confirmation on the main window (D6, D13).
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
@@ -120,7 +143,12 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case emptyTrash
     /// Delete Immediately…: the open chat, without Trash.
     case deleteChat(id: String, title: String)
+    /// Delete Immediately… on library rows (kind-prefixed ids), wherever they are (add-trash-everywhere D5).
+    case deleteImmediately(rowIDs: [String])
     public var id: Self { self }
+
+    /// Confirmations ask first. This build's alerts are all confirmations.
+    public var isNotice: Bool { false }
 }
 
 /// The words and buttons of a `LibraryAlert`. Undoable changes are not destructive-styled; Delete Now and Empty
@@ -247,6 +275,25 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var quickAskHint: String?
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
+    /// The Undo notice after a Move to Trash, or nil (add-trash-everywhere D7).
+    public var trashNotice: LibraryUndoNotice? = nil
+
+    /// The sidebar's Trash row: while Trash holds something, or while Trash itself is open so emptying it still
+    /// shows "Trash is empty" until you leave (add-trash-everywhere D6).
+    public var showsTrash: Bool {
+        guard registry.shipped.contains(.trash) else { return false }
+        if case .section(.trash) = destination { return true }
+        return !trash.isEmpty
+    }
+
+    /// Selected notes and dictations in the library, as kind-prefixed row ids. Empty in Trash.
+    public var selectedDeletableRowIDs: [String] {
+        guard destination != .section(.trash) else { return [] }
+        return orderedSelection.compactMap { route in
+            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation else { return nil }
+            return Self.rowID(kind, id)
+        }
+    }
     public var calendar: Calendar { didSet { refreshTimelineRail() } }
     /// A fixed instant for fixtures and tests; nil is the clock.
     public var fixedNow: Date? { didSet { refreshTimelineRail() } }
@@ -907,12 +954,13 @@ public struct LibraryWindowState: Equatable, Sendable {
                 confirm: "Remove", isDestructive: false)
         case .deleteNow(let id, let kind):
             let title = trash.first { $0.id == id && $0.kind == kind }?.title ?? ""
+            let heading = kind == .dictation ? "Delete this dictation now?" : "Delete '\(title)' now?"
             let message =
                 kind == .chat
                 ? "This deletes the chat, its messages, replies and unshared attachments. This can't be undone."
                 : "This can't be undone."
             return LibraryAlertCopy(
-                title: "Delete '\(title)' now?", message: message, confirm: "Delete Now",
+                title: heading, message: message, confirm: "Delete Now",
                 isDestructive: true)
         case .emptyTrash:
             let chats = trash.filter { $0.kind == .chat }.count
@@ -931,6 +979,39 @@ public struct LibraryWindowState: Equatable, Sendable {
                 message: "All messages, versions, replies, and attachments in this chat will be removed. "
                     + "This cannot be undone.",
                 confirm: "Delete Immediately", isDestructive: true)
+        case .deleteImmediately(let rowIDs):
+            return Self.deleteImmediatelyCopy(rowIDs: rowIDs, snapshot: snapshot)
         }
+    }
+
+    /// Delete Immediately… (add-trash-everywhere D5): it never goes to Trash, so the words say what is erased.
+    static func deleteImmediatelyCopy(rowIDs: [String], snapshot: LibrarySnapshot) -> LibraryAlertCopy {
+        let routes = rowIDs.compactMap(route(rowID:))
+        let kinds = routes.map { route -> ItemKind in
+            if case .item(let kind, _) = route { return kind }
+            return .note
+        }
+        let title: String
+        let message: String
+        if !kinds.isEmpty, kinds.allSatisfy({ $0 == .dictation }) {
+            title =
+                kinds.count == 1
+                ? "Delete this dictation immediately?" : "Delete \(kinds.count) dictations immediately?"
+            message =
+                kinds.count == 1
+                ? "Its text, its audio and its search entries are erased from this Mac now. This can't be undone."
+                : "Their text, their audio and their search entries are erased from this Mac now. This can't be undone."
+        } else if kinds.count == 1, case .item(.note, let id) = routes[0] {
+            let name = snapshot.notes.first { $0.id == id }?.title ?? "Note"
+            title = "Delete '\(name)' immediately?"
+            message = "The note and its history are erased from this Mac now. This can't be undone."
+        } else if kinds.allSatisfy({ $0 == .note }) {
+            title = "Delete \(kinds.count) notes immediately?"
+            message = "The notes and their history are erased from this Mac now. This can't be undone."
+        } else {
+            title = "Delete \(kinds.count) items immediately?"
+            message = "They are erased from this Mac now, with their audio and history. This can't be undone."
+        }
+        return LibraryAlertCopy(title: title, message: message, confirm: "Delete Immediately", isDestructive: true)
     }
 }

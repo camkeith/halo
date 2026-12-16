@@ -26,6 +26,18 @@ protocol DictationsStore: Sendable {
     func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String?
     func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws
     func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String>
+    func trashDictations(ids: [String], at time: Date) async throws -> DictationTrashResult?
+    func trashAllDictations(at time: Date) async throws -> DictationTrashResult?
+    func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
+}
+
+/// What Settings › Privacy › Delete All Dictations, Move to Trash did (add-trash-everywhere D8).
+enum DictationsTrashOutcome: Equatable {
+    /// The change set and how many moved; Undo reverts the set.
+    case moved(DictationTrashResult)
+    /// There was no dictation to move.
+    case nothing
+    case failed
 }
 
 extension LocalStore: DictationsStore {}
@@ -82,6 +94,9 @@ extension DictationsStore {
         /// The dictionary's store, for learning, Add to Dictionary and the rebuild after a replacement's Undo writes
         /// a tombstone; nil until the library opens.
         var personalization: @MainActor () -> PersonalizationStore? = { nil }
+        /// A dictation moved to Trash from this section: the main window registers Undo and shows its notice
+        /// (add-trash-everywhere D7).
+        var movedToTrash: @MainActor (DictationTrashResult) -> Void = { _ in }
     }
 
     /// What the last Correct… taught Halo, shown under that dictation's text until the selection changes (D11).
@@ -268,6 +283,8 @@ extension DictationsStore {
         // The detail column is never blank while rows exist: the newest is selected when nothing (or a deleted
         // row) was.
         if selection.map({ id in !all.contains { $0.id == id } }) ?? true { selection = all.first?.id }
+        // A dictation moved to Trash or erased from anywhere stops playing (add-trash-everywhere D3).
+        if let loaded = player.loadedID, !all.contains(where: { $0.id == loaded }) { unloadPlayer() }
         await loadRecord()
     }
 
@@ -893,7 +910,26 @@ extension DictationsStore {
         }
     }
 
+    /// Move to Trash (add-trash-everywhere D2): no question; the main window shows the Undo notice. The text and the
+    /// encrypted audio stay in Trash until Put Back, Delete Now, Empty Trash or the purge.
     @discardableResult func delete(id: String) async -> DictationDeletion? {
+        guard let store, !isRunning(id) else { return nil }
+        do {
+            guard let result = try await store.trashDictations(ids: [id], at: Date()) else { return nil }
+            evictDeleted([id])
+            environment.movedToTrash(result)
+            await history?.post(.removed(id: id))
+            await reload()
+            return .finished
+        } catch {
+            HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            environment.postLibraryOutcome(.dictationDeleteRefused(session: UUID(uuidString: id)))
+            return .failed
+        }
+    }
+
+    /// Delete Immediately uses the committed identifiers even if file cleanup fails.
+    @discardableResult func erase(id: String) async -> DictationDeletion? {
         guard let store, !isRunning(id) else { return nil }
         let result = await performDeletion { try await store.deleteDictation(id: id, onCommit: $0) }
         switch result {
@@ -904,7 +940,36 @@ extension DictationsStore {
         return result
     }
 
-    /// Settings › Privacy › Delete All Dictations.
+    /// Settings › Privacy › Delete All Dictations, Move to Trash (add-trash-everywhere D8).
+    func trashAll() async -> DictationsTrashOutcome {
+        guard let store else { return .failed }
+        unloadPlayer()
+        let result: DictationTrashResult?
+        do {
+            result = try await store.trashAllDictations(at: Date())
+        } catch {
+            HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return .failed
+        }
+        await everythingChanged()
+        return result.map(DictationsTrashOutcome.moved) ?? .nothing
+    }
+
+    /// Settings' Undo after Delete All Dictations moved them to Trash. False when nothing came back.
+    func undoTrash(changeSetID: String) async -> Bool {
+        guard let store else { return false }
+        let result: UndoResult
+        do {
+            result = try await store.undoChangeSet(id: changeSetID, at: Date())
+        } catch {
+            HaloLog.app.notice("history restore failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return false
+        }
+        await everythingChanged()
+        return result.state == .undone
+    }
+
+    /// Settings › Privacy › Erase Immediately: deletes every dictation and its audio, those in Trash included.
     func deleteAll() async -> DictationDeletion {
         guard let store else { return .failed }
         // The word times are a memory cache only, so they go even if the store refuses.
@@ -964,6 +1029,14 @@ extension DictationsStore {
             record = nil
         }
         environment.dictationsDeleted(ids)
+    }
+
+    private func everythingChanged() async {
+        transcriptions = [:]
+        selection = nil
+        record = nil
+        await history?.post(.reloaded)
+        await reload()
     }
 
     /// Undo or Redo AI Edit (D7); Paste Last Transcript follows the shown text when this is the last transcript.

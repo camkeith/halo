@@ -102,10 +102,11 @@ import Testing
     @Test func notesBindTheirChordsOnlyWithNotes() {
         let withoutNotes = Set(menuItems(registry: Self.withoutNotes).compactMap(ShortcutCollisions.chord))
         let fixture = Set(menuItems(registry: LibraryFixtures.registry).compactMap(ShortcutCollisions.chord))
-        for chord in [LibraryShortcuts.openQuickly, LibraryShortcuts.moveToTrash] {
-            #expect(!withoutNotes.contains(chord), "\(chord) is bound without Notes")
-            #expect(fixture.contains(chord), "\(chord) is not bound with Notes")
-        }
+        #expect(!withoutNotes.contains(LibraryShortcuts.openQuickly), "⌘O is bound without Notes")
+        #expect(fixture.contains(LibraryShortcuts.openQuickly), "⌘O is not bound with Notes")
+        // Move to Trash ships with Dictations as well as Notes (add-trash-everywhere D9).
+        #expect(withoutNotes.contains(LibraryShortcuts.moveToTrash))
+        #expect(fixture.contains(LibraryShortcuts.moveToTrash))
         // Command-digits follow the visible primary sections.
         // withoutNotes is Home and Dictations. Shipping is Home, Calendar, Ask, Notes, Meetings, Dictations.
         // The notes fixture has no Calendar: Home, Notes, Meetings, Dictations.

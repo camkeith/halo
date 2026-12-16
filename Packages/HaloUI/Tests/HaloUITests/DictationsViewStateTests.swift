@@ -219,7 +219,7 @@ import Testing
         // since (QA F8).
         #expect(state.notices == ["Audio deleted. The text stays."])
         let menu = rowState(row("a", Self.at1402, canPlay: false, retry: [Self.v2])).menu
-        #expect(menu == [.copy, .correct, .delete])
+        #expect(menu == [.copy, .correct, .delete, .deleteImmediately])
     }
 
     @Test func unreadableAudioSaysExactlyThatWithNoAudioControls() {
@@ -241,7 +241,7 @@ import Testing
         #expect(!state.copy)
         let marker = rowState(row("a", Self.at1402, preview: "", outcome: .failed, status: .untranscribed))
         #expect(marker.marker == .notTranscribed)
-        #expect(marker.menu == [.play, .transcribe, .delete])
+        #expect(marker.menu == [.play, .transcribe, .delete, .deleteImmediately])
     }
 
     @Test func recoveredRowAndDetailSaySo() {
@@ -456,7 +456,8 @@ import Testing
         #expect(K.action(for: .up, focus: .list) == .selectPrevious)
         #expect(K.action(for: .returnKey, focus: .list) == .open)
         #expect(K.action(for: .commandC, focus: .list) == .copy)
-        #expect(K.action(for: .delete, focus: .list) == .confirmDelete)
+        // Delete moves to Trash with no question (add-trash-everywhere D9).
+        #expect(K.action(for: .delete, focus: .list) == .moveToTrash)
         #expect(K.action(for: .space, focus: .list) == .playPause)
         #expect(K.action(for: .commandF, focus: .list) == .search)
         #expect(K.action(for: .commandF, focus: .readingText) == .search)
@@ -476,10 +477,18 @@ import Testing
     @Test func rowMenuListsWhatApplies() {
         let full = rowState(row("a", Self.at1402, retry: [Self.v2, Self.apple], aiEditUndone: false)).menu
         #expect(
-            full == [.copy, .play, .retry([Self.v2, Self.apple]), .toggleAIEdit(undone: false), .correct, .delete])
-        #expect(full.map(\.title) == ["Copy", "Play", "Retry", "Undo AI Edit", "Correct\u{2026}", "Delete\u{2026}"])
+            full == [
+                .copy, .play, .retry([Self.v2, Self.apple]), .toggleAIEdit(undone: false), .correct, .delete,
+                .deleteImmediately,
+            ])
+        #expect(
+            full.map(\.title) == [
+                "Copy", "Play", "Retry", "Undo AI Edit", "Correct\u{2026}", "Move to Trash",
+                "Delete Immediately\u{2026}",
+            ])
         let plain = rowState(row("a", Self.at1402)).menu
-        #expect(plain.map(\.title) == ["Copy", "Play", "Correct\u{2026}", "Delete\u{2026}"])
+        #expect(
+            plain.map(\.title) == ["Copy", "Play", "Correct\u{2026}", "Move to Trash", "Delete Immediately\u{2026}"])
         // An untranscribed row has nothing to correct.
         #expect(!rowState(row("a", Self.at1402, status: .untranscribed)).menu.contains(.correct))
     }
@@ -525,7 +534,7 @@ import Testing
         ]
         for kind in kinds { strings += [kind.title, kind.sentence, kind.actionTitle].compactMap { $0 } }
         strings += [
-            DictationsCopy.deleteTitle, DictationsCopy.deleteMessage, DictationsCopy.deleteButton,
+            DictationsCopy.moveToTrash, DictationsCopy.deleteImmediately,
             DictationsCopy.audioOnly, DictationsCopy.copied,
             DictationsCopy.transcribed,
         ]

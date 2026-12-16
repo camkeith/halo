@@ -127,10 +127,10 @@ import Testing
         #expect(namespaces == [identifier])
         #expect(app.libraryModel.state.registry.shipped.contains(.ask))
         #expect(
-            try await store.migrationIdentifiers().suffix(7) == [
+            try await store.migrationIdentifiers().suffix(8) == [
                 "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
                 "v9-dictionary-snippet-trash", "v10-dictation-field-groups",
-                "v11-dictation-start-precision",
+                "v11-dictation-start-precision", "v12-trash",
             ])
         #expect(try await store.dictationRawText(id: sourceID) == quote)
         let window = app.makeMainWindowController().window

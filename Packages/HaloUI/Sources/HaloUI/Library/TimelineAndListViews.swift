@@ -513,8 +513,9 @@ extension View {
     }
 }
 
-/// The row context menu (D3, D6): Open and Copy, then the note actions only when Notes ship. A note action is
-/// disabled for a selection with no note, which is a transient state.
+/// The row context menu (D3, D6): Open and Copy, the note actions only when Notes ship (a note action is disabled
+/// for a selection with no note, which is a transient state), then Move to Trash and Delete Immediately… for the
+/// notes and dictations (add-trash-everywhere D9).
 struct RowMenu: View {
     let ids: Set<String>
     @Binding var state: LibraryWindowState
@@ -540,9 +541,15 @@ struct RowMenu: View {
                 .disabled(notes.isEmpty)
             Button("Tags…") { state.sheet = .tags(noteIDs: notes) }
                 .disabled(notes.isEmpty)
+        }
+        let deletable = ordered.compactMap { route -> String? in
+            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation else { return nil }
+            return LibraryWindowState.rowID(kind, id)
+        }
+        if state.registry.showsTrashActions, !deletable.isEmpty {
             Divider()
-            Button("Move to Trash") { actions.moveToTrash(notes) }
-                .disabled(notes.isEmpty)
+            Button("Move to Trash") { actions.moveToTrash(deletable) }
+            Button("Delete Immediately…") { state.alert = .deleteImmediately(rowIDs: deletable) }
         }
     }
 }

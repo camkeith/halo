@@ -88,6 +88,9 @@ public struct MainWindowView: View {
                     }
                 }
             }
+            .overlay(alignment: .bottom) {
+                UndoNoticeHost(notice: $state.trashNotice, undo: actions.undoNotice)
+            }
         }
         .searchable(text: searchText, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
@@ -254,6 +257,9 @@ public struct MainWindowView: View {
             actions.emptyTrash()
         case .deleteChat(let id, _):
             actions.deleteChat(id)
+        case .deleteImmediately(let rowIDs):
+            state.selection.subtract(rowIDs)
+            actions.deleteImmediately(rowIDs)
         }
     }
 }

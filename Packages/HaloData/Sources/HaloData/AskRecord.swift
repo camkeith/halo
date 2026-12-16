@@ -198,6 +198,8 @@ public enum TrashKind: String, Equatable, Sendable {
     /// A deleted meeting (add-meeting-capture D6).
     case meeting
     case chat
+    /// A deleted dictation (add-trash-everywhere D1).
+    case dictation
     /// A dictionary entry moved to Trash (issue 169).
     case word
     /// A learned spelling whose word stayed (issue 169).
@@ -211,7 +213,7 @@ public enum TrashKind: String, Equatable, Sendable {
     public var isPersonalization: Bool {
         switch self {
         case .word, .spelling, .suggestion, .snippet: true
-        case .note, .meeting, .chat: false
+        case .note, .meeting, .chat, .dictation: false
         }
     }
 }

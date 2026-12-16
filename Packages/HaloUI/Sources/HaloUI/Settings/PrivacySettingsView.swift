@@ -38,6 +38,9 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         /// True after a shorter choice was refused because the library is not open, so Halo could not count what it
         /// would delete; the pane says so under the pickers.
         public var needsLibrary: Bool
+        /// How many dictations the last Delete All Dictations moved to Trash, while its Undo is offered; nil
+        /// otherwise (add-trash-everywhere D8).
+        public var movedToTrash: Int?
 
         public var deletionWarning: String? {
             switch deletion {
@@ -49,7 +52,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
 
         public init(
             keep: String, audio: String, audioChoices: [String], confirmation: String? = nil, canDeleteAll: Bool = true,
-            deletion: DictationDeletion = .finished, needsLibrary: Bool = false
+            deletion: DictationDeletion = .finished, needsLibrary: Bool = false, movedToTrash: Int? = nil
         ) {
             self.keep = keep
             self.audio = audio
@@ -58,6 +61,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
             self.canDeleteAll = canDeleteAll
             self.deletion = deletion
             self.needsLibrary = needsLibrary
+            self.movedToTrash = movedToTrash
         }
 
         /// 30 days (synthesis section 11), audio for 7 days, every audio choice offered.
@@ -139,11 +143,23 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let keepTitle = "Keep dictations"
     public static let audioTitle = "Keep dictation audio"
     public static let historyFooter =
-        "Encrypted on this Mac. Deleting removes the text, its index and its audio key."
+        "Encrypted on this Mac. Deleted dictations wait in Trash for 30 days; erasing removes the text, its index and "
+        + "its audio key."
     public static let deleteAllTitle = "Delete All Dictations…"
     public static let deleteAllConfirmTitle = "Delete All Dictations"
     public static let deleteAllConfirm =
-        "Delete every dictation and its audio from this Mac? Meetings and notes stay. This can't be undone."
+        "Every dictation moves to the Trash with its audio, and Halo erases them in 30 days. Erase Immediately "
+        + "removes them from this Mac now and can't be undone. Meetings and notes stay."
+    /// The default choice: it can be undone (add-trash-everywhere D8).
+    public static let deleteAllMoveToTrash = "Move to Trash"
+    public static let deleteAllErase = "Erase Immediately"
+    public static let undo = "Undo"
+
+    /// "Moved 12 dictations to Trash. Halo erases them in 30 days."
+    public static func movedToTrash(_ count: Int) -> String {
+        let noun = count == 1 ? "1 dictation" : "\(count) dictations"
+        return "Moved \(noun) to Trash. Halo erases \(count == 1 ? "it" : "them") in 30 days."
+    }
     public static let shortenConfirmTitle = "Delete Now"
     public static let needsLibrary =
         "Halo can't open its encrypted library right now, so it can't count what a shorter time would delete. "
@@ -310,7 +326,12 @@ public struct PrivacySettingsActions: Sendable {
     /// Answers the open shortening question.
     public var confirmHistoryChange: @MainActor @Sendable () -> Void
     public var cancelHistoryChange: @MainActor @Sendable () -> Void
+    /// Delete All Dictations, Move to Trash (the default).
     public var deleteAllDictations: @MainActor @Sendable () -> Void
+    /// Delete All Dictations, Erase Immediately.
+    public var eraseAllDictations: @MainActor @Sendable () -> Void
+    /// Undo of the last Move to Trash from this pane.
+    public var undoDeleteAll: @MainActor @Sendable () -> Void
     public var setTextServices: @MainActor @Sendable (Bool) -> Void
     /// Asks for a Keep my meeting audio window by id; the App applies it, or asks first when it would erase audio.
     public var setMeetingAudio: @MainActor @Sendable (String) -> Void
@@ -331,6 +352,8 @@ public struct PrivacySettingsActions: Sendable {
         confirmHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
         cancelHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
         deleteAllDictations: @escaping @MainActor @Sendable () -> Void = {},
+        eraseAllDictations: @escaping @MainActor @Sendable () -> Void = {},
+        undoDeleteAll: @escaping @MainActor @Sendable () -> Void = {},
         setTextServices: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setOthersMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -348,6 +371,8 @@ public struct PrivacySettingsActions: Sendable {
         self.confirmHistoryChange = confirmHistoryChange
         self.cancelHistoryChange = cancelHistoryChange
         self.deleteAllDictations = deleteAllDictations
+        self.eraseAllDictations = eraseAllDictations
+        self.undoDeleteAll = undoDeleteAll
         self.setTextServices = setTextServices
         self.setMeetingAudio = setMeetingAudio
         self.setOthersMeetingAudio = setOthersMeetingAudio
@@ -462,19 +487,22 @@ public struct PrivacySettingsView: View {
             }
         }
         // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119).
+        // Delete All Dictations offers Move to Trash as the primary choice and Erase Immediately beside it.
         .sheet(item: $confirm) { asked in
             HaloDestructiveConfirmation(
-                title: asked.title, message: asked.message, confirmTitle: asked.title,
+                title: asked.title, message: asked.message,
+                confirmTitle: asked == .deleteAll ? S.deleteAllErase : asked.title,
                 cancel: { confirm = nil },
                 confirm: {
                     switch asked {
                     case .deleteModels: actions.deleteModels()
                     case .resetSettings: actions.resetSettings()
-                    case .deleteAll: actions.deleteAllDictations()
+                    case .deleteAll: actions.eraseAllDictations()
                     case .deleteMeetingAudio: actions.deleteAllMeetingAudio()
                     }
                     confirm = nil
-                })
+                },
+                alternative: trashAlternative(for: asked))
         }
         .sheet(isPresented: shortening) {
             if let question = state.history.confirmation {
@@ -492,6 +520,17 @@ public struct PrivacySettingsView: View {
                     cancel: actions.cancelMeetingChange, confirm: actions.confirmMeetingChange)
             }
         }
+    }
+
+    private func trashAlternative(for asked: Confirm) -> (title: String, action: @MainActor () -> Void)? {
+        guard asked == .deleteAll else { return nil }
+        return (
+            S.deleteAllMoveToTrash,
+            {
+                actions.deleteAllDictations()
+                confirm = nil
+            }
+        )
     }
 
     private var meetings: some View {
@@ -558,6 +597,14 @@ public struct PrivacySettingsView: View {
                         SettingsLine(text: warning)
                     }
                     .accessibilityElement(children: .combine)
+                } else if let moved = state.history.movedToTrash {
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                        SettingsLine(text: S.movedToTrash(moved))
+                        Spacer(minLength: HaloTokens.Spacing.sm)
+                        Button(S.undo) { actions.undoDeleteAll() }
+                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    }
+                    .accessibilityElement(children: .contain)
                 }
             }
         } header: {
