@@ -209,7 +209,7 @@ extension LocalStore {
                 id: id, expectedVersionID: state.current, title: state.title, body: state.body,
                 runs: state.runs)
             let input = self.noteIndexer?.index(title: state.title ?? "", body: state.body)
-            return try await self.write { db in
+            return try await self.writeNote { db in
                 let fields = try ChangeJournal.applyEdits(
                     db, [edit], author: .owner, createdAt: stamp, indexedAt: input == nil ? nil : stamp,
                     exactRuns: true)
@@ -230,7 +230,7 @@ extension LocalStore {
     {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
+            try await self.writeNote { db in
                 let target: String?
                 if let versionID {
                     target = versionID

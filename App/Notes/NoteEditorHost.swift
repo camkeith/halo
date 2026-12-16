@@ -87,6 +87,12 @@ import Observation
     var store: LocalStore { context.store }
     var coordinator: NotesCoordinator { context.coordinator }
     var clock: NoteClock { context.clock() }
+    var canEdit: Bool { coordinator.canWriteNotes() }
+
+    func refreshEditingAccess() {
+        let view = editor.sourceView
+        if !view.isBusy { view.isEditable = canEdit }
+    }
 
     /// "Edited 14:02" under the window title (D18).
     var subtitle: String {
@@ -230,6 +236,7 @@ import Observation
 
     private func configureEditor() {
         let view = editor.sourceView
+        refreshEditingAccess()
         view.pasteboardProvider = context.paste
         view.completionSource = context.completionSource()
         view.sourceStyler?.resolver = { [weak self] link in self?.resolves(link) ?? true }
@@ -718,7 +725,7 @@ import Observation
     var dictateState: DictateItemView.State {
         let dictation = context.dictation
         if dictatingHere && dictation.isListening() { return .listening }
-        return dictation.isReady() ? .idle : .unavailable
+        return canEdit && dictation.isReady() ? .idle : .unavailable
     }
 
     /// Focuses the editor (caret where it was) and starts a locked dictation, or ends this note's dictation.
@@ -729,7 +736,7 @@ import Observation
             dictation.toggle()
             return
         }
-        guard dictation.isReady() else { return }
+        guard canEdit, dictation.isReady() else { return }
         showSource()
         editor.window?.makeFirstResponder(editor.sourceView)
         dictatingHere = true

@@ -51,7 +51,7 @@ extension LocalStore {
         let stamp = StoreTime.string(from: time)
         let key = TitleKey.make(name)
         return try await exclusive {
-            try await self.write { db in
+            try await self.writeNote { db in
                 try ChangeJournal.setPropertyType(db, name: name, nameKey: key, type: type, createdAt: stamp)
             }
         }

@@ -3,6 +3,46 @@ import HaloData
 import Testing
 
 @Suite struct VaultRecoveryTests {
+    @Test func protectedNoteWritesRequireConfirmationWhileReadsAndDeletionRemainAvailable() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let predecessor = fixture.store()
+        try await predecessor.open()
+        let date = Date()
+        let note = try await predecessor.createNote(title: "Existing", body: "before", at: date)
+        let remove = try await predecessor.createNote(title: "Remove", at: date)
+        let version = try #require(try await predecessor.noteVersionID(id: note))
+        await predecessor.close()
+
+        let store = LocalStore(root: fixture.root, keys: fixture.keys, requiresNotesRecovery: true)
+        try await store.open()
+        #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithPendingKey)
+        #expect(try await store.noteBody(id: note) == "before")
+        let base = NoteBase(versionID: version, title: "Existing")
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.createNote(title: "New note", at: date)
+        }
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.saveNote(id: note, base: base, body: "changed", runs: nil, at: date)
+        }
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.addAttachment(
+                noteID: note, name: "test.pdf", contentType: "application/pdf", data: Data("%PDF-1.7".utf8),
+                taint: .thirdParty, at: date)
+        }
+        #expect(try await store.noteVersionID(id: note) == version)
+        #expect(try await store.attachmentData(name: "test.pdf") == nil)
+        try await store.trashNote(id: remove, at: date)
+        try await store.deleteTrashedNoteNow(id: remove)
+        #expect(try await store.noteRecord(id: remove) == nil)
+        _ = try await store.insertDictation(rawText: "kept", cleanedText: nil, bundleID: nil, createdAt: date)
+
+        let key = try #require(try await store.pendingVaultRecoveryKey())
+        try await store.confirmVaultRecovery(key: key)
+        _ = try await store.saveNote(id: note, base: base, body: "changed", runs: nil, at: date)
+        #expect(try await store.noteBody(id: note) == "changed")
+    }
+
     @Test func reissueRecoversAnInterruptedPendingSaveWithoutOverwritingAvailableKeys() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

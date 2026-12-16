@@ -194,6 +194,7 @@ public actor LocalStore {
     // The files and the live blob rows are the durable inputs for this sweep; open also reconstructs it.
     var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
+    private let requiresNotesRecovery: Bool
     private var relocationWriterLease: ShippingLibraryLease?
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
@@ -230,14 +231,17 @@ public actor LocalStore {
     private(set) var searchStatementCount = 0
 
     /// Every library runs the full schema, `v6-ask` included (add-ask D3).
-    public init(root: URL, keys: any KeyStore) {
-        self.init(root: root, keys: keys, migrationTarget: nil, includesAsk: true)
+    public init(root: URL, keys: any KeyStore, requiresNotesRecovery: Bool = false) {
+        self.init(
+            root: root, keys: keys, migrationTarget: nil, includesAsk: true,
+            requiresNotesRecovery: requiresNotesRecovery)
     }
 
     /// Tests only: `includesAsk` false builds a library from before `v6-ask`, to check the upgrade path.
     init(
         root: URL, keys: (any KeyStore)?, migrationTarget: String?, includesAsk: Bool = true,
         requiresRelocationWriterLease: Bool = false,
+        requiresNotesRecovery: Bool = false,
         beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in },
         beforeAskDeleteCheckpoint: @escaping @Sendable () throws -> Void = {}
     ) {
@@ -248,6 +252,7 @@ public actor LocalStore {
         self.beforeAskAttachmentDirectorySync = beforeAskAttachmentDirectorySync
         self.beforeAskDeleteCheckpoint = beforeAskDeleteCheckpoint
         self.requiresRelocationWriterLease = requiresRelocationWriterLease
+        self.requiresNotesRecovery = requiresNotesRecovery
     }
 
     static func openCommitted(
@@ -255,7 +260,7 @@ public actor LocalStore {
     ) async throws -> LocalStore {
         let store = LocalStore(
             root: library.databaseURL.deletingLastPathComponent(), keys: nil, migrationTarget: nil,
-            requiresRelocationWriterLease: true)
+            requiresRelocationWriterLease: true, requiresNotesRecovery: true)
         try await store.openCommitted(library)
         return store
     }
@@ -866,7 +871,7 @@ public actor LocalStore {
     public func createFolder(name: String, parentID: String?, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
+            try await self.writeNote { db in
                 try Folders.create(db, name: name, parentID: parentID, createdAt: stamp)
             }
         }
@@ -877,7 +882,7 @@ public actor LocalStore {
     public func renameFolder(id: String, name: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in try Folders.rename(db, id: id, name: name, createdAt: stamp) }
+            try await self.writeNote { db in try Folders.rename(db, id: id, name: name, createdAt: stamp) }
         }
     }
 
@@ -897,7 +902,7 @@ public actor LocalStore {
     public func fileNotes(ids: [String], folderID: String?, at time: Date) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
+            try await self.writeNote { db in
                 try Folders.file(db, noteIDs: ids, folderID: folderID, createdAt: stamp)
             }
         }
@@ -1256,7 +1261,7 @@ public actor LocalStore {
     private func insertNoteNow(title: String?, body: String, createdAt: Date) async throws -> String {
         let stamp = StoreTime.string(from: createdAt)
         let input = noteIndexer?.index(title: title ?? "", body: body)
-        return try await write { db in
+        return try await writeNote { db in
             let id = try ChangeJournal.createNote(
                 db, title: title, body: body, createdAt: stamp, indexedAt: input == nil ? nil : stamp)
             if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
@@ -1271,7 +1276,7 @@ public actor LocalStore {
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
         let input = noteIndexer?.index(title: title ?? "", body: body)
-        return try await write { db in
+        return try await writeNote { db in
             let set = try ChangeJournal.commit(
                 db, noteID: id, title: title, body: body, author: author, turnID: turnID, runs: runs,
                 createdAt: stamp, indexedAt: input == nil ? nil : stamp)
@@ -1285,7 +1290,7 @@ public actor LocalStore {
     {
         let stamp = StoreTime.string(from: time)
         let input = try await currentIndexInput(noteID: id)
-        return try await write { db in
+        return try await writeNote { db in
             let set = try ChangeJournal.markOwn(
                 db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
             if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
@@ -1298,8 +1303,10 @@ public actor LocalStore {
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
+        let checkRecovery = notesRecoveryCheck()
         return try await write { db in
             let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: [id])
+            if !noteIDs.isEmpty { try checkRecovery(db) }
             let result = try ChangeJournal.undo(
                 db, changeSetID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
                 includesAsk: includesAsk)
@@ -1314,10 +1321,12 @@ public actor LocalStore {
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
+        let checkRecovery = notesRecoveryCheck()
         return try await write { db in
             let setIDs = try String.fetchAll(
                 db, sql: "SELECT id FROM change_set WHERE turn_id = ? AND undo_state = 'available'", arguments: [id])
             let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: setIDs)
+            if !noteIDs.isEmpty { try checkRecovery(db) }
             let results = try ChangeJournal.undoTurn(
                 db, turnID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
                 includesAsk: includesAsk)
@@ -1364,7 +1373,7 @@ public actor LocalStore {
     private func restoreNoteNow(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
         let input = try await currentIndexInput(noteID: id)
-        return try await write { db in
+        return try await writeNote { db in
             let set = try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
             if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
             return set
@@ -2260,6 +2269,30 @@ public actor LocalStore {
     func walTruncateCounts() async throws -> (walFrameCount: Int, checkpointedFrameCount: Int) {
         try await exclusive {
             try await self.truncateCheckpoint()
+        }
+    }
+
+    /// Call under `exclusive`. The same envelope proof that controls recovery is checked in the write transaction.
+    func writeNote<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
+        let check = notesRecoveryCheck()
+        return try await write { db in
+            try check(db)
+            return try updates(db)
+        }
+    }
+
+    func requireNotesWriteAccess() async throws {
+        if requiresNotesRecovery { try await read(notesRecoveryCheck()) }
+    }
+
+    private func notesRecoveryCheck() -> @Sendable (Database) throws -> Void {
+        guard requiresNotesRecovery else { return { _ in } }
+        let envelope = try? availableRecoveryEnvelope()
+        let audioKey = audioKey
+        return { db in
+            guard let envelope, let audioKey,
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+            else { throw StoreError.recoveryRequired }
         }
     }
 

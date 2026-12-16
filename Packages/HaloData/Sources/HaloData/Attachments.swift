@@ -37,6 +37,7 @@ extension LocalStore {
         guard data.count <= Self.attachmentByteLimit else { throw StoreError.attachmentTooLarge }
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
+            try await self.requireNotesWriteAccess()
             let id = Self.newID()
             var keyData = try randomBytes(32)
             defer { keyData.resetBytes(in: 0..<keyData.count) }
@@ -67,7 +68,7 @@ extension LocalStore {
             let key = keyData
             let count = data.count
             do {
-                let stored = try await self.write { db -> String in
+                let stored = try await self.writeNote { db -> String in
                     guard
                         try Bool.fetchOne(
                             db, sql: "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?)", arguments: [noteID]) == true

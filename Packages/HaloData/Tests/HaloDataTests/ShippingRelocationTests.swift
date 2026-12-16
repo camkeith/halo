@@ -957,6 +957,7 @@ import Testing
             let receipt = destination.appending(path: ShippingActivationReceipt.name)
             let receiptBytes = try Data(contentsOf: receipt)
             let recovery = library.appending(path: "recovery.bin")
+            let envelope = try Data(contentsOf: recovery)
             try FileManager.default.removeItem(at: recovery)
             var barriers: [ShippingStagingWorkspace.ActivationStep] = []
             let store = try await ShippingStagingWorkspace.openCommittedStore(
@@ -974,6 +975,12 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: recovery.path))
             #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: library) }
             _ = try ShippingLibraryLease.open(at: destination)
+            await #expect(throws: StoreError.recoveryRequired) {
+                try await store.insertNote(title: "Unconfirmed", body: "fixture", createdAt: Date())
+            }
+            try envelope.write(to: recovery, options: .atomic)
+            let secret = try #require(await keys.recoverySecret())
+            try await store.confirmVaultRecovery(key: RecoverySecret.text(from: secret))
             let note = try await store.insertNote(title: "Admitted writer", body: "fixture", createdAt: Date())
             await store.close()
             _ = try ShippingLibraryLease.open(at: library)

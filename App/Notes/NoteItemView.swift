@@ -68,6 +68,7 @@ struct NoteItemView: View {
                     })
             }
             .task { await host.load() }
+            .onChange(of: host.canEdit, initial: true) { host.refreshEditingAccess() }
             .onDisappear { host.disappeared() }
             .onChange(of: host.focusTitleRequest) { titleFocused = true }
             .onChange(of: titleFocused) { _, focused in
@@ -123,8 +124,14 @@ struct NoteItemView: View {
     /// The title, leading-aligned with the text in the measure, and the taken-title line under it (D7).
     private var header: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-            NoteTitleField(title: $host.title, isEditable: host.isLoaded) { host.commitTitle() }
+            NoteTitleField(title: $host.title, isEditable: host.isLoaded && host.canEdit) { host.commitTitle() }
                 .focused($titleFocused)
+            if host.isLoaded, !host.canEdit {
+                Button("Verify Recovery Key to Edit") {
+                    Task { _ = await host.coordinator.verifyRecovery() }
+                }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            }
             if let taken = host.takenTitle {
                 HStack(spacing: HaloTokens.Spacing.sm) {
                     Text(taken.message)

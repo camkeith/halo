@@ -111,6 +111,34 @@ import Testing
         #expect(today.todayNoteID == nil)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func unconfirmedRecoveryPreservesCopyAndDictationHistory(keeps: Bool, existingDailyNote: Bool) async throws {
+        let rig = try await NotesRig(now: NotesRig.day(7, 14, 2))
+        defer { rig.close() }
+        let original = existingDailyNote ? try await rig.coordinator.openToday() : nil
+        let initialBody = try await todayBody(rig)
+        let today = today(rig, keeps: keeps)
+        let copiedDestination: NoFieldDestinations = keeps ? .dictations : []
+        #expect(today.destinations().contains(.today))
+
+        rig.coordinator.canWriteNotes = { false }
+        rig.coordinator.verifyRecovery = {
+            Issue.record("Dictation must not present the recovery sheet")
+            return false
+        }
+        var changes = 0
+        today.destinationsChanged = { changes += 1 }
+        #expect(today.destinations() == copiedDestination)
+        await today.settled(Self.noField, text: "call the bank", at: rig.instant)
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await rig.coordinator.appendToToday(text: "call the bank", at: rig.instant)
+        }
+        #expect(changes == 1)
+        #expect(today.todayNoteID == nil)
+        #expect(try await rig.store.dailyNoteID(for: "2026-12-07") == original)
+        #expect(try await todayBody(rig) == initialBody)
+    }
+
     @Test func appendFailsAfterTheNotice() async throws {
         let rig = try await NotesRig(now: NotesRig.day(7, 14, 2))
         defer { rig.close() }

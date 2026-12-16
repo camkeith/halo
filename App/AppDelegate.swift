@@ -119,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notesGate = NotesWorkGate()
     /// Every note write the App makes (D15); created when the library opens, never for a test host.
     private(set) var notesCoordinator: NotesCoordinator?
+    private(set) var vaultRecovery: VaultRecovery?
+    private(set) var needsLibraryRecovery = false
+    private var notesBackfillStarted = false
     private var noteTermination: NoteTermination?
     /// No-field dictation into today's note (D17); created with dictation.
     private var today: TodayDictation?
@@ -383,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         identifier: String = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo",
         keys: (String) -> any KeyStore = { LoginKeychainStore(bundleIdentifier: $0) }
     ) -> LocalStore {
-        LocalStore(root: root, keys: keys(identifier))
+        LocalStore(root: root, keys: keys(identifier), requiresNotesRecovery: true)
     }
 
     /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated
@@ -401,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.languageModels = languageModels
         let store = makeStore()
         localStore = store
+        vaultRecovery = VaultRecovery(store: store)
         let settings = AskSettings(defaults: defaults)
         askSettings = settings
         let notices = AskNotices(
@@ -460,11 +464,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
+            needsLibraryRecovery = (error as? StoreError) == .recoveryRequired
+            await vaultRecovery?.refresh()
             libraryModel.storeOpenFailed(outOfSpace: store.isLowOnSpace)
             notices?.storeOpened(false)
             await dictations?.attach(nil)
             return
         }
+        needsLibraryRecovery = false
+        await vaultRecovery?.refresh()
         #if DEBUG
             do {
                 try await seedStoreIfRequested(store)
@@ -476,6 +484,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The library first, so Home draws without waiting for the Dictations model's full reload.
         await libraryModel.storeOpened()
         await storeDidOpen(store)
+        offerRecoveryOnHome()
+    }
+
+    @discardableResult
+    func verifyVaultRecovery(in window: NSWindow? = nil) async -> Bool {
+        guard let vaultRecovery, let parent = window ?? mainWindowController?.window else { return false }
+        let wasLocked = needsLibraryRecovery
+        let verified = await vaultRecovery.verify(in: parent, locked: wasLocked)
+        if verified, wasLocked, needsLibraryRecovery {
+            needsLibraryRecovery = false
+            await openStore()
+        } else if verified, let store = localStore {
+            startNotesBackfill(store)
+        }
+        return verified
+    }
+
+    private func offerRecoveryOnHome() {
+        let seen = "vault.recoveryHomeOfferSeen"
+        guard !libraryDefaults.bool(forKey: seen), let recovery = vaultRecovery,
+            recovery.status == .unconfirmedWithPendingKey || recovery.status == .unconfirmedWithoutPendingKey,
+            let window = mainWindowController?.window, window.isKeyWindow, window.attachedSheet == nil,
+            libraryModel.state.destination == .section(.home), libraryModel.state.path.isEmpty,
+            libraryModel.state.load == .ready
+        else { return }
+        libraryDefaults.set(true, forKey: seen)
+        let offer = NSAlert()
+        offer.messageText = "Build your brain"
+        offer.informativeText = "Save and verify your recovery key before editing or importing notes."
+        offer.addButton(withTitle: "Verify Recovery Key…")
+        offer.addButton(withTitle: "Not Now")
+        offer.beginSheetModal(for: window) { [weak self, weak window] answer in
+            guard answer == .alertFirstButtonReturn, let self, let window else { return }
+            Task { await self.verifyVaultRecovery(in: window) }
+        }
     }
 
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
@@ -496,6 +539,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startNotes(_ store: LocalStore) {
         guard notesCoordinator == nil else { return }
         let coordinator = NotesCoordinator(store: store, settings: notesSettings, gate: notesGate)
+        coordinator.canWriteNotes = { [weak self] in self?.vaultRecovery?.canWriteNotes == true }
+        coordinator.verifyRecovery = { [weak self] in await self?.verifyVaultRecovery() == true }
         coordinator.undoManager = { [weak self] in self?.mainWindowController?.window.undoManager }
         coordinator.notesChanged = { [weak self] in
             guard let self else { return }
@@ -509,6 +554,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LibrarySectionRegistry.shipping.showsNoteActions {
             statusItemController?.menu.openToday = { [weak self] in self?.openToday() }
         }
+        startNotesBackfill(store)
+    }
+
+    private func startNotesBackfill(_ store: LocalStore) {
+        guard !notesBackfillStarted, vaultRecovery?.canWriteNotes == true else { return }
+        notesBackfillStarted = true
         NotesBackfill(store: store, gate: notesGate).start()
     }
 
@@ -1158,7 +1209,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
                 self.notices?.storeOpened(true)
-                Task { await self.storeDidOpen(store) }
+                Task {
+                    self.needsLibraryRecovery = false
+                    await self.vaultRecovery?.refresh()
+                    await self.storeDidOpen(store)
+                    self.offerRecoveryOnHome()
+                }
             },
             dictationsSelection: { [weak self] range in self?.dictations?.state.within(range).selection },
             eraseDictation: { [weak self] id in _ = await self?.dictations?.erase(id: id) },
@@ -1410,6 +1466,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 commonWords: dictation.commonWords,
                 history: historySettingsModel,
                 notes: notesSettings,
+                recovery: vaultRecovery,
+                verifyRecovery: { [weak self] in
+                    guard let self else { return }
+                    Task { await self.verifyVaultRecovery(in: self.settingsWindowController?.window) }
+                },
                 templates: { [weak self] in
                     guard let store = self?.notesCoordinator?.store, let rows = try? await store.templates() else {
                         return []
@@ -2091,6 +2152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainWindowController(
             model: libraryModel, dictations: dictations, calendar: makeCalendarSection(), ask: askSession,
             notes: { [weak self] in self?.noteViews },
+            homeShown: { [weak self] in self?.offerRecoveryOnHome() },
+            needsRecovery: { [weak self] in self?.needsLibraryRecovery == true },
+            enterRecovery: { [weak self] in Task { await self?.verifyVaultRecovery() } },
             savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
     }
 
