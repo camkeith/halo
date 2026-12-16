@@ -10,7 +10,7 @@ public struct VaultExportGeneration: Equatable, Sendable {
 
     /// Always sample the same pool writer. total_changes() includes durable and direct writes,
     /// even rolled-back updates. data_version detects commits on other connections.
-    fileprivate init(_ db: Database, session: UUID) throws {
+    init(_ db: Database, session: UUID) throws {
         guard let local = try Int64.fetchOne(db, sql: "SELECT total_changes()"),
             let external = try Int64.fetchOne(db, sql: "PRAGMA main.data_version")
         else { throw StoreError.notOpen }
@@ -22,6 +22,7 @@ public struct VaultExportGeneration: Equatable, Sendable {
 
 public enum VaultExportError: Error, Equatable {
     case invalidated
+    case receiptConflict
 }
 
 extension LocalStore {
