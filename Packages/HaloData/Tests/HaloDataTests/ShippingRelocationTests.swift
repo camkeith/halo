@@ -1457,6 +1457,40 @@ import Testing
             FileManager.default.fileExists(atPath: destination.appending(path: "storage-layout-v1").path) == activated)
     }
 
+    @Test(arguments: [false, true])
+    func relocateAConfirmedLibraryWithNoAudio(stalePending: Bool) async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let database = try #require(await fixture.keys.databaseKey())
+        let audio = try #require(await fixture.keys.audioKey())
+        let secret = try #require(await fixture.keys.recoverySecret())
+        let envelope = try Data(contentsOf: fixture.recoveryURL)
+        try await store.durableWrite { db in
+            try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: audio)
+            #expect(try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audio))
+            #expect(try !VaultRecoveryConfirmation.verifies(in: db, envelope: Data(), audioKey: audio))
+        }
+        await store.close()
+        await fixture.keys.retireRecoverySecret(matching: secret)
+        if stalePending { await fixture.keys.saveRecoverySecret(Data(repeating: 0, count: 16)) }
+
+        let destination = fixture.support.appending(path: "relocation-destination")
+        let workspace = destination.appending(path: "relocation-workspace")
+        try privateDirectory(destination)
+        try privateDirectory(workspace)
+        let source = try relocationSource(fixture)
+        _ = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: database)
+        await fixture.keys.saveAudioKey(Data(repeating: 0, count: 32))
+        await #expect(throws: stalePending ? StoreError.wrongRecoverySecret : .wrongKey) {
+            try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: fixture.keys)
+        }
+        await fixture.keys.saveAudioKey(audio)
+        let placed = try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: fixture.keys)
+        #expect(FileManager.default.fileExists(atPath: placed.path))
+    }
+
     @Test func precommitPlacementRejectsWrongKeysAndConflictingNames() async throws {
         try await withPrecommitFixture { fixture, source, destination, keys, _ in
             let manager = FileManager.default
