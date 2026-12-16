@@ -63,19 +63,88 @@ public enum VaultLinks {
         TextChange.applying(edits, to: text)
     }
 
-    /// Rewrites resolved wikilink and embed targets. Anchors, labels and code stay as written.
-    /// A tie, a miss, or a replacement that would break the link syntax is left unchanged.
+    /// Rewrites resolved wikilink, embed and Markdown note targets. Anchors, labels,
+    /// code and every other byte stay as written. A tie, a miss, a URL, or a wiki
+    /// target that would break the link syntax is left unchanged. Markdown destinations
+    /// and YAML property values are escaped for their own syntax.
     public static func rewritingResolved(
         in text: String, from referring: String, among notes: [String], renamed: (String) -> String
     ) -> TextChange {
+        let units = Array(text.utf16)
         var edits: [(range: NSRange, replacement: String)] = []
-        for link in HaloMarkdown.parse(text).links where link.syntax == .wikilink {
-            guard case .note(let path) = resolve(link.target, from: referring, among: notes) else { continue }
-            let next = renamed(path)
-            guard isSafeTarget(next) else { continue }
-            edits.append((link.targetRange, next))
+        for link in HaloMarkdown.parse(text).links {
+            guard let target = resolvableTarget(link),
+                case .note(let path) = resolve(target, from: referring, among: notes)
+            else { continue }
+            guard let replacement = escapedReplacement(link, title: renamed(path), units: units) else { continue }
+            edits.append(replacement)
         }
         return rewriting(edits, in: text)
+    }
+
+    /// The note path a link names, without a Markdown fragment. URLs and reference
+    /// links have no occurrence this rewrite can replace on its own.
+    private static func resolvableTarget(_ link: Link) -> String? {
+        switch link.syntax {
+        case .autolink, .url:
+            return nil
+        case .wikilink:
+            return link.target.isEmpty ? nil : link.target
+        case .markdown:
+            if link.targetRange == link.range { return nil }
+            let path = link.target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
+            let decoded = path.removingPercentEncoding ?? path
+            return decoded.isEmpty ? nil : decoded
+        }
+    }
+
+    private static func escapedReplacement(
+        _ link: Link, title: String, units: [UInt16]
+    ) -> (range: NSRange, replacement: String)? {
+        guard !title.isEmpty else { return nil }
+        switch link.syntax {
+        case .autolink, .url:
+            return nil
+        case .wikilink:
+            let written = withExtension(title, matching: link.target)
+            guard isSafeTarget(written) else { return nil }
+            let escaped: String
+            if case .property = link.kind {
+                escaped = LinkRewriter.quoted(written, before: link.range.location, in: units)
+            } else {
+                escaped = written
+            }
+            return (link.targetRange, escaped)
+        case .markdown:
+            let (path, fragment) = splitFragment(link.target)
+            let decoded = path.removingPercentEncoding ?? path
+            let written = withExtension(title, matching: decoded)
+            let angled = link.targetRange.location > 0
+                && units[link.targetRange.location - 1] == Unit.lessThan
+            let encoded = angled ? angleSafe(written) : percentEncode(written)
+            return (link.targetRange, encoded + fragment)
+        }
+    }
+
+    private static func withExtension(_ title: String, matching path: String) -> String {
+        path.lowercased().hasSuffix(".md") ? title + ".md" : title
+    }
+
+    private static func splitFragment(_ target: String) -> (path: String, fragment: String) {
+        guard let hash = target.firstIndex(of: "#") else { return (target, "") }
+        return (String(target[..<hash]), String(target[hash...]))
+    }
+
+    /// A destination that is not wrapped in `<...>` ends at whitespace or an unbalanced parenthesis.
+    private static func percentEncode(_ path: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
+    }
+
+    /// Inside `<...>`, only `>` would end the destination early.
+    private static func angleSafe(_ path: String) -> String {
+        path.replacingOccurrences(of: ">", with: "%3E")
     }
 
     private static func isSafeTarget(_ text: String) -> Bool {
