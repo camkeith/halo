@@ -44,6 +44,30 @@ import Testing
         }
     }
 
+    @Test func publishRenamesTheStageAndRefusesAnExistingName() throws {
+        try fixture { base in
+            let pick = try directory("Pick", in: base)
+            let outside = base.appending(path: "Outside.txt")
+            try Data("sentinel\n".utf8).write(to: outside)
+            let root = try VaultRoot(picked: pick, protecting: [])
+            let stage = try root.makeStaging()
+            try VaultSnapshotWriter.write(
+                [("Work/Today.md", Data("See [[Plan]].\n".utf8))], history: nil, into: stage.root)
+            try root.publish(stage: stage.name, as: "Vault")
+            let text = try String(contentsOf: pick.appending(path: "Vault/Work/Today.md"), encoding: .utf8)
+            #expect(text == "See [[Plan]].\n")
+            #expect(!FileManager.default.fileExists(atPath: pick.appending(path: stage.name).path))
+            let again = try root.makeStaging()
+            try VaultSnapshotWriter.write([("Work/Today.md", Data("other\n".utf8))], history: nil, into: again.root)
+            #expect(throws: VaultPathError.invalidPath) { try root.publish(stage: again.name, as: "Vault") }
+            #expect(
+                try String(contentsOf: pick.appending(path: "Vault/Work/Today.md"), encoding: .utf8)
+                    == "See [[Plan]].\n")
+            #expect(FileManager.default.fileExists(atPath: pick.appending(path: again.name).path))
+            #expect(try String(contentsOf: outside, encoding: .utf8) == "sentinel\n")
+        }
+    }
+
     @Test func aNoteCannotClaimTheHistoryDirectory() throws {
         try fixture { base in
             let pick = try directory("Pick", in: base)

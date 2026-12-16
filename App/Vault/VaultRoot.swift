@@ -75,6 +75,23 @@ nonisolated final class VaultRoot {
         }
     }
 
+    /// Makes a completed staging directory the visible generation. The name must be absent.
+    /// An existing entry is left untouched, including when this loses a race to create it.
+    func publish(stage name: String, as visible: String) throws {
+        guard !staging, name.hasPrefix(".halo-vault-stage-"), VaultNameAllocator.isPortable(visible),
+            visible != VaultSnapshotWriter.historyDirectory, visible != VaultGenerationManifest.fileName
+        else { throw VaultPathError.invalidPath }
+        try Self.withoutMaterializing {
+            let stageDir = try openChildDirectory(name, in: directory)
+            let manifest = try metadata(VaultGenerationManifest.fileName, in: stageDir)
+            try requireOrdinaryFile(manifest)
+            if (try? metadata(visible, in: directory)) != nil { throw VaultPathError.invalidPath }
+            guard renameatx_np(directory.fd, name, directory.fd, visible, UInt32(RENAME_EXCL)) == 0 else {
+                throw VaultPathError.io
+            }
+        }
+    }
+
     /// Create a new private directory, never adopt or overwrite an existing entry.
     func makeStaging(in parentPath: String? = nil) throws -> (name: String, root: VaultRoot) {
         try Self.withoutMaterializing {
