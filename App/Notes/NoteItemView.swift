@@ -81,21 +81,17 @@ struct NoteItemView: View {
     /// VoiceOver, takes no clicks and gives up focus (`releaseEditorFocus`).
     private var content: some View {
         let covered = host.diff != nil || host.asOf != nil
-        return ZStack {
-            NoteEditorView(editor: host.editor)
-                .safeAreaInset(edge: .top, spacing: 0) { header }
-                .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-                // Over the editor's bottom edge, not in a layout slot: the editor does not shrink for a bottom inset
-                // or a sibling, so either pushed the window's content up and the caption below the window (snapshot
-                // review, task 16.2). The next edit or its close button dismisses it.
-                .overlay(alignment: .bottom) { caption }
-                .accessibilityHidden(covered)
-                .allowsHitTesting(!covered)
-            historyContent
-        }
-        .onChange(of: covered) { _, isCovered in
-            if isCovered { host.releaseEditorFocus() }
-        }
+        return NoteEditorView(editor: host.editor)
+            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+            // The caption and history views cover the editor without changing the inspector split's sizing.
+            .overlay(alignment: .bottom) { caption }
+            .accessibilityHidden(covered)
+            .allowsHitTesting(!covered)
+            .overlay { historyContent }
+            .onChange(of: covered) { _, isCovered in
+                if isCovered { host.releaseEditorFocus() }
+            }
     }
 
     @ViewBuilder private var historyContent: some View {
