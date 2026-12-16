@@ -29,7 +29,28 @@ nonisolated enum VaultJSONLWriter {
         from store: LocalStore, at time: Date, into staging: VaultRoot,
         waitForWork: @Sendable () async throws -> Void
     ) async throws -> Table {
-        let file = "dictations.jsonl"
+        try await writeTable(
+            "dictations.jsonl", fields: dictationFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultDictationExportPage(after: after, at: time) })
+    }
+
+    static func writeNotes(
+        from store: LocalStore, into staging: VaultRoot, waitForWork: @Sendable () async throws -> Void
+    ) async throws -> [Table] {
+        let notes = try await writeTable(
+            "notes.jsonl", fields: noteFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultNoteExportPage(after: after) })
+        let versions = try await writeTable(
+            "note-versions.jsonl", fields: versionFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultNoteVersionExportPage(after: after) })
+        return [notes, versions]
+    }
+
+    private static func writeTable<Record: Encodable>(
+        _ file: String, fields: [Field], into staging: VaultRoot,
+        waitForWork: @Sendable () async throws -> Void, id: (Record) -> String,
+        readPage: (String?) async throws -> [Record]
+    ) async throws -> Table {
         try await waitForWork()
         try Task.checkCancellation()
         let output = try newHandle(file, in: staging)
@@ -42,7 +63,7 @@ nonisolated enum VaultJSONLWriter {
         while true {
             try await waitForWork()
             try Task.checkCancellation()
-            let page = try await store.vaultDictationExportPage(after: after, at: time)
+            let page = try await readPage(after)
             guard !page.isEmpty else { break }
             for record in page {
                 try await waitForWork()
@@ -54,12 +75,12 @@ nonisolated enum VaultJSONLWriter {
                 byteCount += line.count
                 count += 1
             }
-            after = page.last?.id
+            after = page.last.map(id)
         }
         try output.synchronize()
         return Table(
             file: file, count: count, byteCount: byteCount,
-            sha256: digest.finalize().map { String(format: "%02x", $0) }.joined(), fields: dictationFields)
+            sha256: digest.finalize().map { String(format: "%02x", $0) }.joined(), fields: fields)
     }
 
     static func writeManifest(for tables: [Table], in staging: VaultRoot) throws {
@@ -93,5 +114,31 @@ nonisolated enum VaultJSONLWriter {
         Field(name: "correction", meaning: "Optional displayed correction when a correction is in effect"),
         Field(name: "origin", meaning: "Dictation"),
         Field(name: "taint", meaning: "Provenance classification of the text"),
+    ]
+
+    private static let noteFields = [
+        Field(name: "id", meaning: "Stable note identifier"),
+        Field(name: "title", meaning: "Optional current title"),
+        Field(name: "body", meaning: "Current Markdown body"),
+        Field(name: "createdAt", meaning: "Creation time in UTC"),
+        Field(name: "currentVersionID", meaning: "Optional identifier in note-versions.jsonl"),
+        Field(name: "folderID", meaning: "Optional canonical folder identifier"),
+        Field(name: "dailyDate", meaning: "Optional local date of a daily note in YYYY-MM-DD form"),
+        Field(name: "template", meaning: "Whether the note is a template"),
+        Field(name: "sourceID", meaning: "Optional import source identifier"),
+        Field(name: "sourceEntryID", meaning: "Optional source membership identifier"),
+        Field(name: "origin", meaning: "Note, import, or clipping"),
+        Field(name: "taint", meaning: "Provenance runs with half-open UTF-16 ranges"),
+    ]
+
+    private static let versionFields = [
+        Field(name: "id", meaning: "Stable retained version identifier"),
+        Field(name: "noteID", meaning: "Owning identifier in notes.jsonl"),
+        Field(name: "createdAt", meaning: "Version time in UTC"),
+        Field(name: "name", meaning: "Optional owner-assigned version name"),
+        Field(name: "body", meaning: "Retained Markdown body"),
+        Field(name: "sourceID", meaning: "Optional import source identifier of the note"),
+        Field(name: "provenance", meaning: "Optional import provenance of this version"),
+        Field(name: "taint", meaning: "Provenance runs with half-open UTF-16 ranges"),
     ]
 }

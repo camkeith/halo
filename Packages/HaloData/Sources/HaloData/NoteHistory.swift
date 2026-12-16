@@ -48,8 +48,23 @@ enum NoteHistory {
     /// `pin_until` of a named version: thinning never drops it; purge and Remove from History still do.
     static let namePin = "9999-12-31T23:59:59Z"
 
+    /// A non-empty creation's empty Undo base was never a visible version.
+    static let visibleVersionSQL = """
+        NOT (
+          NOT EXISTS (
+            SELECT 1 FROM change_field
+            WHERE field_name = 'body' AND after_version_id = note_version.id
+          )
+          AND EXISTS (
+            SELECT 1 FROM change_field
+            JOIN change_set ON change_set.id = change_field.change_set_id
+            WHERE change_field.field_name = 'body' AND change_field.before_version_id = note_version.id
+              AND change_set.message_key = 'created-note'
+          )
+        )
+        """
+
     static func versions(_ db: Database, noteID: String) throws -> [NoteVersionRow] {
-        // The empty base of a non-empty create is an undo base only: no change set produced it.
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -59,19 +74,7 @@ enum NoteHistory {
                    WHERE change_field.field_name = 'body' AND change_field.after_version_id = note_version.id
                    ORDER BY change_set.seq LIMIT 1) AS set_id
                 FROM note_version
-                WHERE note_version.note_id = ?1
-                  AND NOT (
-                    NOT EXISTS (
-                      SELECT 1 FROM change_field
-                      WHERE field_name = 'body' AND after_version_id = note_version.id
-                    )
-                    AND EXISTS (
-                      SELECT 1 FROM change_field
-                      JOIN change_set ON change_set.id = change_field.change_set_id
-                      WHERE change_field.field_name = 'body' AND change_field.before_version_id = note_version.id
-                        AND change_set.message_key = 'created-note'
-                    )
-                  )
+                WHERE note_version.note_id = ?1 AND \(visibleVersionSQL)
                 ORDER BY note_version.created_at DESC, note_version.id DESC
                 """,
             arguments: [noteID])

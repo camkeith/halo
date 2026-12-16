@@ -18,15 +18,23 @@ import Testing
         let store = LocalStore(root: library, keys: MemoryKeyStore())
         try await store.open()
         let time = Date()
+        var noteID: String?
         if populated {
             let id = try await store.insertDictation(
                 rawText: "hidden original", cleanedText: "hidden cleanup", bundleID: nil, createdAt: time)
             try await store.setCorrectedText(id: id, text: "first\nsecond")
+            let note = try await store.createNote(title: "Draft", body: "Original", at: time)
+            let version = try #require(try await store.noteVersionID(id: note))
+            _ = try await store.nameNoteVersion(id: note, versionID: version, name: "First draft", at: time)
+            _ = try await store.commitNote(
+                id: note, title: "Draft", body: "Updated", author: .owner, at: time.addingTimeInterval(1))
+            noteID = note
         }
         let parent = try VaultRoot(picked: base, protecting: [library])
         let staging = try parent.makeStaging()
         let table = try await VaultJSONLWriter.writeDictations(from: store, at: time, into: staging.root) {}
-        try VaultJSONLWriter.writeManifest(for: [table], in: staging.root)
+        let noteTables = try await VaultJSONLWriter.writeNotes(from: store, into: staging.root) {}
+        try VaultJSONLWriter.writeManifest(for: [table] + noteTables, in: staging.root)
         let location = base.appending(path: staging.name)
         let data = try Data(contentsOf: location.appending(path: "dictations.jsonl"))
         let lines = data.split(separator: 10)
@@ -46,9 +54,35 @@ import Testing
         let tables = try #require(manifest["tables"] as? [[String: Any]])
         #expect(manifest["schemaVersion"] as? Int == 1)
         #expect(manifest["encoding"] as? String == "UTF-8")
-        #expect(tables.count == 1)
-        #expect(tables.first?["file"] as? String == table.file)
-        #expect(tables.first?["count"] as? Int == table.count)
+        #expect(
+            tables.compactMap { $0["file"] as? String } == ["dictations.jsonl", "note-versions.jsonl", "notes.jsonl"])
+        for expected in [table] + noteTables {
+            let entry = try #require(tables.first { $0["file"] as? String == expected.file })
+            let bytes = try Data(contentsOf: location.appending(path: expected.file))
+            #expect(entry["count"] as? Int == expected.count)
+            #expect(bytes.split(separator: 10).count == expected.count)
+            #expect(entry["byteCount"] as? Int == bytes.count)
+            #expect(entry["sha256"] as? String == SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+        }
+        let notes = try records("notes.jsonl", in: location)
+        let versions = try records("note-versions.jsonl", in: location)
+        #expect(notes.count == (populated ? 1 : 0))
+        #expect(versions.count == (populated ? 2 : 0))
+        if populated {
+            let note = try #require(notes.first)
+            #expect(note["id"] as? String == noteID)
+            #expect(note["body"] as? String == "Updated")
+            let version = try #require(versions.first { $0["id"] as? String == note["currentVersionID"] as? String })
+            #expect(version["body"] as? String == "Updated")
+            #expect(versions.allSatisfy { $0["noteID"] as? String == noteID })
+            #expect(versions.first { $0["name"] as? String == "First draft" }?["body"] as? String == "Original")
+        }
         await store.close()
+    }
+
+    private func records(_ file: String, in location: URL) throws -> [[String: Any]] {
+        try Data(contentsOf: location.appending(path: file)).split(separator: 10).map {
+            try #require(JSONSerialization.jsonObject(with: Data($0)) as? [String: Any])
+        }
     }
 }
