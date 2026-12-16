@@ -11,12 +11,12 @@ Halo SHALL produce a macOS App Store Connect archive with App Sandbox enabled in
 
 ### Requirement: Verified local beta behavior
 
-The beta SHALL provide verified microphone capture, local speech transcription, history, playback and Copy. If system-wide dictation is advertised, the TestFlight-installed build SHALL demonstrate the global hotkey and text insertion into supported apps. The beta SHALL limit shared model access to its provisioned app and services and SHALL preserve encrypted library access across an update.
+The beta SHALL provide verified microphone capture, local speech transcription, history, playback and Copy. Global hotkeys and text insertion into supported apps SHALL work in the signed sandbox build before upload and in the TestFlight-installed build before inviting testers. The beta SHALL limit shared model access to its provisioned app and services and SHALL preserve encrypted library access across an update.
 
 #### Scenario: Install and use a processed build
 
-- **WHEN** an invited tester installs the processed build, grants microphone access, downloads a supported model and dictates
-- **THEN** Halo transcribes locally, stores the dictation in its encrypted library and lets the tester replay and copy it
+- **WHEN** an internal tester installs the processed build, grants the required permissions, downloads a supported model and dictates using the global hotkey in another supported app
+- **THEN** Halo transcribes locally, inserts the text into the focused field, stores the dictation in its encrypted library and lets the tester replay and copy it
 
 #### Scenario: Install a successor build
 

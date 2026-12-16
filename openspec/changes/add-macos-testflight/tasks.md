@@ -8,10 +8,10 @@
 
 ## 2. Dictation scope and behavior
 
-- [ ] 2.1 Probe capture, transcription, hotkeys, accessibility reads and insertion under the intended sandbox. Record results by capability. Obtain the beta scope decision if system-wide dictation is unavailable.
-- [ ] 2.2 Verify the selected dictation flows and match onboarding, menus, permissions, privacy text and beta notes to that scope. Verify that the direct build still exposes its existing system-wide dictation flows.
+- [ ] 2.1 Probe capture, transcription, hotkeys, accessibility reads and insertion under the intended sandbox. Record results by capability. Hold TestFlight upload until a locally signed sandbox build demonstrates the global hotkey and insertion into supported apps.
+- [ ] 2.2 Verify system-wide dictation and match onboarding, menus, permissions, privacy text and beta notes to the verified flows. Verify that the direct build still exposes its existing system-wide dictation flows.
 
 ## 3. Upload and acceptance
 
 - [ ] 3.1 Sign, archive and validate a candidate. Record source SHA, version, build number and archive digest. Resolve App Store Connect compliance questions, upload the exact candidate and confirm processing for the intended TestFlight group.
-- [ ] 3.2 Install the processed beta on supported Apple silicon through TestFlight. Verify microphone permissions, both XPC services and their models, advertised dictation flows, encrypted history, replay and Copy. Update from an earlier beta and verify retained library and models.
+- [ ] 3.2 Install the processed beta on supported Apple silicon through TestFlight. Verify microphone permissions, both XPC services and their models, system-wide hotkeys and insertion, encrypted history, replay and Copy. Update from an earlier beta and verify retained library and models. Invite testers after acceptance.
