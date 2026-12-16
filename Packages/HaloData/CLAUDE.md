@@ -82,6 +82,12 @@ Inside the root: `halo.db` (and `-wal`, `-shm`) and `recovery.bin` at mode `0600
 - API in `LocalStore+Ask.swift`: create, append and edit versions, replies with sources, chat rows and search (`SearchScope.chat`, `searchAskOwnWords` for evidence), Trash kinds `ask_conversation` (`trashed-chat`, `restored-chat`) with Undo and the 30-day purge, Rename, Branch, `applyAskRetention(keepDays:at:)` and `askRetentionPreview`, `askStorageBytes()`, `trashAllConversations(at:)` (Delete All Chats…, one journal record per chat, returned for one Undo) and `deleteAllConversationsNow()` (Erase Immediately). Delete chats only through `AskStore.purge`: it unlinks the turns first, because their chained cascades pass SQLite's 1,000 levels at about 500 turns (add-ask D48). Content stored without text takes a later readable card's (`fillBlobText`, D47).
 - Derived data: `AskExcerptHandler` clears `ask_source.excerpt` copies when a dictation, note or meeting is purged.
 
+## Notes Vault (add-notes-vault)
+
+- `v13-notes-vault` appends the source membership and version provenance, reviewed link occurrences, opaque asset ownership, export receipts, and recovery confirmation. The integrated predecessor and migration digests are recorded in the change design.
+- `LocalStore` commits reviewed notes and attachment references with their journal and search rows. Forget rechecks the preview in the deletion transaction and preserves attachments still referenced by another retained note version.
+- Verify the live recovery envelope before protected Notes writes and imports. Export reads use bounded logical projections. The final generation check and the single publication rename share a writer fence, while the app owns the picked directory and the plaintext exchange.
+
 ## Shipping storage (add-release-pipeline)
 
 Distribution storage code that the live app does not reach yet: the protected topology (OD6) and the `local-store` follow-up that scopes this package's interim root and login-keychain rules to Debug and ad hoc Release (task 2.6) come first. Until then the Distribution entry point exits before AppKit.

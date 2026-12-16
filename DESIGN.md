@@ -778,6 +778,10 @@ A note is opaque stone: the editor, the Reading view and every embed sit on `gro
 - **Dictate item.** The toolbar's Dictate item shows the thick hourglass as a template glyph. While its dictation listens, the glyph fills with the voice in the matte two-stop, the floating bar's listening fill (gold means listening); it returns to the template glyph when the session ends, and Reduce Motion shows the listening still. It is disabled, with help "Dictation isn't ready", only while dictation cannot start.
 - **Inline notices.** A refused attachment shows one caption line under the editor (SF Pro 12/15, ink-2, no fill, no icon) with a close button; it goes on the next edit.
 
+### Notes Vault
+
+Sources sits below the Library group, outside the Command-digit order. Its collection scrolls under the library chrome and shows the import review, progress, and committed source counts. Review starts with the trust checkbox clear. Forget previews the imported copies and later edits it will remove. The first Home sheet offers recovery setup, import, and Apple Notes help independently. Recovery setup can be skipped and opens again when a persistent Notes write or import needs it. Export confirmation names the plaintext scope and the destination. Obsidian’s optional Git history starts off.
+
 ### Transcript player
 
 Owner request, 2026-12-13 (add-transcript-player D10 to D12). One row between a detail's header and its reading text: Play or Pause (a 28pt graphite circle, on-graphite glyph), the recording's contour with an elapsed-time ruler under it, the position "0:04 / 0:12" (Martian Mono 11, ink-2), and the speed.
