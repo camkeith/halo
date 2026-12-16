@@ -36,21 +36,40 @@ public struct VaultImportPlan: Sendable, Equatable {
     }
 }
 
+/// Prepared notes plus the paths refused for size. Nothing here is written to the library.
+public struct VaultPreparation: Sendable, Equatable {
+    public var notes: [VaultPreparedNote]
+    public var oversized: [String]
+
+    public init(notes: [VaultPreparedNote], oversized: [String]) {
+        self.notes = notes
+        self.oversized = oversized
+    }
+}
+
 public enum VaultImportPlanner {
-    /// Classifies the listing, assigns titles, then rewrites each note's links.
-    /// `files` maps a relative path to its UTF-8 text. Hidden trees are ignored.
+    /// A note larger than this is skipped before title assignment. Matches the editor's
+    /// per-file ceiling.
+    public static let noteByteLimit = 100_000_000
+
+    /// Classifies the listing, drops oversized notes, assigns titles, then rewrites links.
+    /// `files` maps a relative path to its text. Hidden trees are ignored.
     public static func prepare(
-        files: [String: String], directories: [String] = [], taken: Set<String> = []
-    ) -> [VaultPreparedNote] {
+        files: [String: String], directories: [String] = [], taken: Set<String> = [],
+        byteLimit: Int = noteByteLimit
+    ) -> VaultPreparation {
         let plan = plan(files: Array(files.keys), directories: directories)
+        let accepted = plan.notes.filter { (files[$0]?.utf8.count ?? 0) <= byteLimit }
+        let oversized = plan.notes.filter { (files[$0]?.utf8.count ?? 0) > byteLimit }
         let titles = Dictionary(
-            uniqueKeysWithValues: VaultTitles.assign(plan.notes, taken: taken).map { ($0.path, $0.title) })
-        return plan.notes.map { path in
+            uniqueKeysWithValues: VaultTitles.assign(accepted, taken: taken).map { ($0.path, $0.title) })
+        let notes = accepted.map { path in
             let body = files[path] ?? ""
             let rewritten = VaultLinks.rewritingImport(
-                in: body, from: path, notes: plan.notes, taken: taken)
+                in: body, from: path, notes: accepted, taken: taken)
             return VaultPreparedNote(path: path, title: titles[path] ?? path, body: rewritten.text)
         }
+        return VaultPreparation(notes: notes, oversized: oversized)
     }
 
     public static func plan(files: [String], directories: [String]) -> VaultImportPlan {

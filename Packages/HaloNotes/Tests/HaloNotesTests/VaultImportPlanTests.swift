@@ -21,11 +21,20 @@ import Testing
             ],
             directories: ["Work", "Home", ".git"],
             taken: ["plan"])
-        let today = prepared.first { $0.path == "Work/Today.md" }
-        let work = prepared.first { $0.path == "Work/Plan.md" }
+        let today = prepared.notes.first { $0.path == "Work/Today.md" }
+        let work = prepared.notes.first { $0.path == "Work/Plan.md" }
         #expect(today?.body == "See [[Plan (Work)#Budget|budget]].\n")
         #expect(work?.title == "Plan (Work)")
-        #expect(prepared.contains { $0.path == ".git/config" } == false)
+        #expect(prepared.notes.contains { $0.path == ".git/config" } == false)
+        #expect(prepared.oversized.isEmpty)
+    }
+
+    @Test func anOversizedNoteIsNotPrepared() {
+        let prepared = VaultImportPlanner.prepare(
+            files: ["Huge.md": "0123456789", "Small.md": "ok"],
+            byteLimit: 4)
+        #expect(prepared.notes.map(\.path) == ["Small.md"])
+        #expect(prepared.oversized == ["Huge.md"])
     }
 
     @Test func hiddenControlTreesAndOpaqueFiles() {
