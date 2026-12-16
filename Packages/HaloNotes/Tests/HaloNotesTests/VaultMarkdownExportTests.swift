@@ -1,0 +1,54 @@
+import Foundation
+import HaloNotes
+import Testing
+
+@Suite struct VaultMarkdownExportTests {
+    @Test func linksBecomeRelativePathsAndTheLibraryIdIsWritten() throws {
+        let notes = [
+            VaultExportNote(
+                id: "note-a", title: "Today", folder: "Work",
+                body: "---\r\nowner: me\r\n---\r\nSee [[Plan#Budget|budget]] and ![[shot.png]].\r\nNext.\r\n",
+                attachments: [VaultExportAttachment(name: "shot.png", bytes: Data([0x89, 0x50, 0x4E, 0x47]))]),
+            VaultExportNote(id: "note-b", title: "Plan", folder: "Home", body: "Budget\n"),
+        ]
+        let files = try VaultMarkdownExport.files(notes, name: keepProposed)
+        let today = try #require(files.first { $0.path == "Work/Today.md" })
+        let text = String(decoding: today.bytes, as: UTF8.self)
+        #expect(text.contains("halo-id: note-a"))
+        #expect(text.contains("owner: me"))
+        #expect(text.contains("See [[../Home/Plan#Budget|budget]] and ![[Today/shot.png]].\r\nNext.\r\n"))
+        let shot = try #require(files.first { $0.path == "Work/Today/shot.png" })
+        #expect(shot.bytes == Data([0x89, 0x50, 0x4E, 0x47]))
+        #expect(files.contains { $0.path == "Home/Plan.md" })
+        #expect(!files.contains { $0.path.contains("dictation") || $0.path.contains("Audio") })
+    }
+
+    @Test func aTiedTitleIsLeftAsWritten() throws {
+        let notes = [
+            VaultExportNote(id: "a", title: "Today", folder: "", body: "See [[Plan]].\n"),
+            VaultExportNote(id: "b", title: "Plan", folder: "Home", body: "Home\n"),
+            VaultExportNote(id: "c", title: "Plan", folder: "Work", body: "Work\n"),
+        ]
+        let files = try VaultMarkdownExport.files(notes, name: keepProposed)
+        let today = try #require(files.first { $0.path == "Today.md" })
+        let text = String(decoding: today.bytes, as: UTF8.self)
+        #expect(text.contains("See [[Plan]].\n"))
+    }
+
+    @Test func duplicateNotesAndEmptyComponentsAreRefused() {
+        let note = VaultExportNote(id: "a", title: "Plan", folder: "", body: "x")
+        #expect(throws: VaultMarkdownExport.VaultExportError.duplicateNote) {
+            try VaultMarkdownExport.files([note, note], name: keepProposed)
+        }
+        #expect(throws: VaultMarkdownExport.VaultExportError.invalidPath) {
+            try VaultMarkdownExport.files(
+                [VaultExportNote(id: "a", title: "Plan", folder: "Work//Deep", body: "x")], name: keepProposed)
+        }
+    }
+
+    private func keepProposed(_ parent: String, _ proposed: String, _ identity: String) -> String {
+        _ = parent
+        _ = identity
+        return proposed
+    }
+}
