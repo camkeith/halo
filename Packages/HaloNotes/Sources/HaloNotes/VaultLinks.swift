@@ -38,35 +38,54 @@ public enum VaultLinkTarget: Sendable, Equatable {
 /// note nearest the referrer when two paths are equally short.
 public enum VaultLinks {
     public static func resolve(_ target: String, from referring: String, among notes: [String]) -> VaultLinkTarget {
-        let indexed = notes.compactMap { path -> (path: String, components: [String])? in
-            guard let components = normalize(path, from: "") else { return nil }
-            return (path, components)
+        SourceIndex(notes).resolve(target, from: referring)
+    }
+
+    struct SourceIndex {
+        private struct Candidate {
+            let path: String
+            let components: [String]
         }
-        if target.isEmpty || Link.scheme(of: target) != nil { return .unresolved }
-        if isExplicit(target) {
-            guard let wanted = normalize(target, from: referring) else { return .unresolved }
-            let matches = indexed.filter { keys($0.components) == keys(wanted) }
-            if matches.count == 1, let only = matches.first { return .note(only.path) }
-            return matches.isEmpty ? .unresolved : .tied
+
+        private var byPath: [[String]: [String]] = [:]
+        private var byName: [String: [Candidate]] = [:]
+
+        init(_ paths: [String]) {
+            for path in paths {
+                guard let components = normalize(path, from: ""), let name = noteKey(components.last ?? "") else {
+                    continue
+                }
+                byPath[keys(components), default: []].append(path)
+                byName[name, default: []].append(Candidate(path: path, components: components))
+            }
         }
-        guard let name = noteKey(target) else { return .unresolved }
-        let here = folder(of: referring)
-        let matches = indexed.filter { noteKey($0.components.last ?? "") == name }
-        let shortest = matches.min { lhs, rhs in
-            if lhs.components.count != rhs.components.count { return lhs.components.count < rhs.components.count }
-            let left = distance(lhs.components, from: here)
-            let right = distance(rhs.components, from: here)
-            if left != right { return left < right }
-            return lhs.path.utf8.count < rhs.path.utf8.count
+
+        func resolve(_ target: String, from referring: String) -> VaultLinkTarget {
+            guard !target.isEmpty, !target.hasPrefix("/"), Link.scheme(of: target) == nil else { return .unresolved }
+            if isExplicit(target) {
+                guard let wanted = normalize(target, from: referring), let matches = byPath[keys(wanted)] else {
+                    return .unresolved
+                }
+                return matches.count == 1 ? .note(matches[0]) : .tied
+            }
+            guard let name = noteKey(target), let matches = byName[name] else { return .unresolved }
+            guard matches.count > 1 else { return .note(matches[0].path) }
+            let here = folder(of: referring)
+            var best: (Int, Int, Int)?
+            var answer: VaultLinkTarget = .unresolved
+            for match in matches {
+                let rank = (
+                    match.components.count, distance(match.components, from: here), match.path.utf8.count
+                )
+                if let best {
+                    if rank == best { answer = .tied }
+                    if rank >= best { continue }
+                }
+                best = rank
+                answer = .note(match.path)
+            }
+            return answer
         }
-        guard let shortest else { return .unresolved }
-        let winners = matches.filter {
-            $0.components.count == shortest.components.count
-                && distance($0.components, from: here) == distance(shortest.components, from: here)
-                && $0.path.utf8.count == shortest.path.utf8.count
-        }
-        if winners.count == 1, let only = winners.first { return .note(only.path) }
-        return .tied
     }
 
     /// Assigns titles, then rewrites resolved links to those titles. Resolution uses
@@ -84,7 +103,13 @@ public enum VaultLinks {
     ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
         let titles = Dictionary(
             uniqueKeysWithValues: VaultTitles.assign(notes, taken: taken).map { ($0.path, $0.title) })
-        return reviewing(in: text, from: referring, among: notes) { titles[$0] ?? $0 }
+        return importing(in: text, from: referring, index: SourceIndex(notes), titles: titles)
+    }
+
+    static func importing(
+        in text: String, from referring: String, index: SourceIndex, titles: [String: String]
+    ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
+        reviewing(in: text, from: referring, index: index) { titles[$0] ?? $0 }
     }
 
     /// Replaces only the given ranges. Bytes outside them, including line endings, stay put.
@@ -99,18 +124,18 @@ public enum VaultLinks {
     public static func rewritingResolved(
         in text: String, from referring: String, among notes: [String], renamed: (String) -> String
     ) -> TextChange {
-        reviewing(in: text, from: referring, among: notes, renamed: renamed).change
+        reviewing(in: text, from: referring, index: SourceIndex(notes), renamed: renamed).change
     }
 
     private static func reviewing(
-        in text: String, from referring: String, among notes: [String], renamed: (String) -> String
+        in text: String, from referring: String, index: SourceIndex, renamed: (String) -> String
     ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
         let units = Array(text.utf16)
         var edits: [(range: NSRange, replacement: String)] = []
         var pending: [(range: NSRange, written: String, status: VaultOccurrence.Status)] = []
         for link in HaloMarkdown.parse(text).links {
             guard let target = resolvableTarget(link) else { continue }
-            switch resolve(target, from: referring, among: notes) {
+            switch index.resolve(target, from: referring) {
             case .note(let path):
                 let title = renamed(path)
                 if let replacement = escapedReplacement(link, title: title, units: units) {

@@ -40,6 +40,8 @@ import Testing
 
     @Test func aPathThatLeavesTheVaultIsUnresolved() {
         #expect(VaultLinks.resolve("../../Plan", from: "Work/Today.md", among: notes) == .unresolved)
+        #expect(VaultLinks.resolve("/Plan", from: "Work/Today.md", among: notes) == .unresolved)
+        #expect(VaultLinks.resolve("/Work/Plan.md", from: "Work/Today.md", among: notes) == .unresolved)
         #expect(VaultLinks.resolve("https://example.com/Plan", from: "Work/Today.md", among: notes) == .unresolved)
         #expect(VaultLinks.resolve("", from: "Work/Today.md", among: notes) == .unresolved)
     }

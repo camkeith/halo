@@ -129,10 +129,11 @@ public enum VaultImportPlanner {
         prepared.notes = prepared.notes.map { note in
             let paths = (byNote[note.path] ?? []).map(\.path)
             guard !paths.isEmpty else { return note }
+            let index = VaultLinks.SourceIndex(paths)
             var note = note
             note.occurrences.removeAll { occurrence in
                 guard case .unresolved = occurrence.status else { return false }
-                guard case .note(let path) = VaultLinks.resolve(occurrence.written, from: note.path, among: paths)
+                guard case .note(let path) = index.resolve(occurrence.written, from: note.path)
                 else { return false }
                 return paths.contains(path)
             }
@@ -164,9 +165,10 @@ public enum VaultImportPlanner {
         }
         let titles = Dictionary(
             uniqueKeysWithValues: VaultTitles.assign(accepted, taken: taken).map { ($0.path, $0.title) })
+        let index = VaultLinks.SourceIndex(accepted)
         let notes = accepted.map { path in
             let imported = VaultLinks.importing(
-                in: text[path] ?? "", from: path, notes: accepted, taken: taken)
+                in: text[path] ?? "", from: path, index: index, titles: titles)
             return VaultPreparedNote(
                 path: path, title: titles[path] ?? path, body: imported.change.text,
                 occurrences: imported.occurrences)
@@ -220,6 +222,8 @@ public enum VaultImportPlanner {
             }
             return !isOpaque(relative)
         }.sorted()
+        let notesIndex = VaultLinks.SourceIndex(plan.notes)
+        let attachmentIndex = VaultLinks.SourceIndex(candidates)
         var attachments: [VaultAttachment] = []
         var rejected: [String] = []
         var seen = Set<String>()
@@ -247,8 +251,8 @@ public enum VaultImportPlanner {
             for link in HaloMarkdown.parse(notes[note] ?? "").links {
                 guard link.kind == .embed || hasAttachmentExtension(link.target) else { continue }
                 guard let target = attachmentTarget(link) else { continue }
-                if case .note = VaultLinks.resolve(target, from: note, among: plan.notes) { continue }
-                switch VaultLinks.resolve(target, from: note, among: candidates) {
+                if case .note = notesIndex.resolve(target, from: note) { continue }
+                switch attachmentIndex.resolve(target, from: note) {
                 case .note(let path):
                     try claim(path, note: note)
                 case .tied, .unresolved:
