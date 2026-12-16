@@ -25,21 +25,23 @@
         }
 
         /// The window around `sample`; List draws the library's table of the same dictations. `deleting` opens the
-        /// Delete confirmation of the list's first dictation, or of the shown detail.
+        /// main window's Delete Immediately sheet for the selected row or shown detail.
         static func window(
             _ sample: Sample, mode: LibraryViewMode = .timeline, deleting: Bool = false
         ) -> NSWindow {
             var state = windowState(sample)
             state.modes[.dictations] = mode
             let shown = Self.state(sample)
-            let listDeletes = deleting && state.path.isEmpty ? shown.sections.first?.rows.first?.id : nil
+            if deleting, let id = shown.selection {
+                state.alert = .deleteImmediately(rowIDs: [LibraryWindowState.rowID(.dictation, id)])
+            }
             var actions = DictationsActions()
             let source = PlayerFixtureSource.source(for: sample)
             actions.playbackSource = { source }
             // Each window is captured before the next is made, so the override holds for this sample only.
             PlayerMotion.contrastOverride = sample == .playerContrast ? true : nil
             let window = LibraryFixtures.window(
-                state, ownerView: LibraryOwnerViews.fixed(shown, actions: actions, deleting: listDeletes))
+                state, ownerView: LibraryOwnerViews.fixed(shown, actions: actions))
             switch sample {
             case .playerSpeed, .playerContrast: openDetail(window) { $0.playerView.speedChip.openPopover() }
             case .playerHover:
@@ -72,7 +74,7 @@
             case .replacementPopover: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .clipboardMissing: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .correct: openDetail(window) { $0.correcting = true }
-            default: if deleting, !state.path.isEmpty { openDetail(window) { $0.confirmingDelete = true } }
+            default: break
             }
             return window
         }

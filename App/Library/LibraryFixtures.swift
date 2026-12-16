@@ -575,6 +575,14 @@
             panel(RenameTagSheet(tags: tags, id: "tag-launch", initial: "review") { _ in }, title: "Rename Tag")
         }
 
+        /// Delete Immediately from the library collection uses the same sheet as the Dictations owner.
+        @MainActor static var deletingImmediately: LibraryWindowState {
+            var state = Self.state(mode: .list)
+            state.selection = ["dictation:dictation-1"]
+            state.alert = .deleteImmediately(rowIDs: state.selectedDeletableRowIDs)
+            return state
+        }
+
         /// Trash asking before Empty Trash, in the window's own destructive confirmation.
         @MainActor static var emptyingTrash: LibraryWindowState {
             var state = state(destination: .section(.trash))

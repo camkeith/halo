@@ -442,7 +442,7 @@
             ("library-alert-empty-trash", { L.window(L.emptyingTrash) }),
             ("library-trash-mixed", { L.window(L.trashMixed) }),
             ("library-trash-dictations", { L.window(L.trashDictations) }),
-            ("library-delete-immediately", { L.alert(.deleteImmediately(rowIDs: ["dictation:dictation-1"])) }),
+            ("library-delete-immediately", { L.window(L.deletingImmediately) }),
             ("library-rail-now", { L.window(L.railNow) }),
             ("library-rail-past", { L.window(L.railPast) }),
             ("library-rail-gap", { L.window(L.railGap) }),

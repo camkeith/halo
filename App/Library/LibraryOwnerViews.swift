@@ -61,10 +61,10 @@ enum LibraryOwnerViews {
         }
     }
 
-    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store. `deleting` opens
-    /// the list's Delete confirmation for that dictation. `meeting` is the page drawn for any meeting item.
+    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store.
+    /// `meeting` is the page drawn for any meeting item.
     static func fixed(
-        _ state: DictationsViewState, actions: DictationsActions = DictationsActions(), deleting: String? = nil,
+        _ state: DictationsViewState, actions: DictationsActions = DictationsActions(),
         meeting: MeetingViewState? = nil, dialog: MeetingViewDialog? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in

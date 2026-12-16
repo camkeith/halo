@@ -98,14 +98,6 @@ public final class DictationDetailScrollView: NSScrollView {
         }
     }
 
-    /// Whether the Delete confirmation is open. Held here like `correcting`, for the same reason.
-    public var confirmingDelete = false {
-        didSet {
-            guard confirmingDelete != oldValue, let state else { return }
-            renderFooter(state)
-        }
-    }
-
     init() {
         reading = ReadingTextView(usingTextLayoutManager: true)
         textView = reading
@@ -370,14 +362,10 @@ public final class DictationDetailScrollView: NSScrollView {
         let correcting = Binding<Bool>(
             get: { [weak self] in self?.correcting ?? false },
             set: { [weak self] in self?.correcting = $0 })
-        let confirmingDelete = Binding<Bool>(
-            get: { [weak self] in self?.confirmingDelete ?? false },
-            set: { [weak self] in self?.confirmingDelete = $0 })
         footer.setRoot(
             AnyView(
                 DictationDetailFooter(
-                    state: state, actions: actions, changesExpanded: expanded, correcting: correcting,
-                    confirmingDelete: confirmingDelete)))
+                    state: state, actions: actions, changesExpanded: expanded, correcting: correcting)))
     }
 
     /// Opens the popover of the replacement `ordinal` over its words (D10): what Halo wrote and why, Undo and, for a
@@ -886,7 +874,6 @@ private struct DictationDetailFooter: View {
     let actions: DictationsActions
     @Binding var changesExpanded: Bool
     @Binding var correcting: Bool
-    @Binding var confirmingDelete: Bool
 
     @State private var popover = false
     @State private var learnedPopover = false
