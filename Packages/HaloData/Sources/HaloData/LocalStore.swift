@@ -367,6 +367,43 @@ public actor LocalStore {
         }
     }
 
+    public func vaultRecoveryStatus() async throws -> VaultRecoveryStatus {
+        try await exclusive {
+            guard self.pool != nil, let databaseKey = self.databaseKey, let audioKey = self.audioKey else {
+                return .locked
+            }
+            guard let envelope = try self.readRecoveryEnvelope() else { return .unconfirmedWithoutPendingKey }
+            let confirmed = try await self.read { db in
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+            }
+            if confirmed { return .confirmed }
+            guard let secret = try await self.keys?.recoverySecret(),
+                let recovered = try? RecoverySecret.open(envelope: envelope, secret: secret),
+                recovered.database == databaseKey, recovered.audio == audioKey
+            else { return .unconfirmedWithoutPendingKey }
+            return .unconfirmedWithPendingKey
+        }
+    }
+
+    /// Confirms the envelope against both keys of the open library before retiring
+    /// the matching pending key. An owner can also enter a key kept outside Halo.
+    public func confirmVaultRecovery(key text: String) async throws {
+        var secret = try RecoverySecret.decode(text)
+        defer { secret.resetBytes(in: secret.startIndex..<secret.endIndex) }
+        try await exclusive {
+            guard self.pool != nil, let databaseKey = self.databaseKey, let audioKey = self.audioKey else {
+                throw StoreError.notOpen
+            }
+            guard let envelope = try self.readRecoveryEnvelope() else { throw StoreError.wrongRecoverySecret }
+            let recovered = try RecoverySecret.open(envelope: envelope, secret: secret)
+            guard recovered.database == databaseKey, recovered.audio == audioKey else { throw StoreError.wrongKey }
+            try await self.durableWrite { db in
+                try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: audioKey)
+            }
+            try await self.keys?.retireRecoverySecret(matching: secret)
+        }
+    }
+
     @discardableResult
     public func insertDictation(
         rawText: String, cleanedText: String?, bundleID: String?, createdAt: Date
@@ -1028,6 +1065,32 @@ public actor LocalStore {
     func withWrite<T: Sendable>(_ body: @Sendable (Database) throws -> T) async throws -> T {
         try await exclusive {
             try await self.write(body)
+        }
+    }
+
+    private func readRecoveryEnvelope() throws -> Data? {
+        guard fileManager.fileExists(atPath: recoveryURL.path) else { return nil }
+        let handle = try FileHandle(forReadingFrom: recoveryURL)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: 4097), !data.isEmpty, data.count <= 4096 else {
+            throw StoreError.wrongRecoverySecret
+        }
+        return data
+    }
+
+    private func retryVaultRecoveryRetirement() async {
+        do {
+            guard let keys, let databaseKey, let audioKey, let envelope = try readRecoveryEnvelope() else { return }
+            let confirmed = try await read { db in
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+            }
+            guard confirmed, let secret = try await keys.recoverySecret(),
+                let recovered = try? RecoverySecret.open(envelope: envelope, secret: secret),
+                recovered.database == databaseKey, recovered.audio == audioKey
+            else { return }
+            try await keys.retireRecoverySecret(matching: secret)
+        } catch {
+            HaloLog.store.notice("recovery pending key retirement deferred")
         }
     }
 
@@ -1803,6 +1866,7 @@ public actor LocalStore {
             try await keys.saveRecoverySecret(secret)
             HaloLog.store.notice("recovery sealed")
         }
+        await retryVaultRecoveryRetirement()
         registerJournalHandler()
         lastRecoveryCounts = try await recoverDictationsNow()
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"

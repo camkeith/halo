@@ -2,6 +2,13 @@ import CryptoKit
 import Foundation
 import GRDB
 
+public enum VaultRecoveryStatus: Equatable, Sendable {
+    case locked
+    case unconfirmedWithPendingKey
+    case unconfirmedWithoutPendingKey
+    case confirmed
+}
+
 /// Encrypted library record that binds the active recovery envelope to the audio key.
 enum VaultRecoveryConfirmation {
     static func record(in db: Database, envelope: Data, audioKey: Data) throws {
