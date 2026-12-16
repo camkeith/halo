@@ -914,31 +914,32 @@ extension DictationsStore {
 
     /// Move to Trash (add-trash-everywhere D2): no question; the main window shows the Undo notice. The text and the
     /// encrypted audio stay in Trash until Put Back, Delete Now, Empty Trash or the purge.
-    func delete(id: String) async {
-        guard let store, !isRunning(id) else { return }
-        if player.loadedID == id { unloadPlayer() }
-        let result: DictationTrashResult?
+    @discardableResult func delete(id: String) async -> DictationDeletion? {
+        guard let store, !isRunning(id) else { return nil }
         do {
-            result = try await store.trashDictations(ids: [id], at: Date())
+            guard let result = try await store.trashDictations(ids: [id], at: Date()) else { return nil }
+            evictDeleted([id])
+            environment.movedToTrash(result)
+            await history?.post(.removed(id: id))
+            await reload()
+            return .finished
         } catch {
             HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            deleteFailedID = id
-            environment.announce(DictationsCopy.deleteFailed)
-            return
+            environment.postLibraryOutcome(.dictationDeleteRefused(session: UUID(uuidString: id)))
+            return .failed
         }
-        if let result { environment.movedToTrash(result) }
-        await removed(id: id)
     }
 
-    private func removed(id: String) async {
-        if deleteFailedID == id { deleteFailedID = nil }
-        transcriptions[id] = nil
-        if selection == id {
-            selection = nil
-            record = nil
+    /// Delete Immediately uses the committed identifiers even if file cleanup fails.
+    @discardableResult func erase(id: String) async -> DictationDeletion? {
+        guard let store, !isRunning(id) else { return nil }
+        let result = await performDeletion { try await store.deleteDictation(id: id, onCommit: $0) }
+        switch result {
+        case .failed: environment.postLibraryOutcome(.dictationDeleteRefused(session: UUID(uuidString: id)))
+        case .cleanupIncomplete: environment.postLibraryOutcome(.dictationCleanupIncomplete)
+        case .finished: break
         }
-        await history?.post(.removed(id: id))
-        await refresh(id: id)
+        return result
     }
 
     /// Settings › Privacy › Delete All Dictations, Move to Trash (add-trash-everywhere D8).

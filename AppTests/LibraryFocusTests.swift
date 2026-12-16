@@ -68,7 +68,7 @@ import Testing
         let window = controller.window
         model.state.selection = [LibraryWindowState.rowID(.note, note)]
         #expect(model.state.selectedNoteIDs == [note])
-        model.host.dictationsSelection = { "stale" }
+        model.host.dictationsSelection = { _ in "stale" }
         #expect(model.deletionTargets == [LibraryWindowState.rowID(.note, note)])
 
         let menu = withAppMenusKept { MainMenu.make(registry: LibraryFixtures.registry) }

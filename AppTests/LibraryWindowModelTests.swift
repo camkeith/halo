@@ -340,7 +340,7 @@ import Testing
         await model.storeOpened()
         model.state.select(.section(.ask))
         model.state.open(.item(.chat, chat))
-        model.host.dictationsSelection = { "stale" }
+        model.host.dictationsSelection = { _ in "stale" }
         let item = NSMenuItem(
             title: "Move to Trash", action: #selector(AppDelegate.moveLibraryItemsToTrash(_:)), keyEquivalent: "")
         #expect(model.validate(item, editingText: false))
@@ -799,10 +799,15 @@ import Testing
     @Test func deletionTargetsFollowTheShownOrSelectedDictation() async throws {
         let model = LibraryWindowModel(store: nil, registry: .shipping, defaults: LibraryTestStore.defaults())
         model.state.ownedSections = [.dictations]
-        model.host.dictationsSelection = { "picked" }
+        model.host.dictationsSelection = { range in range == nil ? "picked" : nil }
         #expect(model.deletionTargets.isEmpty)
         model.state.select(.section(.dictations))
         #expect(model.deletionTargets == ["dictation:picked"])
+        model.state.lens.range = DateInterval(start: LibraryFixtures.now, duration: 60)
+        #expect(model.deletionTargets.isEmpty)
+        model.perform(.deleteImmediately)
+        #expect(model.state.alert == nil)
+        model.state.lens.range = nil
         model.perform(.deleteImmediately)
         #expect(model.state.alert == .deleteImmediately(rowIDs: ["dictation:picked"]))
         #expect(model.deletionTargets.isEmpty)

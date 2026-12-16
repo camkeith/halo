@@ -125,7 +125,7 @@ import Testing
         #expect(shipping.keepsTrash)
         #expect(LibrarySectionRegistry(shipped: [.home, .meetings]).keepsTrash)
         let dictationsOnly = LibraryTestSupport.dictationsOnly
-        #expect(!dictationsOnly.keepsTrash)
+        #expect(dictationsOnly.keepsTrash)
         #expect(!dictationsOnly.showsNoteActions)
         #expect(!dictationsOnly.showsTagLens(hasTags: true))
         #expect(!dictationsOnly.showsKindsMenu)

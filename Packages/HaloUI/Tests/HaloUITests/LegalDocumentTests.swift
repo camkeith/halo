@@ -165,17 +165,10 @@ import Testing
         #expect(!privacy.contains("**Dictation history** would be kept"))
         #expect(!privacy.contains("**Dictation audio** would be kept"))
         #expect(terms.contains("[Keeping and deleting data](privacy.md#keeping-and-deleting-data)"))
-        // Dictations are deleted at once. Trash for them is still planned (add-trash-everywhere has not landed).
-        // Meetings come back with Restore. Notes and chats use Delete Now, Empty Trash and, for chats, Erase Immediately.
-        #expect(privacy.contains("Deleting a dictation deletes its record"))
-        #expect(privacy.contains("**Trash for dictations** is designed"))
+        #expect(privacy.contains("Erasing a dictation deletes its record"))
+        #expect(!privacy.contains("**Trash for dictations** is designed"))
         #expect(privacy.contains("**Restore** puts the whole meeting back"))
-        for words in ["Delete Now", "Empty Trash", "Erase Immediately"] {
-            #expect(privacy.contains(words), "\(words)")
-        }
-        #expect(!privacy.contains("**Put Back**"))
-        #expect(!privacy.contains("Delete Immediately"))
-        #expect(terms.contains("A deleted meeting, note or chat waits in Trash for up to 30 days"))
+        #expect(terms.contains("A deleted dictation, meeting, note or chat waits in Trash for up to 30 days"))
         // add-notes-editor: Offline also stops remote images in notes.
         #expect(privacy.contains("stops remote images in notes from loading"))
     }

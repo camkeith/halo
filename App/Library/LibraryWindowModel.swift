@@ -62,7 +62,8 @@ final class LibraryWindowModel {
         /// The Meetings empty state's Record Now (add-meeting-capture D16).
         var recordMeeting: @MainActor () -> Void = {}
         /// The dictation selected in the Dictations section, for menu commands aimed at it.
-        var dictationsSelection: @MainActor () -> String? = { nil }
+        var dictationsSelection: @MainActor (DateInterval?) -> String? = { _ in nil }
+        var eraseDictation: (@MainActor @Sendable (String) async -> Void)?
         /// A dictation moved to or left Trash, so the Dictations list reads again.
         var dictationsChanged: @MainActor () -> Void = {}
         /// Trash put back, Delete Now or Empty Trash changed dictionary or snippet rows.
@@ -795,7 +796,7 @@ final class LibraryWindowModel {
         if state.destination == .section(.dictations), state.ownedSections.contains(.dictations),
             state.mode == .timeline, !state.isSearching
         {
-            return host.dictationsSelection().map { [LibraryWindowState.rowID(.dictation, $0)] } ?? []
+            return host.dictationsSelection(state.lens.range).map { [LibraryWindowState.rowID(.dictation, $0)] } ?? []
         }
         let selection = state.orderedSelection
         if !state.trashableChatIDs.isEmpty, selection.count != 1 { return [] }
@@ -858,9 +859,12 @@ final class LibraryWindowModel {
         {
             state.path.removeLast()
         }
+        let erase = host.eraseDictation
         write(nil, touchesDictations: !dictations.isEmpty) { [notes, dictations] store, _ in
             for id in notes { try await store.deleteNoteNow(id: id) }
-            for id in dictations { try await store.deleteDictation(id: id) }
+            for id in dictations {
+                if let erase { await erase(id) } else { try await store.deleteDictation(id: id) }
+            }
             return []
         }
     }

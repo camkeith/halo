@@ -78,7 +78,8 @@ import Testing
         status: @escaping @Sendable () async -> SpeechServiceStatus? = { Self.status },
         checks: [SpeechEngineID: SpeechEngineCheck] = [:],
         libraryTryAgain: @escaping @MainActor () -> Void = {},
-        dwellClock: any Clock<Duration> = ContinuousClock(), showsDetail: Bool = false
+        dwellClock: any Clock<Duration> = ContinuousClock(), showsDetail: Bool = false,
+        movedToTrash: @escaping @MainActor (DictationTrashResult) -> Void = { _ in }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken

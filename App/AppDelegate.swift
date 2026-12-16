@@ -1160,7 +1160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.notices?.storeOpened(true)
                 Task { await self.storeDidOpen(store) }
             },
-            dictationsSelection: { [weak self] in self?.dictations?.selection },
+            dictationsSelection: { [weak self] range in self?.dictations?.state.within(range).selection },
+            eraseDictation: { [weak self] id in _ = await self?.dictations?.erase(id: id) },
             dictationsChanged: { [weak self] in
                 guard let history = self?.history else { return }
                 Task { await history.post(.reloaded) }
