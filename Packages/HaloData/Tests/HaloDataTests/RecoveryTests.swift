@@ -39,6 +39,8 @@ import Testing
         }
         try await locked.unlock(secret: secret)
         #expect(try await locked.dictationRawText(id: id) == "restored")
+        #expect(try await locked.vaultRecoveryStatus() == .confirmed)
+        #expect(await fixture.keys.recoverySecret() == nil)
     }
 
     @Test func wrongSecretWritesNothing() async throws {

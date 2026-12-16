@@ -1553,6 +1553,9 @@ actor FailingOnceKeyStore: KeyStore {
     func recoverySecret() async throws -> Data? { await inner.recoverySecret() }
     func saveDatabaseKey(_ data: Data) async throws { await inner.saveDatabaseKey(data) }
     func saveAudioKey(_ data: Data) async throws { await inner.saveAudioKey(data) }
+    func installRecoveredKeys(database: Data, audio: Data) async throws {
+        try await inner.installRecoveredKeys(database: database, audio: audio)
+    }
     func saveRecoverySecret(_ data: Data) async throws { await inner.saveRecoverySecret(data) }
     func retireRecoverySecret(matching secret: Data) async { await inner.retireRecoverySecret(matching: secret) }
     func removeDatabaseKey() async throws { await inner.removeDatabaseKey() }

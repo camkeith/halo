@@ -548,8 +548,9 @@ extension ShippingStagingWorkspace {
         }
 
         init(reading keys: any KeyStore) async throws {
-            guard let database = try await keys.databaseKey(), database.count == 32,
-                let audio = try await keys.audioKey(), audio.count == 32
+            let installed = try await keys.libraryKeys()
+            guard let database = installed.database, database.count == 32,
+                let audio = installed.audio, audio.count == 32
             else { throw StoreError.wrongKey }
             self.database = database
             self.audio = audio

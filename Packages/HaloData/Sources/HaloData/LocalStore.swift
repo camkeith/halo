@@ -1095,17 +1095,13 @@ public actor LocalStore {
         guard let envelope = try readRecoveryEnvelope() else { throw StoreError.wrongRecoverySecret }
         let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
         try validateRecoveryCandidate(databaseKey: opened.database, audioKey: opened.audio, envelope: envelope)
-        let before = try? Data(contentsOf: databaseURL)
-        do {
-            try await keys.saveDatabaseKey(opened.database)
-            try await keys.saveAudioKey(opened.audio)
-            try await openNow()
-        } catch {
-            let after = try? Data(contentsOf: databaseURL)
-            if before != after {
-                throw StoreError.fileSystem
+        try await keys.installRecoveredKeys(database: opened.database, audio: opened.audio)
+        try await openNow()
+        if migrationTarget == nil {
+            try await durableWrite { db in
+                try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: opened.audio)
             }
-            throw error
+            await retryVaultRecoveryRetirement()
         }
     }
 
@@ -1843,8 +1839,7 @@ public actor LocalStore {
         let databaseExists = fileManager.fileExists(atPath: databaseURL.path)
         let recoveryExists = fileManager.fileExists(atPath: recoveryURL.path)
         if databaseExists, try headerIsPlaintext() { throw StoreError.plaintextDatabase }
-        let storedDatabase = try await keys.databaseKey()
-        let storedAudio = try await keys.audioKey()
+        let (storedDatabase, storedAudio) = try await keys.libraryKeys()
         if databaseExists, storedDatabase == nil || storedAudio == nil { throw StoreError.recoveryRequired }
         if !databaseExists, recoveryExists { throw StoreError.recoveryRequired }
 

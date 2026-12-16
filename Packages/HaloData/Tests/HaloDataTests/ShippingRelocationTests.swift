@@ -72,8 +72,7 @@ import Testing
 
         try await store.unlock(secret: secret)
         #expect(!FileManager.default.fileExists(atPath: export.path))
-        #expect(await keys.calls.contains("saveDatabaseKey"))
-        #expect(await keys.calls.contains("saveAudioKey"))
+        #expect(await keys.calls.contains("installRecoveredKeys"))
         let busy = try ChildLease(root: fixture.root)
         #expect(busy.status == "busy")
         try busy.finish()
@@ -2517,6 +2516,11 @@ private actor LeaseProbeKeys: KeyStore {
     func saveAudioKey(_ data: Data) async {
         calls.append("saveAudioKey")
         await memory.saveAudioKey(data)
+    }
+
+    func installRecoveredKeys(database: Data, audio: Data) async throws {
+        calls.append("installRecoveredKeys")
+        try await memory.installRecoveredKeys(database: database, audio: audio)
     }
 
     func saveRecoverySecret(_ data: Data) async throws {
