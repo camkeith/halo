@@ -1,0 +1,15 @@
+---
+// Every link on the site (add-website D44): isExternal decides new tab or same tab.
+import type { HTMLAttributes } from 'astro/types';
+import { ARROW_PATH, NEW_TAB, NEW_TAB_NOTE, isExternal } from '../lib/links';
+
+type Props = HTMLAttributes<'a'> & { href: string };
+
+const { href, ...rest } = Astro.props;
+const site = Astro.site;
+if (!site) throw new Error('site is not set (SITE_URL)');
+const external = isExternal(href, site);
+---
+<a href={href} {...rest} {...(external ? NEW_TAB : {})}><slot />{external && (
+  <><svg class="ext-arrow" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d={ARROW_PATH} /></svg><span class="vh">{NEW_TAB_NOTE}</span></>
+)}</a>

@@ -1,0 +1,114 @@
+# Required pull-request check (design.md D13). Every step but the Xcode selection runs make.
+# Pull requests from this repository run on the Halo self-hosted runner (label `halo`, the lead's Mac); pushes to
+# develop and main, manual runs and pull requests from forks run on GitHub-hosted macOS. Fork pull requests never
+# reach the self-hosted runner, and the repository requires approval before any outside contributor's workflow runs.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  # Fallback when the self-hosted runner is offline: `gh workflow run ci.yml --ref <branch>` runs the same check on
+  # a GitHub-hosted Mac for that branch's head commit.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64", "halo"]') || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The self-hosted runner keeps build/, .spm/ and .tools/ between runs (its warm cache); the step below
+          # removes every other untracked or ignored file.
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Clean the self-hosted workspace
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffdx -e /build -e /.spm -e /.tools
+      - name: Select Xcode (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          want="$(cat .xcode-version)"
+          have="$(DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -version | sed -n 's/^Xcode //p')"
+          [ "$have" = "$want" ] || { echo "::error::self-hosted Xcode is $have, .xcode-version wants $want"; exit 1; }
+          echo "XCODE_VERSION=$want" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Select Xcode
+        if: runner.environment == 'github-hosted'
+        run: |
+          echo "XCODE_VERSION=$(cat .xcode-version)" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer" >> "$GITHUB_ENV"
+          # Also switch the system default, so tools that ignore DEVELOPER_DIR (MLX runs g++ through xcrun) use the same Xcode.
+          sudo xcode-select -s "/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer"
+      # Caches are saved only by pushes to develop and restored everywhere, so pull requests
+      # never evict each other from the repository's cache quota.
+      - name: Restore package cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      # The prepared MLX packages (build/.halo-mlx) and DerivedData from the latest develop build.
+      # prepare-mlx-build.py re-verifies the pinned, patched sources before every build, and
+      # Xcode rebuilds whatever the checkout changed, so a restored cache only skips unchanged work.
+      - name: Restore build cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-${{ github.sha }}
+          restore-keys: |
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-
+      - run: make bootstrap
+      - run: make release-fixtures-ci
+      - run: make docs-check
+      - run: make lint
+      - run: make test-core
+      - run: make g0-check
+      - run: make design-contrast-check
+      - run: make bench-check
+      # On the self-hosted runner HALO_SLOT (set in the runner's .env) shares the Mac's build slots with local work.
+      - run: ${HALO_SLOT:+"$HALO_SLOT" test} make build
+      - run: make smoke
+      - run: make notices-check
+      - run: ${HALO_SLOT:+"$HALO_SLOT" test} make test
+      - name: Record App test results
+        shell: bash
+        run: |
+          summary=$(xcrun xcresulttool get test-results summary --path build/Test.xcresult)
+          jq '{result, passedTests, failedTests, skippedTests}' <<< "$summary"
+          jq -e '.result == "Passed" and .failedTests == 0' <<< "$summary"
+          xcrun xcresulttool get test-results tests --path build/Test.xcresult \
+            | jq -r '.. | objects | select(.nodeType? == "Test Suite") | [.name, .result] | @tsv'
+      - name: Save package cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && runner.environment == 'github-hosted'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+        continue-on-error: true
+      - name: Save build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && runner.environment == 'github-hosted'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-${{ github.sha }}
+        continue-on-error: true
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Test.xcresult
+          path: build/Test.xcresult

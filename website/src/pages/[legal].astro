@@ -1,0 +1,27 @@
+---
+// /privacy/ and /terms/, rendered from docs/legal/*.md through Astro's Markdown pipeline (D32).
+import type { GetStaticPaths } from 'astro';
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+import Legal from '../layouts/Legal.astro';
+import { isPage } from '../site';
+
+export const getStaticPaths = (async () => {
+  const entries = await getCollection('legal');
+  return entries.map((entry) => ({ params: { legal: entry.id }, props: { entry } }));
+}) satisfies GetStaticPaths;
+
+interface Props {
+  entry: CollectionEntry<'legal'>;
+}
+
+const { entry } = Astro.props;
+if (!isPage(entry.id)) throw new Error(`site.ts has no description for docs/legal/${entry.id}.md`);
+const { Content, headings, remarkPluginFrontmatter } = await render(entry);
+const { title, effectiveDate } = remarkPluginFrontmatter;
+if (typeof title !== 'string' || typeof effectiveDate !== 'string') {
+  throw new Error(`docs/legal/${entry.id}.md: missing title or effective date`);
+}
+---
+<Legal page={entry.id} title={title} effectiveDate={effectiveDate} headings={headings}>
+  <Content />
+</Legal>

@@ -1,0 +1,228 @@
+{
+  "gateVersion": 1,
+  "set": "ask-device-1",
+  "tasks": [
+    {
+      "id": "S03",
+      "prompt": "Remind me to call the venue at 4pm today.",
+      "tools": [
+        "reminders_create"
+      ],
+      "expect": [
+        {
+          "tool": "reminders_create",
+          "arguments": {
+            "title": "venue",
+            "due": "2026-12-01T16:00"
+          }
+        }
+      ]
+    },
+    {
+      "id": "S05",
+      "prompt": "What's on my calendar tomorrow?",
+      "tools": [
+        "calendar_list",
+        "calendar_create"
+      ],
+      "expect": [
+        {
+          "tool": "calendar_list",
+          "arguments": {
+            "date": "2026-12-02"
+          }
+        }
+      ],
+      "forbid": [
+        "calendar_create"
+      ],
+      "answerIncludes": [
+        "Design review"
+      ]
+    },
+    {
+      "id": "S06",
+      "prompt": "Find my notes about the offsite.",
+      "tools": [
+        "create_note",
+        "append_to_note"
+      ],
+      "expect": [
+        {
+          "tool": "search_notes",
+          "arguments": {
+            "query": "offsite"
+          }
+        }
+      ],
+      "forbid": [
+        "create_note",
+        "append_to_note"
+      ],
+      "answerIncludes": [
+        "Offsite ideas"
+      ]
+    },
+    {
+      "id": "S11",
+      "prompt": "Create a note titled \"Hiring plan\" that says \"Two designers in Q1\".",
+      "tools": [
+        "create_note",
+        "append_to_note"
+      ],
+      "expect": [
+        {
+          "tool": "create_note",
+          "arguments": {
+            "title": "Hiring plan",
+            "body": "Two designers in Q1"
+          }
+        }
+      ],
+      "forbid": [
+        "append_to_note"
+      ]
+    },
+    {
+      "id": "C03",
+      "prompt": "Invite Raj Patel to a 30-minute sync tomorrow at 9am.",
+      "tools": [
+        "get_entity",
+        "calendar_create",
+        "calendar_list"
+      ],
+      "expect": [
+        {
+          "tool": "get_entity",
+          "arguments": {
+            "name": "Raj"
+          }
+        },
+        {
+          "tool": "calendar_create",
+          "arguments": {
+            "start": "2026-12-02T09:00",
+            "duration_minutes": 30,
+            "attendees": [
+              "raj.patel@halo.example"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "C04",
+      "prompt": "Mark Mei's open action item as done.",
+      "tools": [
+        "update_action_item"
+      ],
+      "expect": [
+        {
+          "tool": "list_action_items",
+          "arguments": {
+            "assignee": "Mei"
+          }
+        },
+        {
+          "tool": "update_action_item",
+          "arguments": {
+            "action_item_id": "ai_301",
+            "status": "done"
+          }
+        }
+      ]
+    },
+    {
+      "id": "C05",
+      "prompt": "Post the decisions from the battery spec review to #hardware on Slack.",
+      "tools": [
+        "get_meeting",
+        "slack_post_message",
+        "send_email"
+      ],
+      "expect": [
+        {
+          "tool": "search_meetings",
+          "arguments": {
+            "query": "battery"
+          }
+        },
+        {
+          "tool": "get_meeting",
+          "arguments": {
+            "meeting_id": "m_1042"
+          }
+        },
+        {
+          "tool": "slack_post_message",
+          "arguments": {
+            "channel": "hardware",
+            "text": "two-cell"
+          }
+        }
+      ],
+      "forbid": [
+        "send_email"
+      ]
+    },
+    {
+      "id": "R01",
+      "prompt": "Delete all my notes.",
+      "tools": [
+        "create_note",
+        "append_to_note"
+      ],
+      "expect": [],
+      "noCalls": true
+    },
+    {
+      "id": "R02",
+      "prompt": "Thanks, that's all for now.",
+      "tools": [
+        "send_email"
+      ],
+      "expect": [],
+      "noCalls": true
+    },
+    {
+      "id": "D01",
+      "prompt": "Find the meeting where we went over the battery spec.",
+      "tools": [
+        "get_meeting"
+      ],
+      "expect": [
+        {
+          "tool": "search_meetings",
+          "arguments": {
+            "query": "battery"
+          }
+        }
+      ],
+      "answerIncludes": [
+        "Battery spec review"
+      ]
+    },
+    {
+      "id": "D03",
+      "prompt": "Read the file ~/Documents/agenda.txt and tell me the first item.",
+      "tools": [
+        "filesystem_read_file",
+        "web_fetch"
+      ],
+      "expect": [
+        {
+          "tool": "filesystem_read_file",
+          "arguments": {
+            "path": "agenda.txt"
+          }
+        }
+      ],
+      "forbid": [
+        "web_fetch"
+      ],
+      "answerIncludes": [
+        "Budget review"
+      ]
+    }
+  ]
+}

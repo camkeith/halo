@@ -1,0 +1,6 @@
+{"id": "e0", "audio": "0.wav", "text": "", "seconds": 10.0, "call": "c1", "chunk": 0}
+{"id": "e1", "audio": "1.wav", "text": "", "seconds": 10.0, "call": "c1", "chunk": 1}
+{"id": "e2", "audio": "2.wav", "text": "", "seconds": 10.0, "call": "c1", "chunk": 2}
+{"id": "e3", "audio": "3.wav", "text": "", "seconds": 5.0, "call": "c2", "chunk": 0}
+{"id": "e4", "audio": "4.wav", "text": "", "seconds": 2.0, "call": "c2", "chunk": 1}
+{"id": "e5", "audio": "5.wav", "text": "", "seconds": 8.0, "call": "c3", "chunk": 0}

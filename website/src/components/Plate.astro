@@ -1,0 +1,25 @@
+---
+// A demonstration plate (add-website D9, D20): a figure with its visually hidden figcaption (D4)
+// around one island. The island draws the plate's corner control (Replay or Skip) itself, at the
+// plate's top-right corner, because it exists only after hydration (D31). With an `after` slot
+// (the bar section's static strip) the plate is a box inside the figure, above the slot.
+interface Props {
+  caption: string;
+  class?: string;
+}
+
+const { caption, class: className } = Astro.props;
+const after = Astro.slots.has('after');
+---
+{after ? (
+  <figure class="plate-figure">
+    <figcaption class="vh">{caption}</figcaption>
+    <div class:list={['plate', className]}><slot /></div>
+    <slot name="after" />
+  </figure>
+) : (
+  <figure class:list={['plate', className]}>
+    <figcaption class="vh">{caption}</figcaption>
+    <slot />
+  </figure>
+)}

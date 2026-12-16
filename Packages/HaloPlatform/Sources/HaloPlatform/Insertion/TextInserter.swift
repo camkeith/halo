@@ -1,0 +1,563 @@
+import CoreGraphics
+import Foundation
+import HaloCore
+
+/// The clock insertion waits on: monotonic time since an arbitrary origin, and sleeping.
+/// Tests pass a fake that advances at once.
+public protocol InsertionClock: Sendable {
+    var now: Duration { get }
+    func sleep(for duration: Duration) async
+}
+
+/// `ContinuousClock`, measured from the clock's creation.
+public struct SystemInsertionClock: InsertionClock {
+    private let origin = ContinuousClock.now
+
+    public init() {}
+
+    public var now: Duration { ContinuousClock.now - origin }
+
+    public func sleep(for duration: Duration) async {
+        try? await Task.sleep(for: duration)
+    }
+}
+
+/// The read-back result, the `verify=` log code (add-dictation design.md D15).
+public enum VerifyCode: String, Sendable {
+    /// The text was found at the caret.
+    case verified
+    /// The value changed but the text was not found, or the element exposes no value.
+    case unverified
+    /// The value is readable and did not change.
+    case failed
+    /// No read-back: nothing was typed or pasted.
+    case none
+}
+
+/// What happened to the user's clipboard, the `restore=` log code (D15).
+public enum RestoreCode: String, Sendable {
+    case restored
+    case rejected
+    /// macOS 27 and the access behavior is not Allow: the clipboard was not read.
+    case skippedPolicy
+    /// The user copied something after Halo's write.
+    case skippedChanged
+    /// No usable snapshot was ready for the restore.
+    case skippedLarge
+    /// The words were left on the clipboard on purpose (clipboard only, or a failed paste).
+    case kept
+    /// The clipboard was not used.
+    case none
+}
+
+/// One insertion's result (D8, D15). Times are on the inserter's `InsertionClock`.
+public struct InsertionResult: Sendable, Equatable {
+    /// The route that ran last (an AX write that fell back reports the fallback).
+    public var route: Route
+    public var appClass: AppClass
+    public var verify: VerifyCode = .none
+    public var restore: RestoreCode = .none
+    /// The target asked for the promised string (diagnostic only).
+    public var receipt = false
+    /// When the AX write, the chord or the typed text was sent.
+    public var dispatchedAt: Duration?
+    /// When the read-back found the text.
+    public var verifiedAt: Duration?
+    public var outcome: DictationOutcome
+    var confirmedField: DictationField?
+
+    public init(route: Route, appClass: AppClass, outcome: DictationOutcome) {
+        self.route = route
+        self.appClass = appClass
+        self.outcome = outcome
+    }
+}
+
+/// The insertion engine (D8). Main actor, but it never blocks it: AX calls run on the AX
+/// client's queue, the chord on the poster's, the snapshot on the snapshotter's, and the main
+/// actor only awaits them, so the pasteboard promise is served while a paste is in flight.
+@MainActor
+public final class TextInserter {
+    public static let axReadBackWindow: Duration = .milliseconds(50)
+    public static let readBackWindow: Duration = .milliseconds(150)
+    public static let readBackInterval: Duration = .milliseconds(10)
+    public static let snapshotWait: Duration = .milliseconds(100)
+    public static let unverifiedRestoreDelay: Duration = .seconds(1)
+
+    private let accessibility: any AccessibilityClient
+    private let pasteboard: any PasteboardWriting
+    private let snapshotter: any ClipboardSnapshotting
+    private let poster: KeyPoster
+    private let clock: any InsertionClock
+    private let scope: @MainActor () -> ControlScope
+    private let trusted: @MainActor (String) -> Bool
+    private let pasteKey: @MainActor () -> CGKeyCode?
+    private let inputMode: @MainActor () -> Bool
+    private let osVersion: OperatingSystemVersion
+    /// Halo's own windows, which take the words on the main actor (`OwnWindowText`).
+    public let ownWindow: OwnWindowText
+
+    /// Halo's own focused text view, when there is one (add-notes-editor D8). Consulted first,
+    /// before the control-scope check, the planner, any AX call and any pasteboard write, and by
+    /// `insert(_:into:)` only for a target in Halo's own window (M27); the App sets it. Returns nil
+    /// by default.
+    public var ownTarget: @MainActor () -> (any OwnTextTarget)? = { nil }
+
+    public init(
+        accessibility: any AccessibilityClient,
+        pasteboard: any PasteboardWriting,
+        snapshotter: any ClipboardSnapshotting,
+        poster: KeyPoster,
+        clock: any InsertionClock,
+        scope: @escaping @MainActor () -> ControlScope,
+        trusted: @escaping @MainActor (String) -> Bool,
+        pasteKey: @escaping @MainActor () -> CGKeyCode?,
+        inputMode: @escaping @MainActor () -> Bool,
+        osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        ownWindow: OwnWindowText = .live
+    ) {
+        self.accessibility = accessibility
+        self.pasteboard = pasteboard
+        self.snapshotter = snapshotter
+        self.poster = poster
+        self.clock = clock
+        self.scope = scope
+        self.trusted = trusted
+        self.pasteKey = pasteKey
+        self.inputMode = inputMode
+        self.osVersion = osVersion
+        self.ownWindow = ownWindow
+    }
+
+    /// The live engine over `NSPasteboard.general` and the current keyboard layout.
+    public static func live(
+        sourceBundleID: String, accessibility: any AccessibilityClient, ownWindow: OwnWindowText = .live
+    ) -> TextInserter {
+        let resolver = PasteKeyResolver()
+        return TextInserter(
+            accessibility: accessibility,
+            pasteboard: PasteboardWriter(sourceBundleID: sourceBundleID),
+            snapshotter: ClipboardSnapshotter(),
+            poster: KeyPoster(),
+            clock: SystemInsertionClock(),
+            scope: ControlPermission.liveScope,
+            trusted: ControlPermission.trusted(forBundleID:),
+            pasteKey: { resolver.current() },
+            inputMode: InputSourceState.isInputMode,
+            ownWindow: ownWindow)
+    }
+
+    /// Inserts `text` into `target` (captured at insertion time) by the D8 route.
+    /// - Parameters:
+    ///   - snapshot: the clipboard snapshot started earlier in the session, if any; refreshed
+    ///     when needed for a paste, or used without waiting to roll back a rejected fallback copy.
+    ///   - onLanded: called once with the outcome as soon as it is known, before the 1 s wait
+    ///     of an unverified restore. Not called when `proceed` stopped the insertion.
+    ///   - proceed: false once the session was cancelled. Read again after every await, and on
+    ///     the AX queue or the poster queue at the start of a write, paste or typed insertion
+    ///     that is already awaited, so that call does not change the field.
+    public func insert(
+        _ text: String,
+        into target: InsertionTarget,
+        snapshot: PendingSnapshot? = nil,
+        onLanded: (DictationOutcome) -> Void = { _ in },
+        proceed: @escaping @Sendable () -> Bool = { true }
+    ) async -> InsertionResult {
+        // Only a target in Halo's own window may become the note editor: words captured for another app never land
+        // in a note that took the focus while they were cleaned (add-notes-editor M27).
+        if target.app.pid == ownWindow.pid, let own = ownTarget() {
+            snapshot?.cancel()
+            guard proceed() else { return InsertionResult(route: .inProcess, appClass: .native, outcome: .cancelled) }
+            let result = insertInProcess(text, into: own)
+            onLanded(result.outcome)
+            return result
+        }
+        let currentScope = scope()
+        let route =
+            target.app.pid == ownWindow.pid
+            ? .ownWindow
+            : InsertionPlanner.route(
+                target: target.plannerTarget,
+                scope: currentScope,
+                trusted: currentScope == .chosenAppsOnly && target.app.bundleID.map(trusted) == true,
+                pasteKey: pasteKey(),
+                inputMode: inputMode())
+        var (result, restore) = await run(route, text: text, target: target, snapshot: snapshot, proceed: proceed)
+        if restore == nil { snapshot?.cancel() }
+        result.receipt = pasteboard.promiseServed
+        if result.outcome != .cancelled { onLanded(result.outcome) }
+        if let restore {
+            result.restore = await restoreCode(restore, verify: result.verify, dispatchedAt: result.dispatchedAt)
+        }
+        return result
+    }
+
+    /// Gives `text` to `ownTarget` when it returns a view: inserted, route `inProcess`, with no
+    /// scope check, AX call or pasteboard write. Nil when Halo has no focused text view of its own.
+    public func insertInProcess(_ text: String) -> InsertionResult? {
+        ownTarget().map { insertInProcess(text, into: $0) }
+    }
+
+    private func insertInProcess(_ text: String, into target: any OwnTextTarget) -> InsertionResult {
+        target.insert(text)
+        var result = InsertionResult(route: .inProcess, appClass: .native, outcome: .inserted(.verified))
+        result.verify = .verified
+        result.dispatchedAt = clock.now
+        result.verifiedAt = result.dispatchedAt
+        return result
+    }
+
+    #if DEBUG
+        /// A benchmark write may target only its scratch document. There is no keyed or clipboard fallback.
+        public func insertInScratch(
+            _ text: String, target: InsertionTarget, write: (ElementToken) async -> DebugScratchWrite
+        ) async -> DebugScratchInsertion {
+            guard target.appClass == .native, let element = target.element, !element.isSecure else {
+                return .wrongTarget
+            }
+            switch await write(element.token) {
+            case .wrongTarget:
+                return .wrongTarget
+            case .failed:
+                return .failed
+            case .wrote(let before):
+                let result = InsertionResult(
+                    route: .axWrite(fallback: .refused), appClass: target.appClass, outcome: .failed(.nothingHeard))
+                guard
+                    let verified = await finishAXWrite(
+                        result, token: element.token, before: before, text: text, target: target)
+                else { return .failed }
+                return .completed(verified)
+            }
+        }
+    #endif
+
+    /// Starts the session's clipboard snapshot on the snapshotter's queue when the clipboard policy lets Halo read
+    /// it (D7, D8); nil when it does not, so a macOS 27 Ask policy never sees a read.
+    public func beginSnapshot() -> PendingSnapshot? {
+        guard mayReadClipboard else { return nil }
+        return snapshotter.start()
+    }
+
+    /// Whether the clipboard policy lets Halo read the clipboard now: the same rule as the snapshot's, so a
+    /// snippet's `{clipboard}` never makes a macOS 27 Ask policy alert (add-personalization D14).
+    public var mayReadClipboard: Bool {
+        ClipboardPolicy.mayRestore(osVersion: osVersion, accessBehavior: pasteboard.accessBehavior)
+    }
+
+    /// Copy Last Transcript (D9): a normal string with no nspasteboard markers, because the user chose to copy,
+    /// carrying the launch's dictated marker (add-notes-editor D8). False when the pasteboard refused the write.
+    public func copy(_ text: String) -> Bool {
+        if case .written = pasteboard.writePlain(text, markers: false, dictated: true) { return true }
+        return false
+    }
+
+    // MARK: Routes
+
+    /// A paste's clipboard restore, run after `onLanded`.
+    private struct PlannedRestore {
+        /// The access policy allowed a snapshot.
+        var allowed: Bool
+        var snapshot: ClipboardSnapshot?
+        /// The `changeCount` right after Halo's write.
+        var written: Int
+    }
+
+    private func run(
+        _ route: Route, text: String, target: InsertionTarget, snapshot: PendingSnapshot?,
+        proceed: @escaping @Sendable () -> Bool
+    ) async -> (InsertionResult, PlannedRestore?) {
+        let appName = target.app.name
+        var result = InsertionResult(route: route, appClass: target.appClass, outcome: .failed(.nothingHeard))
+        switch route {
+        case .ownWindow:
+            return insertOwn(text, target: target, snapshot: snapshot, proceed: proceed)
+        case .refused:
+            result.outcome = .failed(.notInserted(.secureField, appName: appName))
+        case .clipboardOnly(let reason):
+            guard proceed() else { return stopped(&result) }
+            copyInstead(text, reason: reason, appName: appName, snapshot: snapshot, &result)
+        case .axWrite(let fallback):
+            guard let token = target.element?.token else {
+                return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
+            }
+            let before = await accessibility.readBack(token: token)
+            guard proceed() else { return stopped(&result) }
+            let wrote = await accessibility.write(text, to: token, proceed: proceed)
+            // A cancel observed on the AX queue skipped the attribute. A failed write still
+            // falls through to the keyed route, and a write that landed is not sent again.
+            if !wrote, !proceed() { return stopped(&result) }
+            guard wrote else {
+                return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
+            }
+            guard
+                let verified = await finishAXWrite(
+                    result, token: token, before: before, text: text, target: target)
+            else {
+                return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
+            }
+            return (verified, nil)
+        case .paste(let keyCode):
+            let terminal = target.appClass == .terminal
+            let shaped = terminal ? TerminalText.shape(text) : text
+            let allowed = mayReadClipboard
+            if !allowed { snapshot?.cancel() }
+            let saved = allowed ? await resolveSnapshot(snapshot) : nil
+            guard proceed() else { return stopped(&result) }
+            let token = target.element?.token
+            let before = await readBefore(token)
+            guard proceed() else { return stopped(&result) }
+            _ = await poster.waitForModifierRelease(proceed: proceed)
+            guard proceed() else { return stopped(&result) }
+            let written: Int
+            switch pasteboard.writePromise(shaped) {
+            case .written(let count):
+                written = count
+            case .rejected(let previous, let prepared):
+                result.restore = rollbackRejectedWrite(
+                    previous: previous, prepared: prepared, saved: saved, allowed: allowed)
+                guard proceed() else { return stopped(&result) }
+                result.outcome = .failed(.notInserted(.pasteboardRejected, appName: appName))
+                return (result, nil)
+            }
+            let posted = await poster.postPaste(keyCode: keyCode, to: target.app.pid, proceed: proceed)
+            guard posted else { return stoppedAfterPromise(&result, saved: saved, written: written, allowed: allowed) }
+            result.dispatchedAt = clock.now
+            let verify = await readBackKeyed(token, before: before, text: shaped, terminal: terminal)
+            if verify.code == .failed {
+                // The words are already on the clipboard; they stay there.
+                result.verify = .failed
+                result.restore = .kept
+                result.outcome = .failed(.copiedInstead(.couldNotType, appName: appName))
+                return (result, nil)
+            }
+            settle(verify, before: before, text: text, target: target, result: &result)
+            return (result, PlannedRestore(allowed: allowed, snapshot: saved, written: written))
+        case .inProcess:
+            // Never planned: `insertInProcess` runs before the planner.
+            break
+        case .typing:
+            let token = target.element?.token
+            let before = await readBefore(token)
+            guard proceed() else { return stopped(&result) }
+            _ = await poster.waitForModifierRelease(proceed: proceed)
+            guard proceed() else { return stopped(&result) }
+            let typed = await poster.type(text, to: target.app.pid, proceed: proceed)
+            guard typed else { return stopped(&result) }
+            result.dispatchedAt = clock.now
+            let verify = await readBackKeyed(token, before: before, text: text, terminal: false)
+            if verify.code == .failed {
+                result.verify = .failed
+                copyInstead(text, reason: .couldNotType, appName: appName, snapshot: snapshot, &result)
+            } else {
+                settle(verify, before: before, text: text, target: target, result: &result)
+            }
+        }
+        return (result, nil)
+    }
+
+    /// Halo's own window: the focused text view takes the words on the main actor, a password field refuses them, and
+    /// with no text field they go on the clipboard. An AX call here would run AppKit off the main thread.
+    private func insertOwn(
+        _ text: String, target: InsertionTarget, snapshot: PendingSnapshot?, proceed: () -> Bool
+    ) -> (InsertionResult, PlannedRestore?) {
+        let appName = target.app.name
+        var result = InsertionResult(route: .ownWindow, appClass: target.appClass, outcome: .failed(.nothingHeard))
+        guard proceed() else { return stopped(&result) }
+        switch ownWindow.insert(text) {
+        case .inserted:
+            result.dispatchedAt = clock.now
+            settle(ReadBack(code: .verified), before: nil, text: text, target: target, result: &result)
+        case .secureField:
+            result.route = .refused
+            result.outcome = .failed(.notInserted(.secureField, appName: appName))
+        case .noTextField:
+            result.route = .clipboardOnly(.noTextField)
+            copyInstead(text, reason: .noTextField, appName: appName, snapshot: snapshot, &result)
+        case .unchanged:
+            result.verify = .failed
+            copyInstead(text, reason: .couldNotType, appName: appName, snapshot: snapshot, &result)
+        }
+        return (result, nil)
+    }
+
+    private func finishAXWrite(
+        _ original: InsertionResult, token: ElementToken, before: TextState?, text: String, target: InsertionTarget
+    ) async -> InsertionResult? {
+        var result = original
+        result.dispatchedAt = clock.now
+        let verify = await readBack(token, before: before, window: Self.axReadBackWindow, immediate: true) {
+            Self.writeLanded($0, before: before, text: text)
+        }
+        // An unchanged field permits the ordinary route's fallback. A changed but unverified field is never written again.
+        guard verify.code != .failed else { return nil }
+        settle(verify, before: before, text: text, target: target, result: &result)
+        return result
+    }
+
+    /// The field was not changed. The caller cancels a snapshot that no route used.
+    private func stopped(_ result: inout InsertionResult) -> (InsertionResult, PlannedRestore?) {
+        result.outcome = .cancelled
+        return (result, nil)
+    }
+
+    /// The promise was written and the chord was not. Put the previous clipboard back when this
+    /// write is still the latest one and the snapshot was saved. A cancel that resumed the
+    /// snapshot read with nil never reaches here: the paste route returns before `writePromise`.
+    private func stoppedAfterPromise(
+        _ result: inout InsertionResult, saved: ClipboardSnapshot?, written: Int, allowed: Bool
+    ) -> (InsertionResult, PlannedRestore?) {
+        result.restore = restoreIfOwned(saved, written: written, allowed: allowed)
+        result.outcome = .cancelled
+        return (result, nil)
+    }
+
+    private func copyInstead(
+        _ text: String, reason: CopyReason, appName: String?, snapshot: PendingSnapshot?,
+        _ result: inout InsertionResult
+    ) {
+        let allowed = mayReadClipboard
+        if !allowed { snapshot?.cancel() }
+        // Fallback copy never starts or waits on a read. Only a completed session snapshot can roll it back.
+        let saved = allowed ? snapshot?.readySnapshot : nil
+        // Only a dictation with no text field is marked as dictated (add-notes-editor D8).
+        switch pasteboard.writePlain(text, markers: true, dictated: reason == .noTextField) {
+        case .written:
+            result.restore = .kept
+            result.outcome = .failed(.copiedInstead(reason, appName: appName))
+        case .rejected(let previous, let prepared):
+            result.restore = rollbackRejectedWrite(
+                previous: previous, prepared: prepared, saved: saved, allowed: allowed)
+            result.outcome = .failed(.notInserted(.pasteboardRejected, appName: appName))
+        }
+    }
+
+    private struct ReadBack {
+        let code: VerifyCode
+        var matched: TextState?
+    }
+
+    private func settle(
+        _ read: ReadBack, before: TextState?, text: String, target: InsertionTarget, result: inout InsertionResult
+    ) {
+        let verified = read.code == .verified
+        result.verify = verified ? .verified : .unverified
+        result.verifiedAt = verified ? clock.now : nil
+        result.outcome = .inserted(verified ? .verified : .unverified)
+        if let before, let after = read.matched {
+            result.confirmedField = DictationField(target: target, before: before, after: after, inserted: text)
+        }
+    }
+
+    /// The read-back after a chord or typed text, every 10 ms for 150 ms. Without an element
+    /// there is nothing to read: unverified.
+    private func readBackKeyed(_ token: ElementToken?, before: TextState?, text: String, terminal: Bool) async
+        -> ReadBack
+    {
+        guard let token else { return ReadBack(code: .unverified) }
+        return await readBack(token, before: before, window: Self.readBackWindow, immediate: false) {
+            terminal ? Self.terminalLanded($0, text: text) : Self.landedAtCaret($0, text: text)
+        }
+    }
+
+    /// Reads the element (first at once when `immediate`, then every 10 ms) until `landed` or
+    /// the window ends. Failed means readable and unchanged from `before`; unverified means
+    /// changed without a match, or no readable value.
+    private func readBack(
+        _ token: ElementToken, before: TextState?, window: Duration, immediate: Bool,
+        landed: (TextState) -> Bool
+    ) async -> ReadBack {
+        let signposter = HaloLog.signposter
+        let interval = signposter.beginInterval("readBack", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("readBack", interval) }
+        let start = clock.now
+        var last: TextState?
+        var wait = !immediate
+        repeat {
+            if wait { await clock.sleep(for: Self.readBackInterval) }
+            wait = true
+            last = await accessibility.readBack(token: token)
+            // A field that already ended with the text, and did not change, is not proof the
+            // write or paste landed. Calling it verified restores the clipboard at once, under
+            // a Command-V the app has not handled, and it skips the paste fallback.
+            if let last, landed(last), last != before { return ReadBack(code: .verified, matched: last) }
+        } while clock.now - start < window
+        guard let last, let before else { return ReadBack(code: .unverified) }
+        return ReadBack(code: last == before ? .failed : .unverified)
+    }
+
+    private func readBefore(_ token: ElementToken?) async -> TextState? {
+        guard let token else { return nil }
+        return await accessibility.readBack(token: token)
+    }
+
+    // MARK: Clipboard
+
+    private func rollbackRejectedWrite(
+        previous: Int, prepared: Int?, saved: ClipboardSnapshot?, allowed: Bool
+    ) -> RestoreCode {
+        guard let prepared, prepared != previous else { return .none }
+        return restoreIfOwned(saved, written: prepared, allowed: allowed, previous: previous)
+    }
+
+    /// The session's snapshot, or a new one when there is none or the clipboard changed since;
+    /// nil when it is over the limit or not ready within 100 ms in all.
+    private func resolveSnapshot(_ pending: PendingSnapshot?) async -> ClipboardSnapshot? {
+        let start = clock.now
+        if let pending {
+            guard let snapshot = await pending.value(within: Self.snapshotWait, clock: clock) else { return nil }
+            if snapshot.changeCount == pasteboard.changeCount { return snapshot }
+        }
+        let left = Self.snapshotWait - (clock.now - start)
+        guard left > .zero, mayReadClipboard else { return nil }
+        return await snapshotter.start().value(within: left, clock: clock)
+    }
+
+    /// D8 paste step 7: verified restores at once, unverified 1 s after the chord; only while
+    /// `changeCount` is still the one right after Halo's write.
+    private func restoreCode(_ restore: PlannedRestore, verify: VerifyCode, dispatchedAt: Duration?) async
+        -> RestoreCode
+    {
+        guard restore.allowed, mayReadClipboard else { return .skippedPolicy }
+        guard restore.snapshot != nil else { return .skippedLarge }
+        if verify == .unverified, let dispatchedAt {
+            let wait = dispatchedAt + Self.unverifiedRestoreDelay - clock.now
+            if wait > .zero { await clock.sleep(for: wait) }
+        }
+        return restoreIfOwned(restore.snapshot, written: restore.written, allowed: true)
+    }
+
+    private func restoreIfOwned(
+        _ snapshot: ClipboardSnapshot?, written: Int, allowed: Bool, previous: Int? = nil
+    ) -> RestoreCode {
+        guard allowed, mayReadClipboard else { return .skippedPolicy }
+        guard let snapshot else { return .skippedLarge }
+        if let previous, snapshot.changeCount != previous { return .skippedChanged }
+        guard pasteboard.changeCount == written else { return .skippedChanged }
+        return pasteboard.restore(snapshot) ? .restored : .rejected
+    }
+
+    // MARK: Pure matching
+
+    /// The text ends exactly at the caret (or at the end of the value without a caret).
+    public nonisolated static func landedAtCaret(_ state: TextState, text: String) -> Bool {
+        let units = Array(state.value.utf16)
+        let caret = min(state.caret ?? units.count, units.count)
+        let expected = Array(text.utf16)
+        return caret >= expected.count && units[(caret - expected.count)..<caret].elementsEqual(expected)
+    }
+
+    /// An AX write landed: the text ends at the caret, or the value grew by its UTF-16 length.
+    public nonisolated static func writeLanded(_ state: TextState, before: TextState?, text: String) -> Bool {
+        if landedAtCaret(state, text: text) { return true }
+        guard let before else { return false }
+        return state.value.utf16.count == before.value.utf16.count + text.utf16.count
+    }
+
+    /// A terminal paste landed: the value, without trailing white space, ends with the text.
+    public nonisolated static func terminalLanded(_ state: TextState, text: String) -> Bool {
+        var value = Substring(state.value)
+        while let last = value.last, last.isWhitespace { value.removeLast() }
+        return value.hasSuffix(text)
+    }
+}

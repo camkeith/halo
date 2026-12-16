@@ -1,0 +1,37 @@
+# macOS
+.DS_Store
+
+# Xcode / SwiftPM
+build/
+DerivedData/
+.build/
+.swiftpm/
+Packages/*/Package.resolved
+xcuserdata/
+*.xcuserstate
+
+# Claude Code personal settings (permission mode, local env)
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Generated Xcode project (XcodeGen); only Package.resolved is tracked
+Halo.xcodeproj/*
+!Halo.xcodeproj/project.xcworkspace/
+Halo.xcodeproj/project.xcworkspace/*
+!Halo.xcodeproj/project.xcworkspace/xcshareddata/
+Halo.xcodeproj/project.xcworkspace/xcshareddata/*
+!Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+# Cloned SwiftPM packages and pinned tools (XcodeGen)
+.spm/
+.tools/
+
+# Website (add-website): npm install, Astro build and generated types
+website/node_modules/
+website/dist/
+website/.astro/
