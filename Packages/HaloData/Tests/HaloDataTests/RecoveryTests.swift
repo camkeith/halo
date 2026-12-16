@@ -3,6 +3,25 @@ import HaloData
 import Testing
 
 @Suite struct RecoveryTests {
+    @Test func decodesCanonicalRecoveryKeys() throws {
+        #expect(try RecoverySecret.decode(RecoverySecret.zeroVector) == Data(repeating: 0, count: 16))
+        #expect(try RecoverySecret.decode("7777-7777-7777-7777-7777-7777-74") == Data(repeating: 255, count: 16))
+        let secret = Data(0..<16)
+        #expect(try RecoverySecret.decode(RecoverySecret.text(from: secret)) == secret)
+    }
+
+    @Test(arguments: [
+        "aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-ab",
+        "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "aaa-aaaaa-aaaa-aaaa-aaaa-aaaa-aa",
+        "aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-a0",
+        "aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aa ",
+    ])
+    func rejectsNoncanonicalRecoveryKeys(_ text: String) {
+        #expect(throws: StoreError.wrongRecoverySecret) { try RecoverySecret.decode(text) }
+    }
+
     @Test func unlockRestoresTheRow() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
