@@ -362,8 +362,8 @@ import Testing
         }
     }
 
-    /// Earlier development builds applied v10 and v11 before `v6-retry-previous` existed. Such a library gains v6 on its
-    /// next open and keeps its groups, its exact starts and its search.
+    /// Earlier development builds applied v10 and v11 before `v6-retry-previous` existed. Such a library gains v6
+    /// through the dictionary trash migration on its next open and keeps its groups, its exact starts and its search.
     @Test func aLibraryGroupedBeforeV6GainsTheRetryColumns() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -383,6 +383,7 @@ import Testing
         ]
         let gained = [
             "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
+            "v9-dictionary-snippet-trash",
         ]
         for name in applied {
             let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)
