@@ -95,10 +95,52 @@ nonisolated enum VaultJSONLWriter {
         try output.synchronize()
     }
 
-    private static func writeTable<Record: Encodable>(
+    static func writeOrganization(
+        from store: LocalStore, into staging: VaultRoot, waitForWork: @Sendable () async throws -> Void
+    ) async throws -> [Table] {
+        let folder = try await writeTable(
+            "folders.jsonl", fields: folderFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultFolderExportPage(after: after) })
+        let tag = try await writeTable(
+            "tags.jsonl", fields: tagFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultTagExportPage(after: after) })
+        let noteTag = try await writeTable(
+            "note-tags.jsonl", fields: noteTagFields, into: staging, waitForWork: waitForWork, id: { $0.cursor },
+            readPage: { after in try await store.vaultNoteTagExportPage(after: after) })
+        let noteAlias = try await writeTable(
+            "note-aliases.jsonl", fields: noteAliasFields, into: staging, waitForWork: waitForWork, id: { $0.cursor },
+            readPage: { after in try await store.vaultNoteAliasExportPage(after: after) })
+        let propertyType = try await writeTable(
+            "property-types.jsonl", fields: propertyTypeFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultPropertyTypeExportPage(after: after) })
+        let noteProperty = try await writeTable(
+            "note-properties.jsonl", fields: notePropertyFields, into: staging, waitForWork: waitForWork,
+            id: { $0.cursor },
+            readPage: { after in try await store.vaultNotePropertyExportPage(after: after) })
+        return [folder, tag, noteTag, noteAlias, propertyType, noteProperty]
+    }
+
+    static func writePersonalization(
+        from store: LocalStore, into staging: VaultRoot, waitForWork: @Sendable () async throws -> Void
+    ) async throws -> [Table] {
+        let dictionaryEntry = try await writeTable(
+            "dictionary-entries.jsonl", fields: dictionaryEntryFields, into: staging, waitForWork: waitForWork,
+            id: { $0.id },
+            readPage: { after in try await store.vaultDictionaryEntryExportPage(after: after) })
+        let dictionaryAlias = try await writeTable(
+            "dictionary-aliases.jsonl", fields: dictionaryAliasFields, into: staging, waitForWork: waitForWork,
+            id: { $0.id },
+            readPage: { after in try await store.vaultDictionaryAliasExportPage(after: after) })
+        let snippet = try await writeTable(
+            "snippets.jsonl", fields: snippetFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultSnippetExportPage(after: after) })
+        return [dictionaryEntry, dictionaryAlias, snippet]
+    }
+
+    private static func writeTable<Record: Encodable, Cursor>(
         _ file: String, fields: [Field], into staging: VaultRoot,
-        waitForWork: @Sendable () async throws -> Void, id: (Record) -> String,
-        readPage: (String?) async throws -> [Record],
+        waitForWork: @Sendable () async throws -> Void, id: (Record) -> Cursor,
+        readPage: (Cursor?) async throws -> [Record],
         beforeRecord: (Record) async throws -> Void = { _ in }
     ) async throws -> Table {
         try await waitForWork()
@@ -109,7 +151,7 @@ nonisolated enum VaultJSONLWriter {
         var digest = SHA256()
         var byteCount = 0
         var count = 0
-        var after: String?
+        var after: Cursor?
         while true {
             try await waitForWork()
             try Task.checkCancellation()
@@ -173,7 +215,7 @@ nonisolated enum VaultJSONLWriter {
         Field(name: "body", meaning: "Current Markdown body"),
         Field(name: "createdAt", meaning: "Creation time in UTC"),
         Field(name: "currentVersionID", meaning: "Optional identifier in note-versions.jsonl"),
-        Field(name: "folderID", meaning: "Optional canonical folder identifier"),
+        Field(name: "folderID", meaning: "Optional identifier in folders.jsonl"),
         Field(name: "dailyDate", meaning: "Optional local date of a daily note in YYYY-MM-DD form"),
         Field(name: "template", meaning: "Whether the note is a template"),
         Field(name: "sourceID", meaning: "Optional import source identifier"),
@@ -209,4 +251,60 @@ nonisolated enum VaultJSONLWriter {
         Field(name: "payloadPath", meaning: "Bundle-relative path to the inert payload file"),
     ]
 
+    private static let folderFields = [
+        Field(name: "id", meaning: "Stable folder identifier"),
+        Field(name: "parentID", meaning: "Optional parent identifier in folders.jsonl"),
+        Field(name: "name", meaning: "Folder name"),
+        Field(name: "createdAt", meaning: "Creation time in UTC"),
+    ]
+
+    private static let tagFields = [
+        Field(name: "id", meaning: "Stable tag identifier"),
+        Field(name: "path", meaning: "Canonical nested tag path"),
+        Field(name: "createdAt", meaning: "Creation time in UTC"),
+    ]
+
+    private static let noteTagFields = [
+        Field(name: "noteID", meaning: "Identifier in notes.jsonl"),
+        Field(name: "tagID", meaning: "Identifier in tags.jsonl"),
+    ]
+
+    private static let noteAliasFields = [
+        Field(name: "noteID", meaning: "Identifier in notes.jsonl"),
+        Field(name: "alias", meaning: "Current note alias"),
+    ]
+
+    private static let propertyTypeFields = [
+        Field(name: "id", meaning: "Stable canonical property identifier"),
+        Field(name: "name", meaning: "Registered property name"),
+        Field(name: "type", meaning: "Declared property value type"),
+    ]
+
+    private static let notePropertyFields = [
+        Field(name: "noteID", meaning: "Identifier in notes.jsonl"),
+        Field(name: "propertyTypeID", meaning: "Identifier in property-types.jsonl; the value stays in the note body"),
+    ]
+
+    private static let dictionaryEntryFields = [
+        Field(name: "id", meaning: "Stable dictionary entry identifier"),
+        Field(name: "term", meaning: "Owner-managed term"),
+        Field(name: "origin", meaning: "Manual or imported"),
+        Field(name: "starred", meaning: "Whether the owner starred this term"),
+        Field(name: "createdAt", meaning: "Creation time in UTC"),
+    ]
+
+    private static let dictionaryAliasFields = [
+        Field(name: "id", meaning: "Stable dictionary alias identifier"),
+        Field(name: "entryID", meaning: "Identifier in dictionary-entries.jsonl"),
+        Field(name: "text", meaning: "Owner-managed alias"),
+        Field(name: "origin", meaning: "Manual, imported or explicitly taught"),
+    ]
+
+    private static let snippetFields = [
+        Field(name: "id", meaning: "Stable snippet identifier"),
+        Field(name: "trigger", meaning: "Spoken trigger phrase"),
+        Field(name: "expansion", meaning: "Saved snippet template, including unexpanded variables"),
+        Field(name: "createdAt", meaning: "Creation time in UTC"),
+        Field(name: "updatedAt", meaning: "Last edit time in UTC"),
+    ]
 }
