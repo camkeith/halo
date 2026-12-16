@@ -9,12 +9,20 @@ public struct EmbeddedNote: Sendable, Equatable {
     public var title: String
     public var text: String
     public var document: NoteDocument
+    public var allowsLinkActions: Bool
 
-    public init(title: String, text: String, document: NoteDocument) {
+    public init(title: String, text: String, document: NoteDocument, allowsLinkActions: Bool = true) {
         self.title = title
         self.text = text
         self.document = document
+        self.allowsLinkActions = allowsLinkActions
     }
+}
+
+public enum ReviewedReadingEmbed: Sendable {
+    case unavailable
+    case note(EmbeddedNote)
+    case attachment(name: String, contentType: String, bytes: Data)
 }
 
 /// What embeds read, supplied by the App (design D12): an attachment's decrypted bytes by
@@ -22,13 +30,17 @@ public struct EmbeddedNote: Sendable, Equatable {
 public struct EmbedSource: Sendable {
     public var attachmentData: @Sendable (String) async -> Data?
     public var note: @Sendable (String) async -> EmbeddedNote?
+    /// Nil delegates to local note resolution. An unavailable reviewed occurrence never falls back.
+    public var reviewed: @Sendable (Link) async -> ReviewedReadingEmbed?
 
     public init(
         attachmentData: @escaping @Sendable (String) async -> Data?,
-        note: @escaping @Sendable (String) async -> EmbeddedNote?
+        note: @escaping @Sendable (String) async -> EmbeddedNote?,
+        reviewed: @escaping @Sendable (Link) async -> ReviewedReadingEmbed? = { _ in nil }
     ) {
         self.attachmentData = attachmentData
         self.note = note
+        self.reviewed = reviewed
     }
 }
 
@@ -45,6 +57,9 @@ public struct ReadingSource: Sendable {
     public var notes: [String: EmbeddedNote]
     /// Embedded attachments' decrypted bytes by name as written.
     public var attachments: [String: Data]
+    var reviewedEmbeds: [NSRange: ReviewedReadingEmbed] = [:]
+    var allowsLinkActions = true
+    public var allowsNestedLinkActions = true
 
     public init(
         text: String, document: NoteDocument? = nil, titleKey: String? = nil, taint: [EditorTaintRun] = [],
@@ -63,6 +78,13 @@ public struct ReadingSource: Sendable {
     public func resolvingEmbeds(using source: EmbedSource) async -> ReadingSource {
         var resolved = self
         for link in document.links where link.kind == .embed {
+            if let reviewed = await source.reviewed(link) {
+                resolved.reviewedEmbeds[link.range] = reviewed
+                if case .attachment(let name, _, let bytes) = reviewed {
+                    resolved.attachments[name] = bytes
+                }
+                continue
+            }
             if let name = ReadingFile.attachmentName(link) {
                 if resolved.attachments[name] == nil, let data = await source.attachmentData(name) {
                     resolved.attachments[name] = data
@@ -692,23 +714,38 @@ struct ReadingPlanner {
     }
 
     private func renderEmbed(_ link: Link, into builder: inout DisplayBuilder) {
-        if ReadingFile.attachmentName(link) != nil || link.scheme != nil || link.syntax != .wikilink {
+        let key = link.targetKey ?? ""
+        let note: EmbeddedNote?
+        switch source.reviewedEmbeds[link.range] {
+        case .note(let exact):
+            note = exact
+        case .attachment:
             inline(link.range, blockID: nil, prefix: .none, into: &builder)
             return
+        case .unavailable:
+            note = nil
+        case nil:
+            if !source.allowsLinkActions || ReadingFile.attachmentName(link) != nil || link.scheme != nil
+                || link.syntax != .wikilink
+            {
+                inline(link.range, blockID: nil, prefix: .none, into: &builder)
+                return
+            }
+            if key.isEmpty || key == source.titleKey {
+                builder.append("Can't embed a note in itself.", [.message])
+                return
+            }
+            note = source.notes[key]
         }
-        let key = link.targetKey ?? ""
-        if key.isEmpty || key == source.titleKey {
-            builder.append("Can't embed a note in itself.", [.message])
-            return
-        }
-        guard depth == 0, let note = source.notes[key] else {
+        guard depth == 0, let note else {
             let start = builder.length
             inline(link.range, blockID: nil, prefix: .none, into: &builder)
             if depth == 0 { builder.addRun(.unresolved, from: start) }
             return
         }
-        let nested = ReadingPlanner(
-            source: ReadingSource(text: note.text, document: note.document, titleKey: key), depth: 1)
+        var nestedSource = ReadingSource(text: note.text, document: note.document, titleKey: key)
+        nestedSource.allowsLinkActions = source.allowsNestedLinkActions && note.allowsLinkActions
+        let nested = ReadingPlanner(source: nestedSource, depth: 1)
         guard let blocks = nested.embeddedBlocks(link.anchor) else {
             builder.append(embedTitle(link, title: note.title), [.link(.note(link)), .unresolved])
             return
@@ -910,8 +947,20 @@ struct ReadingPlanner {
 
     /// The edits that show a link: its display text with link roles in place of its syntax.
     private func linkEdits(_ link: Link, styles: inout [(NSRange, ReadingRole)]) -> [Edit] {
+        guard source.allowsLinkActions else { return [] }
         let tainted = isTainted(link.range)
         if link.kind == .embed {
+            switch source.reviewedEmbeds[link.range] {
+            case .attachment(let name, let contentType, _):
+                let kind: ReadingAttachment.Kind =
+                    contentType == "application/pdf" ? .pdf(name: name) : .image(name: name)
+                return [Edit(range: link.range, replacement: "", roles: [], attachment: kind)]
+            case .unavailable:
+                return [Edit(range: link.range, replacement: link.display ?? link.target, roles: [.unresolved])]
+            case .note:
+                return [Edit(range: link.range, replacement: wikilinkText(link), roles: [.link(.note(link))])]
+            case nil: break
+            }
             if let name = ReadingFile.attachmentName(link) {
                 if depth == 0, source.attachments[name] != nil {
                     let kind: ReadingAttachment.Kind = ReadingFile.isPDF(name) ? .pdf(name: name) : .image(name: name)

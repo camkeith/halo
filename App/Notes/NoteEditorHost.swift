@@ -57,6 +57,8 @@ import Observation
     private var dictatingHere = false
 
     @ObservationIgnored private var document = HaloMarkdown.parse("")
+    @ObservationIgnored private var reviewedLinks: VaultReviewedLinks?
+    @ObservationIgnored private var isImported: Bool?
     /// The library's property types by name key.
     @ObservationIgnored private var propertyTypes: [String: PropertyType] = [:]
     /// Each listed unlinked mention's range in its note, by hit id.
@@ -240,10 +242,10 @@ import Observation
         view.pasteboardProvider = context.paste
         view.completionSource = context.completionSource()
         view.sourceStyler?.resolver = { [weak self] link in self?.resolves(link) ?? true }
-        view.followLink = { [weak self] link in self?.follow(link) }
+        view.followLink = { [weak self] link in _ = self?.follow(link) }
         view.onCreateNote = { [weak self] title in _ = self?.coordinator.createFromLink(title) }
         view.willInteract = { [weak self] in self?.claim() }
-        editor.renderer.actions = readingActions
+        editor.renderer.actions = readingActions()
         for textView in [editor.sourceView, editor.readingView] {
             textView.noteMenuItems = { [weak self] in self?.contextMenuItems() ?? [] }
         }
@@ -271,11 +273,14 @@ import Observation
         return items
     }
 
-    private var readingActions: ReadingActions {
+    private func readingActions(renderedText: String? = nil, historical: Bool = false) -> ReadingActions {
         ReadingActions(
-            openNote: { [weak self] link in self?.follow(link) },
+            openNote: { [weak self] link in
+                guard let self, !historical || self.isImported == false else { return }
+                self.follow(link, renderedText: historical ? nil : renderedText)
+            },
             toggleTask: { [weak self] offset in _ = self?.editor.sourceView.toggleTask(markerAt: offset) },
-            links: context.links,
+            links: isImported == false ? context.links : context.importedLinks,
             resolver: { [weak self] link in self?.resolves(link) ?? true })
     }
 
@@ -289,6 +294,7 @@ import Observation
 
     /// The outline and properties follow the text a moment after typing pauses, parsed off the main thread.
     private func textChanged() {
+        reviewedLinks = nil
         reparse?.cancel()
         reparse = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
@@ -316,6 +322,14 @@ import Observation
             if let record = try await store.noteRecord(id: noteID), session != nil {
                 storedTitle = record.title ?? ""
                 if takenTitle == nil, !isEditingTitle { title = storedTitle }
+                let text = editor.sourceView.string
+                let snapshot = try await store.vaultReviewedLinks(noteID: noteID, matching: text)
+                if let snapshot, text.utf8.elementsEqual(editor.sourceView.string.utf8) {
+                    let restyle = snapshot.isImported && reviewedLinks != snapshot
+                    reviewedLinks = snapshot
+                    isImported = snapshot.isImported
+                    if restyle { editor.sourceView.sourceStyler?.styleAll() }
+                }
             }
             propertyTypes = Dictionary(
                 try await store.propertyTypes().map { ($0.nameKey, PropertyType(rawValue: $0.type.rawValue) ?? .text) },
@@ -418,8 +432,8 @@ import Observation
             setType: { [weak self] nameKey, type in self?.setType(nameKey: nameKey, type: type) },
             editInSource: { [weak self] name in self?.editInSource(name) },
             openNote: { [weak self] id in self?.context.openNote(id) },
-            openTitle: { [weak self] title in self?.open(title: title) },
-            create: { [weak self] title in self?.open(title: title) },
+            openTitle: { [weak self] title in self?.openOutgoing(title: title) },
+            create: { [weak self] title in self?.createUnresolved(title: title) },
             link: { [weak self] hit in self?.link(hit) },
             linkAll: { [weak self] _ in self?.linkAll() },
             scrollTo: { [weak self] offset in self?.scrollSource(to: offset) },
@@ -446,8 +460,32 @@ import Observation
         editor.window?.makeFirstResponder(editor.sourceView)
     }
 
-    private func open(title: String) {
-        Task { await context.follow(target: title, anchor: nil) }
+    private func openOutgoing(title: String) {
+        Task {
+            if isImported == false {
+                await context.follow(target: title, anchor: nil)
+                return
+            }
+            guard isImported == true, let rows = try? await store.outgoingLinks(noteID: noteID, asOf: asOf?.instant)
+            else { return }
+            let targets = Set(rows.filter { ($0.title ?? $0.targetText) == title }.compactMap(\.targetNoteID))
+            guard targets.count == 1, let id = targets.first,
+                let record = try? await store.noteRecord(id: id), !record.isTrashed
+            else { return }
+            context.follow(noteID: id, anchor: nil)
+        }
+    }
+
+    private func createUnresolved(title: String) {
+        if isImported == false {
+            Task { await context.follow(target: title, anchor: nil) }
+            return
+        }
+        guard isImported == true, asOf == nil,
+            let link = document.links.first(where: { $0.target == title && reviewedLinks?.occurrences[$0.range] == nil }
+            )
+        else { return }
+        follow(link)
     }
 
     private func link(_ hit: MentionHit) {
@@ -530,15 +568,21 @@ import Observation
         guard isLoaded, mode == .source else { return }
         mode = .reading
         let view = editor.sourceView
-        let source = ReadingSource(
-            text: view.string, document: document, titleKey: TitleKey.make(storedTitle), taint: view.taintRuns)
-        let embeds = context.embeds
+        let text = view.string
+        let titleKey = TitleKey.make(storedTitle)
+        let taint = view.taintRuns
         Task {
             await session?.willSwitchMode()
+            let reviewed = try? await store.vaultReviewedLinks(noteID: noteID, matching: text)
+            if let reviewed { isImported = reviewed.isImported }
+            let embeds = context.embeds(noteID: noteID, reviewed: reviewed, useNativeFallback: reviewed != nil)
             let plan = await Task.detached(priority: .userInitiated) {
-                ReadingRenderer.plan(await source.resolvingEmbeds(using: embeds))
+                var input = ReadingSource(text: text, titleKey: titleKey, taint: taint)
+                input.allowsNestedLinkActions = reviewed?.isImported == false
+                return ReadingRenderer.plan(await input.resolvingEmbeds(using: embeds))
             }.value
-            guard mode == .reading else { return }
+            guard mode == .reading, text.utf8.elementsEqual(view.string.utf8) else { return }
+            editor.renderer.actions = readingActions(renderedText: text)
             editor.showReading(plan)
         }
     }
@@ -551,21 +595,51 @@ import Observation
 
     // MARK: Links (D5, D9)
 
-    /// Follows a link: a URL through the link policy, a note link by pushing that note (created when missing),
-    /// scrolled to its anchor; a link into this note scrolls here.
-    func follow(_ link: Link) {
-        if link.targetKey == nil {
-            guard let url = URL(string: link.target), url.scheme != nil else { return }
-            _ = LinkPolicy(opener: context.links).open(url)
-            return
+    /// A reviewed occurrence follows its stored decision, even if another note now has the same title.
+    @discardableResult
+    func follow(_ link: Link, renderedText: String? = nil) -> Task<Void, Never>? {
+        if isImported == false, link.targetKey == nil {
+            guard let url = URL(string: link.target), url.scheme != nil else { return nil }
+            return LinkPolicy(opener: context.links).open(url)
         }
-        if link.target.isEmpty || TitleKey.make(link.target) == TitleKey.make(storedTitle) {
-            if let anchor = link.anchor { scroll(to: anchor) }
-            return
-        }
-        Task {
-            await session?.flush()
-            await context.follow(target: link.target, anchor: link.anchor)
+        let text = renderedText ?? editor.sourceView.string
+        return Task {
+            guard let session, await session.flush(), text.utf8.elementsEqual(editor.sourceView.string.utf8)
+            else { return }
+            let verifiesOccurrence = isImported != false
+            if verifiesOccurrence {
+                let matches = await Task.detached(priority: .userInitiated) {
+                    HaloMarkdown.parse(text).links.contains {
+                        $0.range == link.range && $0.target == link.target && $0.anchor == link.anchor
+                    }
+                }.value
+                guard matches else { return }
+            }
+            guard let reviewed = try? await store.vaultReviewedLinks(noteID: noteID, matching: text),
+                verifiesOccurrence || !reviewed.isImported, text.utf8.elementsEqual(editor.sourceView.string.utf8)
+            else { return }
+            switch reviewed.occurrences[link.range] {
+            case .unresolved: return
+            case .note(let id):
+                if id == noteID {
+                    if let anchor = link.anchor { scroll(to: anchor) }
+                } else {
+                    context.follow(noteID: id, anchor: link.anchor)
+                }
+                return
+            case .attachment(let id, let name, let contentType):
+                await context.previewImportedAttachment(id: id, name: name, contentType: contentType, from: textView)
+                return
+            case nil: break
+            }
+            if link.targetKey == nil {
+                guard !reviewed.isImported, let url = URL(string: link.target), url.scheme != nil else { return }
+                LinkPolicy(opener: context.links).open(url)
+            } else if link.target.isEmpty || TitleKey.make(link.target) == TitleKey.make(storedTitle) {
+                if let anchor = link.anchor { scroll(to: anchor) }
+            } else {
+                await context.follow(target: link.target, anchor: link.anchor)
+            }
         }
     }
 
@@ -594,6 +668,8 @@ import Observation
     /// resolved, so a link is never dotted by mistake.
     private func resolves(_ link: Link) -> Bool {
         guard let key = link.targetKey, !key.isEmpty else { return true }
+        if let reviewed = reviewedLinks?.occurrences[link.range] { return reviewed != .unresolved }
+        if isImported == true, reviewedLinks == nil { return false }
         let notes = context.notes()
         guard !notes.isEmpty else { return true }
         return notes.contains { TitleKey.make($0.title) == key || $0.aliases.contains { TitleKey.make($0) == key } }
@@ -678,11 +754,14 @@ import Observation
                 asOf = AsOfState(instant: instant, existed: false)
                 return
             }
-            let view = NoteEditorScrollView(readingStyle: context.readingStyle, actions: readingActions)
-            let source = ReadingSource(text: text, titleKey: TitleKey.make(storedTitle))
-            let embeds = context.embeds
+            let view = NoteEditorScrollView(
+                readingStyle: context.readingStyle, actions: readingActions(historical: true))
+            var source = ReadingSource(text: text, titleKey: TitleKey.make(storedTitle))
+            source.allowsNestedLinkActions = isImported == false
+            let renderInput = source
+            let embeds = context.embeds(noteID: noteID, reviewed: nil, useNativeFallback: isImported == false)
             let plan = await Task.detached(priority: .userInitiated) {
-                ReadingRenderer.plan(await source.resolvingEmbeds(using: embeds))
+                ReadingRenderer.plan(await renderInput.resolvingEmbeds(using: embeds))
             }.value
             view.showReading(plan)
             asOfEditor = view

@@ -3,6 +3,7 @@ import HaloCore
 import HaloData
 import HaloNotes
 import HaloUI
+import PDFKit
 
 /// Dictation into the open note from its toolbar (add-notes-editor D18): the App's controller, or a test's fake.
 /// `toggle` starts a locked dictation, or ends the one that is listening.
@@ -42,6 +43,7 @@ struct NoteDictation {
     private var documents: [String: (id: String, body: String, document: NoteDocument)] = [:]
     private var loading: Set<String> = []
     private var hosts: [WeakHost] = []
+    private lazy var attachmentPreview = AttachmentPreviewController(store: store)
 
     var store: LocalStore { coordinator.store }
 
@@ -101,10 +103,30 @@ struct NoteDictation {
     func follow(target: String, anchor: Link.Anchor?) async {
         do {
             let id = try await coordinator.noteForLink(target)
-            anchors[id] = anchor
-            openNote(id)
+            follow(noteID: id, anchor: anchor)
         } catch {
             HaloLog.notes.notice("notes follow failed reason=\(DictationHistory.reason(error), privacy: .public)")
+        }
+    }
+
+    func follow(noteID: String, anchor: Link.Anchor?) {
+        anchors[noteID] = anchor
+        openNote(noteID)
+    }
+
+    /// Imported remote actions remain unavailable until the shared Offline rollout.
+    var importedLinks: LinkOpener {
+        var opener = LinkOpener.inert
+        opener.isOffline = { true }
+        return opener
+    }
+
+    func previewImportedAttachment(id: String, name: String, contentType: String, from view: NSView) async {
+        guard let bytes = try? await store.vaultNativeAttachmentBytes(id: id), let window = view.window else { return }
+        if contentType == "application/pdf", let document = PDFDocument(data: bytes) {
+            PDFSheet(document: document, name: name, policy: LinkPolicy(opener: importedLinks)).present(on: window)
+        } else if contentType.hasPrefix("image/") {
+            attachmentPreview.show([.init(source: .memory(bytes), name: name, kind: "image")], at: 0, from: view)
         }
     }
 
@@ -221,7 +243,7 @@ struct NoteDictation {
     // MARK: Embeds (D12)
 
     /// Attachments and embedded notes for the Reading view, read from the store off the main thread.
-    var embeds: EmbedSource {
+    func embeds(noteID: String, reviewed: VaultReviewedLinks?, useNativeFallback: Bool) -> EmbedSource {
         let store = self.store
         return EmbedSource(
             attachmentData: { name in try? await store.attachmentData(name: name)?.data },
@@ -229,8 +251,28 @@ struct NoteDictation {
                 guard let id = try? await store.noteID(forTitleKey: key),
                     let record = try? await store.noteRecord(id: id), !record.isTrashed
                 else { return nil }
+                let snapshot = try? await store.vaultReviewedLinks(noteID: id, matching: record.body)
                 return EmbeddedNote(
-                    title: record.title ?? "", text: record.body, document: HaloMarkdown.parse(record.body))
+                    title: record.title ?? "", text: record.body, document: HaloMarkdown.parse(record.body),
+                    allowsLinkActions: snapshot?.isImported == false)
+            },
+            reviewed: { link in
+                guard useNativeFallback else { return .unavailable }
+                switch reviewed?.occurrences[link.range] {
+                case .unresolved: return .unavailable
+                case .note(let id):
+                    guard id != noteID, let record = try? await store.noteRecord(id: id), !record.isTrashed else {
+                        return .unavailable
+                    }
+                    return .note(
+                        EmbeddedNote(
+                            title: record.title ?? "", text: record.body, document: HaloMarkdown.parse(record.body),
+                            allowsLinkActions: false))
+                case .attachment(let id, let name, let contentType):
+                    guard let bytes = try? await store.vaultNativeAttachmentBytes(id: id) else { return .unavailable }
+                    return .attachment(name: name, contentType: contentType, bytes: bytes)
+                case nil: return nil
+                }
             })
     }
 }
