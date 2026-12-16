@@ -96,8 +96,9 @@ extension LibraryWindowModelTests {
         #expect(section.activatePeriodTitle == nil)
         let primary = library.state.registry.visibleSections(in: .primary)
         let calendarRow = try #require(primary.firstIndex(of: .calendar))
-        try await requirePickerCondition("the mounted primary sidebar rows") {
-            self.sidebarTable(in: window)?.numberOfRows == primary.count
+        try await requirePickerCondition("the mounted Calendar sidebar row") {
+            guard let table = self.sidebarTable(in: window), table.numberOfRows > calendarRow else { return false }
+            return table.rowView(atRow: calendarRow, makeIfNecessary: false)?.window === window
         }
         let sidebar = try #require(sidebarTable(in: window))
         try clickRow(calendarRow, in: sidebar, window: window)
