@@ -22,6 +22,7 @@ The Halo Markdown profile in pure Swift: parsing notes into plain `Sendable` val
 | `NoteFixture` | `Sources/HaloNotes/NoteFixture.swift` | `large(words:seed:)`, the deterministic note for the performance gates |
 | `TextChange` | `Sources/HaloNotes/TextChange.swift` | the result of every Halo edit: the new text and each replacement's original and updated UTF-16 range; nothing outside them changes. `difference(from:to:)` gives the one smallest replacement between two strings (the editor's reload after a write, D15) |
 | `LinkRewriter` | `Sources/HaloNotes/LinkRewriter.swift` | `renaming(from:to:in:)`: wikilinks, embeds and link-valued properties to the old title key, anchors and display text kept, YAML quotes escaped |
+| `VaultLinks`, `VaultLinkTarget` | `Sources/HaloNotes/VaultLinks.swift` | resolves a vault link to one source path, a tie, or unresolved; `rewriting` changes only the given ranges |
 | `TagEditor` | `Sources/HaloNotes/TagEditor.swift` | `adding(path:in:)`, `removing(path:includingDescendants:in:)` (drops a body tag's `#`), `renaming(from:to:in:)`, `isValidPath(_:)`; paths compare level by level through `TitleKey` |
 | `TemplateExpander`, `MomentFormat` | `Sources/HaloNotes/Templates.swift` | `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}`, `{{time:FORMAT}}` with Moment tokens; `Expansion.run(start:end:)` maps a template taint run onto the expansion |
 | `HTMLToMarkdown` | `Sources/HaloNotes/HTMLToMarkdown.swift` | `convert(_:)` with its own tolerant tokenizer; never renders HTML or loads a resource; nesting capped at 128 |
