@@ -32,6 +32,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         model: LibraryWindowModel, dictations: DictationsModel? = nil, calendar: CalendarSection? = nil,
         ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
+        sources: (@MainActor () -> AnyView?)? = nil,
         homeShown: @escaping @MainActor () -> Void = {},
         needsRecovery: @escaping @MainActor () -> Bool = { false },
         enterRecovery: @escaping @MainActor () -> Void = {},
@@ -45,12 +46,14 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.ask = ask
         self.present = present
         if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
+        if sources != nil { model.state.ownedSections.insert(.sources) }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
-                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes),
+                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes, sources: sources
+                ),
                 ask: ask, homeShown: homeShown, needsRecovery: needsRecovery, enterRecovery: enterRecovery))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()

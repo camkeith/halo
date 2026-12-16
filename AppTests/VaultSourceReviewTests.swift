@@ -90,7 +90,7 @@ import Testing
         let batch = try review.verify(trustingText: true)
         let now = Date()
         try await store.beginVaultImport(sourceID: review.sourceID, at: now)
-        for note in batch.notes { try await store.importVaultNote(note, at: now) }
+        for note in batch.notes { try await store.importVaultNote(note.note, attachments: note.attachments, at: now) }
         try await store.finishVaultImport(sourceID: review.sourceID)
         let ownID = try #require(review.entries["Owned.md"]?.objectID)
         let clipID = try #require(review.entries["Clip.md"]?.objectID)

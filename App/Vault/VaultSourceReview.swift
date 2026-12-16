@@ -18,8 +18,18 @@ nonisolated struct VaultSourceReview: Sendable {
     }
 
     struct VerifiedBatch: Sendable {
-        let notes: [VaultImportNote]
-        let payloads: [String: Data]
+        struct Note: Sendable {
+            let note: VaultImportNote
+            let attachments: [VaultImportAttachment]
+        }
+
+        struct Asset: Sendable {
+            let asset: VaultSourceAsset
+            let bytes: Data
+        }
+
+        let notes: [Note]
+        let assets: [Asset]
     }
 
     let preparation: VaultPreparation
@@ -107,18 +117,80 @@ nonisolated struct VaultSourceReview: Sendable {
     /// Resolve consent only after checking the complete reviewed batch.
     func verify(trustingText: Bool) throws -> VerifiedBatch {
         let payloads = try revalidate()
+        let attachmentsByNote = Dictionary(grouping: preparation.attachments, by: \.notePath)
         let notes = try preparation.notes.map { note in
             try Task.checkCancellation()
             guard let entry = entries[note.path], let links = occurrences[note.path] else {
                 throw RevalidationError.sourceChanged
             }
-            return try VaultImportNote(
+            var attachments: [VaultImportAttachment] = []
+            var names: [String: String] = [:]
+            var idsByName: [String: UUID] = [:]
+            for file in attachmentsByNote[note.path] ?? [] {
+                guard let accepted = entries[file.path], let id = UUID(uuidString: accepted.objectID),
+                    let bytes = payloads[file.path]
+                else { throw RevalidationError.sourceChanged }
+                let name = try Self.attachmentName(file.path, contentType: file.contentType, id: accepted.objectID)
+                names[file.path] = name
+                idsByName[name] = id
+                attachments.append(
+                    VaultImportAttachment(id: id, name: name, contentType: file.contentType, bytes: bytes))
+            }
+            let rewritten = VaultLinks.importingAttachments(
+                in: note.body, from: note.path, names: names, preserving: Set(links.map(\.targetRange)))
+            var bindings: [(range: NSRange, value: VaultImportNote.Occurrence)] = links.map { link in
+                let range = Self.shift(link.targetRange, by: rewritten.change.replacements)
+                return (range, .init(targetRange: range, targetNoteID: link.targetNoteID))
+            }
+            for link in rewritten.occurrences {
+                guard case .resolved(let name) = link.status, let id = idsByName[name] else { continue }
+                bindings.append((link.range, .init(targetRange: link.range, targetNoteID: nil, targetAttachmentID: id)))
+            }
+            let entryNote = try VaultImportNote(
                 sourceID: sourceID, entryID: entry.entryID, noteID: entry.objectID, title: note.title,
-                body: note.body, folders: Array(VaultPathPolicy.components(note.path).dropLast()),
+                body: rewritten.change.text, folders: Array(VaultPathPolicy.components(note.path).dropLast()),
                 clipping: Self.isClipping(note.body), trustedText: trustingText,
-                occurrences: links.map { .init(targetRange: $0.targetRange, targetNoteID: $0.targetNoteID) })
+                occurrences: bindings.sorted { $0.range.location < $1.range.location }.map(\.value))
+            return VerifiedBatch.Note(note: entryNote, attachments: attachments)
         }
-        return VerifiedBatch(notes: notes, payloads: payloads)
+        let assets = try preparation.opaque.map { path in
+            try Task.checkCancellation()
+            guard let entry = entries[path], let id = UUID(uuidString: entry.objectID),
+                let bytes = payloads[path],
+                let kind = VaultSourceAsset.Kind(rawValue: (path as NSString).pathExtension.lowercased())
+            else { throw RevalidationError.sourceChanged }
+            return VerifiedBatch.Asset(
+                asset: VaultSourceAsset(
+                    id: id, sourceID: sourceID, entryID: entry.entryID, originalRelativeName: path, kind: kind),
+                bytes: bytes)
+        }
+        return VerifiedBatch(notes: notes, assets: assets)
+    }
+
+    private static func shift(_ range: NSRange, by replacements: [TextChange.Replacement]) -> NSRange {
+        let delta = replacements.reduce(0) { offset, edit in
+            NSMaxRange(edit.original) <= range.location ? offset + edit.updated.length - edit.original.length : offset
+        }
+        return NSRange(location: range.location + delta, length: range.length)
+    }
+
+    private static func attachmentName(_ path: String, contentType: String, id: String) throws -> String {
+        let ext: String
+        switch contentType {
+        case "image/png": ext = "png"
+        case "image/jpeg": ext = "jpg"
+        case "image/heic": ext = "heic"
+        case "image/gif": ext = "gif"
+        case "image/webp": ext = "webp"
+        case "image/tiff": ext = "tiff"
+        case "application/pdf": ext = "pdf"
+        default: throw RevalidationError.sourceChanged
+        }
+        let last = (path as NSString).lastPathComponent
+        let stem = (last as NSString).deletingPathExtension.prefix(64).map { character in
+            character.isASCII && (character.isLetter || character.isNumber || character == "-") ? character : "-"
+        }
+        return "\(String(stem))-\(id).\(ext)"
     }
 
     private static func isClipping(_ body: String) -> Bool {

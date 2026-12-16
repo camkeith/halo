@@ -226,6 +226,9 @@ enum MainMenu {
                 .separator(),
             ]
         }
+        if registry.shipped.contains(.sources) {
+            items += [item("Import Markdown Notes…", #selector(AppDelegate.importMarkdownNotes(_:))), .separator()]
+        }
         items.append(
             chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
         )

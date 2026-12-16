@@ -20,7 +20,8 @@ enum LibraryOwnerViews {
     static func make(
         library: LibraryWindowModel, dictations: DictationsModel?, calendar: CalendarSection? = nil,
         ask: AskSession? = nil,
-        notes: @escaping @MainActor () -> NoteViewContext? = { nil }
+        notes: @escaping @MainActor () -> NoteViewContext? = { nil },
+        sources: (@MainActor () -> AnyView?)? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in
@@ -31,6 +32,8 @@ enum LibraryOwnerViews {
         }
         return { [weak library] ref in
             switch ref {
+            case .section(.sources):
+                return sources?()
             case .section(.ask):
                 guard let ask, let library else { return nil }
                 return AnyView(AskOwnerView(session: ask, library: library, dictations: dictations))

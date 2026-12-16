@@ -127,14 +127,24 @@ public enum VaultLinks {
         reviewing(in: text, from: referring, index: SourceIndex(notes), renamed: renamed).change
     }
 
+    /// Resolves the already reviewed attachments and leaves previously classified note occurrences alone.
+    public static func importingAttachments(
+        in text: String, from referring: String, names: [String: String], preserving noteRanges: Set<NSRange>
+    ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
+        reviewing(
+            in: text, from: referring, index: SourceIndex(Array(names.keys)),
+            include: { !noteRanges.contains($0) }, renamed: { names[$0] ?? $0 })
+    }
+
     private static func reviewing(
-        in text: String, from referring: String, index: SourceIndex, renamed: (String) -> String
+        in text: String, from referring: String, index: SourceIndex, include: (NSRange) -> Bool = { _ in true },
+        renamed: (String) -> String
     ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
         let units = Array(text.utf16)
         var edits: [(range: NSRange, replacement: String)] = []
         var pending: [(range: NSRange, written: String, status: VaultOccurrence.Status)] = []
         for link in HaloMarkdown.parse(text).links {
-            guard let target = resolvableTarget(link) else { continue }
+            guard include(link.targetRange), let target = resolvableTarget(link) else { continue }
             switch index.resolve(target, from: referring) {
             case .note(let path):
                 let title = renamed(path)

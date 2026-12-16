@@ -15,6 +15,7 @@ import HaloPlatform
     /// The hold-over after the last open session settled; nil when none is running.
     private var holdOver: Task<Void, Never>?
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var vaultWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
 
     init(clock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
@@ -68,11 +69,37 @@ import HaloPlatform
         await withCheckedContinuation { waiters.append($0) }
     }
 
+    /// Vault work may be cancelled while the capture gate is still held.
+    func waitForVaultWork() async throws {
+        try Task.checkCancellation()
+        guard isHeld else { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    waiter.resume(throwing: CancellationError())
+                } else if isHeld {
+                    vaultWaiters[id] = waiter
+                } else {
+                    waiter.resume()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.vaultWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+            }
+        }
+        try Task.checkCancellation()
+    }
+
     private func endHoldOver() {
         holdOver = nil
         guard !isHeld else { return }
         let ready = waiters
         waiters = []
         for waiter in ready { waiter.resume() }
+        let vaultReady = vaultWaiters.values
+        vaultWaiters.removeAll()
+        for waiter in vaultReady { waiter.resume() }
     }
 }
