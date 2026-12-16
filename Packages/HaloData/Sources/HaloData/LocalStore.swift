@@ -171,6 +171,7 @@ public actor LocalStore {
     /// `v12-trash.sql` (add-trash-everywhere D1, D14). It registers after `v11-dictation-start-precision`. A library that applied
     /// the former `v6-trash` name keeps that schema when it matches the pin.
     static let trashMigration = "v12-trash"
+    private static let migrationVaultDigest = "5f12040adb5317a8aaeb05feaf26baf34725910bde586bc04e2668352b17a412"
     private static let migrationTrashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
     /// The name the trash migration had on its branch before it took its final slot (D14).
     static let trashMigrationFormerNames: Set<String> = ["v6-trash"]
@@ -1925,6 +1926,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1939,6 +1941,7 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
@@ -1949,7 +1952,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
-            trashDigest == Self.migrationTrashDigest
+            trashDigest == Self.migrationTrashDigest, vaultDigest == Self.migrationVaultDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1983,7 +1986,7 @@ public actor LocalStore {
         }
         // Registration order: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
         // v8-speech-timing, v9-dictionary-snippet-trash, then v10-dictation-field-groups
-        // and v11-dictation-start-precision, then v12-trash.
+        // and v11-dictation-start-precision, then v12-trash and v13-notes-vault.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -2048,6 +2051,9 @@ public actor LocalStore {
             let digest = SHA256.hash(data: Data(definitions.joined(separator: "\u{0}").utf8))
                 .map { String(format: "%02x", $0) }.joined()
             guard column, digest == Self.trashFormerSchemaDigest else { throw StoreError.cipherMismatch }
+        }
+        migrator.registerMigration("v13-notes-vault") { db in
+            try db.execute(sql: vault)
         }
         return migrator
     }
