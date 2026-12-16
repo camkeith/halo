@@ -155,6 +155,42 @@ import Testing
         }
     }
 
+    @Test func importedDecisionsSurviveShiftedEditsRestoresAndUndo() async throws {
+        try await withIndexedStore { store, _ in
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            let ambient = try await store.createNote(title: "Missing", at: time)
+            let added = try await store.createNote(title: "Added", at: time)
+            let original = "[[Twin]] [[Missing]]"
+            let note = entry(
+                "origin", body: original,
+                occurrences: [
+                    .init(targetRange: NSRange(location: 2, length: 4), targetNoteID: "planned"),
+                    .init(targetRange: NSRange(location: 11, length: 7), targetNoteID: nil),
+                ])
+            try await store.importVaultNote(note, at: time)
+            let initial = try #require(try await store.noteVersionID(id: note.noteID))
+            let edited = "📌\n" + original + "\n[[Added]]"
+            _ = try await store.commitNote(id: note.noteID, title: note.title, body: edited, author: .owner, at: time)
+            try await store.importVaultNote(entry("planned", title: "Elsewhere"), at: time)
+            try await store.finishVaultImport(sourceID: "batch")
+            try await store.reindexNote(id: note.noteID)
+            #expect(try await store.backlinks(noteID: ambient).isEmpty)
+            #expect(try await store.backlinks(noteID: "planned").map(\.sourceNoteID) == [note.noteID])
+            #expect(try await store.backlinks(noteID: added).map(\.sourceNoteID) == [note.noteID])
+
+            let restored = try await store.restoreNoteVersion(id: note.noteID, versionID: initial, at: time)
+            #expect(try await store.backlinks(noteID: ambient).isEmpty)
+            #expect(try await store.backlinks(noteID: "planned").map(\.sourceNoteID) == [note.noteID])
+            #expect(try await store.backlinks(noteID: added).isEmpty)
+            _ = try await store.undoChangeSet(id: restored, at: time)
+            #expect(try await store.noteBody(id: note.noteID) == edited)
+            #expect(try await store.backlinks(noteID: ambient).isEmpty)
+            #expect(try await store.backlinks(noteID: "planned").map(\.sourceNoteID) == [note.noteID])
+            #expect(try await store.backlinks(noteID: added).map(\.sourceNoteID) == [note.noteID])
+        }
+    }
+
     @Test func titleCollisionRollsBackMembershipAndFolders() async throws {
         try await withIndexedStore { store, _ in
             try await store.beginVaultImport(sourceID: "batch", at: Date())

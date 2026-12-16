@@ -185,7 +185,7 @@ enum TaintRuns {
     }
 
     /// New-unit index to the previous unit it copies. Nil means the diff inserted or replaced that unit.
-    private static func matchedOldIndex(previous: [UInt16], next: [UInt16]) throws -> [Int?] {
+    static func matchedOldIndex(previous: [UInt16], next: [UInt16]) throws -> [Int?] {
         if previous == next {
             return previous.indices.map { $0 }
         }

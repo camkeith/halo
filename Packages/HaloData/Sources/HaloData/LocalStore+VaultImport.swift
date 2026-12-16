@@ -39,32 +39,6 @@ public struct VaultImportNote: Sendable {
         self.occurrences = occurrences
     }
 
-    static func isClipping(_ db: Database, noteID: String) throws -> Bool {
-        guard try db.tableExists("source_item") else { return false }
-        return try Bool.fetchOne(db, sql: "SELECT clipping FROM source_item WHERE note_id = ?", arguments: [noteID])
-            == true
-    }
-
-    /// A nil map is a native version. An empty map is an imported version without live targets.
-    static func targets(_ db: Database, versionID: String?) throws -> [NSRange: String]? {
-        guard let versionID, try db.tableExists("source_version"),
-            try String.fetchOne(
-                db, sql: "SELECT note_id FROM source_version WHERE version_id = ?", arguments: [versionID]) != nil
-        else { return nil }
-        let rows = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT utf16_start, utf16_length, target_note_id FROM source_occurrence
-                WHERE version_id = ? AND target_note_id IS NOT NULL
-                """, arguments: [versionID])
-        var targets: [NSRange: String] = [:]
-        for row in rows {
-            let range = NSRange(location: row["utf16_start"], length: row["utf16_length"])
-            targets[range] = row["target_note_id"]
-        }
-        return targets
-    }
-
     /// The review reports target subranges. Graph evidence spans the entire link.
     fileprivate func bind(_ links: [IndexedLink]) throws -> [(IndexedLink, String?)] {
         var remaining = occurrences[...]

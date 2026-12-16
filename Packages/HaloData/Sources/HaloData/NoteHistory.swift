@@ -215,7 +215,7 @@ extension LocalStore {
             return try await self.writeNote { db in
                 let fields = try ChangeJournal.applyEdits(
                     db, [edit], author: .owner, createdAt: stamp, indexedAt: input == nil ? nil : stamp,
-                    exactRuns: true)
+                    restoringVersionID: versionID)
                 if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
                 return try ChangeJournal.record(
                     db, subject: .note(id: id), author: .owner, turnID: nil, messageKey: "restored-version",
