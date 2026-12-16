@@ -14,8 +14,51 @@ import Testing
             folders: folders, clipping: clipping, occurrences: occurrences)
     }
 
+    @Test func removedSourceCannotBeRecreatedByNextEntryOrRetry() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let first = entry("first")
+            try await store.importVaultNote(first, at: Date())
+            try await store.withWrite { db in
+                try db.execute(sql: "DELETE FROM source WHERE id = 'batch'")
+            }
+            for note in [entry("next"), first] {
+                await #expect(throws: StoreError.conflict) {
+                    try await store.importVaultNote(note, at: Date())
+                }
+            }
+            await #expect(throws: StoreError.conflict) { try await store.finishVaultImport(sourceID: "batch") }
+            #expect(try await store.vaultImportStatuses().isEmpty)
+            #expect(try await store.noteVersionID(id: "next") == nil)
+        }
+    }
+
+    @Test func finishedSourceReportsOnlyCommittedMembersAndRefusesWrites() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let note = entry("first")
+            try await store.importVaultNote(note, at: Date())
+            try await store.importVaultNote(note, at: Date())
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: "INSERT INTO source_asset VALUES ('a','batch','asset','board.base','base',1,'sha',X'02')")
+            }
+            try await store.finishVaultImport(sourceID: "batch")
+            for next in [note, entry("next")] {
+                await #expect(throws: StoreError.conflict) {
+                    try await store.importVaultNote(next, at: Date())
+                }
+            }
+            #expect(
+                try await store.vaultImportStatuses() == [
+                    VaultImportStatus(sourceID: "batch", complete: true, noteCount: 1, assetCount: 1)
+                ])
+        }
+    }
+
     @Test func retryPreservesVersionFolderAndForeignOrigin() async throws {
         try await withIndexedStore { store, indexer in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
             _ = try await store.createFolder(name: "Inbox", parentID: nil, at: Date())
             let note = entry("a", body: "🌲 Redwoods", folders: ["inbox", "Trees"], clipping: true)
             try await store.importVaultNote(note, at: Date())
@@ -44,6 +87,7 @@ import Testing
 
     @Test func cancelledEntryLeavesNoMembershipAndCanRetry() async throws {
         try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
             let note = entry("cancelled", body: "retry")
             let task = Task {
                 withUnsafeCurrentTask { $0?.cancel() }
@@ -58,12 +102,14 @@ import Testing
 
     @Test func aDifferentSourceCannotSatisfyThePendingID() async throws {
         try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
             let origin = entry(
                 "origin", body: "[[Target]]",
                 occurrences: [
                     .init(targetRange: NSRange(location: 2, length: 6), targetNoteID: "target")
                 ])
             try await store.importVaultNote(origin, at: Date())
+            try await store.beginVaultImport(sourceID: "other", at: Date())
             try await store.importVaultNote(entry("target", source: "other"), at: Date())
             try await store.reindexNote(id: origin.noteID)
             #expect(try await store.outgoingLinks(noteID: origin.noteID).isEmpty)
@@ -73,8 +119,9 @@ import Testing
         }
     }
 
-    @Test func titleCollisionRollsBackSourceAndFolders() async throws {
+    @Test func titleCollisionRollsBackMembershipAndFolders() async throws {
         try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
             let original = try await store.createNote(title: "Existing", body: "untouched", at: Date())
             await #expect(throws: StoreError.titleTaken) {
                 try await store.importVaultNote(entry("new", title: "existing", folders: ["New"]), at: Date())
@@ -82,7 +129,7 @@ import Testing
             #expect(try await store.folders().isEmpty)
             #expect(try await store.noteBody(id: original) == "untouched")
             let count = try await store.withDatabase { db in
-                try Int.fetchOne(db, sql: "SELECT count(*) FROM source")
+                try Int.fetchOne(db, sql: "SELECT count(*) FROM source_item")
             }
             #expect(count == 0)
         }
@@ -93,6 +140,7 @@ import Testing
         defer { fixture.remove() }
         let first = fixture.store()
         try await first.open()
+        try await first.beginVaultImport(sourceID: "batch", at: Date())
         await first.setNoteIndexer(FakeNoteIndexer())
         let ambient = try await first.createNote(title: "Name", at: Date())
         let note = entry(
@@ -109,6 +157,10 @@ import Testing
 
         let store = fixture.store()
         try await store.open()
+        #expect(
+            try await store.vaultImportStatuses() == [
+                VaultImportStatus(sourceID: "batch", complete: false, noteCount: 1, assetCount: 0)
+            ])
         let indexer = FakeNoteIndexer()
         indexer.watch(store)
         await store.setNoteIndexer(indexer)

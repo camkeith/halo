@@ -60,11 +60,6 @@ struct VaultImportNote: Sendable {
     fileprivate func insert(_ db: Database, input: NoteIndexInput, decisions: [(IndexedLink, String?)], stamp: String)
         throws
     {
-        try db.execute(
-            sql: """
-                INSERT INTO source (id, kind, display_label, created_at, status)
-                VALUES (?, 'markdown', 'Markdown', ?, 'importing') ON CONFLICT(id) DO NOTHING
-                """, arguments: [sourceID, stamp])
         let folderID = try Folders.resolveImportPath(db, components: folders, createdAt: stamp)
         let runs = body.isEmpty ? [] : [TaintRun(start: 0, end: body.utf16.count, label: .thirdParty)]
         _ = try ChangeJournal.createNote(
@@ -100,7 +95,62 @@ struct VaultImportNote: Sendable {
     }
 }
 
+struct VaultImportStatus: Sendable, Equatable {
+    let sourceID: String
+    let complete: Bool
+    let noteCount: Int
+    let assetCount: Int
+}
+
 extension LocalStore {
+    /// Begin once for a newly reviewed batch. Live retries only submit entries.
+    func beginVaultImport(sourceID: String, at time: Date) async throws {
+        try await exclusive {
+            try Task.checkCancellation()
+            try await self.writeNote { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO source (id, kind, display_label, created_at, status)
+                        VALUES (?, 'markdown', 'Markdown', ?, 'importing')
+                        """, arguments: [sourceID, StoreTime.string(from: time)])
+            }
+        }
+    }
+
+    func finishVaultImport(sourceID: String) async throws {
+        try await exclusive {
+            try Task.checkCancellation()
+            try await self.writeNote { db in
+                try db.execute(
+                    sql: "UPDATE source SET status = 'complete' WHERE id = ? AND status = 'importing'",
+                    arguments: [sourceID])
+                guard db.changesCount == 1 else { throw StoreError.conflict }
+            }
+        }
+    }
+
+    /// At launch, before any new review, incomplete rows are interrupted imports.
+    /// Show committed counts only. No live review or directory access survives relaunch.
+    func vaultImportStatuses() async throws -> [VaultImportStatus] {
+        try await exclusive {
+            try await self.read { db in
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id, status,
+                          (SELECT count(*) FROM source_item WHERE source_id = source.id) AS notes,
+                          (SELECT count(*) FROM source_asset WHERE source_id = source.id) AS assets
+                        FROM source ORDER BY created_at, id
+                        """
+                ).map { row in
+                    VaultImportStatus(
+                        sourceID: row["id"], complete: row["status"] as String == "complete",
+                        noteCount: row["notes"], assetCount: row["assets"])
+                }
+            }
+        }
+    }
+
     /// One cancellation boundary per entry. A retry with the same review skips committed members.
     func importVaultNote(_ note: VaultImportNote, at time: Date) async throws {
         try await exclusive {
@@ -129,6 +179,10 @@ extension LocalStore {
             let stamp = StoreTime.string(from: time)
             try Task.checkCancellation()
             try await self.writeNote { [inputs] db in
+                guard
+                    try String.fetchOne(
+                        db, sql: "SELECT status FROM source WHERE id = ?", arguments: [note.sourceID]) == "importing"
+                else { throw StoreError.conflict }
                 if let existing = try String.fetchOne(
                     db, sql: "SELECT note_id FROM source_item WHERE source_id = ? AND entry_id = ?",
                     arguments: [note.sourceID, note.entryID])
