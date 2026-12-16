@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import zlib
 
 /// A single-use pack for a private generation. On any error the caller discards the generation.
@@ -258,9 +259,12 @@ extension VaultGitWriter {
 
     private func append(_ data: Data, crc: inout uLong) throws {
         guard offset + UInt64(data.count) <= 64 * 1024 * 1024 * 1024 else { throw VaultPathError.io }
-        crc = data.withUnsafeBytes { crc32(crc, $0.bindMemory(to: Bytef.self).baseAddress, uInt(data.count)) }
-        try output.write(contentsOf: data)
-        offset += UInt64(data.count)
+        try VaultWorkTrace.measure {
+            crc = data.withUnsafeBytes { crc32(crc, $0.bindMemory(to: Bytef.self).baseAddress, uInt(data.count)) }
+            try output.write(contentsOf: data)
+            offset += UInt64(data.count)
+        }
+        VaultWorkTrace.count(.packBytes, by: data.count)
     }
 
     /// The z_stream must stay at a stable address across suspension. Neither buffer escapes its closure.
@@ -280,19 +284,21 @@ extension VaultGitWriter {
             try await checkpoint()
             let count = min(data.endIndex - position, Self.chunk)
             let final = position + count == data.endIndex
-            let status = buffer.withUnsafeMutableBytes { destination in
-                data.withUnsafeBytes { source -> Int32 in
-                    stream.pointee.next_in = UnsafeMutablePointer(
-                        mutating: source.bindMemory(to: Bytef.self).baseAddress?.advanced(
-                            by: position - data.startIndex))
-                    stream.pointee.avail_in = uInt(count)
-                    stream.pointee.next_out = destination.bindMemory(to: Bytef.self).baseAddress
-                    stream.pointee.avail_out = uInt(Self.chunk)
-                    defer {
-                        stream.pointee.next_in = nil
-                        stream.pointee.next_out = nil
+            let status = VaultWorkTrace.measure {
+                buffer.withUnsafeMutableBytes { destination in
+                    data.withUnsafeBytes { source -> Int32 in
+                        stream.pointee.next_in = UnsafeMutablePointer(
+                            mutating: source.bindMemory(to: Bytef.self).baseAddress?.advanced(
+                                by: position - data.startIndex))
+                        stream.pointee.avail_in = uInt(count)
+                        stream.pointee.next_out = destination.bindMemory(to: Bytef.self).baseAddress
+                        stream.pointee.avail_out = uInt(Self.chunk)
+                        defer {
+                            stream.pointee.next_in = nil
+                            stream.pointee.next_out = nil
+                        }
+                        return deflate(stream, final ? Z_FINISH : Z_NO_FLUSH)
                     }
-                    return deflate(stream, final ? Z_FINISH : Z_NO_FLUSH)
                 }
             }
             guard status == Z_OK || status == Z_STREAM_END else { throw VaultGitPackError.compressionFailed }

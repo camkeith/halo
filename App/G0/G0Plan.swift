@@ -6,25 +6,47 @@
     /// (`spin`, `meeting` for a meeting recording with live captions (add-meeting-capture D20), `notes` for the notes
     /// index (add-notes-editor D22), or `idle` for an idle-against-idle control run); `output` is the absolute JSON
     /// lines path.
-    struct G0Plan: Codable, Equatable {
+    nonisolated struct G0Plan: Codable, Equatable, Sendable {
         var fixtures: [String]
         var pairs: Int
         var load: String
         var gapMilliseconds: Int
         var output: String
+        var version: Int? = nil
+        var mode: String? = nil
+        var runID: String? = nil
+        var manifest: String? = nil
+        var manifestSHA256: String? = nil
+        var fixtureIDs: [String]? = nil
+        var fixtureSHA256: [String]? = nil
 
-        static func read(_ data: Data) throws -> G0Plan {
+        var vaultMode: G0VaultMode? {
+            guard version == 1, let mode else { return nil }
+            return G0VaultMode(rawValue: mode)
+        }
+
+        @MainActor static func read(_ data: Data) throws -> G0Plan {
             let plan = try JSONDecoder().decode(G0Plan.self, from: data)
-            guard !plan.fixtures.isEmpty, plan.pairs > 0, plan.gapMilliseconds >= 0, loads.contains(plan.load)
-            else { throw G0PlanError.invalid }
+            guard !plan.fixtures.isEmpty, plan.pairs > 0, plan.gapMilliseconds >= 0 else {
+                throw G0PlanError.invalid
+            }
+            if let version = plan.version {
+                guard version == 1, let mode = plan.vaultMode, mode.load == plan.load,
+                    let runID = plan.runID, UUID(uuidString: runID) != nil, plan.fixtures.count == 2,
+                    plan.fixtureIDs == ["3s", "6.5s"], plan.fixtureSHA256?.count == 2,
+                    plan.manifest?.hasPrefix("/") == true, plan.manifestSHA256?.count == 64
+                else { throw G0PlanError.invalid }
+            } else if !loads.contains(plan.load) {
+                throw G0PlanError.invalid
+            }
             return plan
         }
 
-        static let loads: Set<String> = ["spin", "notes", "idle", "meeting", LLMConditionLoad.askTwoStreams]
+        @MainActor static let loads: Set<String> = ["spin", "notes", "idle", "meeting", LLMConditionLoad.askTwoStreams]
 
         /// The load for a plan's `load` name; nil for an unknown name, or `meeting` without a service. `meeting`
         /// records over `speech` with `fixture` on both tracks.
-        static func makeLoad(
+        @MainActor static func makeLoad(
             _ name: String, speech: (any MeetingSpeech)? = nil, fixture: [Float] = []
         ) -> (any G0Load)? {
             switch name {
@@ -38,12 +60,24 @@
         }
     }
 
+    nonisolated enum G0VaultMode: String, Sendable {
+        case `import`, fresh, managed, history, jsonl
+
+        var load: String {
+            switch self {
+            case .import: "vault-import"
+            case .fresh, .managed, .history: "vault-pack"
+            case .jsonl: "vault-jsonl"
+            }
+        }
+    }
+
     enum G0PlanError: Error {
         case invalid
     }
 
     /// One trial of the run: its pair, whether it runs under the load, and its fixture's index.
-    struct G0Trial: Equatable {
+    nonisolated struct G0Trial: Equatable, Sendable {
         var pair: Int
         var underLoad: Bool
         var fixture: Int
@@ -61,7 +95,7 @@
     }
 
     /// The JSON lines `g0.py report` reads: one per trial and one per background load step.
-    enum G0Line {
+    nonisolated enum G0Line {
         struct Trial: Codable, Equatable {
             var pair: Int
             var condition: String
@@ -74,6 +108,32 @@
         struct Step: Codable, Equatable {
             var condition: String
             var stepMs: Double
+        }
+
+        struct VaultStep: Encodable, Sendable {
+            var startMs: Double
+            var endMs: Double
+            var cpuMs: Double
+        }
+
+        struct VaultTrial: Encodable, Sendable {
+            let version = 1
+            var runID: String
+            var pair: Int
+            var condition: String
+            var mode: String
+            var fixture: String
+            var fixtureSHA256: String
+            var outcome: String
+            var endToInsertMs: Int?
+            var cleanupMs: Int?
+            var writerChecks: Int
+            var writerWaits: Int
+            var keyDownMs: Double
+            var settledMs: Double
+            var steps: [VaultStep]
+            var work: [String: Int]
+            var exchangeMs: [Double]
         }
 
         static func encode(_ value: some Encodable) -> String {

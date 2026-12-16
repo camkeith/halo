@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import HaloData
 import HaloNotes
 
@@ -52,8 +53,11 @@ nonisolated struct VaultSourceReview: Sendable {
 
     static func prepare(in root: VaultRoot, taken: Set<String>, byteBudget: Int) throws -> VaultSourceReview {
         guard byteBudget >= 0 else { throw VaultPathError.invalidPath }
-        let inventory = try root.scan()
-        let plan = VaultImportPlanner.plan(files: inventory.files, directories: inventory.directories)
+        let inventory = try VaultWorkTrace.measure { try root.scan() }
+        VaultWorkTrace.count(.scanned, by: inventory.files.count)
+        let plan = VaultWorkTrace.measure {
+            VaultImportPlanner.plan(files: inventory.files, directories: inventory.directories)
+        }
         var remaining = byteBudget
         var loaded: [String: Data] = [:]
         var fingerprints: [String: Fingerprint] = [:]
@@ -66,7 +70,9 @@ nonisolated struct VaultSourceReview: Sendable {
             if oversized.contains(path) || unavailable.contains(path) { return nil }
             do {
                 let limit = min(remaining, VaultImportPlanner.noteByteLimit)
-                let file = try root.withReadableFile(path) { try read($0, limit: limit) }
+                let file = try VaultWorkTrace.measure {
+                    try root.withReadableFile(path) { try read($0, limit: limit) }
+                }
                 loaded[path] = file.bytes
                 fingerprints[path] = file.fingerprint
                 remaining -= file.bytes.count
@@ -83,9 +89,12 @@ nonisolated struct VaultSourceReview: Sendable {
         }
 
         for path in plan.notes { _ = try bytesAt(path) }
-        var preparation = try VaultImportPlanner.prepare(
-            listing: inventory.files, directories: inventory.directories, noteBytes: loaded, taken: taken,
-            attachmentBytes: bytesAt)
+        var preparation = try VaultWorkTrace.measure {
+            try VaultImportPlanner.prepare(
+                listing: inventory.files, directories: inventory.directories, noteBytes: loaded, taken: taken,
+                attachmentBytes: bytesAt)
+        }
+        VaultWorkTrace.count(.parsed, by: preparation.notes.count)
         preparation.opaque = try preparation.opaque.filter { try bytesAt($0) != nil }
         preparation.oversized = oversized.sorted()
         preparation.unreadable.removeAll { oversized.contains($0) }

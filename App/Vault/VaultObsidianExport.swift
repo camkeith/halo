@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import HaloCore
 import HaloData
 import HaloNotes
 
@@ -83,9 +84,12 @@ nonisolated enum VaultObsidianExport {
                 try await waitForWork()
                 let occurrences = (byNote[note.id] ?? [])
                     .filter { $0.versionID == note.currentVersionID }.compactMap(occurrence)
-                let file = try layout.render(noteID: note.id, body: note.body, occurrences: occurrences)
+                let file = try VaultWorkTrace.measure {
+                    try layout.render(noteID: note.id, body: note.body, occurrences: occurrences)
+                }
                 try await VaultSnapshotWriter.stageFile(file, into: staging, waitForWork: waitForWork)
                 currentPaths.append(file.path)
+                VaultWorkTrace.count(.markdownBytes, by: file.bytes.count)
             }
             cursor = page.last?.id
         }

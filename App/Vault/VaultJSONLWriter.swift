@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import HaloData
 
 nonisolated enum VaultJSONLWriter {
@@ -196,12 +197,17 @@ nonisolated enum VaultJSONLWriter {
                 try await waitForWork()
                 try Task.checkCancellation()
                 try await beforeRecord(record)
-                var line = try encoder.encode(record)
-                line.append(10)
-                try output.write(contentsOf: line)
-                digest.update(data: line)
-                byteCount += line.count
+                let length = try VaultWorkTrace.measure {
+                    var line = try encoder.encode(record)
+                    line.append(10)
+                    try output.write(contentsOf: line)
+                    digest.update(data: line)
+                    return line.count
+                }
+                byteCount += length
                 count += 1
+                VaultWorkTrace.count(.records)
+                VaultWorkTrace.count(.jsonlBytes, by: length)
             }
             after = page.last.map(id)
         }

@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import HaloData
 import Observation
 
@@ -15,6 +16,10 @@ import Observation
         let renamedNotes: Int
         let skipped: Int
         let mayDuplicate: Bool
+        var oversizedFiles = 0
+        var unreadableFiles = 0
+        var unavailableAttachments = 0
+        var unresolvedLinks = 0
     }
 
     struct Progress: Equatable {
@@ -76,14 +81,22 @@ import Observation
                 }
                 try Task.checkCancellation()
                 let plan = result.preparation
-                let skipped = Set(plan.skipped + plan.unreadable + plan.oversized + plan.rejectedAttachments)
+                let oversized = Set(plan.oversized)
+                let unreadable = Set(plan.unreadable).subtracting(oversized)
+                let unavailable = Set(plan.rejectedAttachments).subtracting(oversized).subtracting(unreadable)
+                let skipped = Set(plan.skipped).subtracting(oversized).subtracting(unreadable).subtracting(unavailable)
+                let unresolved = result.occurrences.values.reduce(0) { count, links in
+                    count + links.filter { $0.targetNoteID == nil }.count
+                }
                 await refreshSources()
                 try Task.checkCancellation()
                 review = result
                 preview = Preview(
                     notes: plan.notes.count, attachments: Set(plan.attachments.map(\.path)).count,
                     opaqueAssets: plan.opaque.count, renamedNotes: plan.conflicts.count, skipped: skipped.count,
-                    mayDuplicate: sources.contains { !$0.complete && ($0.noteCount > 0 || $0.assetCount > 0) })
+                    mayDuplicate: sources.contains { !$0.complete && ($0.noteCount > 0 || $0.assetCount > 0) },
+                    oversizedFiles: oversized.count, unreadableFiles: unreadable.count,
+                    unavailableAttachments: unavailable.count, unresolvedLinks: unresolved)
                 phase = .review
             } catch is CancellationError {
                 reset()
@@ -142,6 +155,7 @@ import Observation
                     try await waitForWork()
                     try await store.importVaultNote(entry.note, attachments: entry.attachments, at: now())
                     progress.notes += 1
+                    VaultWorkTrace.count(.committed)
                 }
                 for entry in batch.assets.dropFirst(progress.opaqueAssets) {
                     try await waitForWork()
@@ -184,7 +198,14 @@ import Observation
     private nonisolated static func performFileWork<Value: Sendable>(
         _ work: @escaping @Sendable () throws -> Value
     ) async throws -> Value {
-        let task = Task.detached(priority: .utility, operation: work)
+        #if DEBUG
+            let observer = VaultWorkTrace.observer
+            let task = Task.detached(priority: .utility) {
+                try VaultWorkTrace.$observer.withValue(observer, operation: work)
+            }
+        #else
+            let task = Task.detached(priority: .utility, operation: work)
+        #endif
         return try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {

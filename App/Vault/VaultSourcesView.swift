@@ -68,6 +68,7 @@ struct VaultSourcesView: View {
         case .scanning:
             ProgressView("Reviewing the selected folder")
             Button("Cancel") { coordinator.cancel() }
+                .keyboardShortcut(.cancelAction)
         case .review:
             if let preview = coordinator.preview {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -81,7 +82,19 @@ struct VaultSourcesView: View {
                     if preview.renamedNotes > 0 {
                         Text("\(count(preview.renamedNotes, "note")) will get a distinct title.")
                     }
-                    if preview.skipped > 0 { Text("\(count(preview.skipped, "file")) will be skipped.") }
+                    if preview.oversizedFiles > 0 {
+                        Text("\(count(preview.oversizedFiles, "file")) over the import size limit.")
+                    }
+                    if preview.unreadableFiles > 0 {
+                        Text("\(count(preview.unreadableFiles, "unreadable Markdown file")).")
+                    }
+                    if preview.unavailableAttachments > 0 {
+                        Text("\(count(preview.unavailableAttachments, "unavailable or unsupported attachment")).")
+                    }
+                    if preview.skipped > 0 { Text("Skipped \(count(preview.skipped, "file")) for other reasons.") }
+                    if preview.unresolvedLinks > 0 {
+                        Text("\(count(preview.unresolvedLinks, "unresolved link")).")
+                    }
                     if preview.mayDuplicate {
                         Text("An earlier import was interrupted. A fresh import can create duplicate copies.")
                     }
@@ -94,6 +107,7 @@ struct VaultSourcesView: View {
                     .haloTextStyle(HaloTokens.Typography.caption)
                     HStack {
                         Button("Cancel") { coordinator.cancel() }
+                            .keyboardShortcut(.cancelAction)
                         Button("Import") {
                             coordinator.start(trustingText: trustsText, verifyRecovery: verifyRecovery)
                         }
@@ -105,6 +119,7 @@ struct VaultSourcesView: View {
         case .importing:
             ProgressView("Importing. \(imported)")
             Button("Cancel") { coordinator.cancel() }
+                .keyboardShortcut(.cancelAction)
         case .completed:
             Text("Import complete. \(imported)")
             Button("Done") { coordinator.cancel() }

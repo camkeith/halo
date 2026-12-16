@@ -92,6 +92,14 @@ import HaloPlatform
         try Task.checkCancellation()
     }
 
+    #if DEBUG
+        func endFixture() {
+            holdOver?.cancel()
+            guardState = DictationGuard()
+            endHoldOver()
+        }
+    #endif
+
     private func endHoldOver() {
         holdOver = nil
         guard !isHeld else { return }

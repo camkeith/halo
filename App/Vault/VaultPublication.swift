@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import HaloData
 import os
 
@@ -161,9 +162,17 @@ nonisolated struct VaultPublication: Sendable {
                 try await verify(stage.root, against: sealed, waitForWork: waitForWork)
                 if let old { try await verify(old, against: previous, waitForWork: waitForWork) }
                 try await waitForWork()
+                #if DEBUG
+                    let observer = VaultWorkTrace.observer
+                #endif
                 try await store.publishVaultExport(generation: token) {
                     if let expiresAt, now() >= expiresAt { throw VaultExportError.invalidated }
                     try root.install(stage, as: visible, replacing: old)
+                    #if DEBUG
+                        let installed = ContinuousClock.now
+                        observer?(.exchange(at: installed))
+                        observer?(.count(.published, 1, at: installed))
+                    #endif
                 }
             } catch {
                 // A failed commit can follow a successful rename. Never remove the outgoing tree here.
@@ -181,9 +190,11 @@ nonisolated struct VaultPublication: Sendable {
             try await checkpoint(.installed)
             guard let published = try root.managedChild(visible) else { throw VaultExportError.receiptConflict }
             try await verify(published, against: sealed, waitForWork: waitForWork)
+            VaultWorkTrace.count(.verified)
             if let previous, old != nil {
                 guard let hidden = try root.managedChild(stage.name) else { throw VaultExportError.receiptConflict }
                 try await retire(hidden, name: stage.name, expected: previous, waitForWork: waitForWork)
+                VaultWorkTrace.count(.retired)
             }
             try await checkpoint(.retired)
             try await store.promoteVaultExport(pending)
@@ -248,7 +259,7 @@ nonisolated struct VaultPublication: Sendable {
         try await waitForWork()
         let stamp = try tree.directoryStamp()
         if let expected, expected.binding.tree != stamp { throw VaultExportError.receiptConflict }
-        let scan = try tree.scan()
+        let scan = try VaultWorkTrace.measure { try tree.scan() }
         let objects = expected?.binding.objects ?? tree.creationEvidence
         let entries = Dictionary(uniqueKeysWithValues: (expected?.manifest.entries ?? []).map { ($0.path, $0) })
         guard scan.skipped.isEmpty, expected != nil || scan.files.count + scan.directories.count == objects.count else {
@@ -288,9 +299,13 @@ nonisolated struct VaultPublication: Sendable {
         while true {
             try await waitForWork()
             try Task.checkCancellation()
-            guard let chunk = try VaultRoot.readChunk(file), !chunk.isEmpty else { break }
-            digest.update(data: chunk)
-            size += chunk.count
+            let bytes = try VaultWorkTrace.measure {
+                guard let chunk = try VaultRoot.readChunk(file), !chunk.isEmpty else { return 0 }
+                digest.update(data: chunk)
+                return chunk.count
+            }
+            guard bytes > 0 else { break }
+            size += bytes
         }
         return .make(path: path, byteCount: size, digest: digest.finalize())
     }

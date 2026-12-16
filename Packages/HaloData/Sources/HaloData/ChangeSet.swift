@@ -213,7 +213,9 @@ enum ChangeJournal {
                 previousRuns: previousRuns,
                 nextBody: body,
                 claimed: runs,
-                author: author
+                author: author,
+                preservingClippedLines: try bodyChanged && !previousRuns.isEmpty
+                    && VaultImportProvenance.isClipping(db, noteID: noteID)
             )
         }
         let taintChanged = nextRuns != previousRuns

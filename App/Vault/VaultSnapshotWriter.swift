@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HaloCore
 import HaloNotes
 
 /// Copies one prepared snapshot into a staging root. History is a separate bare repository
@@ -64,7 +65,9 @@ nonisolated enum VaultSnapshotWriter {
         for offset in stride(from: file.bytes.startIndex, to: file.bytes.endIndex, by: chunkSize) {
             try await waitForWork()
             try Task.checkCancellation()
-            try output.write(contentsOf: file.bytes[offset..<min(offset + chunkSize, file.bytes.endIndex)])
+            try VaultWorkTrace.measure {
+                try output.write(contentsOf: file.bytes[offset..<min(offset + chunkSize, file.bytes.endIndex)])
+            }
         }
         try output.synchronize()
     }

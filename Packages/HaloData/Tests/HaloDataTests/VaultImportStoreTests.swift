@@ -105,9 +105,10 @@ import Testing
                 ])
             #expect(initialTaint == [.init(start: 0, end: (source + pasted).utf16.count, label: .thirdParty)])
 
-            _ = try await store.commitNote(id: "clip", title: "clip", body: pasted, author: .owner, at: time)
             let edited = pasted + "\nMy comment."
-            _ = try await store.commitNote(id: "clip", title: "clip", body: edited, author: .owner, at: time)
+            _ = try await store.commitNote(
+                id: "clip", title: "clip", body: edited, author: .owner,
+                runs: [.init(start: 0, end: pasted.utf16.count, label: .thirdParty)], at: time)
             await #expect(throws: StoreError.invalidJournal) {
                 try await store.markNoteAsOwn(id: "clip", start: 0, end: pasted.utf16.count, at: time)
             }

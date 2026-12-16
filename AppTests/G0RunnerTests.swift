@@ -43,6 +43,21 @@
             #expect(LLMConditionLoad.installedModel(root: empty) == nil)
         }
 
+        @Test func vaultPlansRequireAnExactLoadModeAndNeverResolveToSpin() throws {
+            let sha = String(repeating: "a", count: 64)
+            let text = """
+                {"version":1,"runID":"01234567-89ab-cdef-0123-456789abcdef","load":"vault-pack","mode":"managed",
+                 "pairs":200,"gapMilliseconds":1500,"output":"/tmp/g0/out.jsonl",
+                 "manifest":"/tmp/g0/fixtures.json","manifestSHA256":"\(sha)","fixtureSHA256":["\(sha)","\(sha)"],
+                 "fixtures":["/tmp/g0/3s.wav","/tmp/g0/6.5s.wav"],"fixtureIDs":["3s","6.5s"]}
+                """
+            let plan = try G0Plan.read(Data(text.utf8))
+            #expect(plan.vaultMode == .managed)
+            #expect(G0Plan.makeLoad(plan.load) == nil)
+            let mismatched = text.replacingOccurrences(of: "vault-pack", with: "vault-import")
+            #expect(throws: G0PlanError.self) { try G0Plan.read(Data(mismatched.utf8)) }
+        }
+
         @Test func refusesAnUnusablePlan() {
             for broken in [
                 Self.planJSON.replacingOccurrences(of: "\"spin\"", with: "\"gpu\""),

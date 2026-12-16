@@ -227,6 +227,9 @@ public actor LocalStore {
     var noteIndexer: (any NoteIndexing)?
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationInFlight = false
+    #if DEBUG
+        private var vaultJournalProbe: (@Sendable (_ waited: Bool) -> Void)?
+    #endif
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
     /// Search statements run since open, for tests of cancellation.
@@ -2279,6 +2282,18 @@ public actor LocalStore {
     /// Call under `exclusive`. The same envelope proof that controls recovery is checked in the write transaction.
     func writeNote<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
         let check = notesRecoveryCheck()
+        #if DEBUG
+            if let observer = VaultWorkTrace.observer {
+                return try await write { db in
+                    try VaultWorkTrace.$observer.withValue(observer) {
+                        try VaultWorkTrace.measure {
+                            try check(db)
+                            return try updates(db)
+                        }
+                    }
+                }
+            }
+        #endif
         return try await write { db in
             try check(db)
             return try updates(db)
@@ -2330,6 +2345,30 @@ public actor LocalStore {
             release()
             throw error
         }
+    }
+
+    #if DEBUG
+        /// Only the synthetic G0 store installs a probe. It observes the real journal admissions.
+        public func observeVaultJournal(_ operation: (@Sendable (Bool) -> Void)?) {
+            vaultJournalProbe = operation
+        }
+    #endif
+
+    func journalExclusive<Value: Sendable>(_ body: () async throws -> Value) async throws -> Value {
+        #if DEBUG
+            let probe = vaultJournalProbe
+            probe?(operationInFlight)
+            do {
+                return try await exclusive(body)
+            } catch let error as DatabaseError
+                where error.resultCode == .SQLITE_BUSY || error.resultCode == .SQLITE_LOCKED
+            {
+                probe?(true)
+                throw error
+            }
+        #else
+            return try await exclusive(body)
+        #endif
     }
 
     private func acquire() async {
