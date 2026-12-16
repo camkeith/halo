@@ -2285,6 +2285,34 @@ import Testing
         }
     }
 
+    @Test func aColdRollbackJournalStaysOutOfTheRelocation() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let journal = fixture.root.appending(path: "halo.db-journal")
+            try Data(count: 8).write(to: journal)
+            let source = try relocationSource(fixture)
+            #expect(source.files.contains("halo.db"))
+            #expect(!source.files.contains("halo.db-journal"))
+            _ = try source.snapshotGeneration()
+            _ = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+            let magic = Data([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
+            let later = fixture.support.appending(path: "journal-after-copy")
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingDatabaseSnapshot.stage(from: source, in: later, key: key) {
+                    try magic.write(to: journal)
+                }
+            }
+            #expect(throws: StoreError.invalidPath) { try source.snapshotGeneration() }
+            #expect(throws: StoreError.invalidPath) { try source.validateSnapshotInputs() }
+            let manager = FileManager.default
+            try manager.removeItem(at: journal)
+            try manager.createSymbolicLink(at: journal, withDestinationURL: fixture.databaseURL)
+            #expect(throws: StoreError.invalidPath) { try source.snapshotGeneration() }
+            try manager.removeItem(at: journal)
+            try manager.linkItem(at: fixture.databaseURL, to: journal)
+            #expect(throws: StoreError.invalidPath) { try source.snapshotGeneration() }
+        }
+    }
+
     private func withCommittedWAL(
         _ body: (StoreFixture, Data, String, URL) throws -> Void
     ) async throws {

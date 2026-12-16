@@ -26,6 +26,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// The dictionary and snippets once the library is open; nil before, or while it is locked.
         var personalStore: @MainActor () -> PersonalizationStore?
         var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
+        var postTrashNotice:
+            @MainActor (_ key: String, _ title: String, _ undo: @escaping @MainActor () -> Bool) ->
+                Void = { _, _, _ in }
+        var retireTrashNotice: @MainActor (String) -> Void = { _ in }
+        var reloadLibrary: @MainActor () -> Void = {}
         /// The common-word answers for the Dictionary pane's sounds-like note (D5).
         var commonWords: SpellCheckerCommonWords
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
@@ -215,12 +220,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 downloadBoosting: { coordinator?.requestDownload(boosting) },
                 cancelBoosting: { coordinator?.cancel(boosting) },
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
-                postOutcome: sources.postPaneOutcome))
+                postOutcome: sources.postPaneOutcome, postTrashNotice: sources.postTrashNotice,
+                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(
                 store: sources.personalStore,
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) },
-                postOutcome: sources.postPaneOutcome))
+                postOutcome: sources.postPaneOutcome, postTrashNotice: sources.postTrashNotice,
+                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary))
         dictionary.undoManager = undoManager
         snippets.undoManager = undoManager
     }

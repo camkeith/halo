@@ -60,6 +60,8 @@ final class LibraryWindowModel {
         var createNote: @MainActor (_ title: String) -> Void = { _ in }
         /// The Meetings empty state's Record Now (add-meeting-capture D16).
         var recordMeeting: @MainActor () -> Void = {}
+        /// Trash put back, Delete Now or Empty Trash changed dictionary or snippet rows.
+        var personalizationChanged: @MainActor () -> Void = {}
     }
 
     /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
@@ -310,8 +312,8 @@ final class LibraryWindowModel {
         let kinds = registry.visibleKinds
         do {
             func rows(_ kind: ItemKind) async throws -> [HaloUI.LibraryItem] {
-                guard kinds.contains(kind) else { return [] }
-                return try await store.libraryRows(Self.scope(kind)).map { row in
+                guard kinds.contains(kind), let scope = Self.scope(kind) else { return [] }
+                return try await store.libraryRows(scope).map { row in
                     HaloUI.LibraryItem(
                         id: row.id, title: row.title, createdAt: row.createdAt, kind: kind, folderID: row.folderID,
                         tagIDs: row.tagIDs, appName: row.appName, audioMilliseconds: row.audioMilliseconds,
@@ -343,7 +345,7 @@ final class LibraryWindowModel {
                 // Trash lists the shipped kinds only: notes with Notes, meetings with Meetings, chats with Ask.
                 trash = try await store.trashRows().compactMap { row in
                     let kind = Self.kind(row.kind)
-                    guard kinds.contains(kind) else { return nil }
+                    guard kinds.contains(kind) || kind.isTrashOnly else { return nil }
                     return LibraryTrashItem(
                         id: row.id, title: row.title, trashedAt: row.trashedAt, eraseAt: row.eraseAt, kind: kind)
                 }
@@ -494,7 +496,7 @@ final class LibraryWindowModel {
         let search = self.search
         searchTask = Task { [weak self] in
             do {
-                let results = try await search(query, Set(kinds.map(Self.scope)), range, calendar)
+                let results = try await search(query, Set(kinds.compactMap(Self.scope)), range, calendar)
                 guard let self, !results.isCancelled, generation == self.searchGeneration else { return }
                 self.state.search = SearchResultsState(
                     query: text, groups: results.groups.map(Self.group), problems: results.problems,
@@ -775,6 +777,9 @@ final class LibraryWindowModel {
                     switch row.kind {
                     case .meeting: set = try await store.restoreMeeting(id: row.itemID, at: now)
                     case .note: set = try await store.restoreNote(id: row.itemID, at: now)
+                    case .word, .spelling, .suggestion, .snippet:
+                        guard let trashKind = Self.trashKind(row.kind) else { continue }
+                        set = try await store.restorePersonalization(id: row.itemID, kind: trashKind, at: now)
                     // A chat is put back alone through `restoreTrashRows`.
                     case .dictation, .chat: continue
                     }
@@ -784,9 +789,13 @@ final class LibraryWindowModel {
             } catch {
                 host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
-            if !sets.isEmpty { registerUndo(name: "Restore") { [sets] in sets } }
+            if !sets.isEmpty {
+                let name = rows.allSatisfy(\.kind.usesPutBack) ? "Put Back" : "Restore"
+                registerUndo(name: name) { [sets] in sets }
+            }
             // Trash cancelled a restored meeting's final pass.
             if rows.contains(where: { $0.kind == .meeting }) { await meetingPages?.coordinator?.queueWaitingPasses() }
+            if rows.contains(where: \.kind.isTrashOnly) { host.personalizationChanged() }
             await reload()
         }
     }
@@ -872,6 +881,7 @@ final class LibraryWindowModel {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
+            host.personalizationChanged()
             if erased.ids.isEmpty {
                 await reload()
             } else {
@@ -907,8 +917,10 @@ final class LibraryWindowModel {
         guard let store else { return }
         Task {
             do {
-                if try await store.deleteTrashedItem(id: row.itemID, kind: row.kind == .meeting ? .meeting : .note) {
+                guard let kind = Self.trashKind(row.kind) else { return }
+                if try await store.deleteTrashedItem(id: row.itemID, kind: kind) {
                     state.selection.remove(rowID)
+                    if row.kind.isTrashOnly { host.personalizationChanged() }
                 }
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
@@ -1108,22 +1120,40 @@ final class LibraryWindowModel {
         }
     }
 
-    static func scope(_ kind: ItemKind) -> SearchScope {
+    static func scope(_ kind: ItemKind) -> SearchScope? {
         switch kind {
         case .chat: .chat
         case .note: .note
         case .meeting: .meeting
         case .dictation: .dictation
+        case .word, .spelling, .suggestion, .snippet: nil
         }
     }
 
-    static func scopes(_ kinds: Set<ItemKind>) -> Set<SearchScope> { Set(kinds.map(scope)) }
+    static func scopes(_ kinds: Set<ItemKind>) -> Set<SearchScope> { Set(kinds.compactMap(scope)) }
 
     private static func kind(_ trash: TrashKind) -> ItemKind {
         switch trash {
         case .note: .note
         case .meeting: .meeting
         case .chat: .chat
+        case .word: .word
+        case .spelling: .spelling
+        case .suggestion: .suggestion
+        case .snippet: .snippet
+        }
+    }
+
+    private static func trashKind(_ kind: ItemKind) -> TrashKind? {
+        switch kind {
+        case .note: .note
+        case .meeting: .meeting
+        case .chat: .chat
+        case .word: .word
+        case .spelling: .spelling
+        case .suggestion: .suggestion
+        case .snippet: .snippet
+        case .dictation: nil
         }
     }
 

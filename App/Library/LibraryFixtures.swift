@@ -6,7 +6,8 @@
 
     /// Fixed library states for whole-window snapshots and hosted tests (add-library-views D15): a fixed instant,
     /// time zone and locale, 30 items across three kinds with distinct dictation text, two nested folders, a
-    /// three-level tag tree, four trashed notes and two trashed meetings. Windows built from it show this data only,
+    /// three-level tag tree, four trashed notes, two trashed meetings, a trashed word, a trashed spelling and a
+    /// trashed snippet. Windows built from it show this data only,
     /// never the user's.
     enum LibraryFixtures {
         /// 2026-12-04T15:00:00Z: Friday 4 December, 7:00 in Los Angeles.
@@ -87,6 +88,9 @@
             trashed("trash-4", "Untitled", day: -25, hour: 14, minute: 0),
             trashed("trash-meeting-1", "Vendor call", day: -2, hour: 11, minute: 10, kind: .meeting),
             trashed("trash-meeting-2", "Meeting", day: -12, hour: 15, minute: 45, kind: .meeting),
+            trashed("trash-word-1", "Siobhan", day: -4, hour: 10, minute: 15, kind: .word),
+            trashed("trash-spelling-1", "Chevonne", day: -4, hour: 10, minute: 16, kind: .spelling),
+            trashed("trash-snippet-1", "my address", day: -6, hour: 8, minute: 30, kind: .snippet),
         ]
 
         /// A ready window state on `destination` in `mode`, with the fixture library and the footer naming the
@@ -99,7 +103,7 @@
             var state = LibraryWindowState(
                 registry: registry, snapshot: snapshot,
                 trash: registry.keepsTrash
-                    ? trash.filter { registry.visibleKinds.contains($0.kind) } : [],
+                    ? trash.filter { registry.visibleKinds.contains($0.kind) || $0.kind.isTrashOnly } : [],
                 destination: destination, modes: [destination.section: mode],
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,

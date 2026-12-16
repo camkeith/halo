@@ -1156,6 +1156,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let store = self.localStore else { return }
                 self.notices?.storeOpened(true)
                 Task { await self.storeDidOpen(store) }
+            },
+            personalizationChanged: { [weak self] in
+                Task { await self?.personalizationStore?.rebuild() }
             })
         return model
     }
@@ -1387,6 +1390,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 personalization: dictation.personalization,
                 personalStore: { [weak self] in self?.personalizationStore },
                 postPaneOutcome: { [weak self] in self?.notices?.post($0.notice) },
+                postTrashNotice: { [weak self] key, title, undo in
+                    self?.notices?.postToast(
+                        .init(
+                            key: key, title: title, detail: "Halo erases them in 30 days.",
+                            primary: .init("Undo", hint: "Puts them back.", perform: undo)))
+                },
+                retireTrashNotice: { [weak self] key in self?.notices?.retireToast(key: key) },
+                reloadLibrary: { [weak self] in Task { await self?.libraryModel.reload() } },
                 commonWords: dictation.commonWords,
                 history: historySettingsModel,
                 notes: notesSettings,

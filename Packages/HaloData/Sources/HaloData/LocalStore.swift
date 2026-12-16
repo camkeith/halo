@@ -131,6 +131,10 @@ public actor LocalStore {
     /// `v5-notes-editor.sql`, so its pin is unchanged.
     private static let migrationNotesDigest = "b4c0aed18b3d2c305fd4743319fc2917944304618a84e72c32024ff49bfe5557"
     static let notesMigration = "v7-notes-editor"
+    /// Dictionary and snippet bulk removals (issue 169). Registered after `v8-speech-timing`.
+    static let dictionaryTrashMigration = "v9-dictionary-snippet-trash"
+    private static let migrationDictionaryTrashDigest =
+        "faea0362f9e43bc6c6de9429f51b10caf2d79c6568aef33017bbcbc3a7cfa352"
     /// The name the editor's migration had before it was renumbered after personalization and meeting capture.
     static let notesMigrationFormerNames: Set<String> = ["v5-notes-editor"]
     /// SHA-256 of the editor tables', indexes' and triggers' DDL as `v5-notes-editor` left them, joined by NUL in
@@ -479,6 +483,9 @@ public actor LocalStore {
                     else { return nil }
                     return try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
                 case .chat: return nil
+                case .word, .spelling, .suggestion, .snippet:
+                    guard try PersonalizationTrash.purgeOne(db, id: id, kind: kind) else { return nil }
+                    return []
                 }
             }
             guard let paths else { return false }
@@ -520,6 +527,26 @@ public actor LocalStore {
                         SELECT id, 'meeting' AS kind, trashed_at,
                           CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
                         FROM meeting
+                        WHERE trashed_at IS NOT NULL
+                        UNION ALL
+                        SELECT id, 'word' AS kind, trashed_at, term AS title
+                        FROM dictionary_entry
+                        WHERE trashed_at IS NOT NULL
+                        UNION ALL
+                        SELECT dictionary_alias.id, 'spelling' AS kind, dictionary_alias.trashed_at,
+                          dictionary_alias.text AS title
+                        FROM dictionary_alias
+                        JOIN dictionary_entry ON dictionary_entry.id = dictionary_alias.entry_id
+                        WHERE dictionary_alias.trashed_at IS NOT NULL
+                          AND dictionary_entry.trashed_at IS NULL
+                        UNION ALL
+                        SELECT id, 'suggestion' AS kind, trashed_at,
+                          wrong_text || ' for ' || right_text AS title
+                        FROM learn_candidate
+                        WHERE trashed_at IS NOT NULL
+                        UNION ALL
+                        SELECT id, 'snippet' AS kind, trashed_at, trigger_phrase AS title
+                        FROM snippet
                         WHERE trashed_at IS NOT NULL
                         \(chats)
                         ORDER BY trashed_at DESC, id DESC
@@ -571,7 +598,10 @@ public actor LocalStore {
                 }
                 if !chats.isEmpty { await onChatsPurged?(chats) }
             }
-            if !ids.isEmpty || !meetings.isEmpty {
+            let personalization = try await self.write { db in
+                try PersonalizationTrash.purgeAll(db, cutoff: nil)
+            }
+            if !ids.isEmpty || !meetings.isEmpty || personalization > 0 {
                 // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
                 // wait for the sweep.
                 do {
@@ -1590,6 +1620,7 @@ public actor LocalStore {
                         arguments: [trashCutoff]))
             }
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
+            _ = try PersonalizationTrash.purgeAll(db, cutoff: trashCutoff)
             return (paths, askPaths, dictationIDs.count, dictationAudio.count)
         }
         try await requireFullTruncate()
@@ -1780,6 +1811,7 @@ public actor LocalStore {
         let v4 = try migrationSQL(name: "v4-library-views")
         let v5 = try migrationSQL(name: "v5-personalization")
         let notes = try migrationSQL(name: Self.notesMigration)
+        let dictionaryTrash = try migrationSQL(name: Self.dictionaryTrashMigration)
         let v6 = try migrationSQL(name: "v6-retry-previous")
         let meetings = try migrationSQL(name: Self.meetingMigration)
         let v8 = try migrationSQL(name: "v8-speech-timing")
@@ -1789,6 +1821,8 @@ public actor LocalStore {
         let v4Digest = SHA256.hash(data: Data(v4.utf8)).map { String(format: "%02x", $0) }.joined()
         let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
         let notesDigest = SHA256.hash(data: Data(notes.utf8)).map { String(format: "%02x", $0) }.joined()
+        let dictionaryTrashDigest = SHA256.hash(data: Data(dictionaryTrash.utf8)).map { String(format: "%02x", $0) }
+            .joined()
         let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1798,7 +1832,8 @@ public actor LocalStore {
             v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest,
             meetingDigest == Self.migrationMeetingDigest,
             notesDigest == Self.migrationNotesDigest,
-            v8Digest == Self.migrationV8Digest
+            v8Digest == Self.migrationV8Digest,
+            dictionaryTrashDigest == Self.migrationDictionaryTrashDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1830,8 +1865,8 @@ public actor LocalStore {
                 try db.execute(sql: ask)
             }
         }
-        // The v1 migration train (lead 2026-12-14): v6-retry-previous, v6-ask, then v6-meeting-capture, then
-        // v7-notes-editor, v8-speech-timing, v10-dictation-field-groups, v11-dictation-start-precision and v12-trash.
+        // The v1 migration train: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
+        // v8-speech-timing, then v9-dictionary-snippet-trash. Field grouping and trash-everywhere are not on this branch.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -1866,6 +1901,9 @@ public actor LocalStore {
             if try !db.columns(in: "dictation").contains(where: { $0.name == "speech_ms" }) {
                 try db.execute(sql: v8)
             }
+        }
+        migrator.registerMigration(Self.dictionaryTrashMigration) { db in
+            try db.execute(sql: dictionaryTrash)
         }
         return migrator
     }
