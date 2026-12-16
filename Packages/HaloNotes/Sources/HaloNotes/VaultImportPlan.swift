@@ -50,11 +50,16 @@ public struct VaultPreparation: Sendable, Equatable {
     /// Source paths whose allocated title is not the file's own name.
     public var conflicts: [String]
     public var attachmentFolders: [String: String]
+    /// Local images and PDFs the editor can store, named by the note that references them.
+    public var attachments: [VaultAttachment]
+    /// Referenced files that are missing, ambiguous, the wrong type, or over the byte ceiling.
+    public var rejectedAttachments: [String]
 
     public init(
         notes: [VaultPreparedNote], oversized: [String], unreadable: [String] = [],
         skipped: [String] = [], opaque: [String] = [], conflicts: [String] = [],
-        attachmentFolders: [String: String] = [:]
+        attachmentFolders: [String: String] = [:], attachments: [VaultAttachment] = [],
+        rejectedAttachments: [String] = []
     ) {
         self.notes = notes
         self.oversized = oversized
@@ -63,6 +68,21 @@ public struct VaultPreparation: Sendable, Equatable {
         self.opaque = opaque
         self.conflicts = conflicts
         self.attachmentFolders = attachmentFolders
+        self.attachments = attachments
+        self.rejectedAttachments = rejectedAttachments
+    }
+}
+
+/// One supported file a note embeds or that sits in that note's Apple Notes attachment folder.
+public struct VaultAttachment: Sendable, Equatable {
+    public var path: String
+    public var notePath: String
+    public var contentType: String
+
+    public init(path: String, notePath: String, contentType: String) {
+        self.path = path
+        self.notePath = notePath
+        self.contentType = contentType
     }
 }
 
@@ -87,7 +107,25 @@ public enum VaultImportPlanner {
             }
             text[path] = decoded
         }
-        return finish(plan: plan, text: text, taken: taken, byteLimit: byteLimit, unreadable: unreadable)
+        var prepared = finish(
+            plan: plan, text: text, taken: taken, byteLimit: byteLimit, unreadable: unreadable)
+        let found = referencedAttachments(files: files, plan: plan, notes: text, byteLimit: byteLimit)
+        prepared.attachments = found.attachments
+        prepared.rejectedAttachments = found.rejected
+        let byNote = Dictionary(grouping: found.attachments, by: \.notePath)
+        prepared.notes = prepared.notes.map { note in
+            let paths = (byNote[note.path] ?? []).map(\.path)
+            guard !paths.isEmpty else { return note }
+            var note = note
+            note.occurrences.removeAll { occurrence in
+                guard case .unresolved = occurrence.status else { return false }
+                guard case .note(let path) = VaultLinks.resolve(occurrence.written, from: note.path, among: paths)
+                else { return false }
+                return paths.contains(path)
+            }
+            return note
+        }
+        return prepared
     }
 
     /// Classifies the listing, drops oversized notes, assigns titles, then rewrites links.
@@ -155,6 +193,101 @@ public enum VaultImportPlanner {
         }
         return VaultImportPlan(
             notes: notes, attachmentFolders: attachments, opaque: opaque, skipped: skipped)
+    }
+
+    /// Images and PDFs the notes editor stores. The type comes from the bytes, not the name.
+    private static func referencedAttachments(
+        files: [String: Data], plan: VaultImportPlan, notes: [String: String], byteLimit: Int
+    ) -> (attachments: [VaultAttachment], rejected: [String]) {
+        let candidates = files.keys.filter { path in
+            guard let relative = cleaned(path), !isHiddenTree(relative), !plan.notes.contains(relative) else {
+                return false
+            }
+            return !isOpaque(relative)
+        }.sorted()
+        var attachments: [VaultAttachment] = []
+        var rejected: [String] = []
+        var seen = Set<String>()
+
+        func claim(_ path: String, note: String) {
+            let key = note + "\0" + path
+            guard seen.insert(key).inserted else { return }
+            guard let data = files[path] else {
+                rejected.append(path)
+                return
+            }
+            guard data.count <= byteLimit, let type = sniffedType(data) else {
+                rejected.append(path)
+                return
+            }
+            attachments.append(VaultAttachment(path: path, notePath: note, contentType: type))
+        }
+
+        for (folder, note) in plan.attachmentFolders where notes[note] != nil {
+            for path in candidates where path.hasPrefix(folder + "/") {
+                claim(path, note: note)
+            }
+        }
+        for note in plan.notes where notes[note] != nil {
+            for link in HaloMarkdown.parse(notes[note] ?? "").links {
+                guard link.kind == .embed || hasAttachmentExtension(link.target) else { continue }
+                guard let target = attachmentTarget(link) else { continue }
+                if case .note = VaultLinks.resolve(target, from: note, among: plan.notes) { continue }
+                switch VaultLinks.resolve(target, from: note, among: candidates) {
+                case .note(let path):
+                    claim(path, note: note)
+                case .tied, .unresolved:
+                    rejected.append(target)
+                }
+            }
+        }
+        return (
+            attachments.sorted { ($0.path, $0.notePath) < ($1.path, $1.notePath) },
+            Array(Set(rejected)).sorted()
+        )
+    }
+
+    private static func attachmentTarget(_ link: Link) -> String? {
+        if link.scheme != nil { return nil }
+        switch link.syntax {
+        case .autolink, .url:
+            return nil
+        case .wikilink:
+            return link.target.isEmpty ? nil : link.target
+        case .markdown:
+            let path = link.target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
+            let decoded = path.removingPercentEncoding ?? path
+            return decoded.isEmpty ? nil : decoded
+        }
+    }
+
+    private static func hasAttachmentExtension(_ target: String) -> Bool {
+        let name = target.split(separator: "/").last.map(String.init) ?? target
+        let lower = name.lowercased()
+        return [".png", ".jpg", ".jpeg", ".heic", ".gif", ".webp", ".tif", ".tiff", ".pdf"].contains {
+            lower.hasSuffix($0)
+        }
+    }
+
+    /// PNG, JPEG, GIF, PDF, WebP, TIFF and HEIC. Anything else is refused, whatever its name says.
+    private static func sniffedType(_ data: Data) -> String? {
+        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
+        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
+        if data.starts(with: Data("GIF8".utf8)) { return "image/gif" }
+        if data.starts(with: Data("%PDF".utf8)) { return "application/pdf" }
+        if data.count >= 12, data.starts(with: Data("RIFF".utf8)),
+            data.subdata(in: 8..<12) == Data("WEBP".utf8)
+        {
+            return "image/webp"
+        }
+        if data.starts(with: [0x49, 0x49, 0x2A, 0x00]) || data.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) {
+            return "image/tiff"
+        }
+        if data.count >= 12, data.subdata(in: 4..<8) == Data("ftyp".utf8) {
+            let brand = String(data: data.subdata(in: 8..<12), encoding: .ascii) ?? ""
+            if ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].contains(brand) { return "image/heic" }
+        }
+        return nil
     }
 
     /// Strict UTF-8. A leading byte order mark is kept, because `String`'s UTF-8

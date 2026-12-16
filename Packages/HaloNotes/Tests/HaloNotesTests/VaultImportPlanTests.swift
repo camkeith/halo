@@ -78,6 +78,32 @@ import Testing
         #expect(prepared.attachmentFolders == ["Home/Plan": "Home/Plan.md"])
     }
 
+    @Test func referencedImagesAndPdfsAreAttachmentsWhenTheBytesMatch() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xD9])
+        let prepared = VaultImportPlanner.prepare(
+            files: [
+                "Meeting.md": Data("Notes\n".utf8),
+                "Note.md": Data("See ![[shot.png]] and ![[https://example.com/a.png]].\n".utf8),
+                "shot.png": jpeg,
+                "Meeting/page.png": png,
+                "Meeting/evil.png": Data("not a png".utf8),
+                "loose.txt": Data("no".utf8),
+            ],
+            directories: ["Meeting"])
+        #expect(
+            prepared.attachments
+                == [
+                    VaultAttachment(path: "Meeting/page.png", notePath: "Meeting.md", contentType: "image/png"),
+                    VaultAttachment(path: "shot.png", notePath: "Note.md", contentType: "image/jpeg"),
+                ])
+        #expect(prepared.rejectedAttachments == ["Meeting/evil.png"])
+        let note = prepared.notes.first { $0.path == "Note.md" }
+        #expect(note?.occurrences.map(\.written) == ["https://example.com/a.png"])
+        #expect(note?.occurrences.map(\.status) == [.unresolved])
+        #expect(note?.body.contains("![[shot.png]]") == true)
+    }
+
     @Test func anOversizedNoteIsNotPrepared() {
         let prepared = VaultImportPlanner.prepare(
             files: ["Huge.md": "0123456789", "Small.md": "ok"],
