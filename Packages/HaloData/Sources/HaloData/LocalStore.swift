@@ -200,6 +200,7 @@ public actor LocalStore {
     var holdsWriterLease: Bool { relocationWriterLease != nil }
     var vaultAssetStages: Set<String> = []
     var pool: DatabasePool?
+    private(set) var vaultExportSession = UUID()
     /// The Ask observations started on `pool`, which a close stops first (issue #220).
     let askObservations = AskObservations()
     /// True while a close waits for those observations; no observation starts then.
@@ -351,6 +352,7 @@ public actor LocalStore {
             HaloLog.store.notice("store close deferred reason=fileSystem")
         }
         pool = nil
+        vaultExportSession = UUID()
         databaseKey = nil
         audioKey = nil
         lastMeetingRecoveryBatch = nil
