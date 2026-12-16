@@ -130,12 +130,17 @@ public enum VaultImportPlanner {
             let paths = (byNote[note.path] ?? []).map(\.path)
             guard !paths.isEmpty else { return note }
             let index = VaultLinks.SourceIndex(paths)
+            let attachmentRanges = Set(
+                HaloMarkdown.parse(note.body).links.compactMap { link -> NSRange? in
+                    guard let target = VaultLinks.resolvableTarget(link),
+                        case .note = index.resolveAttachment(target, from: note.path, syntax: link.syntax)
+                    else { return nil }
+                    return link.targetRange
+                })
             var note = note
             note.occurrences.removeAll { occurrence in
-                guard case .unresolved = occurrence.status else { return false }
-                guard case .note(let path) = index.resolve(occurrence.written, from: note.path)
-                else { return false }
-                return paths.contains(path)
+                if case .unresolved = occurrence.status { return attachmentRanges.contains(occurrence.range) }
+                return false
             }
             return note
         }
@@ -250,9 +255,9 @@ public enum VaultImportPlanner {
         for note in plan.notes where notes[note] != nil {
             for link in HaloMarkdown.parse(notes[note] ?? "").links {
                 guard link.kind == .embed || hasAttachmentExtension(link.target) else { continue }
-                guard let target = attachmentTarget(link) else { continue }
+                guard link.scheme == nil, let target = VaultLinks.resolvableTarget(link) else { continue }
                 if case .note = notesIndex.resolve(target, from: note) { continue }
-                switch attachmentIndex.resolve(target, from: note) {
+                switch attachmentIndex.resolveAttachment(target, from: note, syntax: link.syntax) {
                 case .note(let path):
                     try claim(path, note: note)
                 case .tied, .unresolved:
@@ -264,20 +269,6 @@ public enum VaultImportPlanner {
             attachments.sorted { ($0.path, $0.notePath) < ($1.path, $1.notePath) },
             Array(Set(rejected)).sorted()
         )
-    }
-
-    private static func attachmentTarget(_ link: Link) -> String? {
-        if link.scheme != nil { return nil }
-        switch link.syntax {
-        case .autolink, .url:
-            return nil
-        case .wikilink:
-            return link.target.isEmpty ? nil : link.target
-        case .markdown:
-            let path = link.target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
-            let decoded = path.removingPercentEncoding ?? path
-            return decoded.isEmpty ? nil : decoded
-        }
     }
 
     private static func hasAttachmentExtension(_ target: String) -> Bool {

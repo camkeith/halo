@@ -7,15 +7,17 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite struct VaultImportCoordinatorTests {
-    @Test func reviewAndRecoveryPrecedeAtomicNoteAndAssetImports() async throws {
+    @Test(arguments: [false, true])
+    func reviewAndRecoveryPrecedeAtomicNoteAndAssetImports(nested: Bool) async throws {
         let base = try makeFixture()
         defer { try? FileManager.default.removeItem(at: base) }
         let picked = base.appending(path: "Notes", directoryHint: .isDirectory)
-        let adjacent = picked.appending(path: "Trip", directoryHint: .isDirectory)
+        let folder = nested ? picked.appending(path: "2026/Trips", directoryHint: .isDirectory) : picked
+        let adjacent = folder.appending(path: "Trip", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: adjacent, withIntermediateDirectories: true)
         let body = "See ![Map](Trip/Map.png) and [[Other]]."
-        try Data(body.utf8).write(to: picked.appending(path: "Trip.md"))
-        try Data("hello".utf8).write(to: picked.appending(path: "Other.md"))
+        try Data(body.utf8).write(to: folder.appending(path: "Trip.md"))
+        try Data("hello".utf8).write(to: folder.appending(path: "Other.md"))
         let png = try #require(
             Data(
                 base64Encoded:

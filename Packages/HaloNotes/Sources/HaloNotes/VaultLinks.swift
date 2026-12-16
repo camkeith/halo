@@ -86,6 +86,14 @@ public enum VaultLinks {
             }
             return answer
         }
+
+        func resolveAttachment(_ target: String, from referring: String, syntax: Link.Syntax) -> VaultLinkTarget {
+            guard !target.hasPrefix("/"), Link.scheme(of: target) == nil else { return .unresolved }
+            if syntax == .markdown, !target.hasPrefix("./"), !target.hasPrefix("../") {
+                return resolve("./" + target, from: referring)
+            }
+            return resolve(target, from: referring)
+        }
     }
 
     /// Assigns titles, then rewrites resolved links to those titles. Resolution uses
@@ -109,7 +117,9 @@ public enum VaultLinks {
     static func importing(
         in text: String, from referring: String, index: SourceIndex, titles: [String: String]
     ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
-        reviewing(in: text, from: referring, index: index) { titles[$0] ?? $0 }
+        reviewing(
+            in: text, resolve: { target, _ in index.resolve(target, from: referring) },
+            renamed: { titles[$0] ?? $0 })
     }
 
     /// Replaces only the given ranges. Bytes outside them, including line endings, stay put.
@@ -124,20 +134,23 @@ public enum VaultLinks {
     public static func rewritingResolved(
         in text: String, from referring: String, among notes: [String], renamed: (String) -> String
     ) -> TextChange {
-        reviewing(in: text, from: referring, index: SourceIndex(notes), renamed: renamed).change
+        let index = SourceIndex(notes)
+        return reviewing(in: text, resolve: { target, _ in index.resolve(target, from: referring) }, renamed: renamed)
+            .change
     }
 
     /// Resolves the already reviewed attachments and leaves previously classified note occurrences alone.
     public static func importingAttachments(
         in text: String, from referring: String, names: [String: String], preserving noteRanges: Set<NSRange>
     ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
-        reviewing(
-            in: text, from: referring, index: SourceIndex(Array(names.keys)),
+        let index = SourceIndex(Array(names.keys))
+        return reviewing(
+            in: text, resolve: { index.resolveAttachment($0, from: referring, syntax: $1) },
             include: { !noteRanges.contains($0) }, renamed: { names[$0] ?? $0 })
     }
 
     private static func reviewing(
-        in text: String, from referring: String, index: SourceIndex, include: (NSRange) -> Bool = { _ in true },
+        in text: String, resolve: (String, Link.Syntax) -> VaultLinkTarget, include: (NSRange) -> Bool = { _ in true },
         renamed: (String) -> String
     ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
         let units = Array(text.utf16)
@@ -145,7 +158,7 @@ public enum VaultLinks {
         var pending: [(range: NSRange, written: String, status: VaultOccurrence.Status)] = []
         for link in HaloMarkdown.parse(text).links {
             guard include(link.targetRange), let target = resolvableTarget(link) else { continue }
-            switch index.resolve(target, from: referring) {
+            switch resolve(target, link.syntax) {
             case .note(let path):
                 let title = renamed(path)
                 if let replacement = escapedReplacement(link, title: title, units: units) {
@@ -178,7 +191,7 @@ public enum VaultLinks {
 
     /// The note path a link names, without a Markdown fragment. URLs are not note occurrences.
     /// A reference link can be classified, but its whole span is not a destination to replace.
-    private static func resolvableTarget(_ link: Link) -> String? {
+    static func resolvableTarget(_ link: Link) -> String? {
         switch link.syntax {
         case .autolink, .url:
             return nil
