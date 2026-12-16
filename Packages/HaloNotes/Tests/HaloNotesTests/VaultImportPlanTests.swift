@@ -124,6 +124,7 @@ import Testing
         }
         #expect(reads == ["Meeting/page.png", "shot.png"])
         #expect(result.attachments.map(\.path) == reads)
+        #expect(result.skipped == ["unused.png"])
     }
 
     @Test func hiddenControlTreesAndOpaqueFiles() {

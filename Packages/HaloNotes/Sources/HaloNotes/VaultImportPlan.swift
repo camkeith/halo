@@ -123,6 +123,8 @@ public enum VaultImportPlanner {
             files: listing, plan: plan, notes: text, byteLimit: byteLimit, bytesAt: attachmentBytes)
         prepared.attachments = found.attachments
         prepared.rejectedAttachments = found.rejected
+        let attachmentPaths = Set(found.attachments.map(\.path))
+        prepared.skipped.removeAll { attachmentPaths.contains($0) }
         let byNote = Dictionary(grouping: found.attachments, by: \.notePath)
         prepared.notes = prepared.notes.map { note in
             let paths = (byNote[note.path] ?? []).map(\.path)
