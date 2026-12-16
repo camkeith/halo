@@ -428,7 +428,7 @@ extension LocalStore {
             case .snippet:
                 key = "restored-snippet"
                 try Self.restoreSnippet(db, &journal, id: id)
-            case .note, .meeting, .chat:
+            case .note, .meeting, .chat, .dictation:
                 throw StoreError.invalidJournal
             }
             guard let set = try Self.commitIfChanged(db, journal, key, .owner, nil, stamp) else {

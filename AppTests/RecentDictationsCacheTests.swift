@@ -591,7 +591,7 @@ import Testing
             #expect(privacy.state.deletion == expectedResult)
             #expect(privacy.state.deletionWarning == warning)
         } else {
-            #expect(await model.delete(id: id) == expectedResult)
+            #expect(await model.erase(id: id) == expectedResult)
             #expect(
                 announcements
                     == (cleanup == .succeeds

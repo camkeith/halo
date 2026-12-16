@@ -139,7 +139,8 @@ enum LibrarySearch {
         if kind == .note { clauses.append("note.trashed_at IS NULL AND note.is_template = 0") }
         if meetings { clauses.append("meeting.trashed_at IS NULL") }
         // A dictation still recording has no text yet (add-dictation-history D2).
-        if kind == .dictation { clauses.append("dictation.state != 'recording'") }
+        // A trashed dictation is not found until it is put back (add-trash-everywhere D3).
+        if kind == .dictation { clauses.append("dictation.state != 'recording' AND dictation.trashed_at IS NULL") }
         for negation in plan.negations {
             if meetings {
                 let (clause, values) = meetingMatch(negation)

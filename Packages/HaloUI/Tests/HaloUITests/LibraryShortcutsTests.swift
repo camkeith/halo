@@ -133,7 +133,10 @@ import Testing
         ]
         for chord in expected { #expect(bound.contains(chord), "\(chord)") }
         #expect(!bound.contains(KeyChord("o", .command)))
-        #expect(!bound.contains(KeyChord(KeyChord.deleteKey, .command)))
+        // Move to Trash and Delete Immediately act on dictations (add-trash-everywhere D9).
+        #expect(bound.contains(KeyChord(KeyChord.deleteKey, .command)))
+        #expect(bound.contains(KeyChord(KeyChord.deleteKey, [.option, .command])))
+        #expect(LibraryShortcuts.deleteImmediately.display == "⌥⌘⌫")
         #expect(!bound.contains(KeyChord("3", .command)))
         #expect(dictationsOnly.first { $0.chord == KeyChord("3", .command) }?.status == .reserved)
         #expect(dictationsOnly.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")

@@ -17,13 +17,14 @@ import Testing
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private let v6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     private let v8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
+    private let trashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
     private let fieldGroupsDigest = "3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9"
     private let dictationPrecisionDigest = "8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116"
     /// `migrationIdentifiers()` reads them in the order they were applied: the v1 train's registration order.
     private let identifiers = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
         "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing", "v9-dictionary-snippet-trash",
-        "v10-dictation-field-groups", "v11-dictation-start-precision",
+        "v10-dictation-field-groups", "v11-dictation-start-precision", "v12-trash",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -99,7 +100,8 @@ import Testing
             Array(extra.prefix(11)) == [
                 "NULL", "NULL", "NULL", "NULL", "0", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL",
             ])
-        #expect(extra.count == 13)
+        #expect(extra.count == 14)
+        #expect(extra.last == "NULL")
         let (group, fraction) = try await store.withDatabase { db -> (String?, Double) in
             let added = try #require(
                 try Row.fetchOne(
@@ -383,7 +385,7 @@ import Testing
         ]
         let gained = [
             "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
-            "v9-dictionary-snippet-trash",
+            "v9-dictionary-snippet-trash", "v12-trash",
         ]
         for name in applied {
             let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)
@@ -590,7 +592,8 @@ import Testing
         try await store.open()
         let applied = try await store.migrationIdentifiers()
         #expect(applied == identifiers)
-        #expect(applied.last == "v11-dictation-start-precision")
+        #expect(applied.contains("v8-speech-timing"))
+        #expect(applied.last == "v12-trash")
         let columns = timingColumns
         let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
             let row = try #require(
@@ -641,6 +644,81 @@ import Testing
         let data = try Data(contentsOf: url)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         #expect(hash == v6Digest)
+    }
+
+    @Test func trashTextMatchesThePin() throws {
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v12-trash.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == trashDigest)
+    }
+
+    /// A v5 or v11 library gains `trashed_at` (NULL for every dictation, so nothing is in Trash) and the purge trigger.
+    @Test(arguments: ["v5-personalization", "v11-dictation-start-precision"])
+    func aDictationGainsTrashOutOfTrash(target: String) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: target)
+        try await old.open()
+        let id = try await old.insertDictation(
+            rawText: "before trash", cleanedText: nil, bundleID: nil, createdAt: Date())
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let (trashed, trigger) = try await store.withDatabase { db -> (String?, Int) in
+            let trashed = try String.fetchOne(
+                db, sql: "SELECT trashed_at FROM dictation WHERE id = ?", arguments: [id])
+            let trigger = try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'dictation_journal_ad'")
+            return (trashed, trigger ?? 0)
+        }
+        #expect(trashed == nil)
+        #expect(trigger == 1)
+        #expect(try await store.trashRows().isEmpty)
+        #expect(try await store.search(.dictation, query: "trash") == [id])
+    }
+
+    /// A library that applied the branch's former `v6-trash` keeps its schema and its trashed dictation, and its
+    /// receipt is replaced by `v12-trash` without running the SQL again (add-trash-everywhere D14).
+    @Test func aFormerV6TrashReceiptBecomesTheTrashMigration() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        let id = try await old.insertDictation(
+            rawText: "trashed under v6", cleanedText: nil, bundleID: nil, createdAt: Date())
+        let sql = try String(
+            contentsOf: repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v12-trash.sql"),
+            encoding: .utf8)
+        try await old.withWrite { db in
+            try db.execute(sql: sql)
+            try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v6-trash')")
+            try db.execute(
+                sql: "UPDATE dictation SET trashed_at = '2026-12-01T00:00:00.000Z' WHERE id = ?", arguments: [id])
+        }
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let trashed = try await store.withDatabase { db in
+            try String.fetchOne(db, sql: "SELECT trashed_at FROM dictation WHERE id = ?", arguments: [id])
+        }
+        #expect(trashed == "2026-12-01T00:00:00.000Z")
+    }
+
+    /// A `v6-trash` receipt without the schema it promises never lets the trash migration be skipped.
+    @Test func aFormerV6TrashReceiptWithoutItsSchemaFailsToOpen() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        try await old.withWrite { db in
+            try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v6-trash')")
+        }
+        await old.close()
+        let store = fixture.store()
+        await #expect(throws: StoreError.cipherMismatch) { try await store.open() }
     }
 
     /// A dictation retried before v6 kept only its raw words as the previous transcript: Restore still shows them, as
@@ -843,7 +921,16 @@ import Testing
         }
         let meetingID = try await old.insertMeeting(title: "Planning session", createdAt: Date())
         let dictation = try #require(try await old.dictation(id: dictationID))
-        #expect(try await old.search(.dictation, query: "blueshift") == [dictationID])
+        // Exercise the original index directly because v5 predates the Trash filter in search.
+        let indexed = try await old.withDatabase { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT dictation.id FROM dictation JOIN dictation_fts ON dictation.rowid = dictation_fts.rowid
+                    WHERE dictation_fts MATCH 'blueshift'
+                    """)
+        }
+        #expect(indexed == [dictationID])
         await old.close()
 
         let header = try Data(contentsOf: fixture.databaseURL).prefix(16)

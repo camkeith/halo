@@ -96,7 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let historySettings = DictationHistorySettings(defaults: .standard)
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
-        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed })
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
+        trashAll: { [weak self] in await self?.dictations?.trashAll() ?? .failed },
+        undoTrash: { [weak self] id in await self?.dictations?.undoTrash(changeSetID: id) ?? false })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
@@ -908,7 +910,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 snippets: { wiring.vocabulary.snippets },
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
                 learnFromCorrections: { wiring.personalization.learn },
-                personalization: { [weak self] in self?.personalizationStore }),
+                personalization: { [weak self] in self?.personalizationStore },
+                movedToTrash: { [weak self] result in self?.libraryModel.dictationsMovedToTrash(result) }),
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
@@ -1156,6 +1159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let store = self.localStore else { return }
                 self.notices?.storeOpened(true)
                 Task { await self.storeDidOpen(store) }
+            },
+            dictationsSelection: { [weak self] range in self?.dictations?.state.within(range).selection },
+            eraseDictation: { [weak self] id in _ = await self?.dictations?.erase(id: id) },
+            dictationsChanged: { [weak self] in
+                guard let history = self?.history else { return }
+                Task { await history.post(.reloaded) }
             },
             personalizationChanged: { [weak self] in
                 Task { await self?.personalizationStore?.rebuild() }
@@ -2253,9 +2262,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         performLibrary(.newFolder)
     }
 
-    @objc func moveLibraryItemsToTrash(_ sender: Any?) {
-        performLibrary(.moveToTrash)
-    }
+    /// File › Move to Trash and Delete Immediately… act only on what the key main window shows or selects
+    /// (add-trash-everywhere D15): `MainWindowController` answers them there. With the main window closed or another
+    /// window key they are disabled, so this fallback does nothing.
+    @objc func moveLibraryItemsToTrash(_ sender: Any?) {}
 
     // MARK: Note commands (add-notes-editor D7, D16)
 
@@ -2303,6 +2313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleMeeting()
     }
 
+    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {}
+
     /// Edit › Correct Dictation… while the main window is not in the responder chain: the dictation it last showed.
     @objc func correctDictation(_ sender: Any?) {
         guard mainWindowController?.correctableDictation != nil else { return }
@@ -2330,6 +2342,9 @@ extension AppDelegate: NSMenuItemValidation {
             return noteViews != nil
         case #selector(correctDictation(_:)):
             return mainWindowController?.correctableDictation != nil
+        case #selector(moveLibraryItemsToTrash(_:)), #selector(deleteLibraryItemsImmediately(_:)):
+            // Never the main window's item from another window, such as a Settings table row (D15).
+            return mainWindowController?.validateMenuItem(menuItem) == true
         case #selector(checkForUpdates(_:)):
             return updates.policy.canCheckNow
         default:

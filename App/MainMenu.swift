@@ -207,6 +207,7 @@ enum MainMenu {
             ])
     }
 
+    /// Open Quickly and New Folder only with Notes. Move to Trash covers notes, chats and dictations.
     private static func fileMenu(registry: LibrarySectionRegistry) -> NSMenu {
         var items: [NSMenuItem] = []
         if registry.showsNoteActions {
@@ -228,12 +229,10 @@ enum MainMenu {
         items.append(
             chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
         )
-        if registry.shipped.contains(.ask) {
-            items.append(
-                chordItem(
-                    "Delete Immediately…", #selector(MainWindowController.deleteChatImmediately(_:)),
-                    LibraryShortcuts.deleteChatImmediately))
-        }
+        items.append(
+            chordItem(
+                "Delete Immediately…", #selector(AppDelegate.deleteLibraryItemsImmediately(_:)),
+                LibraryShortcuts.deleteImmediately))
         return menu("File", items)
     }
 
