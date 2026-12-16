@@ -60,6 +60,8 @@ extension LocalStore {
         let eligibility = Self.vaultNoteEvidenceEligibility(currentOnly: currentOnly)
         let types = Self.vaultNativeContentTypesSQL
         let filter = noteID == nil ? "" : "AND n.id = ?"
+        // A full export pages by the evidence primary key. The episode index would rescan and sort each page.
+        let keysetIndex = noteID == nil ? "INDEXED BY sqlite_autoindex_edge_evidence_1" : ""
         var arguments: StatementArguments = [after ?? ""]
         if let noteID { arguments += [noteID] }
         arguments += [limit]
@@ -70,7 +72,7 @@ extension LocalStore {
                 sql: """
                     SELECT ev.id, n.id AS note_id, note_version.id AS version_id, target.id AS target_note_id,
                       a.id AS target_attachment_id, ev.span_start, ev.span_end, ev.anchor, e.type, ev.taint
-                    FROM edge_evidence ev JOIN edge e ON e.id = ev.edge_id
+                    FROM edge_evidence ev \(keysetIndex) JOIN edge e ON e.id = ev.edge_id
                     \(Self.vaultNoteEvidenceJoins)
                     LEFT JOIN graph_node target_node ON target_node.key = e.dst_key AND target_node.kind = 'note'
                     LEFT JOIN note target ON target.id = target_node.note_id AND target.trashed_at IS NULL
