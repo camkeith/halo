@@ -171,7 +171,7 @@ public actor LocalStore {
     /// `v12-trash.sql` (add-trash-everywhere D1, D14). It registers after `v11-dictation-start-precision`. A library that applied
     /// the former `v6-trash` name keeps that schema when it matches the pin.
     static let trashMigration = "v12-trash"
-    private static let migrationVaultDigest = "bdcb041ed562d1ba69116560cc2c90033adfc5cfe5c6a7d6f91057b2a66af4dd"
+    private static let migrationVaultDigest = "e7e0f7b97892f09c8e6566e2ff98eefcb20b99acb5fac897c95ae955c6247156"
     private static let migrationTrashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
     /// The name the trash migration had on its branch before it took its final slot (D14).
     static let trashMigrationFormerNames: Set<String> = ["v6-trash"]

@@ -1,0 +1,89 @@
+import Darwin
+import Foundation
+import HaloData
+import Testing
+
+@testable import Halo
+
+@Suite struct VaultExchangeTests {
+    @Test func managedReexportRetiresPurgedNotesAndOldGitHistory() async throws {
+        try await withVault { selected, library, store in
+            let time = Date(timeIntervalSince1970: 1_800_000_000)
+            let id = try await store.createNote(title: "Retained", body: "before", at: time)
+            _ = try await store.commitNote(
+                id: id, title: "Retained", body: "current", author: .owner,
+                at: time.addingTimeInterval(5))
+            let purged = try await store.createNote(title: "Purged", body: "retire me", at: time)
+            let output = try await VaultExchange.export(
+                .obsidian(includeHistory: true), from: store, into: selected,
+                protecting: [library], at: time.addingTimeInterval(10), waitForWork: {}, waitForHistory: {})
+            let repository = output.appending(path: "History.git")
+            let rendered = try Data(contentsOf: output.appending(path: "Retained.md"))
+            #expect(try git(repository, ["show", "HEAD:Retained.md"]) == rendered)
+            let earlier = try git(repository, ["log", "--format=%H", "--", "Retained.md"])
+            let commits = String(decoding: earlier, as: UTF8.self).split(separator: "\n")
+            let oldest = try #require(commits.last)
+            let old = String(decoding: try git(repository, ["show", "\(oldest):Retained.md"]), as: UTF8.self)
+            #expect(old.contains("before"))
+
+            try await store.deleteNoteNow(id: purged)
+            let replaced = try await VaultExchange.export(
+                .obsidian(includeHistory: false), from: store, into: selected,
+                protecting: [library], at: time.addingTimeInterval(15), waitForWork: {}, waitForHistory: {})
+            #expect(replaced == output)
+            #expect(try Data(contentsOf: output.appending(path: "Retained.md")) == rendered)
+            #expect(!FileManager.default.fileExists(atPath: repository.path))
+            #expect(!FileManager.default.fileExists(atPath: output.appending(path: "Purged.md").path))
+        }
+    }
+
+    @Test func exportEverythingPublishesAllSupportedTables() async throws {
+        try await withVault { selected, library, store in
+            let time = Date()
+            let id = try await store.insertDictation(
+                rawText: "hidden original", cleanedText: "displayed text", bundleID: nil, createdAt: time)
+            try await store.setCorrectedText(id: id, text: "explicit correction")
+            let output = try await VaultExchange.export(
+                .everything, from: store, into: selected, protecting: [library], at: time,
+                waitForWork: {}, waitForHistory: {})
+            let manifest = try JSONSerialization.jsonObject(
+                with: Data(contentsOf: output.appending(path: "export.json")))
+            let object = try #require(manifest as? [String: Any])
+            let tables = try #require(object["tables"] as? [[String: Any]])
+            #expect(Set(tables.compactMap { $0["file"] as? String }).count == 16)
+            let dictation = try String(contentsOf: output.appending(path: "dictations.jsonl"), encoding: .utf8)
+            #expect(dictation.contains("explicit correction"))
+            #expect(!dictation.contains("hidden original"))
+            #expect(!FileManager.default.fileExists(atPath: output.appending(path: "History.git").path))
+        }
+    }
+
+    private func withVault(_ body: (URL, URL, LocalStore) async throws -> Void) async throws {
+        let canonical = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(canonical) }
+        let parent = URL(filePath: String(cString: canonical), directoryHint: .isDirectory)
+            .appending(path: "halo-vault-exchange-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let selected = parent.appending(path: "Destination", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: selected, withIntermediateDirectories: true)
+        let library = parent.appending(path: "Library", directoryHint: .isDirectory)
+        let store = LocalStore(root: library, keys: MemoryKeyStore())
+        try await store.open()
+        await store.setNoteIndexer(NoteIndexAdapter())
+        try await body(selected, library, store)
+        await store.close()
+    }
+
+    private func git(_ repository: URL, _ arguments: [String]) throws -> Data {
+        let output = Pipe()
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/git")
+        process.arguments = ["--git-dir=\(repository.path)"] + arguments
+        process.standardOutput = output
+        try process.run()
+        let bytes = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        return bytes
+    }
+}

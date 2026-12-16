@@ -650,7 +650,7 @@ import Testing
         let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v13-notes-vault.sql")
         let data = try Data(contentsOf: url)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        #expect(hash == "bdcb041ed562d1ba69116560cc2c90033adfc5cfe5c6a7d6f91057b2a66af4dd")
+        #expect(hash == "e7e0f7b97892f09c8e6566e2ff98eefcb20b99acb5fac897c95ae955c6247156")
     }
 
     @Test func trashTextMatchesThePin() throws {

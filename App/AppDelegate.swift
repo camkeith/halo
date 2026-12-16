@@ -121,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var notesCoordinator: NotesCoordinator?
     private(set) var vaultRecovery: VaultRecovery?
     private var vaultImports: VaultImportCoordinator?
+    private let vaultExports = VaultExportPanel()
     private(set) var needsLibraryRecovery = false
     private var notesBackfillStarted = false
     private var noteTermination: NoteTermination?
@@ -550,6 +551,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             libraryModel.state.select(.section(.sources))
             imports.prepare(picked: picked, protecting: vaultProtectedRoots(store))
         }
+    }
+
+    @objc func exportObsidianVault(_ sender: Any?) {
+        showVaultExport(.markdown)
+    }
+
+    @objc func exportEverything(_ sender: Any?) {
+        showVaultExport(.jsonl)
+    }
+
+    private func showVaultExport(_ kind: VaultExportKind, in parent: NSWindow? = nil) {
+        guard vaultImports != nil, let store = localStore, libraryModel.state.load == .ready else { return }
+        if parent == nil { showMainWindow() }
+        guard let window = parent ?? mainWindowController?.window else { return }
+        vaultExports.present(
+            kind, in: window, using: store, protecting: vaultProtectedRoots(store), gate: notesGate,
+            meetingIsRecording: { [weak self] in
+                if case .recording? = self?.meetings?.activity { return true }
+                return false
+            })
     }
 
     private func vaultProtectedRoots(_ store: LocalStore) -> [URL] {
@@ -1589,6 +1610,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 verifyRecovery: { [weak self] in
                     guard let self else { return }
                     Task { await self.verifyVaultRecovery(in: self.settingsWindowController?.window) }
+                },
+                exportVault: { [weak self] kind in
+                    self?.showVaultExport(kind, in: self?.settingsWindowController?.window)
                 },
                 templates: { [weak self] in
                     guard let store = self?.notesCoordinator?.store, let rows = try? await store.templates() else {

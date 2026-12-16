@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HaloNotes
 
 /// Copies one prepared snapshot into a staging root. History is a separate bare repository
 /// and is created only when a repository is passed. This does not publish the staging root
@@ -44,6 +45,28 @@ nonisolated enum VaultSnapshotWriter {
         try write(manifestBytes, to: VaultGenerationManifest.fileName, in: staging)
         try requireSameBytes(manifestBytes, at: VaultGenerationManifest.fileName, in: staging)
         return manifest
+    }
+
+    /// Streams a single planned file into private staging, yielding between I/O units.
+    static func stageFile(
+        _ file: VaultExportFile, into staging: VaultRoot, waitForWork: @Sendable () async throws -> Void
+    ) async throws {
+        try await waitForWork()
+        try Task.checkCancellation()
+        guard !reserved(file.path) else { throw VaultPathError.invalidPath }
+        try ensureParents(of: file.path, in: staging)
+        let output = try staging.withNewFile(file.path) { fd in
+            let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)
+            guard copy >= 0 else { throw VaultPathError.io }
+            return FileHandle(fileDescriptor: copy, closeOnDealloc: true)
+        }
+        defer { try? output.close() }
+        for offset in stride(from: file.bytes.startIndex, to: file.bytes.endIndex, by: chunkSize) {
+            try await waitForWork()
+            try Task.checkCancellation()
+            try output.write(contentsOf: file.bytes[offset..<min(offset + chunkSize, file.bytes.endIndex)])
+        }
+        try output.synchronize()
     }
 
     private static func reserved(_ path: String) -> Bool {

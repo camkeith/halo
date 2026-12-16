@@ -227,7 +227,12 @@ enum MainMenu {
             ]
         }
         if registry.shipped.contains(.sources) {
-            items += [item("Import Markdown Notes…", #selector(AppDelegate.importMarkdownNotes(_:))), .separator()]
+            items += [
+                item("Import Markdown Notes…", #selector(AppDelegate.importMarkdownNotes(_:))),
+                item("Export as Obsidian Vault…", #selector(AppDelegate.exportObsidianVault(_:))),
+                item("Export Everything…", #selector(AppDelegate.exportEverything(_:))),
+                .separator(),
+            ]
         }
         items.append(
             chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)

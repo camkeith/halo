@@ -258,8 +258,9 @@ nonisolated struct VaultPublication: Sendable {
         for path in scan.files {
             try await waitForWork()
             try Task.checkCancellation()
-            guard try VaultPathPolicy.components(path).allSatisfy(VaultNameAllocator.isPortable),
-                try VaultRoot.ownedStamp(tree.inspect(path)) == objects[path]
+            guard let stamp = objects[path],
+                try VaultPathPolicy.components(path).allSatisfy(VaultNameAllocator.isPortable),
+                try VaultRoot.ownedStamp(tree.inspect(path)) == stamp
             else { throw VaultExportError.receiptConflict }
             let file = try await hash(path, in: tree, waitForWork: waitForWork)
             guard expected == nil || entries[path] == file else { throw VaultExportError.receiptConflict }

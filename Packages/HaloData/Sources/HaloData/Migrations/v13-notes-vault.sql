@@ -82,3 +82,7 @@ CREATE TABLE vault_recovery_confirmation (
   envelope_digest BLOB NOT NULL CHECK (typeof(envelope_digest) = 'blob' AND length(envelope_digest) = 32),
   proof BLOB NOT NULL CHECK (typeof(proof) = 'blob' AND length(proof) = 32)
 );
+
+-- Keyset exports and the visible-version check use these journal associations.
+CREATE INDEX vault_history_after_version ON change_field(after_version_id) WHERE field_name = 'body';
+CREATE INDEX vault_history_before_version ON change_field(before_version_id) WHERE field_name = 'body';

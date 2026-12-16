@@ -77,6 +77,18 @@ public enum VaultMarkdownExport {
         public let notePaths: [String: String]
         public let attachmentPaths: [String: String]
 
+        public func addingHistoricalAttachments(_ additions: [String: String]) throws -> Plan {
+            var occupied = Set(notePaths.values).union(attachmentPaths.values)
+            var combined = attachmentPaths
+            for (id, path) in additions {
+                guard combined[id] == nil, occupied.insert(path).inserted else {
+                    throw VaultExportError.duplicateAttachment
+                }
+                combined[id] = path
+            }
+            return Plan(notePaths: notePaths, attachmentPaths: combined)
+        }
+
         public func render(noteID: String, body: String, occurrences: [VaultExportOccurrence]) throws -> VaultExportFile
         {
             guard let source = notePaths[noteID] else { throw VaultExportError.invalidPath }
