@@ -408,8 +408,28 @@ enum ChangeJournal {
     /// Calls every handler with `purge`, then deletes the note. The journal handler drops the versions.
     /// `pin_until` does not keep a version. The note delete tombstones change sets and clears stored titles.
     static func purge(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
-        try walk(db, event: .purge, noteID: noteID, handlers: handlers)
-        try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+        try purgeNotes(db, noteIDs: [noteID], handlers: handlers)
+    }
+
+    static func purgeNotes(_ db: Database, noteIDs: [String], handlers: [any DerivedDataHandler]) throws {
+        guard !noteIDs.isEmpty else { return }
+        let doomed = Set(noteIDs)
+        var touchedAttachments = Set<String>()
+        let hasSourceOccurrences = try db.tableExists("source_occurrence")
+        for noteID in noteIDs {
+            touchedAttachments.formUnion(try NoteGraph.referencedAttachments(db, noteID: noteID))
+            try NoteGraph.rehomeAttachments(db, noteID: noteID, excluding: doomed)
+        }
+        for noteID in noteIDs {
+            if hasSourceOccurrences {
+                try db.execute(
+                    sql: "UPDATE source_occurrence SET pending_note_id = NULL WHERE pending_note_id = ?",
+                    arguments: [noteID])
+            }
+            try walk(db, event: .purge, noteID: noteID, handlers: handlers)
+            try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+        }
+        try NoteGraph.deleteUnusedAttachments(db, ids: touchedAttachments)
     }
 
     /// Drops non-current versions through the handlers, then tombstones change sets whose body fields pointed at one.

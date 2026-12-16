@@ -144,8 +144,12 @@ extension LocalStore {
     /// a deleted row's key is not left in a freed page or the WAL. Does nothing, and checkpoints nothing, when none is
     /// left. Only a lowercase UUID with no extension is a candidate. Ask's chat files
     /// (`<id>.haloatt`) share the folder and are swept only by `sweepAttachments()`, so this never deletes them.
-    func sweepAttachmentFiles() async throws {
-        guard attachmentsDirectoryExists(), let lease = try attachmentSweepLease() else { return }
+    func sweepAttachmentFiles(requireLease: Bool = false) async throws {
+        guard attachmentsDirectoryExists() else { return }
+        guard let lease = try attachmentSweepLease() else {
+            if requireLease { throw StoreError.conflict }
+            return
+        }
         defer { try? lease.close() }
         let paths = try await read { db in
             guard try db.tableExists("source_asset") else {

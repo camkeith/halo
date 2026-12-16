@@ -709,11 +709,10 @@ public actor LocalStore {
     public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
         let handlers = derivedHandlers
         return try await exclusive {
-            let ids = try await self.read { db in
-                try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
-            }
-            for id in ids {
-                try await self.purgeNoteNow(id: id)
+            let ids = try await self.write { db in
+                let ids = try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
+                try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
+                return ids
             }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
@@ -1866,9 +1865,7 @@ public actor LocalStore {
                 sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
                 arguments: [trashCutoff]
             )
-            for noteID in trashedNotes {
-                try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
-            }
+            try ChangeJournal.purgeNotes(db, noteIDs: trashedNotes, handlers: handlers)
             let trashedMeetings = try String.fetchAll(
                 db,
                 sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
