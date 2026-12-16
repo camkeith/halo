@@ -77,6 +77,73 @@ import Testing
         }
     }
 
+    @Test func opaqueOnlyImportExportsInertFilesAndReexportRetiresForgottenPayloads() async throws {
+        try await withVault { selected, library, store in
+            let input = selected.deletingLastPathComponent().appending(path: "Input", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(
+                at: input.appending(path: "Plans"), withIntermediateDirectories: true)
+            let originals = [
+                "Plans/Map.canvas": Data([0xEF, 0xBB, 0xBF, 0, 0xFF, 13, 10]),
+                "Plans/Map.base": Data([0xFE, 0, 0x80, 10]),
+            ]
+            for (name, bytes) in originals { try bytes.write(to: input.appending(path: name)) }
+            let sourceID = try await importOpaqueSource(input, protecting: library, store: store)
+            #expect(try await store.vaultImportTitleKeys().isEmpty)
+
+            func export(_ selection: VaultExportSelection) async throws -> URL {
+                try await VaultExchange.export(
+                    selection, from: store, into: selected, protecting: [library], at: Date(),
+                    waitForWork: {}, waitForHistory: {})
+            }
+            let markdown = try await export(.obsidian(includeHistory: false))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: markdown.path).isEmpty)
+            let bundle = try await export(.everything)
+            let metadata = bundle.appending(path: "source-assets.jsonl")
+            let rows = try Data(contentsOf: metadata).split(separator: 10)
+            try #require(rows.count == originals.count)
+            var exported = Set<String>()
+            for row in rows {
+                let record = try #require(JSONSerialization.jsonObject(with: Data(row)) as? [String: Any])
+                let name = try #require(record["originalRelativeName"] as? String)
+                let bytes = try #require(originals[name])
+                let id = try #require(record["id"] as? String)
+                let path = "opaque-assets/\(id).bin"
+                #expect(record["sourceID"] as? String == sourceID)
+                #expect(record["kind"] as? String == (name as NSString).pathExtension)
+                #expect(record["payloadPath"] as? String == path)
+                #expect(try Data(contentsOf: bundle.appending(path: path)) == bytes)
+                exported.insert(name)
+            }
+            #expect(exported == Set(originals.keys))
+
+            let preview = try #require(try await store.vaultForgetPreview(sourceID: sourceID))
+            #expect(preview.noteCount == 0)
+            #expect(preview.opaqueAssetCount == 2)
+            #expect(
+                try await store.forgetVaultSource(confirming: preview) == .forgotten(noteIDs: [], cleanupPending: false)
+            )
+            #expect(try await export(.everything) == bundle)
+            #expect(try Data(contentsOf: metadata).isEmpty)
+            #expect(try Data(contentsOf: bundle.appending(path: "sources.jsonl")).isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: bundle.appending(path: "opaque-assets").path))
+            for (name, bytes) in originals { #expect(try Data(contentsOf: input.appending(path: name)) == bytes) }
+        }
+    }
+
+    @MainActor private func importOpaqueSource(_ input: URL, protecting library: URL, store: LocalStore) async throws
+        -> String
+    {
+        let coordinator = VaultImportCoordinator(store: store, gate: NotesWorkGate())
+        let review = try #require(coordinator.prepare(picked: input, protecting: [library]))
+        await review.value
+        #expect(coordinator.preview?.opaqueAssets == 2)
+        #expect(coordinator.preview?.notes == 0)
+        let apply = try #require(coordinator.start(trustingText: false, verifyRecovery: { true }))
+        await apply.value
+        try #require(coordinator.phase == .completed)
+        return try #require(coordinator.sources.first).sourceID
+    }
+
     @Test func exportEverythingPublishesAllSupportedTables() async throws {
         try await withVault { selected, library, store in
             let time = Date()

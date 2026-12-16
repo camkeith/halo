@@ -54,7 +54,14 @@ import Observation
         self.now = now
     }
 
+    #if DEBUG
+        @ObservationIgnored private var snapshotOnly = false
+    #endif
+
     func refreshSources() async {
+        #if DEBUG
+            if snapshotOnly { return }
+        #endif
         do {
             sources = try await store.vaultImportStatuses()
             sourcesUnavailable = false
@@ -75,9 +82,12 @@ import Observation
                 try await waitForWork()
                 let taken = try await store.vaultImportTitleKeys()
                 let bound = byteBudget
+                let gate = self.gate
                 let result = try await Self.performFileWork {
                     let root = try VaultRoot(picked: picked, protecting: protecting)
-                    return try VaultSourceReview.prepare(in: root, taken: taken, byteBudget: bound)
+                    return try await VaultSourceReview.prepare(in: root, taken: taken, byteBudget: bound) {
+                        try await gate.waitForVaultWork()
+                    }
                 }
                 try Task.checkCancellation()
                 let plan = result.preparation
@@ -145,7 +155,10 @@ import Observation
             }
             do {
                 try await waitForWork()
-                let batch = try await Self.performFileWork { try review.verify(trustingText: trustChoice) }
+                let gate = self.gate
+                let batch = try await Self.performFileWork {
+                    try await review.verify(trustingText: trustChoice) { try await gate.waitForVaultWork() }
+                }
                 if !activeSource {
                     try await waitForWork()
                     try await store.beginVaultImport(sourceID: review.sourceID, displayLabel: sourceLabel, at: now())
@@ -196,12 +209,12 @@ import Observation
     }
 
     private nonisolated static func performFileWork<Value: Sendable>(
-        _ work: @escaping @Sendable () throws -> Value
+        _ work: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
         #if DEBUG
             let observer = VaultWorkTrace.observer
             let task = Task.detached(priority: .utility) {
-                try VaultWorkTrace.$observer.withValue(observer, operation: work)
+                try await VaultWorkTrace.$observer.withValue(observer, operation: work)
             }
         #else
             let task = Task.detached(priority: .utility, operation: work)
@@ -213,3 +226,23 @@ import Observation
         }
     }
 }
+
+#if DEBUG
+    extension VaultImportCoordinator {
+        /// Fixed display state only. There is no selected folder, active job or source-store read.
+        static func snapshot(_ phase: Phase, store: LocalStore) -> VaultImportCoordinator {
+            let fixture = VaultImportCoordinator(store: store, gate: NotesWorkGate())
+            fixture.snapshotOnly = true
+            fixture.phase = phase
+            if phase == .review {
+                fixture.preview = Preview(
+                    notes: 24, attachments: 6, opaqueAssets: 2, renamedNotes: 1, skipped: 2,
+                    mayDuplicate: false, unresolvedLinks: 3)
+            }
+            if phase == .importing || phase == .interrupted {
+                fixture.progress = Progress(notes: 12, opaqueAssets: 1)
+            }
+            return fixture
+        }
+    }
+#endif

@@ -51,8 +51,12 @@ nonisolated struct VaultSourceReview: Sendable {
         let digest: Data
     }
 
-    static func prepare(in root: VaultRoot, taken: Set<String>, byteBudget: Int) throws -> VaultSourceReview {
+    static func prepare(
+        in root: VaultRoot, taken: Set<String>, byteBudget: Int,
+        waitForWork: VaultExchange.Wait = { try Task.checkCancellation() }
+    ) async throws -> VaultSourceReview {
         guard byteBudget >= 0 else { throw VaultPathError.invalidPath }
+        try await waitForWork()
         let inventory = try VaultWorkTrace.measure { try root.scan() }
         VaultWorkTrace.count(.scanned, by: inventory.files.count)
         let plan = VaultWorkTrace.measure {
@@ -64,15 +68,13 @@ nonisolated struct VaultSourceReview: Sendable {
         var oversized: Set<String> = []
         var unavailable: Set<String> = []
 
-        func bytesAt(_ path: String) throws -> Data? {
+        func bytesAt(_ path: String) async throws -> Data? {
             try Task.checkCancellation()
             if let cached = loaded[path] { return cached }
             if oversized.contains(path) || unavailable.contains(path) { return nil }
             do {
                 let limit = min(remaining, VaultImportPlanner.noteByteLimit)
-                let file = try VaultWorkTrace.measure {
-                    try root.withReadableFile(path) { try read($0, limit: limit) }
-                }
+                let file = try await read(path, from: root, limit: limit, waitForWork: waitForWork)
                 loaded[path] = file.bytes
                 fingerprints[path] = file.fingerprint
                 remaining -= file.bytes.count
@@ -88,14 +90,17 @@ nonisolated struct VaultSourceReview: Sendable {
             }
         }
 
-        for path in plan.notes { _ = try bytesAt(path) }
-        var preparation = try VaultWorkTrace.measure {
-            try VaultImportPlanner.prepare(
-                listing: inventory.files, directories: inventory.directories, noteBytes: loaded, taken: taken,
-                attachmentBytes: bytesAt)
-        }
+        for path in plan.notes { _ = try await bytesAt(path) }
+        try await waitForWork()
+        var preparation = try await VaultImportPlanner.prepare(
+            listing: inventory.files, directories: inventory.directories, noteBytes: loaded, taken: taken,
+            readAttachment: bytesAt)
         VaultWorkTrace.count(.parsed, by: preparation.notes.count)
-        preparation.opaque = try preparation.opaque.filter { try bytesAt($0) != nil }
+        var opaque: [String] = []
+        for path in preparation.opaque {
+            if try await bytesAt(path) != nil { opaque.append(path) }
+        }
+        preparation.opaque = opaque
         preparation.oversized = oversized.sorted()
         preparation.unreadable.removeAll { oversized.contains($0) }
         preparation.skipped = Set(preparation.skipped).union(inventory.skipped).union(unavailable).sorted()
@@ -124,11 +129,14 @@ nonisolated struct VaultSourceReview: Sendable {
     }
 
     /// Resolve consent only after checking the complete reviewed batch.
-    func verify(trustingText: Bool) throws -> VerifiedBatch {
-        let payloads = try revalidate()
+    func verify(
+        trustingText: Bool, waitForWork: VaultExchange.Wait = { try Task.checkCancellation() }
+    ) async throws -> VerifiedBatch {
+        let payloads = try await revalidate(waitForWork: waitForWork)
         let attachmentsByNote = Dictionary(grouping: preparation.attachments, by: \.notePath)
-        let notes = try preparation.notes.map { note in
-            try Task.checkCancellation()
+        var notes: [VerifiedBatch.Note] = []
+        for note in preparation.notes {
+            try await waitForWork()
             guard let entry = entries[note.path], let links = occurrences[note.path] else {
                 throw RevalidationError.sourceChanged
             }
@@ -160,7 +168,7 @@ nonisolated struct VaultSourceReview: Sendable {
                 body: rewritten.change.text, folders: Array(VaultPathPolicy.components(note.path).dropLast()),
                 clipping: Self.isClipping(note.body), trustedText: trustingText,
                 occurrences: bindings.sorted { $0.range.location < $1.range.location }.map(\.value))
-            return VerifiedBatch.Note(note: entryNote, attachments: attachments)
+            notes.append(VerifiedBatch.Note(note: entryNote, attachments: attachments))
         }
         let assets = try preparation.opaque.map { path in
             try Task.checkCancellation()
@@ -213,16 +221,17 @@ nonisolated struct VaultSourceReview: Sendable {
 
     /// Returns the exact reviewed payloads for staging. Read each through the retained
     /// capability and keep the checked bytes so staging never needs to reopen the source.
-    func revalidate() throws -> [String: Data] {
+    func revalidate(waitForWork: VaultExchange.Wait = { try Task.checkCancellation() }) async throws -> [String: Data] {
         do {
+            try await waitForWork()
             guard try root.scan() == inventory else { throw RevalidationError.sourceChanged }
             var verified: [String: Data] = [:]
             for (path, expected) in fingerprints {
-                try Task.checkCancellation()
-                let file = try root.withReadableFile(path) { try Self.read($0, limit: expected.size) }
+                let file = try await Self.read(path, from: root, limit: expected.size, waitForWork: waitForWork)
                 guard file.fingerprint == expected else { throw RevalidationError.sourceChanged }
                 verified[path] = file.bytes
             }
+            try await waitForWork()
             guard try root.scan() == inventory else { throw RevalidationError.sourceChanged }
             return verified
         } catch is CancellationError {
@@ -234,26 +243,31 @@ nonisolated struct VaultSourceReview: Sendable {
 
     private enum ReadError: Error { case tooLarge }
 
-    private static func read(_ fd: Int32, limit: Int) throws -> (bytes: Data, fingerprint: Fingerprint) {
+    private static func read(
+        _ path: String, from root: VaultRoot, limit: Int, waitForWork: VaultExchange.Wait
+    ) async throws -> (bytes: Data, fingerprint: Fingerprint) {
+        try await waitForWork()
+        let handle = try root.payloadHandle(path)
+        defer { try? handle.close() }
         var info = stat()
-        guard fstat(fd, &info) == 0 else { throw VaultPathError.io }
+        guard fstat(handle.fileDescriptor, &info) == 0 else { throw VaultPathError.io }
         guard info.st_size >= 0, info.st_size <= limit else { throw ReadError.tooLarge }
         let expected = Int(info.st_size)
         var bytes = Data()
+        bytes.reserveCapacity(expected)
         var hash = SHA256()
-        var chunk = [UInt8](repeating: 0, count: 65_536)
         while true {
-            try Task.checkCancellation()
-            let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
-            if count == 0 {
-                guard bytes.count == expected else { throw VaultPathError.io }
-                return (bytes, Fingerprint(size: bytes.count, digest: Data(hash.finalize())))
+            try await waitForWork()
+            let read = try VaultWorkTrace.measure {
+                guard let chunk = try VaultRoot.readChunk(handle), !chunk.isEmpty else { return false }
+                guard chunk.count <= expected - bytes.count else { throw VaultPathError.io }
+                hash.update(data: chunk)
+                bytes.append(chunk)
+                return true
             }
-            guard count > 0, count <= expected - bytes.count else { throw VaultPathError.io }
-            chunk.withUnsafeBytes { buffer in
-                hash.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer.prefix(count)))
-            }
-            bytes.append(contentsOf: chunk.prefix(count))
+            if !read { break }
         }
+        guard bytes.count == expected else { throw VaultPathError.io }
+        return (bytes, Fingerprint(size: bytes.count, digest: Data(hash.finalize())))
     }
 }

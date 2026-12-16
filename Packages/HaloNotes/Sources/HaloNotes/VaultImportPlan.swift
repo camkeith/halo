@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// One read-only classification of a vault listing. The source folder is not opened here.
 /// One note ready to copy into Halo: its source path, the title that avoids collisions,
@@ -107,6 +108,44 @@ public enum VaultImportPlanner {
         listing: [String], directories: [String], noteBytes: [String: Data], taken: Set<String> = [],
         byteLimit: Int = noteByteLimit, attachmentBytes: (String) throws -> Data?
     ) rethrows -> VaultPreparation {
+        let (prepared, claims) = prepareListing(listing, directories, noteBytes, taken, byteLimit)
+        var attachments: [VaultAttachment] = []
+        var rejected = claims.rejected
+        for claim in claims.files {
+            if let attachment = checkedAttachment(claim, bytes: try attachmentBytes(claim.path), limit: byteLimit) {
+                attachments.append(attachment)
+            } else {
+                rejected.append(claim.path)
+            }
+        }
+        return finishAttachments(prepared, attachments, rejected)
+    }
+
+    /// The app can pause file reading between chunks while continuing to use the same review rules.
+    public static func prepare(
+        listing: [String], directories: [String], noteBytes: [String: Data], taken: Set<String>,
+        byteLimit: Int = noteByteLimit, readAttachment: (String) async throws -> Data?
+    ) async rethrows -> VaultPreparation {
+        let (prepared, claims) = VaultWorkTrace.measure {
+            prepareListing(listing, directories, noteBytes, taken, byteLimit)
+        }
+        var attachments: [VaultAttachment] = []
+        var rejected = claims.rejected
+        for claim in claims.files {
+            let bytes = try await readAttachment(claim.path)
+            if let attachment = checkedAttachment(claim, bytes: bytes, limit: byteLimit) {
+                attachments.append(attachment)
+            } else {
+                rejected.append(claim.path)
+            }
+        }
+        return VaultWorkTrace.measure { finishAttachments(prepared, attachments, rejected) }
+    }
+
+    private static func prepareListing(
+        _ listing: [String], _ directories: [String], _ noteBytes: [String: Data], _ taken: Set<String>,
+        _ byteLimit: Int
+    ) -> (VaultPreparation, AttachmentClaims) {
         let plan = plan(files: listing, directories: directories)
         var text: [String: String] = [:]
         var unreadable: [String] = []
@@ -117,15 +156,19 @@ public enum VaultImportPlanner {
             }
             text[path] = decoded
         }
-        var prepared = finish(
-            plan: plan, text: text, taken: taken, byteLimit: byteLimit, unreadable: unreadable)
-        let found = try referencedAttachments(
-            files: listing, plan: plan, notes: text, byteLimit: byteLimit, bytesAt: attachmentBytes)
-        prepared.attachments = found.attachments
-        prepared.rejectedAttachments = found.rejected
-        let attachmentPaths = Set(found.attachments.map(\.path))
+        let prepared = finish(plan: plan, text: text, taken: taken, byteLimit: byteLimit, unreadable: unreadable)
+        return (prepared, attachmentClaims(files: listing, plan: plan, notes: text))
+    }
+
+    private static func finishAttachments(
+        _ preparation: VaultPreparation, _ attachments: [VaultAttachment], _ rejected: [String]
+    ) -> VaultPreparation {
+        var prepared = preparation
+        prepared.attachments = attachments.sorted { ($0.path, $0.notePath) < ($1.path, $1.notePath) }
+        prepared.rejectedAttachments = Array(Set(rejected)).sorted()
+        let attachmentPaths = Set(attachments.map(\.path))
         prepared.skipped.removeAll { attachmentPaths.contains($0) }
-        let byNote = Dictionary(grouping: found.attachments, by: \.notePath)
+        let byNote = Dictionary(grouping: attachments, by: \.notePath)
         prepared.notes = prepared.notes.map { note in
             let paths = (byNote[note.path] ?? []).map(\.path)
             guard !paths.isEmpty else { return note }
@@ -215,11 +258,16 @@ public enum VaultImportPlanner {
             notes: notes, attachmentFolders: attachments, opaque: opaque, skipped: skipped)
     }
 
-    /// Images and PDFs the notes editor stores. The type comes from the bytes, not the name.
-    private static func referencedAttachments(
-        files: [String], plan: VaultImportPlan, notes: [String: String], byteLimit: Int,
-        bytesAt: (String) throws -> Data?
-    ) rethrows -> (attachments: [VaultAttachment], rejected: [String]) {
+    private typealias AttachmentClaim = (path: String, notePath: String)
+
+    private struct AttachmentClaims {
+        var files: [AttachmentClaim] = []
+        var rejected: [String] = []
+    }
+
+    private static func attachmentClaims(files: [String], plan: VaultImportPlan, notes: [String: String])
+        -> AttachmentClaims
+    {
         let notePaths = Set(plan.notes)
         let candidates = files.filter { path in
             guard let relative = cleaned(path), !isHiddenTree(relative), !notePaths.contains(relative) else {
@@ -229,27 +277,17 @@ public enum VaultImportPlanner {
         }.sorted()
         let notesIndex = VaultLinks.SourceIndex(plan.notes)
         let attachmentIndex = VaultLinks.SourceIndex(candidates)
-        var attachments: [VaultAttachment] = []
-        var rejected: [String] = []
+        var result = AttachmentClaims()
         var seen = Set<String>()
 
-        func claim(_ path: String, note: String) throws {
+        func claim(_ path: String, note: String) {
             let key = note + "\0" + path
-            guard seen.insert(key).inserted else { return }
-            guard let data = try bytesAt(path) else {
-                rejected.append(path)
-                return
-            }
-            guard data.count <= byteLimit, let type = sniffedType(data) else {
-                rejected.append(path)
-                return
-            }
-            attachments.append(VaultAttachment(path: path, notePath: note, contentType: type))
+            if seen.insert(key).inserted { result.files.append((path, note)) }
         }
 
         for (folder, note) in plan.attachmentFolders.sorted(by: { $0.key < $1.key }) where notes[note] != nil {
             for path in candidates where path.hasPrefix(folder + "/") {
-                try claim(path, note: note)
+                claim(path, note: note)
             }
         }
         for note in plan.notes where notes[note] != nil {
@@ -259,16 +297,19 @@ public enum VaultImportPlanner {
                 if case .note = notesIndex.resolve(target, from: note) { continue }
                 switch attachmentIndex.resolveAttachment(target, from: note, syntax: link.syntax) {
                 case .note(let path):
-                    try claim(path, note: note)
+                    claim(path, note: note)
                 case .tied, .unresolved:
-                    rejected.append(target)
+                    result.rejected.append(target)
                 }
             }
         }
-        return (
-            attachments.sorted { ($0.path, $0.notePath) < ($1.path, $1.notePath) },
-            Array(Set(rejected)).sorted()
-        )
+        return result
+    }
+
+    /// Images and PDFs the notes editor stores. The type comes from the bytes, not the name.
+    private static func checkedAttachment(_ claim: AttachmentClaim, bytes: Data?, limit: Int) -> VaultAttachment? {
+        guard let bytes, bytes.count <= limit, let type = sniffedType(bytes) else { return nil }
+        return VaultAttachment(path: claim.path, notePath: claim.notePath, contentType: type)
     }
 
     private static func hasAttachmentExtension(_ target: String) -> Bool {

@@ -59,6 +59,39 @@ import Testing
         #expect(gate.isHeld)
     }
 
+    @Test func vaultWorkCanBeCancelledWithoutOpeningTheGate() async throws {
+        let clock = TestClock()
+        let gate = NotesWorkGate(clock: clock)
+        let session = UUID()
+        gate.keyDown(session)
+        var entered = 0
+        var resumed = false
+        let cancelled = Task {
+            entered += 1
+            try await gate.waitForVaultWork()
+        }
+        let remaining = Task {
+            entered += 1
+            try await gate.waitForVaultWork()
+            resumed = true
+        }
+        defer {
+            cancelled.cancel()
+            remaining.cancel()
+        }
+        try await waitUntil { entered == 2 }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        #expect(gate.isHeld)
+        #expect(!resumed)
+
+        gate.settled(session)
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { resumed }
+        try await remaining.value
+    }
+
     /// Idle saves wait while held; a blur save commits at once.
     @Test func aBlurSaveDuringAHoldCommitsAtOnce() async throws {
         let rig = try await NotesRig()
