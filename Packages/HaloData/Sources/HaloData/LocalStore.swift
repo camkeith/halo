@@ -358,10 +358,6 @@ public actor LocalStore {
     public func unlock(secret: Data) async throws {
         try await exclusive {
             guard self.keys != nil else { throw StoreError.notOpen }
-            if !self.requiresRelocationWriterLease {
-                try await self.unlockNow(secret: secret)
-                return
-            }
             guard self.pool == nil else { return }
             try await self.openWithWriterLease { try await self.unlockNow(secret: secret) }
         }
@@ -1096,13 +1092,9 @@ public actor LocalStore {
 
     private func unlockNow(secret: Data) async throws {
         guard let keys else { throw StoreError.notOpen }
-        let envelope: Data
-        do {
-            envelope = try Data(contentsOf: recoveryURL)
-        } catch {
-            throw StoreError.wrongRecoverySecret
-        }
+        guard let envelope = try readRecoveryEnvelope() else { throw StoreError.wrongRecoverySecret }
         let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
+        try validateRecoveryCandidate(databaseKey: opened.database, audioKey: opened.audio, envelope: envelope)
         let before = try? Data(contentsOf: databaseURL)
         do {
             try await keys.saveDatabaseKey(opened.database)
@@ -1114,6 +1106,44 @@ public actor LocalStore {
                 throw StoreError.fileSystem
             }
             throw error
+        }
+    }
+
+    private func validateRecoveryCandidate(databaseKey: Data, audioKey: Data, envelope: Data) throws {
+        guard fileManager.fileExists(atPath: databaseURL.path) else { throw StoreError.recoveryRequired }
+        if try headerIsPlaintext() { throw StoreError.plaintextDatabase }
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.prepareDatabase { db in
+            try Self.prepareCipher(db, key: databaseKey)
+            try db.execute(sql: "PRAGMA query_only = ON")
+        }
+        do {
+            let candidate = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
+            try candidate.read { db in
+                guard try db.tableExists("recording"), try db.tableExists("grdb_migrations"),
+                    try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM grdb_migrations") ?? 0 > 0
+                else { throw StoreError.wrongKey }
+                if try db.tableExists("vault_recovery_confirmation"),
+                    try Int.fetchOne(db, sql: "SELECT singleton FROM vault_recovery_confirmation") != nil,
+                    try !VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+                {
+                    throw StoreError.wrongKey
+                }
+                for table in ["recording", "ask_blob"] where try db.tableExists(table) {
+                    guard
+                        let wrapped = try Data.fetchOne(db, sql: "SELECT wrapped_file_key FROM \(table) LIMIT 1")
+                    else { continue }
+                    guard var fileKey = try? Self.unwrap(wrapped, audioKey: audioKey) else {
+                        throw StoreError.wrongKey
+                    }
+                    defer { fileKey.resetBytes(in: fileKey.startIndex..<fileKey.endIndex) }
+                    guard fileKey.count == 32 else { throw StoreError.wrongKey }
+                }
+            }
+            try candidate.close()
+        } catch let error as DatabaseError where Self.isNotADatabase(error) {
+            throw StoreError.wrongKey
         }
     }
 

@@ -3,6 +3,53 @@ import HaloData
 import Testing
 
 @Suite struct VaultRecoveryTests {
+    @Test func aMissingDatabaseDoesNotReplaceKeysOrCreateALibrary() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.close()
+        let secret = try #require(await fixture.keys.recoverySecret())
+        try FileManager.default.removeItem(at: fixture.databaseURL)
+        let existingDatabase = Data(repeating: 3, count: 32)
+        let existingAudio = Data(repeating: 4, count: 32)
+        await fixture.keys.saveDatabaseKey(existingDatabase)
+        await fixture.keys.saveAudioKey(existingAudio)
+
+        await #expect(throws: StoreError.recoveryRequired) { try await store.unlock(secret: secret) }
+        #expect(await fixture.keys.databaseKey() == existingDatabase)
+        #expect(await fixture.keys.audioKey() == existingAudio)
+        #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path))
+    }
+
+    @Test(arguments: [false, true])
+    func aRecoveryEnvelopeWithWrongLibraryKeysDoesNotReplaceThem(wrongAudioKey: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = UUID()
+        try await beginJournal(store, id: id)
+        try await appendInChunks(store, id: id, samples: sineSamples(16_000))
+        try await store.finishDictationJournal(id: id, text: textFields("restore fixture"))
+        await store.close()
+
+        let database = try #require(await fixture.keys.databaseKey())
+        let audio = try #require(await fixture.keys.audioKey())
+        let secret = try #require(await fixture.keys.recoverySecret())
+        let other = Data(repeating: 7, count: 32)
+        let envelope = try RecoverySecret.seal(
+            databaseKey: wrongAudioKey ? database : other, audioKey: wrongAudioKey ? other : audio, secret: secret)
+        try envelope.write(to: fixture.recoveryURL)
+        let bytes = try Data(contentsOf: fixture.databaseURL)
+
+        await #expect(throws: StoreError.wrongKey) { try await store.unlock(secret: secret) }
+        #expect(await fixture.keys.databaseKey() == database)
+        #expect(await fixture.keys.audioKey() == audio)
+        #expect(try Data(contentsOf: fixture.databaseURL) == bytes)
+        #expect(try await store.vaultRecoveryStatus() == .locked)
+    }
+
     @Test func confirmingTheActiveEnvelopeRetiresOnlyItsPendingKey() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
