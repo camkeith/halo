@@ -798,14 +798,10 @@ final class LibraryWindowModel {
         {
             return host.dictationsSelection(state.lens.range).map { [LibraryWindowState.rowID(.dictation, $0)] } ?? []
         }
-        let selection = state.orderedSelection
-        if !state.trashableChatIDs.isEmpty, selection.count != 1 { return [] }
-        return selection.compactMap { route in
-            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation || kind == .chat else {
-                return nil
-            }
-            return LibraryWindowState.rowID(kind, id)
+        if let chat = state.trashableChatIDs.first {
+            return state.orderedSelection.count == 1 ? [LibraryWindowState.rowID(.chat, chat)] : []
         }
+        return state.selectedDeletableRowIDs
     }
 
     /// Move to Trash for notes and dictations together (add-trash-everywhere D2, D9). Never asks.

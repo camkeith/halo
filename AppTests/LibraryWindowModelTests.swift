@@ -788,7 +788,7 @@ import Testing
 
         model.state.select(.section(.dictations))
         model.state.alert = .deleteImmediately(rowIDs: [LibraryWindowState.rowID(.dictation, erased)])
-        model.deleteImmediately([LibraryWindowState.rowID(.dictation, erased)])
+        model.makeActions().deleteImmediately([LibraryWindowState.rowID(.dictation, erased)])
         try await waitUntil { !model.state.snapshot.dictations.contains { $0.id == erased } }
         #expect(try await store.store.dictation(id: erased) == nil)
         #expect(try await store.store.trashRows().isEmpty)
@@ -1005,7 +1005,7 @@ import Testing
 
         model.restore([LibraryWindowState.rowID(.note, note)])
         try await waitUntil { undo.canUndo }
-        #expect(undo.undoActionName == "Put Back")
+        #expect(undo.undoActionName == "Restore")
         #expect(try await store.store.trashRows().isEmpty)
 
         undo.undo()
