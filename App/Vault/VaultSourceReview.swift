@@ -5,7 +5,22 @@ import HaloNotes
 
 /// Read-only input to import review. Each accepted path is bound to the bytes read from the picked root.
 nonisolated struct VaultSourceReview: Sendable {
+    struct Entry: Sendable, Equatable {
+        let entryID = UUID().uuidString.lowercased()
+        let objectID = UUID().uuidString.lowercased()
+    }
+
+    struct Occurrence: Sendable, Equatable {
+        let targetRange: NSRange
+        /// Nil is explicitly unresolved. Never look up a library title for this occurrence.
+        let targetNoteID: String?
+    }
+
     let preparation: VaultPreparation
+    let sourceID = UUID().uuidString.lowercased()
+    /// Path keys live only for this review. Retries reuse the same opaque IDs.
+    let entries: [String: Entry]
+    let occurrences: [String: [Occurrence]]
     var digests: [String: Data] { fingerprints.mapValues(\.digest) }
 
     private let root: VaultRoot
@@ -62,8 +77,24 @@ nonisolated struct VaultSourceReview: Sendable {
         let accepted = Set(preparation.notes.map(\.path))
             .union(preparation.attachments.map(\.path)).union(preparation.opaque)
         try Task.checkCancellation()
+        let entries = Dictionary(uniqueKeysWithValues: accepted.map { ($0, Entry()) })
+        var noteIDs: [String: String] = [:]
+        for note in preparation.notes {
+            noteIDs[note.title] = entries[note.path]?.objectID
+        }
+        var occurrences: [String: [Occurrence]] = [:]
+        for note in preparation.notes {
+            occurrences[note.path] = note.occurrences.map { occurrence in
+                let target: String?
+                switch occurrence.status {
+                case .resolved(let title): target = noteIDs[title]
+                case .tied, .unresolved: target = nil
+                }
+                return Occurrence(targetRange: occurrence.range, targetNoteID: target)
+            }
+        }
         return VaultSourceReview(
-            preparation: preparation, root: root, inventory: inventory,
+            preparation: preparation, entries: entries, occurrences: occurrences, root: root, inventory: inventory,
             fingerprints: fingerprints.filter { accepted.contains($0.key) })
     }
 

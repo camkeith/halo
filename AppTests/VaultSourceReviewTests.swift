@@ -32,6 +32,36 @@ import Testing
         }
     }
 
+    @Test func retriesKeepBatchIDsAndOnlyResolveAcceptedNotes() throws {
+        try fixture { base in
+            let body = "[[Plan]] [[Missing]] [[Rejected]] [[Plan]]"
+            try Data(body.utf8).write(to: base.appending(path: "Home.md"))
+            try Data("plan".utf8).write(to: base.appending(path: "Plan.md"))
+            try Data([0xff]).write(to: base.appending(path: "Rejected.md"))
+            try Data([1]).write(to: base.appending(path: "Board.base"))
+            let root = try VaultRoot(picked: base, protecting: [])
+            let review = try VaultSourceReview.prepare(in: root, taken: ["plan", "missing"], byteBudget: 256)
+            let entries = review.entries
+            #expect(Set(entries.keys) == ["Home.md", "Plan.md", "Board.base"])
+            let target = try #require(entries["Plan.md"]?.objectID)
+            let links = try #require(review.occurrences["Home.md"])
+            #expect(links.map(\.targetNoteID) == [target, nil, nil, target])
+            let home = try #require(review.preparation.notes.first { $0.path == "Home.md" })
+            #expect(links.map(\.targetRange) == home.occurrences.map(\.range))
+            #expect(try review.revalidate()["Home.md"] == Data(body.utf8))
+            #expect(review.entries == entries)
+            #expect(review.occurrences["Home.md"] == links)
+
+            let fresh = try VaultSourceReview.prepare(in: root, taken: ["plan", "missing"], byteBudget: 256)
+            #expect(fresh.sourceID != review.sourceID)
+            for (path, entry) in entries {
+                let replacement = try #require(fresh.entries[path])
+                #expect(replacement.entryID != entry.entryID)
+                #expect(replacement.objectID != entry.objectID)
+            }
+        }
+    }
+
     @Test func revalidationRejectsSameSizeEditsAndNewFiles() throws {
         try fixture { base in
             let note = base.appending(path: "Note.md")
