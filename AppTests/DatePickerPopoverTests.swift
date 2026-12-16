@@ -1573,9 +1573,7 @@ private enum PickerKeyRoute: String {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
         while pickerWindow == nil, clock.now < deadline {
-            let target = try point(key)
-            try await postMouse(.leftMouseDown, at: target, in: window, direct: true)
-            try await postMouse(.leftMouseUp, at: target, in: window, direct: true)
+            try clickPaired(at: point(key), in: window)
             try await Task.sleep(for: .milliseconds(150))
         }
     }
@@ -1641,9 +1639,25 @@ private enum PickerKeyRoute: String {
             let screen = NSPoint(x: item.frame.midX, y: item.frame.midY)
             point = picker.convertPoint(fromScreen: screen)
         }
-        try await postMouse(.leftMouseDown, at: point, in: picker, direct: true)
-        try await postMouse(.leftMouseUp, at: point, in: picker, direct: true)
+        // A text field's mouseDown tracks until mouseUp. The up has to be queued first,
+        // or sendEvent never returns.
+        try clickPaired(at: point, in: picker)
         try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Sends a click to `window`. The mouseUp is posted before the mouseDown is sent, so a
+    /// tracking loop inside mouseDown can finish.
+    func clickPaired(at point: NSPoint, in window: NSWindow) throws {
+        let down = try Self.mouseEvent(.leftMouseDown, at: point, in: window, eventNumber: eventNumber)
+        let up = try Self.mouseEvent(.leftMouseUp, at: point, in: window, eventNumber: eventNumber)
+        eventNumber += 1
+        NSApp.postEvent(up, atStart: true)
+        window.sendEvent(down)
+        if let leftover = NSApp.nextEvent(
+            matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
+        {
+            window.sendEvent(leftover)
+        }
     }
 
     /// A key as the key window receives it, key equivalents first.
