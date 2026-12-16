@@ -97,11 +97,21 @@ public enum VaultImportPlanner {
         files: [String: Data], directories: [String] = [], taken: Set<String> = [],
         byteLimit: Int = noteByteLimit
     ) -> VaultPreparation {
-        let plan = plan(files: Array(files.keys), directories: directories)
+        prepare(
+            listing: Array(files.keys), directories: directories, noteBytes: files, taken: taken, byteLimit: byteLimit
+        ) { files[$0] }
+    }
+
+    /// The listing can be resolved without loading its payloads. Read attachment bytes only when a note claims them.
+    public static func prepare(
+        listing: [String], directories: [String], noteBytes: [String: Data], taken: Set<String> = [],
+        byteLimit: Int = noteByteLimit, attachmentBytes: (String) throws -> Data?
+    ) rethrows -> VaultPreparation {
+        let plan = plan(files: listing, directories: directories)
         var text: [String: String] = [:]
         var unreadable: [String] = []
         for path in plan.notes {
-            guard let data = files[path], let decoded = decode(data) else {
+            guard let data = noteBytes[path], let decoded = decode(data) else {
                 unreadable.append(path)
                 continue
             }
@@ -109,7 +119,8 @@ public enum VaultImportPlanner {
         }
         var prepared = finish(
             plan: plan, text: text, taken: taken, byteLimit: byteLimit, unreadable: unreadable)
-        let found = referencedAttachments(files: files, plan: plan, notes: text, byteLimit: byteLimit)
+        let found = try referencedAttachments(
+            files: listing, plan: plan, notes: text, byteLimit: byteLimit, bytesAt: attachmentBytes)
         prepared.attachments = found.attachments
         prepared.rejectedAttachments = found.rejected
         let byNote = Dictionary(grouping: found.attachments, by: \.notePath)
@@ -197,10 +208,12 @@ public enum VaultImportPlanner {
 
     /// Images and PDFs the notes editor stores. The type comes from the bytes, not the name.
     private static func referencedAttachments(
-        files: [String: Data], plan: VaultImportPlan, notes: [String: String], byteLimit: Int
-    ) -> (attachments: [VaultAttachment], rejected: [String]) {
-        let candidates = files.keys.filter { path in
-            guard let relative = cleaned(path), !isHiddenTree(relative), !plan.notes.contains(relative) else {
+        files: [String], plan: VaultImportPlan, notes: [String: String], byteLimit: Int,
+        bytesAt: (String) throws -> Data?
+    ) rethrows -> (attachments: [VaultAttachment], rejected: [String]) {
+        let notePaths = Set(plan.notes)
+        let candidates = files.filter { path in
+            guard let relative = cleaned(path), !isHiddenTree(relative), !notePaths.contains(relative) else {
                 return false
             }
             return !isOpaque(relative)
@@ -209,10 +222,10 @@ public enum VaultImportPlanner {
         var rejected: [String] = []
         var seen = Set<String>()
 
-        func claim(_ path: String, note: String) {
+        func claim(_ path: String, note: String) throws {
             let key = note + "\0" + path
             guard seen.insert(key).inserted else { return }
-            guard let data = files[path] else {
+            guard let data = try bytesAt(path) else {
                 rejected.append(path)
                 return
             }
@@ -223,9 +236,9 @@ public enum VaultImportPlanner {
             attachments.append(VaultAttachment(path: path, notePath: note, contentType: type))
         }
 
-        for (folder, note) in plan.attachmentFolders where notes[note] != nil {
+        for (folder, note) in plan.attachmentFolders.sorted(by: { $0.key < $1.key }) where notes[note] != nil {
             for path in candidates where path.hasPrefix(folder + "/") {
-                claim(path, note: note)
+                try claim(path, note: note)
             }
         }
         for note in plan.notes where notes[note] != nil {
@@ -235,7 +248,7 @@ public enum VaultImportPlanner {
                 if case .note = VaultLinks.resolve(target, from: note, among: plan.notes) { continue }
                 switch VaultLinks.resolve(target, from: note, among: candidates) {
                 case .note(let path):
-                    claim(path, note: note)
+                    try claim(path, note: note)
                 case .tied, .unresolved:
                     rejected.append(target)
                 }

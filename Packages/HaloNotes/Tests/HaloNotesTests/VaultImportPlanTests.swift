@@ -112,6 +112,20 @@ import Testing
         #expect(prepared.oversized == ["Huge.md"])
     }
 
+    @Test func aListingOnlyOpensClaimedAttachments() {
+        var reads: [String] = []
+        let notes = ["Meeting.md": Data("Notes\n".utf8), "Note.md": Data("See ![[shot.png]].\n".utf8)]
+        let result = VaultImportPlanner.prepare(
+            listing: ["Meeting.md", "Note.md", "Meeting/page.png", "shot.png", "unused.png"],
+            directories: ["Meeting"], noteBytes: notes
+        ) { path in
+            reads.append(path)
+            return Data([0x89, 0x50, 0x4E, 0x47])
+        }
+        #expect(reads == ["Meeting/page.png", "shot.png"])
+        #expect(result.attachments.map(\.path) == reads)
+    }
+
     @Test func hiddenControlTreesAndOpaqueFiles() {
         let plan = VaultImportPlanner.plan(
             files: [".git/config", ".obsidian/app.json", "Board.canvas", "Data.base", "../Secret.md"],
