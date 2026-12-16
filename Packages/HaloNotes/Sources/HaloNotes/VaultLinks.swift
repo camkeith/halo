@@ -45,6 +45,25 @@ public enum VaultLinks {
         TextChange.applying(edits, to: text)
     }
 
+    /// Rewrites resolved wikilink and embed targets. Anchors, labels and code stay as written.
+    /// A tie, a miss, or a replacement that would break the link syntax is left unchanged.
+    public static func rewritingResolved(
+        in text: String, from referring: String, among notes: [String], renamed: (String) -> String
+    ) -> TextChange {
+        var edits: [(range: NSRange, replacement: String)] = []
+        for link in HaloMarkdown.parse(text).links where link.syntax == .wikilink {
+            guard case .note(let path) = resolve(link.target, from: referring, among: notes) else { continue }
+            let next = renamed(path)
+            guard isSafeTarget(next) else { continue }
+            edits.append((link.targetRange, next))
+        }
+        return rewriting(edits, in: text)
+    }
+
+    private static func isSafeTarget(_ text: String) -> Bool {
+        !text.isEmpty && !text.contains { "[]|#\n\r".contains($0) }
+    }
+
     private static func isExplicit(_ target: String) -> Bool {
         target.contains("/") || target.hasPrefix(".")
     }

@@ -31,6 +31,37 @@ import Testing
         #expect(VaultLinks.resolve("", from: "Work/Today.md", among: notes) == .unresolved)
     }
 
+    @Test func resolvedRewriteKeepsAnchorsLabelsAndCode() {
+        let before = """
+            ---
+            owner: "[[Plan#Budget|budget]]"
+            ---
+            See [[Work/Plan]] and `[[Plan]]`.
+
+            """
+        let change = VaultLinks.rewritingResolved(in: before, from: "Work/Today.md", among: notes) { path in
+            path == "Plan.md" ? "Plan (Imported)" : "Work Plan"
+        }
+        #expect(
+            change.text
+                == """
+                ---
+                owner: "[[Plan (Imported)#Budget|budget]]"
+                ---
+                See [[Work Plan]] and `[[Plan]]`.
+
+                """)
+    }
+
+    @Test func aTiedLinkIsNotRewritten() {
+        let before = "See [[Plan]].\n"
+        let change = VaultLinks.rewritingResolved(
+            in: before, from: "Other/Today.md", among: ["Work/Plan.md", "Home/Plan.md"]
+        ) { _ in "Should Not Appear" }
+        #expect(change.text == before)
+        #expect(change.isEmpty)
+    }
+
     @Test func twoReplacementsLeaveTheOtherBytesAlone() {
         let before = "See [[Work/Plan#Budget|budget]]\r\nand [[Meetings/Agenda]].\r\n"
         let source = before as NSString
