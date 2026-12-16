@@ -28,7 +28,42 @@ import Testing
                     "Shot.png": Data(SHA256.hash(data: png)),
                     "Board.canvas": Data(SHA256.hash(data: opaque)),
                 ])
-            #expect(try Data(contentsOf: base.appending(path: "Unused.png")) == png)
+            #expect(try review.revalidate() == ["Note.md": note, "Shot.png": png, "Board.canvas": opaque])
+        }
+    }
+
+    @Test func revalidationRejectsSameSizeEditsAndNewFiles() throws {
+        try fixture { base in
+            let note = base.appending(path: "Note.md")
+            let original = Data("one".utf8)
+            try original.write(to: note)
+            let root = try VaultRoot(picked: base, protecting: [])
+            let review = try VaultSourceReview.prepare(in: root, taken: [], byteBudget: 16)
+
+            try Data("two".utf8).write(to: note)
+            #expect(throws: VaultSourceReview.RevalidationError.sourceChanged) { try review.revalidate() }
+
+            try original.write(to: note)
+            let accepted = try review.revalidate()
+            try original.write(to: base.appending(path: "Other.md"))
+            #expect(throws: VaultSourceReview.RevalidationError.sourceChanged) { try review.revalidate() }
+            #expect(accepted == ["Note.md": original])
+        }
+    }
+
+    @Test func revalidationKeepsThePickedDirectory() throws {
+        try fixture { base in
+            let picked = base.appending(path: "Picked", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: false)
+            let original = Data("one".utf8)
+            try original.write(to: picked.appending(path: "Note.md"))
+            let review = try VaultSourceReview.prepare(
+                in: VaultRoot(picked: picked, protecting: []), taken: [], byteBudget: 16)
+
+            try FileManager.default.moveItem(at: picked, to: base.appending(path: "Moved"))
+            try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: false)
+            try Data("two".utf8).write(to: picked.appending(path: "Note.md"))
+            #expect(try review.revalidate() == ["Note.md": original])
         }
     }
 

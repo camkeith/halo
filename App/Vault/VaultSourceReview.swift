@@ -6,7 +6,18 @@ import HaloNotes
 /// Read-only input to import review. Each accepted path is bound to the bytes read from the picked root.
 nonisolated struct VaultSourceReview: Sendable {
     let preparation: VaultPreparation
-    let digests: [String: Data]
+    var digests: [String: Data] { fingerprints.mapValues(\.digest) }
+
+    private let root: VaultRoot
+    private let inventory: VaultRoot.Inventory
+    private let fingerprints: [String: Fingerprint]
+
+    enum RevalidationError: Error { case sourceChanged }
+
+    private struct Fingerprint: Equatable {
+        let size: Int
+        let digest: Data
+    }
 
     static func prepare(in root: VaultRoot, taken: Set<String>, byteBudget: Int) throws -> VaultSourceReview {
         guard byteBudget >= 0 else { throw VaultPathError.invalidPath }
@@ -14,7 +25,7 @@ nonisolated struct VaultSourceReview: Sendable {
         let plan = VaultImportPlanner.plan(files: inventory.files, directories: inventory.directories)
         var remaining = byteBudget
         var loaded: [String: Data] = [:]
-        var digests: [String: Data] = [:]
+        var fingerprints: [String: Fingerprint] = [:]
         var oversized: Set<String> = []
         var unavailable: Set<String> = []
 
@@ -26,7 +37,7 @@ nonisolated struct VaultSourceReview: Sendable {
                 let limit = min(remaining, VaultImportPlanner.noteByteLimit)
                 let file = try root.withReadableFile(path) { try read($0, limit: limit) }
                 loaded[path] = file.bytes
-                digests[path] = file.digest
+                fingerprints[path] = file.fingerprint
                 remaining -= file.bytes.count
                 return file.bytes
             } catch is CancellationError {
@@ -51,12 +62,35 @@ nonisolated struct VaultSourceReview: Sendable {
         let accepted = Set(preparation.notes.map(\.path))
             .union(preparation.attachments.map(\.path)).union(preparation.opaque)
         try Task.checkCancellation()
-        return VaultSourceReview(preparation: preparation, digests: digests.filter { accepted.contains($0.key) })
+        return VaultSourceReview(
+            preparation: preparation, root: root, inventory: inventory,
+            fingerprints: fingerprints.filter { accepted.contains($0.key) })
+    }
+
+    /// Returns the exact reviewed payloads for staging. Read each through the retained
+    /// capability and keep the checked bytes so staging never needs to reopen the source.
+    func revalidate() throws -> [String: Data] {
+        do {
+            guard try root.scan() == inventory else { throw RevalidationError.sourceChanged }
+            var verified: [String: Data] = [:]
+            for (path, expected) in fingerprints {
+                try Task.checkCancellation()
+                let file = try root.withReadableFile(path) { try Self.read($0, limit: expected.size) }
+                guard file.fingerprint == expected else { throw RevalidationError.sourceChanged }
+                verified[path] = file.bytes
+            }
+            guard try root.scan() == inventory else { throw RevalidationError.sourceChanged }
+            return verified
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw RevalidationError.sourceChanged
+        }
     }
 
     private enum ReadError: Error { case tooLarge }
 
-    private static func read(_ fd: Int32, limit: Int) throws -> (bytes: Data, digest: Data) {
+    private static func read(_ fd: Int32, limit: Int) throws -> (bytes: Data, fingerprint: Fingerprint) {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw VaultPathError.io }
         guard info.st_size >= 0, info.st_size <= limit else { throw ReadError.tooLarge }
@@ -69,7 +103,7 @@ nonisolated struct VaultSourceReview: Sendable {
             let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
             if count == 0 {
                 guard bytes.count == expected else { throw VaultPathError.io }
-                return (bytes, Data(hash.finalize()))
+                return (bytes, Fingerprint(size: bytes.count, digest: Data(hash.finalize())))
             }
             guard count > 0, count <= expected - bytes.count else { throw VaultPathError.io }
             chunk.withUnsafeBytes { buffer in

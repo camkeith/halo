@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-nonisolated final class VaultRoot {
+nonisolated final class VaultRoot: Sendable {
     private let directory: Descriptor
     private let identity: Identity
     private let boundary: Identity
@@ -362,7 +362,7 @@ nonisolated final class VaultRoot {
         return try body()
     }
 
-    private struct Identity: Hashable {
+    private struct Identity: Hashable, Sendable {
         let device: dev_t
         let inode: ino_t
 
@@ -372,7 +372,7 @@ nonisolated final class VaultRoot {
         }
     }
 
-    private final class Descriptor {
+    private final class Descriptor: Sendable {
         let fd: Int32
 
         init(_ fd: Int32) throws {
