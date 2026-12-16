@@ -249,9 +249,9 @@ extension LocalStore {
                     try db.execute(
                         sql: """
                             UPDATE source_occurrence SET target_note_id = ?, pending_note_id = NULL
-                            WHERE pending_note_id = ? AND version_id IN (
-                                SELECT v.version_id FROM source_version v JOIN source_item i ON i.note_id = v.note_id
-                                WHERE i.source_id = ?
+                            WHERE pending_note_id = ? AND EXISTS (
+                                SELECT 1 FROM source_version v JOIN source_item i ON i.note_id = v.note_id
+                                WHERE v.version_id = source_occurrence.version_id AND i.source_id = ?
                             )
                             """, arguments: [note.noteID, note.noteID, note.sourceID])
                     for (id, version, links) in inputs {
