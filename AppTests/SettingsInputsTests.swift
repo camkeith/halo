@@ -952,7 +952,7 @@ import Testing
         await model.trashAll()
         #expect(list.summaries.isEmpty)
         #expect(model.state.movedToTrash == 2)
-        #expect(!model.state.deleteAllFailed)
+        #expect(model.state.deletion == .finished)
         #expect(try await fixture.store.trashRows().count == 2)
         #expect(fixture.audioFiles().count == 2)
         await model.undoTrashAll()
@@ -971,7 +971,7 @@ import Testing
         let model = HistorySettingsModel(settings: temporaryHistorySettings(), trashAll: { .failed })
         model.store = FakeHistoryCounts()
         await model.trashAll()
-        #expect(model.state.deleteAllFailed)
+        #expect(model.state.deletion == .failed)
         #expect(model.state.movedToTrash == nil)
     }
 

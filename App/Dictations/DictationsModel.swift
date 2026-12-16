@@ -110,8 +110,6 @@ extension DictationsStore {
 
     private(set) var summaries: [DictationSummary] = []
     private(set) var selection: String?
-    /// The dictation whose last Move to Trash failed.
-    private(set) var deleteFailedID: String?
     private(set) var record: DictationRecord?
     /// The latest successful Copy, retained for callers that show a single confirmation.
     private(set) var copiedID: String?
@@ -478,7 +476,7 @@ extension DictationsStore {
             isLastTranscript: environment.lastTranscriptID().map(DictationHistory.key) == record.id,
             isPlaying: playing && player.isPlaying, playbackPosition: playing ? player.position : 0,
             transcription: recovering.contains(record.id) ? .running : transcriptions[record.id] ?? .idle,
-            copied: copiedIDs.contains(record.id), deleteFailed: deleteFailedID == record.id,
+            copied: copiedIDs.contains(record.id),
             correctedText: record.correctedText.map { DictationShownText.nonblank($0) ?? "" },
             replacements: record.replacements.map(replacementInput),
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
@@ -1034,7 +1032,6 @@ extension DictationsStore {
     }
 
     private func everythingChanged() async {
-        deleteFailedID = nil
         transcriptions = [:]
         selection = nil
         record = nil
