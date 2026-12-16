@@ -7,11 +7,12 @@ import Testing
 @Suite struct VaultImportStoreTests {
     private func entry(
         _ id: String, source: String = "batch", title: String? = nil, body: String = "",
-        folders: [String] = [], clipping: Bool = false, occurrences: [VaultImportNote.Occurrence] = []
+        folders: [String] = [], clipping: Bool = false, trustedText: Bool = false,
+        occurrences: [VaultImportNote.Occurrence] = []
     ) -> VaultImportNote {
         VaultImportNote(
             sourceID: source, entryID: "entry-\(id)", noteID: id, title: title ?? id, body: body,
-            folders: folders, clipping: clipping, occurrences: occurrences)
+            folders: folders, clipping: clipping, trustedText: trustedText, occurrences: occurrences)
     }
 
     @Test func removedSourceCannotBeRecreatedByNextEntryOrRetry() async throws {
@@ -82,6 +83,41 @@ import Testing
             }
             #expect(provenance == Data(TaintLabel.thirdParty.rawValue.utf8))
             #expect(!indexer.calls.contains { $0.insideWrite })
+        }
+    }
+
+    @Test func trustAppliesToEligibleTextAndClippingOriginSurvivesAnEdit() async throws {
+        try await withIndexedStore { store, _ in
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            try await store.importVaultNote(entry("owned", body: "My text", trustedText: true), at: time)
+            try await store.importVaultNote(entry("untrusted", body: "Foreign"), at: time)
+            let source = "---\nsource: https://example.com\n---\n"
+            let pasted = "Imported excerpt."
+            try await store.importVaultNote(
+                entry("clip", body: source + pasted, clipping: true, trustedText: true), at: time)
+            let initialVersion = try #require(try await store.noteVersionID(id: "clip"))
+            let initialTaint = try await store.noteTaintRuns(id: "clip")
+            #expect(try await store.noteTaintRuns(id: "owned").isEmpty)
+            #expect(
+                try await store.noteTaintRuns(id: "untrusted") == [
+                    .init(start: 0, end: 7, label: .thirdParty)
+                ])
+            #expect(initialTaint == [.init(start: 0, end: (source + pasted).utf16.count, label: .thirdParty)])
+
+            _ = try await store.commitNote(id: "clip", title: "clip", body: pasted, author: .owner, at: time)
+            let edited = pasted + "\nMy comment."
+            _ = try await store.commitNote(id: "clip", title: "clip", body: edited, author: .owner, at: time)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.markNoteAsOwn(id: "clip", start: 0, end: pasted.utf16.count, at: time)
+            }
+            let labels = try TaintRuns.labels(for: edited, runs: await store.noteTaintRuns(id: "clip"))
+            #expect(labels.prefix(pasted.utf16.count).allSatisfy { $0 == .thirdParty })
+            #expect(labels.last == .firstParty)
+            let restored = try await store.restoreNoteVersion(id: "clip", versionID: initialVersion, at: time)
+            #expect(try await store.noteTaintRuns(id: "clip") == initialTaint)
+            _ = try await store.undoChangeSet(id: restored, at: time)
+            #expect(try await store.noteBody(id: "clip") == edited)
         }
     }
 

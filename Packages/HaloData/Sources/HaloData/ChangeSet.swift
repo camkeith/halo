@@ -261,7 +261,9 @@ enum ChangeJournal {
     static func markOwn(
         _ db: Database, noteID: String, start: Int, end: Int, author: ChangeAuthor, createdAt: String
     ) throws -> String {
-        guard author == .owner else { throw StoreError.invalidJournal }
+        guard author == .owner, try !VaultImportNote.isClipping(db, noteID: noteID) else {
+            throw StoreError.invalidJournal
+        }
         guard
             let row = try Row.fetchOne(
                 db, sql: "SELECT body, current_version_id FROM note WHERE id = ?", arguments: [noteID])

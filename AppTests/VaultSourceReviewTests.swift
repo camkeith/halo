@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloData
 import Testing
 
 @testable import Halo
@@ -60,6 +61,45 @@ import Testing
                 #expect(replacement.objectID != entry.objectID)
             }
         }
+    }
+
+    @Test func verifiedTrustBindsExactBytesAndExcludesClippings() async throws {
+        let resolved = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(resolved) }
+        let base = URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let picked = base.appending(path: "Picked", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let owned = picked.appending(path: "Owned.md")
+        let original = Data("My note".utf8)
+        try original.write(to: owned)
+        let clipping = "---\nsource: https://example.com\n---\nClipped text"
+        try Data(clipping.utf8).write(to: picked.appending(path: "Clip.md"))
+        let library = base.appending(path: "Library", directoryHint: .isDirectory)
+        let store = LocalStore(root: library, keys: MemoryKeyStore())
+        try await store.open()
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let root = try VaultRoot(picked: picked, protecting: [library])
+        let review = try VaultSourceReview.prepare(in: root, taken: [], byteBudget: 256)
+        try Data("My edit".utf8).write(to: owned)
+        #expect(throws: VaultSourceReview.RevalidationError.sourceChanged) {
+            try review.verify(trustingText: true)
+        }
+        try original.write(to: owned)
+        let batch = try review.verify(trustingText: true)
+        let now = Date()
+        try await store.beginVaultImport(sourceID: review.sourceID, at: now)
+        for note in batch.notes { try await store.importVaultNote(note, at: now) }
+        try await store.finishVaultImport(sourceID: review.sourceID)
+        let ownID = try #require(review.entries["Owned.md"]?.objectID)
+        let clipID = try #require(review.entries["Clip.md"]?.objectID)
+        #expect(try await store.noteTaintRuns(id: ownID).isEmpty)
+        #expect(
+            try await store.noteTaintRuns(id: clipID) == [
+                .init(start: 0, end: clipping.utf16.count, label: .thirdParty)
+            ])
+        await store.close()
     }
 
     @Test func revalidationRejectsSameSizeEditsAndNewFiles() throws {

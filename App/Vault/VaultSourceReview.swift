@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloData
 import HaloNotes
 
 /// Read-only input to import review. Each accepted path is bound to the bytes read from the picked root.
@@ -14,6 +15,11 @@ nonisolated struct VaultSourceReview: Sendable {
         let targetRange: NSRange
         /// Nil is explicitly unresolved. Never look up a library title for this occurrence.
         let targetNoteID: String?
+    }
+
+    struct VerifiedBatch: Sendable {
+        let notes: [VaultImportNote]
+        let payloads: [String: Data]
     }
 
     let preparation: VaultPreparation
@@ -96,6 +102,32 @@ nonisolated struct VaultSourceReview: Sendable {
         return VaultSourceReview(
             preparation: preparation, entries: entries, occurrences: occurrences, root: root, inventory: inventory,
             fingerprints: fingerprints.filter { accepted.contains($0.key) })
+    }
+
+    /// Resolve consent only after checking the complete reviewed batch.
+    func verify(trustingText: Bool) throws -> VerifiedBatch {
+        let payloads = try revalidate()
+        let notes = try preparation.notes.map { note in
+            try Task.checkCancellation()
+            guard let entry = entries[note.path], let links = occurrences[note.path] else {
+                throw RevalidationError.sourceChanged
+            }
+            return try VaultImportNote(
+                sourceID: sourceID, entryID: entry.entryID, noteID: entry.objectID, title: note.title,
+                body: note.body, folders: Array(VaultPathPolicy.components(note.path).dropLast()),
+                clipping: Self.isClipping(note.body), trustedText: trustingText,
+                occurrences: links.map { .init(targetRange: $0.targetRange, targetNoteID: $0.targetNoteID) })
+        }
+        return VerifiedBatch(notes: notes, payloads: payloads)
+    }
+
+    private static func isClipping(_ body: String) -> Bool {
+        FrontMatterReader.read(body).contains { property in
+            guard property.nameKey == "source", case .scalar(let value) = property.value,
+                let url = URLComponents(string: value), let scheme = url.scheme?.lowercased()
+            else { return false }
+            return (scheme == "https" || scheme == "http") && url.host?.isEmpty == false
+        }
     }
 
     /// Returns the exact reviewed payloads for staging. Read each through the retained

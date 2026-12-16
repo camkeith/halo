@@ -3,10 +3,15 @@ import GRDB
 import HaloCore
 
 /// One reviewed entry. IDs come from the live review, never from imported front matter.
-struct VaultImportNote: Sendable {
-    struct Occurrence: Sendable {
+public struct VaultImportNote: Sendable {
+    public struct Occurrence: Sendable {
         let targetRange: NSRange
         let targetNoteID: String?
+
+        public init(targetRange: NSRange, targetNoteID: String?) {
+            self.targetRange = targetRange
+            self.targetNoteID = targetNoteID
+        }
     }
 
     let sourceID: String
@@ -16,7 +21,29 @@ struct VaultImportNote: Sendable {
     let body: String
     let folders: [String]
     let clipping: Bool
+    let trustedText: Bool
     let occurrences: [Occurrence]
+
+    public init(
+        sourceID: String, entryID: String, noteID: String, title: String, body: String, folders: [String],
+        clipping: Bool, trustedText: Bool = false, occurrences: [Occurrence]
+    ) {
+        self.sourceID = sourceID
+        self.entryID = entryID
+        self.noteID = noteID
+        self.title = title
+        self.body = body
+        self.folders = folders
+        self.clipping = clipping
+        self.trustedText = trustedText
+        self.occurrences = occurrences
+    }
+
+    static func isClipping(_ db: Database, noteID: String) throws -> Bool {
+        guard try db.tableExists("source_item") else { return false }
+        return try Bool.fetchOne(db, sql: "SELECT clipping FROM source_item WHERE note_id = ?", arguments: [noteID])
+            == true
+    }
 
     /// A nil map is a native version. An empty map is an imported version without live targets.
     static func targets(_ db: Database, versionID: String?) throws -> [NSRange: String]? {
@@ -61,7 +88,10 @@ struct VaultImportNote: Sendable {
         throws
     {
         let folderID = try Folders.resolveImportPath(db, components: folders, createdAt: stamp)
-        let runs = body.isEmpty ? [] : [TaintRun(start: 0, end: body.utf16.count, label: .thirdParty)]
+        let provenance: TaintLabel = trustedText && !clipping ? .firstParty : .thirdParty
+        let runs =
+            body.isEmpty || provenance == .firstParty
+            ? [] : [TaintRun(start: 0, end: body.utf16.count, label: provenance)]
         _ = try ChangeJournal.createNote(
             db, title: title, body: body, createdAt: stamp, runs: runs, folderID: folderID, indexedAt: stamp,
             noteID: noteID)
@@ -74,7 +104,7 @@ struct VaultImportNote: Sendable {
         else { throw StoreError.invalidJournal }
         try db.execute(
             sql: "INSERT INTO source_version (version_id, note_id, provenance) VALUES (?, ?, ?)",
-            arguments: [version, noteID, Data(TaintLabel.thirdParty.rawValue.utf8)])
+            arguments: [version, noteID, Data(provenance.rawValue.utf8)])
         for (ordinal, decision) in decisions.enumerated() {
             let (link, target) = decision
             let committed = try String.fetchOne(
@@ -95,16 +125,16 @@ struct VaultImportNote: Sendable {
     }
 }
 
-struct VaultImportStatus: Sendable, Equatable {
-    let sourceID: String
-    let complete: Bool
-    let noteCount: Int
-    let assetCount: Int
+public struct VaultImportStatus: Sendable, Equatable {
+    public let sourceID: String
+    public let complete: Bool
+    public let noteCount: Int
+    public let assetCount: Int
 }
 
 extension LocalStore {
     /// Begin once for a newly reviewed batch. Live retries only submit entries.
-    func beginVaultImport(sourceID: String, at time: Date) async throws {
+    public func beginVaultImport(sourceID: String, at time: Date) async throws {
         try await exclusive {
             try Task.checkCancellation()
             try await self.writeNote { db in
@@ -117,7 +147,7 @@ extension LocalStore {
         }
     }
 
-    func finishVaultImport(sourceID: String) async throws {
+    public func finishVaultImport(sourceID: String) async throws {
         try await exclusive {
             try Task.checkCancellation()
             try await self.writeNote { db in
@@ -131,7 +161,7 @@ extension LocalStore {
 
     /// At launch, before any new review, incomplete rows are interrupted imports.
     /// Show committed counts only. No live review or directory access survives relaunch.
-    func vaultImportStatuses() async throws -> [VaultImportStatus] {
+    public func vaultImportStatuses() async throws -> [VaultImportStatus] {
         try await exclusive {
             try await self.read { db in
                 try Row.fetchAll(
@@ -152,7 +182,7 @@ extension LocalStore {
     }
 
     /// One cancellation boundary per entry. A retry with the same review skips committed members.
-    func importVaultNote(_ note: VaultImportNote, at time: Date) async throws {
+    public func importVaultNote(_ note: VaultImportNote, at time: Date) async throws {
         try await exclusive {
             guard let indexer = self.noteIndexer else { throw StoreError.invalidJournal }
             try await self.requireNotesWriteAccess()
