@@ -81,18 +81,36 @@ import Testing
             let stage = try root.makeStaging()
             try VaultSnapshotWriter.write(
                 [("Work/Today.md", Data("See [[Plan]].\n".utf8))], history: nil, into: stage.root)
-            try root.publish(stage: stage.name, as: "Vault")
+            try root.publish(stage: stage, as: "Vault")
             let text = try String(contentsOf: pick.appending(path: "Vault/Work/Today.md"), encoding: .utf8)
             #expect(text == "See [[Plan]].\n")
             #expect(!FileManager.default.fileExists(atPath: pick.appending(path: stage.name).path))
             let again = try root.makeStaging()
             try VaultSnapshotWriter.write([("Work/Today.md", Data("other\n".utf8))], history: nil, into: again.root)
-            #expect(throws: VaultPathError.invalidPath) { try root.publish(stage: again.name, as: "Vault") }
+            #expect(throws: VaultPathError.invalidPath) { try root.publish(stage: again, as: "Vault") }
             #expect(
                 try String(contentsOf: pick.appending(path: "Vault/Work/Today.md"), encoding: .utf8)
                     == "See [[Plan]].\n")
             #expect(FileManager.default.fileExists(atPath: pick.appending(path: again.name).path))
             #expect(try String(contentsOf: outside, encoding: .utf8) == "sentinel\n")
+        }
+    }
+
+    @Test func publishRefusesAReplacementStagingDirectory() throws {
+        try fixture { base in
+            let root = try VaultRoot(picked: base, protecting: [])
+            let stage = try root.makeStaging()
+            let replacement = try root.makeStaging()
+            for directory in [stage, replacement] {
+                try VaultSnapshotWriter.write([("Today.md", Data("original\n".utf8))], into: directory.root)
+            }
+            let stagePath = base.appending(path: stage.name)
+            try FileManager.default.moveItem(at: stagePath, to: base.appending(path: "Moved"))
+            try FileManager.default.moveItem(at: base.appending(path: replacement.name), to: stagePath)
+
+            #expect(throws: VaultPathError.unsupportedObject) { try root.publish(stage: stage, as: "Vault") }
+            #expect(!FileManager.default.fileExists(atPath: base.appending(path: "Vault").path))
+            #expect(FileManager.default.fileExists(atPath: stagePath.appending(path: "Today.md").path))
         }
     }
 

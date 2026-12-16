@@ -51,6 +51,16 @@ nonisolated final class VaultRoot: Sendable {
         fileprivate(set) var skipped: [String] = []
     }
 
+    struct Staging: Sendable {
+        let name: String
+        let root: VaultRoot
+
+        fileprivate init(name: String, root: VaultRoot) {
+            self.name = name
+            self.root = root
+        }
+    }
+
     enum ScanError: Error { case limitExceeded }
 
     /// Metadata only. Reopen payloads through withReadableFile after planning.
@@ -172,30 +182,33 @@ nonisolated final class VaultRoot: Sendable {
 
     /// Makes a completed staging directory the visible generation. The name must be absent.
     /// An existing entry is left untouched, including when this loses a race to create it.
-    func publish(stage name: String, as visible: String) throws {
-        guard !staging, name.hasPrefix(".halo-vault-stage-"), VaultNameAllocator.isPortable(visible),
+    func publish(stage: Staging, as visible: String) throws {
+        guard !staging, stage.root.boundary == boundary, VaultNameAllocator.isPortable(visible),
             visible != VaultSnapshotWriter.historyDirectory, visible != VaultGenerationManifest.fileName
         else { throw VaultPathError.invalidPath }
         try Self.withoutMaterializing {
-            let stageDir = try openChildDirectory(name, in: directory)
+            let stageDir = try openChildDirectory(stage.name, in: directory)
+            guard Identity(try Self.status(stageDir)) == stage.root.identity else {
+                throw VaultPathError.unsupportedObject
+            }
             let manifest = try metadata(VaultGenerationManifest.fileName, in: stageDir)
             try requireOrdinaryFile(manifest)
             if (try? metadata(visible, in: directory)) != nil { throw VaultPathError.invalidPath }
-            guard renameatx_np(directory.fd, name, directory.fd, visible, UInt32(RENAME_EXCL)) == 0 else {
+            guard renameatx_np(directory.fd, stage.name, directory.fd, visible, UInt32(RENAME_EXCL)) == 0 else {
                 throw VaultPathError.io
             }
         }
     }
 
     /// Create a new private directory, never adopt or overwrite an existing entry.
-    func makeStaging(in parentPath: String? = nil) throws -> (name: String, root: VaultRoot) {
+    func makeStaging(in parentPath: String? = nil) throws -> Staging {
         try Self.withoutMaterializing {
             let parent = try parentPath.map { try walk(VaultPathPolicy.components($0)) } ?? directory
             let name = ".halo-vault-stage-\(UUID().uuidString.lowercased())"
             let opened = try createPrivateDirectory(name, in: parent)
-            return (
-                name,
-                try VaultRoot(
+            return Staging(
+                name: name,
+                root: try VaultRoot(
                     opened, boundary: boundary, protecting: protectedDirectories, staging: true, inspectFlags: flags)
             )
         }
