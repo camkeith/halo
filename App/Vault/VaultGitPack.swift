@@ -187,17 +187,17 @@ public nonisolated enum VaultGitPack {
     }
 }
 
-private func uint32(_ value: UInt32) -> Data {
+private nonisolated func uint32(_ value: UInt32) -> Data {
     var big = value.bigEndian
     return withUnsafeBytes(of: &big) { Data($0) }
 }
 
-private func uint64(_ value: UInt64) -> Data {
+private nonisolated func uint64(_ value: UInt64) -> Data {
     var big = value.bigEndian
     return withUnsafeBytes(of: &big) { Data($0) }
 }
 
-private func typeAndSize(code: UInt8, size: Int) -> Data {
+private nonisolated func typeAndSize(code: UInt8, size: Int) -> Data {
     var size = size
     var bytes: [UInt8] = []
     var first = (code & 0x07) << 4 | UInt8(size & 0x0F)
@@ -213,7 +213,7 @@ private func typeAndSize(code: UInt8, size: Int) -> Data {
     return Data(bytes)
 }
 
-private func zlib(_ source: Data) throws -> Data {
+private nonisolated func zlib(_ source: Data) throws -> Data {
     let raw: Data
     if source.isEmpty {
         raw = Data([0x03, 0x00])
@@ -227,7 +227,7 @@ private func zlib(_ source: Data) throws -> Data {
     return wrapped
 }
 
-private func deflate(_ source: Data) throws -> Data {
+private nonisolated func deflate(_ source: Data) throws -> Data {
     var capacity = source.count + 64
     for _ in 0..<12 {
         var destination = Data(count: capacity)
@@ -245,7 +245,7 @@ private func deflate(_ source: Data) throws -> Data {
     throw VaultGitPackError.compressionFailed
 }
 
-private func adler32(_ data: Data) -> UInt32 {
+private nonisolated func adler32(_ data: Data) -> UInt32 {
     var a: UInt32 = 1
     var b: UInt32 = 0
     for byte in data {
@@ -255,7 +255,7 @@ private func adler32(_ data: Data) -> UInt32 {
     return (b << 16) | a
 }
 
-private enum CRC32 {
+private nonisolated enum CRC32 {
     static func hash(_ data: Data) -> UInt32 {
         var crc: UInt32 = 0xFFFF_FFFF
         for byte in data {
@@ -269,7 +269,7 @@ private enum CRC32 {
     }
 }
 
-private func index(_ records: [(id: Data, crc: UInt32, offset: UInt64)], packChecksum: Data) -> Data {
+private nonisolated func index(_ records: [(id: Data, crc: UInt32, offset: UInt64)], packChecksum: Data) -> Data {
     let sorted = records.sorted { $0.id.lexicographicallyPrecedes($1.id) }
     var counts = [Int](repeating: 0, count: 256)
     for record in sorted { counts[Int(record.id[0])] += 1 }
