@@ -190,6 +190,9 @@ struct ShippingRelocationSource {
         let transient = Set(["Exports.tmp", "halo.db-shm", "halo.db-journal"])
         let included = Set(snapshotInputs.keys).union(audioDirectories.keys)
         guard Set(try Self.names(in: root)).subtracting(transient) == included else { throw StoreError.invalidPath }
+        // The name is transient only while it is a retired journal. A hot journal, a link, or a second
+        // name for the database means the directory changed after the inventory.
+        try refuseHotJournal()
         _ = try Self.fileGeneration(of: "halo.db-shm", in: root)
         var exports = stat()
         if fstatat(root, "Exports.tmp", &exports, AT_SYMLINK_NOFOLLOW) == 0 {
@@ -235,6 +238,7 @@ struct ShippingRelocationSource {
 
     /// Includes optional inputs that were absent at inventory. Legacy writer quiescence remains required.
     func validateSnapshotInputs() throws {
+        try refuseHotJournal()
         for name in ["halo.db", "halo.db-wal", "recovery.bin"] {
             let current = try Self.fileGeneration(of: name, in: lease.library.fileDescriptor)
             guard current == snapshotInputs[name] else { throw StoreError.invalidPath }
@@ -271,6 +275,13 @@ struct ShippingRelocationSource {
         }
         guard let generation = FileGeneration(info) else { throw StoreError.invalidPath }
         return generation
+    }
+
+    /// A missing or zeroed journal is not part of the copy. A hot journal, a link, or a hard link is refused.
+    private func refuseHotJournal() throws {
+        guard try !Self.journalIsHot("halo.db-journal", in: lease.library.fileDescriptor) else {
+            throw StoreError.invalidPath
+        }
     }
 
     /// SQLite's rollback-journal magic. A header of zeros is a journal secure-delete has already retired.
