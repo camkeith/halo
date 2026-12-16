@@ -61,7 +61,7 @@ import Testing
         #expect(try Data(contentsOf: fixture.databaseURL) == before)
     }
 
-    @Test func missingRecoveryFileIsSealedFromTheSameKeys() async throws {
+    @Test func onlyExplicitReissueReplacesAMissingRecoveryFile() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
@@ -75,9 +75,13 @@ import Testing
         let again = fixture.store()
         try await again.open()
         #expect(try await again.dictationRawText(id: id) == "kept")
+        #expect(!FileManager.default.fileExists(atPath: fixture.recoveryURL.path))
+        #expect(try await again.vaultRecoveryStatus() == .unconfirmedWithoutPendingKey)
         #expect(await fixture.keys.databaseKey() == databaseKey)
         #expect(await fixture.keys.audioKey() == audioKey)
-        let secret = try #require(await fixture.keys.recoverySecret())
+        let key = try await again.reissueVaultRecovery()
+        let secret = try RecoverySecret.decode(key)
+        #expect(await fixture.keys.recoverySecret() == secret)
         let envelope = try Data(contentsOf: fixture.recoveryURL)
         let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
         #expect(opened.database == databaseKey)

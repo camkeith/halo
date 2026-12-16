@@ -368,7 +368,7 @@ public actor LocalStore {
             guard self.pool != nil, let databaseKey = self.databaseKey, let audioKey = self.audioKey else {
                 return .locked
             }
-            guard let envelope = try self.readRecoveryEnvelope() else { return .unconfirmedWithoutPendingKey }
+            guard let envelope = try self.availableRecoveryEnvelope() else { return .unconfirmedWithoutPendingKey }
             let confirmed = try await self.read { db in
                 try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
             }
@@ -397,6 +397,55 @@ public actor LocalStore {
                 try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: audioKey)
             }
             try await self.keys?.retireRecoverySecret(matching: secret)
+        }
+    }
+
+    /// Offers the pending key when it opens the current envelope for the live library.
+    public func pendingVaultRecoveryKey() async throws -> String? {
+        try await exclusive {
+            guard self.pool != nil, let databaseKey = self.databaseKey, let audioKey = self.audioKey,
+                let envelope = try self.availableRecoveryEnvelope(), let secret = try await self.keys?.recoverySecret(),
+                let recovered = try? RecoverySecret.open(envelope: envelope, secret: secret),
+                recovered.database == databaseKey, recovered.audio == audioKey
+            else { return nil }
+            let confirmed = try await self.read { db in
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+            }
+            return confirmed ? nil : RecoverySecret.text(from: secret)
+        }
+    }
+
+    /// Explicitly replaces an unavailable recovery envelope while keeping the open library's keys.
+    public func reissueVaultRecovery() async throws -> String {
+        try await exclusive {
+            guard self.pool != nil, let keys = self.keys, let databaseKey = self.databaseKey,
+                let audioKey = self.audioKey
+            else { throw StoreError.notOpen }
+            if let current = try self.availableRecoveryEnvelope() {
+                let confirmed = try await self.read { db in
+                    try VaultRecoveryConfirmation.verifies(in: db, envelope: current, audioKey: audioKey)
+                }
+                guard !confirmed else { throw StoreError.conflict }
+                if let pending = try await keys.recoverySecret(),
+                    let recovered = try? RecoverySecret.open(envelope: current, secret: pending),
+                    recovered.database == databaseKey, recovered.audio == audioKey
+                {
+                    throw StoreError.conflict
+                }
+            }
+            try await self.read { db in
+                try Self.validateRecoveryEvidence(in: db, audioKey: audioKey)
+            }
+            var secret = try RecoverySecret.random()
+            defer { secret.resetBytes(in: secret.startIndex..<secret.endIndex) }
+            let replacement = try RecoverySecret.seal(databaseKey: databaseKey, audioKey: audioKey, secret: secret)
+            let verified = try RecoverySecret.open(envelope: replacement, secret: secret)
+            guard verified.database == databaseKey, verified.audio == audioKey else { throw StoreError.wrongKey }
+            // An interruption here leaves the old envelope active. After the atomic replacement, the new pending
+            // key opens the new envelope and can be shown again until the owner confirms it.
+            try await keys.saveRecoverySecret(secret)
+            try self.writePrivate(replacement, to: self.recoveryURL)
+            return RecoverySecret.text(from: secret)
         }
     }
 
@@ -1074,6 +1123,14 @@ public actor LocalStore {
         return data
     }
 
+    private func availableRecoveryEnvelope() throws -> Data? {
+        do {
+            return try readRecoveryEnvelope()
+        } catch StoreError.wrongRecoverySecret {
+            return nil
+        }
+    }
+
     private func retryVaultRecoveryRetirement() async {
         do {
             guard let keys, let databaseKey, let audioKey, let envelope = try readRecoveryEnvelope() else { return }
@@ -1094,7 +1151,7 @@ public actor LocalStore {
         guard let keys else { throw StoreError.notOpen }
         guard let envelope = try readRecoveryEnvelope() else { throw StoreError.wrongRecoverySecret }
         let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
-        try validateRecoveryCandidate(databaseKey: opened.database, audioKey: opened.audio, envelope: envelope)
+        try validateRecoveryCandidate(databaseKey: opened.database, audioKey: opened.audio)
         try await keys.installRecoveredKeys(database: opened.database, audio: opened.audio)
         try await openNow()
         if migrationTarget == nil {
@@ -1105,7 +1162,7 @@ public actor LocalStore {
         }
     }
 
-    private func validateRecoveryCandidate(databaseKey: Data, audioKey: Data, envelope: Data) throws {
+    private func validateRecoveryCandidate(databaseKey: Data, audioKey: Data) throws {
         guard fileManager.fileExists(atPath: databaseURL.path) else { throw StoreError.recoveryRequired }
         if try headerIsPlaintext() { throw StoreError.plaintextDatabase }
         var configuration = Configuration()
@@ -1120,26 +1177,23 @@ public actor LocalStore {
                 guard try db.tableExists("recording"), try db.tableExists("grdb_migrations"),
                     try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM grdb_migrations") ?? 0 > 0
                 else { throw StoreError.wrongKey }
-                if try db.tableExists("vault_recovery_confirmation"),
-                    try Int.fetchOne(db, sql: "SELECT singleton FROM vault_recovery_confirmation") != nil,
-                    try !VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
-                {
-                    throw StoreError.wrongKey
-                }
-                for table in ["recording", "ask_blob"] where try db.tableExists(table) {
-                    guard
-                        let wrapped = try Data.fetchOne(db, sql: "SELECT wrapped_file_key FROM \(table) LIMIT 1")
-                    else { continue }
-                    guard var fileKey = try? Self.unwrap(wrapped, audioKey: audioKey) else {
-                        throw StoreError.wrongKey
-                    }
-                    defer { fileKey.resetBytes(in: fileKey.startIndex..<fileKey.endIndex) }
-                    guard fileKey.count == 32 else { throw StoreError.wrongKey }
-                }
+                try Self.validateRecoveryEvidence(in: db, audioKey: audioKey)
             }
             try candidate.close()
         } catch let error as DatabaseError where Self.isNotADatabase(error) {
             throw StoreError.wrongKey
+        }
+    }
+
+    private static func validateRecoveryEvidence(in db: Database, audioKey: Data) throws {
+        guard try VaultRecoveryConfirmation.audioKeyMatches(in: db, envelope: nil, audioKey: audioKey) != false
+        else { throw StoreError.wrongKey }
+        for table in ["recording", "ask_blob"] where try db.tableExists(table) {
+            guard let wrapped = try Data.fetchOne(db, sql: "SELECT wrapped_file_key FROM \(table) LIMIT 1")
+            else { continue }
+            guard var fileKey = try? Self.unwrap(wrapped, audioKey: audioKey) else { throw StoreError.wrongKey }
+            defer { fileKey.resetBytes(in: fileKey.startIndex..<fileKey.endIndex) }
+            guard fileKey.count == 32 else { throw StoreError.wrongKey }
         }
     }
 
@@ -1849,7 +1903,7 @@ public actor LocalStore {
         if let storedDatabase, let storedAudio {
             keyDB = storedDatabase
             keyAudio = storedAudio
-            sealRecovery = !recoveryExists
+            sealRecovery = !databaseExists
         } else {
             keyDB = try randomBytes(32)
             keyAudio = try randomBytes(32)

@@ -3,6 +3,69 @@ import HaloData
 import Testing
 
 @Suite struct VaultRecoveryTests {
+    @Test func reissueRecoversAnInterruptedPendingSaveWithoutOverwritingAvailableKeys() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let originalKey = try #require(await fixture.keys.recoverySecret())
+        let oldBackupEnvelope = try Data(contentsOf: fixture.recoveryURL)
+        await #expect(throws: StoreError.conflict) { try await store.reissueVaultRecovery() }
+
+        // Simulate termination after saving a pending replacement but before publishing its envelope.
+        await fixture.keys.saveRecoverySecret(Data(repeating: 1, count: 16))
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await reopened.pendingVaultRecoveryKey() == nil)
+        #expect(try Data(contentsOf: fixture.recoveryURL) == oldBackupEnvelope)
+
+        let key = try await reopened.reissueVaultRecovery()
+        let secret = try RecoverySecret.decode(key)
+        let backupKeys = try RecoverySecret.open(envelope: oldBackupEnvelope, secret: originalKey)
+        #expect(throws: StoreError.wrongRecoverySecret) {
+            try RecoverySecret.open(envelope: oldBackupEnvelope, secret: secret)
+        }
+        await reopened.close()
+        try await reopened.open()
+        #expect(try await reopened.vaultRecoveryStatus() == .unconfirmedWithPendingKey)
+        #expect(try await reopened.pendingVaultRecoveryKey() == key)
+        #expect(await fixture.keys.databaseKey() == backupKeys.database)
+        #expect(await fixture.keys.audioKey() == backupKeys.audio)
+        try await reopened.confirmVaultRecovery(key: key)
+        #expect(try await reopened.pendingVaultRecoveryKey() == nil)
+        await #expect(throws: StoreError.conflict) { try await reopened.reissueVaultRecovery() }
+    }
+
+    @Test func restoringAnUnconfirmedCopyKeepsItsVersionsAndAttachments() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let date = Date()
+        let note = try await store.createNote(title: "Restore", body: "first", at: date)
+        let version = try #require(try await store.noteVersionID(id: note))
+        let bytes = Data("%PDF-1.7 fixture".utf8)
+        let name = try await store.addAttachment(
+            noteID: note, name: "source.pdf", contentType: "application/pdf", data: bytes, taint: .thirdParty, at: date)
+        let body = "second ![[\(name)]]"
+        try await store.commitNote(id: note, title: nil, body: body, author: .owner, at: date.addingTimeInterval(1))
+        let key = try #require(await fixture.keys.recoverySecret())
+        let copied = fixture.support.appending(path: "copied")
+        await store.close()
+        try FileManager.default.copyItem(at: fixture.root, to: copied)
+        let freshKeys = MemoryKeyStore()
+        let restored = LocalStore(root: copied, keys: freshKeys)
+        await #expect(throws: StoreError.recoveryRequired) { try await restored.open() }
+        try await restored.unlock(secret: key)
+        #expect(try await restored.vaultRecoveryStatus() == .confirmed)
+        #expect(try await restored.noteBody(id: note) == body)
+        #expect(try await restored.noteVersionText(versionID: version) == "first")
+        #expect(try await restored.attachmentData(name: name)?.data == bytes)
+        #expect(await freshKeys.recoverySecret() == nil)
+    }
+
     @Test func aMissingDatabaseDoesNotReplaceKeysOrCreateALibrary() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

@@ -119,9 +119,9 @@ import Testing
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let keys = LeaseProbeKeys()
-        let seed = LocalStore(root: fixture.root, keys: keys, migrationTarget: "v5-personalization")
-        try await seed.open()
-        await seed.close()
+        try FileManager.default.createDirectory(
+            at: fixture.root.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try privateDirectory(fixture.root)
         #expect(!FileManager.default.fileExists(atPath: fixture.recoveryURL.path))
         let store = participatingStore(fixture, keys: keys)
         await keys.refuseRecoverySeal()
@@ -141,6 +141,7 @@ import Testing
         try afterFailedUnlock.finish()
         try await store.open()
         #expect(await store.pool != nil)
+        #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithoutPendingKey)
         await store.close()
     }
 

@@ -23,16 +23,19 @@ enum VaultRecoveryConfirmation {
     }
 
     static func verifies(in db: Database, envelope: Data, audioKey: Data) throws -> Bool {
+        try audioKeyMatches(in: db, envelope: envelope, audioKey: audioKey) == true
+    }
+
+    static func audioKeyMatches(in db: Database, envelope: Data?, audioKey: Data) throws -> Bool? {
         guard try db.tableExists("vault_recovery_confirmation"),
             let row = try Row.fetchOne(
                 db, sql: "SELECT envelope_digest, proof FROM vault_recovery_confirmation WHERE singleton = 1")
-        else { return false }
-        let digest = Data(SHA256.hash(data: envelope))
+        else { return nil }
         let storedDigest: Data = row["envelope_digest"]
         let proof: Data = row["proof"]
-        return digest == storedDigest
-            && HMAC<SHA256>.isValidAuthenticationCode(
-                proof, authenticating: message(digest), using: SymmetricKey(data: audioKey))
+        if let envelope, Data(SHA256.hash(data: envelope)) != storedDigest { return false }
+        return HMAC<SHA256>.isValidAuthenticationCode(
+            proof, authenticating: message(storedDigest), using: SymmetricKey(data: audioKey))
     }
 
     private static func message(_ digest: Data) -> Data {
