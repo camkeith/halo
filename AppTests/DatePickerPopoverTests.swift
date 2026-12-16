@@ -37,7 +37,8 @@ import Testing
         #expect(rig.editedText == "")
     }
 
-    @Test func returnOpensStartAndTypingTomorrowCommitsWithItsTime() async throws {
+    @Test(arguments: [("tomorrow", 0), ("tomorrow 3:07pm", 7)])
+    func returnOpensStartAndTypingTomorrowCommitsWithItsTime(_ text: String, _ minute: Int) async throws {
         let host = PickerHost()
         host.focusStartOnOpen = true
         let rig = try await PickerRig(host: host)
@@ -52,12 +53,13 @@ import Testing
         #expect(field.currentEditor() === picker.firstResponder)
         #expect(field.accessibilityLabel() == "Type a date")
         #expect(field.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
-        for character in "tomorrow" {
+        for character in text {
             picker.sendEvent(Key.character(String(character)).event(in: picker))
         }
+        try #require((field.currentEditor() as? NSTextView)?.string == text)
         #expect(host.startWrites == 0)
         picker.sendEvent(Key.returnKey.event(in: picker))
-        try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, 0) }
+        try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, minute) }
         #expect(host.startWrites == 1)
     }
 
