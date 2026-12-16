@@ -77,8 +77,14 @@ import Testing
         defer { f.remove() }
         try await f.publish("Before")
         let stage = try f.stage("After")
-        await #expect(throws: Stop.interrupted) {
-            try await f.target(stop: stop).publish(stage: stage, generation: f.store.vaultExportGeneration())
+        if stop == .prepared {
+            await #expect(throws: Stop.interrupted) {
+                try await f.target(stop: stop).publish(stage: stage, generation: f.store.vaultExportGeneration())
+            }
+        } else {
+            await #expect(throws: VaultPublication.InstalledNeedsRecovery.self) {
+                try await f.target(stop: stop).publish(stage: stage, generation: f.store.vaultExportGeneration())
+            }
         }
         await f.store.close()
         try await f.store.open()
@@ -181,7 +187,7 @@ import Testing
         defer { f.remove() }
         try await f.publish("Before")
         let stage = try f.stage("After")
-        await #expect(throws: Stop.interrupted) {
+        await #expect(throws: VaultPublication.InstalledNeedsRecovery.self) {
             try await f.target(stop: .installed).publish(stage: stage, generation: f.store.vaultExportGeneration())
         }
         let hidden = f.base.appending(path: stage.name)
@@ -212,6 +218,29 @@ import Testing
         await #expect(throws: VaultExportError.receiptConflict) { try await f.target().recover() }
         #expect(try Data(contentsOf: file) == Data("edited".utf8))
         #expect(!FileManager.default.fileExists(atPath: f.output.path))
+        await f.store.close()
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationAfterInstallFinishesAndPromotes(_ replacing: Bool) async throws {
+        let f = try await Fixture()
+        defer { f.remove() }
+        if replacing { try await f.publish("Before") }
+        let stage = try f.stage("After")
+        let target = try VaultPublication(store: f.store, root: f.root, visible: "Vault", kind: .markdown) { step in
+            if step == .installed { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let token = try await f.store.vaultExportGeneration()
+        let job = Task {
+            try await target.publish(stage: stage, generation: token, waitForWork: { try Task.checkCancellation() })
+        }
+        try await job.value
+        #expect(job.isCancelled)
+        try f.verify("After")
+        #expect(!FileManager.default.fileExists(atPath: f.base.appending(path: stage.name).path))
+        // No recovery call. The next publish requires the previous receipt to be promoted already.
+        try await f.publish("Next")
+        try f.verify("Next")
         await f.store.close()
     }
 

@@ -19,6 +19,9 @@ nonisolated struct VaultPublication: Sendable {
     private let destination: String
     private static let active = OSAllocatedUnfairLock(initialState: Set<String>())
 
+    /// The rename succeeded, so a failure now requires receipt-based recovery on repick.
+    struct InstalledNeedsRecovery: Error {}
+
     enum Step: Sendable, Equatable { case prepared, installed, retired }
     private let checkpoint: @Sendable (Step) async throws -> Void
 
@@ -126,6 +129,7 @@ nonisolated struct VaultPublication: Sendable {
     ) async throws {
         try claim()
         defer { release() }
+        let installed = OSAllocatedUnfairLock(initialState: false)
         var prepared = false
         do {
             let pair = try await store.vaultExportReceipts(exportID: exportID, kind: kind)
@@ -168,14 +172,16 @@ nonisolated struct VaultPublication: Sendable {
                 try await store.publishVaultExport(generation: token) {
                     if let expiresAt, now() >= expiresAt { throw VaultExportError.invalidated }
                     try root.install(stage, as: visible, replacing: old)
+                    installed.withLock { $0 = true }
                     #if DEBUG
-                        let installed = ContinuousClock.now
-                        observer?(.exchange(at: installed))
-                        observer?(.count(.published, 1, at: installed))
+                        let instant = ContinuousClock.now
+                        observer?(.exchange(at: instant))
+                        observer?(.count(.published, 1, at: instant))
                     #endif
                 }
             } catch {
                 // A failed commit can follow a successful rename. Never remove the outgoing tree here.
+                if installed.withLock({ $0 }) { throw error }
                 try await cleanup { [self] in
                     if let hidden = try root.managedChild(stage.name),
                         try hidden.directoryStamp() == sealed.binding.tree
@@ -188,17 +194,22 @@ nonisolated struct VaultPublication: Sendable {
             }
             try root.syncDirectory()
             try await checkpoint(.installed)
-            guard let published = try root.managedChild(visible) else { throw VaultExportError.receiptConflict }
-            try await verify(published, against: sealed, waitForWork: waitForWork)
-            VaultWorkTrace.count(.verified)
-            if let previous, old != nil {
-                guard let hidden = try root.managedChild(stage.name) else { throw VaultExportError.receiptConflict }
-                try await retire(hidden, name: stage.name, expected: previous, waitForWork: waitForWork)
-                VaultWorkTrace.count(.retired)
-            }
-            try await checkpoint(.retired)
-            try await store.promoteVaultExport(pending)
+            // Cancellation can no longer undo the rename. Keep the claim, guard and task-local
+            // measurements while finishing independently of the exporting task's cancellation.
+            try await Task {
+                guard let published = try root.managedChild(visible) else { throw VaultExportError.receiptConflict }
+                try await verify(published, against: sealed, waitForWork: waitForWork)
+                VaultWorkTrace.count(.verified)
+                if let previous, old != nil {
+                    guard let hidden = try root.managedChild(stage.name) else { throw VaultExportError.receiptConflict }
+                    try await retire(hidden, name: stage.name, expected: previous, waitForWork: waitForWork)
+                    VaultWorkTrace.count(.retired)
+                }
+                try await checkpoint(.retired)
+                try await store.promoteVaultExport(pending)
+            }.value
         } catch {
+            if installed.withLock({ $0 }) { throw InstalledNeedsRecovery() }
             if !prepared { try await cleanup { [self] in try await discardLive(stage, waitForWork: waitForWork) } }
             throw error
         }

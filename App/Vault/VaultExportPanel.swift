@@ -44,8 +44,10 @@ import HaloData
             }
             let progress = NSAlert()
             progress.messageText = "Exporting to \(selection.folderName)"
+            progress.informativeText =
+                "Cancel stops the export until the new folder is in place. After that, Halo finishes checking the files."
             if selection.includesHistory {
-                progress.informativeText = "Git history is prepared while this Mac is plugged in and idle."
+                progress.informativeText += " Git history is prepared while this Mac is plugged in and idle."
             }
             let indicator = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 220, height: 16))
             indicator.isIndeterminate = true
@@ -79,13 +81,14 @@ import HaloData
         } else {
             alert.messageText = "Export Everything"
             scope =
-                "Halo will write a plaintext JSONL bundle with notes, retained versions, attachments, dictionary entries, snippets, and the dictation text you see, including corrections. Canvas and Base files keep their exact bytes in inert files, and the bundle includes their original names. Audio stays in Halo."
+                "Halo will write a plaintext JSONL bundle with notes, retained versions, attachments, dictionary entries, snippets, and the dictation text you see, including corrections. Canvas and Base files keep their exact bytes in inert files, and the bundle includes their original names. Audio, meetings, and Ask chats stay in Halo."
             history = nil
         }
         alert.informativeText =
             scope
             + "\n\nHalo writes temporary plaintext files in this folder. An interruption can leave hidden copies. "
-            + "Spotlight, backups, and sync services can copy or index this export."
+            + "Spotlight, backups, and sync services can copy or index this export. "
+            + "Replacing this export or deleting notes in Halo won’t erase other copies."
         alert.addButton(withTitle: "Choose Destination…")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
@@ -106,8 +109,15 @@ import HaloData
             }
             return
         case .failure(let error):
-            if error is CancellationError { return }
-            if error is VaultRoot.PossibleRemnants {
+            if error is VaultPublication.InstalledNeedsRecovery {
+                alert.messageText = "Halo wrote the export but couldn’t finish checking it"
+                alert.informativeText =
+                    "The new plaintext folder is visible. A hidden copy of the previous export may remain. "
+                    + "Choose the same location again so Halo can verify its files and finish cleanup."
+            } else if error is CancellationError {
+                alert.messageText = "Export canceled"
+                alert.informativeText = "Halo didn’t install a new export. Earlier copies may still exist."
+            } else if error is VaultRoot.PossibleRemnants {
                 alert.messageText = "An earlier export may have left plaintext files"
                 alert.informativeText =
                     "Halo left unverified files untouched. Show hidden files in Finder (⇧⌘.) to review entries "
