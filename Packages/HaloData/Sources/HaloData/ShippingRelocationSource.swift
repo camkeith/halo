@@ -129,6 +129,9 @@ struct ShippingRelocationSource {
 
         let lease = try ShippingLibraryLease(library)
         let directory = library.fileDescriptor
+        // A closing pool can still truncate the WAL or finish a rollback journal after close returns.
+        // Snapshot the files only once that settles. A change after this returns is still a refusal.
+        try waitForStableFiles(in: directory)
         var files: [String] = []
         var snapshotInputs: [String: FileGeneration] = [:]
         var audioDirectories: [String: AudioDirectory] = [:]
@@ -277,11 +280,66 @@ struct ShippingRelocationSource {
         return generation
     }
 
-    /// A missing or zeroed journal is not part of the copy. A hot journal, a link, or a hard link is refused.
+    /// A missing or zeroed journal is not part of the copy. A journal that is still hot after the
+    /// settle window, or a link, is refused. The header can appear for a moment after the inventory.
     private func refuseHotJournal() throws {
-        guard try !Self.journalIsHot("halo.db-journal", in: lease.library.fileDescriptor) else {
+        guard try Self.journalSettles("halo.db-journal", in: lease.library.fileDescriptor) else {
             throw StoreError.invalidPath
         }
+    }
+
+    /// Two matching reads, 10 ms apart, with no hot journal. The inventory then freezes that picture.
+    /// A file that is still changing when the window ends is inventoried as it is; a later change is still refused.
+    private static func waitForStableFiles(in directory: Int32) throws {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        var previous = try relocationFingerprint(in: directory)
+        while ContinuousClock.now < deadline {
+            usleep(10_000)
+            if try journalIsHot("halo.db-journal", in: directory) {
+                previous = try relocationFingerprint(in: directory)
+                continue
+            }
+            let current = try relocationFingerprint(in: directory)
+            if current == previous { return }
+            previous = current
+        }
+    }
+
+    private static func relocationFingerprint(in directory: Int32) throws -> [String] {
+        var parts: [String] = []
+        for name in try names(in: directory).sorted() {
+            switch name {
+            case "halo.db-shm":
+                break
+            case "halo.db", "halo.db-wal", "recovery.bin", "Exports.tmp", "halo.db-journal":
+                parts.append(name + "\t" + (try fileToken(name, in: directory)))
+            case "Audio", "Staging":
+                guard let child = try ShippingLibraryLease.openDirectory(name, in: directory) else {
+                    parts.append(name + "\tmissing")
+                    continue
+                }
+                var nested: [String] = []
+                for audio in try names(in: child.fileDescriptor).sorted() {
+                    nested.append(audio + "\t" + (try fileToken(audio, in: child.fileDescriptor)))
+                }
+                parts.append(name + "\t" + nested.joined(separator: "\n"))
+            default:
+                parts.append("extra\t" + name)
+            }
+        }
+        return parts
+    }
+
+    private static func fileToken(_ name: String, in directory: Int32) throws -> String {
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            if errno == ENOENT { return "gone" }
+            throw StoreError.fileSystem
+        }
+        let modified = info.st_mtimespec
+        let changed = info.st_ctimespec
+        return
+            "\(info.st_mode) \(info.st_nlink) \(info.st_ino) \(info.st_size) \(modified.tv_sec).\(modified.tv_nsec) \(changed.tv_sec).\(changed.tv_nsec)"
     }
 
     /// SQLite's rollback-journal magic. A header of zeros is a journal secure-delete has already retired.
