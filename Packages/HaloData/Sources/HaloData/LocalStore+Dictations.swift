@@ -1182,7 +1182,7 @@ extension LocalStore {
         ]
     }
 
-    private static func dictationStartDate(_ row: Row) throws -> Date {
+    static func dictationStartDate(_ row: Row) throws -> Date {
         guard let second = StoreTime.date(from: row["created_at"]) else { throw StoreError.fileSystem }
         let fraction: TimeInterval? = row["created_at_fraction"]
         return second.addingTimeInterval(fraction ?? 0)

@@ -94,6 +94,8 @@ Publish a v1 field and eligibility matrix before writing the exporter, subject t
 | Dictations (O3) | Eligible retained owner-controlled records include the effective displayed text and explicit owner corrections, with taint and origin. Raw or cleaned text is eligible only as the effective displayed text. Exclude separate transcript variants, context-derived replacement fields and audio. |
 | Excluded | Trash, purged/deleted/expired rows, audio or clip blobs, model traces, credentials, key and recovery material, internal change payloads and rebuilt indexes or graph caches. No domain merely because a SQL table exists or because its content is first-party. |
 
+The `dictations.jsonl` record has `id`, UTC `createdAt`, optional `timeZoneOffsetMinutes`, `text`, optional `correction`, `origin` and `taint`. The text matches the library’s displayed transcript. When a correction is in effect, its displayed value is also the correction field. A cleared correction remains empty. The origin is `dictation` and its owner-dictated text is `first-party` under D31. The producer excludes records that are still recording, expired or in Trash, and emits no source application, replacement history, audio, or hidden transcript fields.
+
 Use positive and negative fixtures and verify reference/count parity for every included domain. Future producers explicitly register their portable projection and tests; a meeting renderer does not register bulk export, and Ask threads are Markdown only when their owner registers them, not raw turn/tool logs. No JSONL restore claim. The encrypted restore check is D5 (D26, synthesis §8.11, report 14 §10).
 
 ### D9. UI, scheduling and deferred backup seam
