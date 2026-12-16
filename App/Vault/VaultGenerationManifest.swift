@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// One file Halo wrote into a vault generation. The path is relative to that generation.
-struct VaultManifestEntry: Sendable, Equatable {
+nonisolated struct VaultManifestEntry: Sendable, Equatable {
     var path: String
     var kind: Kind
     var byteCount: Int
@@ -34,7 +34,7 @@ struct VaultManifestEntry: Sendable, Equatable {
 
 /// The list of files in one generation. It does not include itself, and it does not grant
 /// permission to open a path that fails the vault path policy.
-struct VaultGenerationManifest: Sendable, Equatable {
+nonisolated struct VaultGenerationManifest: Sendable, Equatable {
     static let fileName = "halo-manifest"
     var entries: [VaultManifestEntry]
 

@@ -44,6 +44,34 @@ import Testing
         }
     }
 
+    @Test func aSnapshotWritesAndVerifiesEveryChunk() throws {
+        try fixture { base in
+            let root = try VaultRoot(picked: base, protecting: [])
+            let stage = try root.makeStaging()
+            let bytes = Data((0..<131_073).map { UInt8(truncatingIfNeeded: $0 / 3) })
+            let manifest = try VaultSnapshotWriter.write([("Large.md", bytes), ("Empty.md", Data())], into: stage.root)
+            let output = base.appending(path: stage.name)
+            #expect(try Data(contentsOf: output.appending(path: "Large.md")) == bytes)
+            #expect(try Data(contentsOf: output.appending(path: "Empty.md")).isEmpty)
+            #expect(try Data(contentsOf: output.appending(path: VaultGenerationManifest.fileName)) == manifest.encode())
+        }
+    }
+
+    @Test func cancellationBeforeWritingLeavesTheStageEmpty() async throws {
+        try await Task {
+            try fixture { base in
+                let root = try VaultRoot(picked: base, protecting: [])
+                let stage = try root.makeStaging()
+                withUnsafeCurrentTask { $0?.cancel() }
+                #expect(throws: CancellationError.self) {
+                    try VaultSnapshotWriter.write([("A.md", Data("A".utf8))], into: stage.root)
+                }
+                let stageURL = base.appending(path: stage.name)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: stageURL.path).isEmpty)
+            }
+        }.value
+    }
+
     @Test func publishRenamesTheStageAndRefusesAnExistingName() throws {
         try fixture { base in
             let pick = try directory("Pick", in: base)

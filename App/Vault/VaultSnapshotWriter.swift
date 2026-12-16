@@ -4,11 +4,14 @@ import Foundation
 /// Copies one prepared snapshot into a staging root. History is a separate bare repository
 /// and is created only when a repository is passed. This does not publish the staging root
 /// or choose a destination.
-enum VaultSnapshotWriter {
+nonisolated enum VaultSnapshotWriter {
+    private static let chunkSize = 65_536
+
     @discardableResult
     static func write(
         _ files: [(path: String, bytes: Data)], history: VaultGitRepository? = nil, into staging: VaultRoot
     ) throws -> VaultGenerationManifest {
+        try Task.checkCancellation()
         for file in files {
             if reserved(file.path) { throw VaultPathError.invalidPath }
         }
@@ -37,7 +40,9 @@ enum VaultSnapshotWriter {
         }
         let manifest = VaultGenerationManifest(
             entries: written.map { VaultManifestEntry.make(path: $0.path, bytes: $0.bytes) })
-        try write(manifest.encode(), to: VaultGenerationManifest.fileName, in: staging)
+        let manifestBytes = manifest.encode()
+        try write(manifestBytes, to: VaultGenerationManifest.fileName, in: staging)
+        try requireSameBytes(manifestBytes, at: VaultGenerationManifest.fileName, in: staging)
         return manifest
     }
 
@@ -63,7 +68,8 @@ enum VaultSnapshotWriter {
             try bytes.withUnsafeBytes { raw in
                 guard let base = raw.baseAddress else { return }
                 while written < bytes.count {
-                    let count = Darwin.write(fd, base.advanced(by: written), bytes.count - written)
+                    try Task.checkCancellation()
+                    let count = Darwin.write(fd, base.advanced(by: written), min(bytes.count - written, chunkSize))
                     if count <= 0 { throw VaultPathError.io }
                     written += count
                 }
@@ -73,18 +79,29 @@ enum VaultSnapshotWriter {
     }
 
     private static func requireSameBytes(_ bytes: Data, at path: String, in staging: VaultRoot) throws {
-        let actual = try staging.withReadableFile(path) { fd in try readAll(fd) }
-        guard actual == bytes else { throw VaultPathError.io }
-    }
-
-    private static func readAll(_ fd: Int32) throws -> Data {
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
-            if count == 0 { return data }
-            if count < 0 { throw VaultPathError.io }
-            data.append(contentsOf: buffer.prefix(count))
+        try staging.withReadableFile(path) { fd in
+            var buffer = [UInt8](repeating: 0, count: chunkSize)
+            try bytes.withUnsafeBytes { expected in
+                var offset = 0
+                while true {
+                    try Task.checkCancellation()
+                    let count = buffer.withUnsafeMutableBytes { actual in
+                        Darwin.read(fd, actual.baseAddress, actual.count)
+                    }
+                    if count == 0 {
+                        guard offset == expected.count else { throw VaultPathError.io }
+                        return
+                    }
+                    guard count > 0, count <= expected.count - offset, let base = expected.baseAddress else {
+                        throw VaultPathError.io
+                    }
+                    let matches = buffer.withUnsafeBytes { actual in
+                        memcmp(actual.baseAddress, base.advanced(by: offset), count) == 0
+                    }
+                    guard matches else { throw VaultPathError.io }
+                    offset += count
+                }
+            }
         }
     }
 }
