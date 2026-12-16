@@ -376,7 +376,9 @@ import Testing
             try await seedMixed(store)
             _ = try #require(try await store.clearLearned())
             let word = try #require(try await store.trashRows().first { $0.kind == .word })
+            #expect(try await journalHolds(store, word.title))
             #expect(try await store.deleteTrashedItem(id: word.id, kind: .word))
+            #expect(try await journalHolds(store, word.title) == false)
             #expect(try await store.trashRows().contains { $0.kind == .word } == false)
             await #expect(throws: StoreError.invalidJournal) {
                 try await store.restorePersonalization(id: word.id, kind: .word)
@@ -387,6 +389,10 @@ import Testing
             #expect(try await store.learnCandidates().isEmpty)
             #expect(try await store.tombstones().isEmpty)
             #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
+            #expect(try await journalHolds(store, "Siobhan"))
+            for erased in ["Chevonne", "Owen", "Marid", "Mairéad", "bellwether", "nevewhether"] {
+                #expect(try await journalHolds(store, erased) == false)
+            }
         }
     }
 
@@ -397,6 +403,8 @@ import Testing
             _ = try #require(try await store.removeWords(ids: [entry.id]))
             #expect(try await store.dictionaryEntries().isEmpty)
             #expect(try await store.trashRows().isEmpty)
+            #expect(try await journalHolds(store, "Siobhan"))
+            #expect(try await journalHolds(store, "Shivon"))
         }
     }
 }
@@ -427,6 +435,21 @@ func addTombstone(_ store: LocalStore, span: String, term: String) async throws 
 
 private func setCount(_ store: LocalStore) async throws -> Int {
     try await store.withDatabase { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM change_set") ?? -1 }
+}
+
+private func journalHolds(_ store: LocalStore, _ text: String) async throws -> Bool {
+    try await store.withDatabase { db in
+        try Bool.fetchOne(
+            db,
+            sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM change_field
+                  WHERE ifnull(before_value, '') LIKE '%' || ? || '%'
+                     OR ifnull(after_value, '') LIKE '%' || ? || '%'
+                )
+                """,
+            arguments: [text, text]) ?? false
+    }
 }
 
 private func fieldCount(_ store: LocalStore, set: String) async throws -> Int {

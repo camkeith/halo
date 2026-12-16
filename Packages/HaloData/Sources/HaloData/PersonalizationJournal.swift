@@ -442,26 +442,57 @@ enum StoredValue: Codable, Equatable, Sendable {
     }
 }
 
-/// Erases dictionary and snippet rows that are already in Trash. Not undoable: the trash change set edits
-/// `trashed_at`, so a missing row stays missing.
+/// Erases dictionary and snippet rows that are already in Trash, and the copies of those rows the change
+/// journal kept. Not undoable: the trash change set edits `trashed_at`, so a missing row stays missing.
 enum PersonalizationTrash {
     private static let tables = [
         "dictionary_alias", "dictionary_entry", "snippet", "learn_candidate", "vocabulary_tombstone",
     ]
 
     /// Deletes every trashed personalization row, or only those trashed at or before `cutoff`. Returns how many
-    /// rows the deletes reported.
+    /// rows the deletes reported. Alias rows of a deleted word are included, because the word's foreign key
+    /// would remove them without visiting their journal rows.
     static func purgeAll(_ db: Database, cutoff: String?) throws -> Int {
-        var count = 0
+        var doomed: [String: [String]] = [:]
         for table in tables {
+            let ids: [String]
             if let cutoff {
-                try db.execute(
-                    sql: "DELETE FROM \(table) WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+                ids = try String.fetchAll(
+                    db,
+                    sql: "SELECT id FROM \(table) WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
                     arguments: [cutoff])
             } else {
-                try db.execute(sql: "DELETE FROM \(table) WHERE trashed_at IS NOT NULL")
+                ids = try String.fetchAll(db, sql: "SELECT id FROM \(table) WHERE trashed_at IS NOT NULL")
             }
-            count += db.changesCount
+            doomed[table] = ids
+        }
+        let entryIDs = doomed["dictionary_entry"] ?? []
+        if !entryIDs.isEmpty {
+            var aliases = Set(doomed["dictionary_alias"] ?? [])
+            for slice in slices(entryIDs, size: 400) {
+                let marks = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+                let more = try String.fetchAll(
+                    db,
+                    sql: "SELECT id FROM dictionary_alias WHERE entry_id IN (\(marks))",
+                    arguments: StatementArguments(slice))
+                aliases.formUnion(more)
+            }
+            doomed["dictionary_alias"] = aliases.sorted()
+        }
+        for table in tables {
+            try scrubJournal(db, kind: table, ids: doomed[table] ?? [])
+        }
+        var count = 0
+        for table in tables {
+            let ids = doomed[table] ?? []
+            guard !ids.isEmpty else { continue }
+            for slice in slices(ids, size: 400) {
+                let marks = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+                try db.execute(
+                    sql: "DELETE FROM \(table) WHERE id IN (\(marks))",
+                    arguments: StatementArguments(slice))
+                count += db.changesCount
+            }
         }
         return count
     }
@@ -476,8 +507,41 @@ enum PersonalizationTrash {
         case .snippet: table = "snippet"
         case .note, .meeting, .chat: return false
         }
-        try db.execute(
-            sql: "DELETE FROM \(table) WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
+        guard
+            try String.fetchOne(
+                db, sql: "SELECT id FROM \(table) WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id]) != nil
+        else { return false }
+        if kind == .word {
+            let aliases = try String.fetchAll(
+                db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ?", arguments: [id])
+            try scrubJournal(db, kind: "dictionary_alias", ids: aliases)
+        }
+        try scrubJournal(db, kind: table, ids: [id])
+        try db.execute(sql: "DELETE FROM \(table) WHERE id = ?", arguments: [id])
         return db.changesCount > 0
+    }
+
+    private static func slices(_ ids: [String], size: Int) -> [[String]] {
+        var result: [[String]] = []
+        var start = 0
+        while start < ids.count {
+            let end = min(start + size, ids.count)
+            result.append(Array(ids[start..<end]))
+            start = end
+        }
+        return result
+    }
+
+    /// Clears the row JSON the journal stored for these ids. The change set remains, without the words.
+    private static func scrubJournal(_ db: Database, kind: String, ids: [String]) throws {
+        for slice in slices(ids, size: 400) {
+            let marks = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+            try db.execute(
+                sql: """
+                    UPDATE change_field SET before_value = NULL, after_value = NULL
+                    WHERE object_kind = ? AND object_id IN (\(marks))
+                    """,
+                arguments: StatementArguments([kind] + slice))
+        }
     }
 }
