@@ -1,6 +1,7 @@
 import AppKit
 import HaloData
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -106,6 +107,35 @@ extension LibraryWindowModelTests {
             library.state.destination == .section(.calendar) && section.activatePeriodTitle != nil
                 && section.model.occurrences.values.contains { $0.title == eventTitle }
         }
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func sourcesCanBeOpenedFromTheSidebarWithoutTakingAPrimaryShortcut() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let suite = "VaultSidebarTest.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = LibrarySectionRegistry(shipped: LibrarySectionRegistry.shipping.shipped.union([.sources]))
+        let library = LibraryWindowModel(store: fixture.store, registry: registry, defaults: defaults)
+        await library.storeOpened()
+        let controller = MainWindowController(model: library, sources: { AnyView(Text("Synthetic source")) })
+        let window = controller.window
+        defer { window.close() }
+        try await PickerRig.activate(window)
+        try await requirePickerCondition("the mounted last sidebar row") {
+            guard let table = self.sidebarTable(in: window), table.numberOfRows > 0 else { return false }
+            return table.rowView(atRow: table.numberOfRows - 1, makeIfNecessary: false)?.window === window
+        }
+        let table = try #require(sidebarTable(in: window))
+        try clickRow(table.numberOfRows - 1, in: table, window: window)
+        try await requirePickerCondition("the Sources sidebar row to open its section") {
+            library.state.destination == .section(.sources) && library.state.ownedSections.contains(.sources)
+        }
+        #expect(registry.primaryShortcutDigit(for: .sources) == nil)
+        #expect(
+            registry.primaryShortcutDigit(for: .notes)
+                == LibrarySectionRegistry.shipping.primaryShortcutDigit(for: .notes))
     }
 
     private func openDictation(

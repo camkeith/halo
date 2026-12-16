@@ -50,6 +50,11 @@ struct LibrarySidebar: View {
                     }
                 }
             }
+            ForEach(state.registry.visibleSections(in: .sources), id: \.self) { section in
+                SidebarRow(title: section.title, systemImage: section.systemImage, count: nil)
+                    .sidebarHover(selected: state.destination == .section(section))
+                    .tag(LibraryDestination.section(section))
+            }
             if let accessory { accessory }
         }
         .listStyle(.sidebar)
