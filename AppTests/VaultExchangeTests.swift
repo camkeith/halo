@@ -138,7 +138,8 @@ import Testing
         await review.value
         #expect(coordinator.preview?.opaqueAssets == 2)
         #expect(coordinator.preview?.notes == 0)
-        let apply = try #require(coordinator.start(trustingText: false, verifyRecovery: { true }))
+        let importTask = coordinator.start(trustingText: false, verifyRecovery: { true })
+        let apply = try #require(importTask)
         await apply.value
         try #require(coordinator.phase == .completed)
         return try #require(coordinator.sources.first).sourceID
