@@ -16,6 +16,9 @@ import Testing
             let text = try String(contentsOf: stageURL.appending(path: "Work/Today.md"), encoding: .utf8)
             #expect(text == "See [[Plan]].\n")
             #expect(!FileManager.default.fileExists(atPath: stageURL.appending(path: "History.git").path))
+            let manifest = try Data(contentsOf: stageURL.appending(path: VaultGenerationManifest.fileName))
+            let decoded = try VaultGenerationManifest.decode(manifest)
+            #expect(decoded.entries.map(\.path) == ["Work/Today.md"])
         }
     }
 

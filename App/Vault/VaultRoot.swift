@@ -98,6 +98,22 @@ nonisolated final class VaultRoot {
         }
     }
 
+    /// Removes one ordinary file from staging. A directory, link, or missing name is not a recursive delete.
+    func removeRegularFile(_ path: String) throws {
+        try requirePortableStagingPath(path)
+        try Self.withoutMaterializing {
+            let (parent, name) = try parentAndName(path)
+            let info: stat
+            do {
+                info = try metadata(name, in: parent)
+            } catch VaultPathError.io where errno == ENOENT {
+                return
+            }
+            try requireOrdinaryFile(info)
+            guard unlinkat(parent.fd, name, 0) == 0 else { throw VaultPathError.io }
+        }
+    }
+
     /// A write capability is available only for a staging root, and only for a new portable file.
     func withNewFile<T>(_ path: String, _ body: (Int32) throws -> T) throws -> T {
         try requirePortableStagingPath(path)
