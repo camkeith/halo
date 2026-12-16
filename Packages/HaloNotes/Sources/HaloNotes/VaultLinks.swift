@@ -1,6 +1,27 @@
 import Foundation
 import HaloCore
 
+/// One link occurrence after title allocation. `range` is in the rewritten text.
+public struct VaultOccurrence: Sendable, Equatable {
+    public var range: NSRange
+    /// The note path the source wrote, without a Markdown fragment.
+    public var written: String
+    public var status: Status
+
+    public enum Status: Sendable, Equatable {
+        /// The occurrence names one imported note, by that note's allocated title.
+        case resolved(String)
+        case tied
+        case unresolved
+    }
+
+    public init(range: NSRange, written: String, status: Status) {
+        self.range = range
+        self.written = written
+        self.status = status
+    }
+}
+
 /// Where one vault link occurrence points, before any title suffix is applied.
 public enum VaultLinkTarget: Sendable, Equatable {
     /// One source note, as a `/`-separated path relative to the vault root.
@@ -53,9 +74,17 @@ public enum VaultLinks {
     public static func rewritingImport(
         in text: String, from referring: String, notes: [String], taken: Set<String> = []
     ) -> TextChange {
+        importing(in: text, from: referring, notes: notes, taken: taken).change
+    }
+
+    /// The rewrite plus every note occurrence, including ties and misses. A tie, a miss,
+    /// or a replacement that would break wiki syntax stays unresolved in the text.
+    public static func importing(
+        in text: String, from referring: String, notes: [String], taken: Set<String> = []
+    ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
         let titles = Dictionary(
             uniqueKeysWithValues: VaultTitles.assign(notes, taken: taken).map { ($0.path, $0.title) })
-        return rewritingResolved(in: text, from: referring, among: notes) { titles[$0] ?? $0 }
+        return reviewing(in: text, from: referring, among: notes) { titles[$0] ?? $0 }
     }
 
     /// Replaces only the given ranges. Bytes outside them, including line endings, stay put.
@@ -70,20 +99,50 @@ public enum VaultLinks {
     public static func rewritingResolved(
         in text: String, from referring: String, among notes: [String], renamed: (String) -> String
     ) -> TextChange {
-        let units = Array(text.utf16)
-        var edits: [(range: NSRange, replacement: String)] = []
-        for link in HaloMarkdown.parse(text).links {
-            guard let target = resolvableTarget(link),
-                case .note(let path) = resolve(target, from: referring, among: notes)
-            else { continue }
-            guard let replacement = escapedReplacement(link, title: renamed(path), units: units) else { continue }
-            edits.append(replacement)
-        }
-        return rewriting(edits, in: text)
+        reviewing(in: text, from: referring, among: notes, renamed: renamed).change
     }
 
-    /// The note path a link names, without a Markdown fragment. URLs and reference
-    /// links have no occurrence this rewrite can replace on its own.
+    private static func reviewing(
+        in text: String, from referring: String, among notes: [String], renamed: (String) -> String
+    ) -> (change: TextChange, occurrences: [VaultOccurrence]) {
+        let units = Array(text.utf16)
+        var edits: [(range: NSRange, replacement: String)] = []
+        var pending: [(range: NSRange, written: String, status: VaultOccurrence.Status)] = []
+        for link in HaloMarkdown.parse(text).links {
+            guard let target = resolvableTarget(link) else { continue }
+            switch resolve(target, from: referring, among: notes) {
+            case .note(let path):
+                let title = renamed(path)
+                if let replacement = escapedReplacement(link, title: title, units: units) {
+                    edits.append(replacement)
+                    pending.append((replacement.range, target, .resolved(title)))
+                } else {
+                    pending.append((link.targetRange, target, .unresolved))
+                }
+            case .tied:
+                pending.append((link.targetRange, target, .tied))
+            case .unresolved:
+                pending.append((link.targetRange, target, .unresolved))
+            }
+        }
+        let change = rewriting(edits, in: text)
+        let occurrences = pending.map { item in
+            VaultOccurrence(
+                range: shifted(item.range, by: change.replacements), written: item.written, status: item.status)
+        }
+        return (change, occurrences)
+    }
+
+    private static func shifted(_ range: NSRange, by replacements: [TextChange.Replacement]) -> NSRange {
+        if let match = replacements.first(where: { $0.original == range }) { return match.updated }
+        let delta = replacements.reduce(0) { partial, edit in
+            edit.original.end <= range.location ? partial + edit.updated.length - edit.original.length : partial
+        }
+        return NSRange(location: range.location + delta, length: range.length)
+    }
+
+    /// The note path a link names, without a Markdown fragment. URLs are not note occurrences.
+    /// A reference link can be classified, but its whole span is not a destination to replace.
     private static func resolvableTarget(_ link: Link) -> String? {
         switch link.syntax {
         case .autolink, .url:
@@ -91,7 +150,6 @@ public enum VaultLinks {
         case .wikilink:
             return link.target.isEmpty ? nil : link.target
         case .markdown:
-            if link.targetRange == link.range { return nil }
             let path = link.target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
             let decoded = path.removingPercentEncoding ?? path
             return decoded.isEmpty ? nil : decoded
@@ -116,10 +174,12 @@ public enum VaultLinks {
             }
             return (link.targetRange, escaped)
         case .markdown:
+            if link.targetRange == link.range { return nil }
             let (path, fragment) = splitFragment(link.target)
             let decoded = path.removingPercentEncoding ?? path
             let written = withExtension(title, matching: decoded)
-            let angled = link.targetRange.location > 0
+            let angled =
+                link.targetRange.location > 0
                 && units[link.targetRange.location - 1] == Unit.lessThan
             let encoded = angled ? angleSafe(written) : percentEncode(written)
             return (link.targetRange, encoded + fragment)

@@ -45,6 +45,39 @@ import Testing
         #expect(prepared.oversized.isEmpty)
     }
 
+    @Test func reviewReportsTiesMissesConflictsAndSkips() {
+        let prepared = VaultImportPlanner.prepare(
+            files: [
+                "Home/Plan.md": "Home\n",
+                "Work/Plan.md": "Work\n",
+                "Other/Today.md": "See [[Plan]] and [[Missing]] and [[Work/Plan]].\n",
+                "Readme.txt": "no",
+                ".git/config": "x",
+                "Board.canvas": "{}",
+            ],
+            directories: ["Home", "Work", "Other", "Home/Plan", ".git"],
+            taken: ["plan"])
+        let today = prepared.notes.first { $0.path == "Other/Today.md" }
+        #expect(today?.body == "See [[Plan]] and [[Missing]] and [[Plan (Work)]].\n")
+        #expect(today?.occurrences.map(\.written) == ["Plan", "Missing", "Work/Plan"])
+        #expect(
+            today?.occurrences.map(\.status) == [.tied, .unresolved, .resolved("Plan (Work)")])
+        let body = (today?.body ?? "") as NSString
+        #expect(
+            today?.occurrences.allSatisfy { occurrence in
+                let slice = body.substring(with: occurrence.range)
+                switch occurrence.status {
+                case .tied, .unresolved: return slice == occurrence.written
+                case .resolved(let title): return slice == title
+                }
+            } == true)
+        #expect(prepared.conflicts == ["Home/Plan.md", "Work/Plan.md"])
+        #expect(prepared.skipped.contains("Readme.txt"))
+        #expect(prepared.skipped.contains(".git/config"))
+        #expect(prepared.opaque == ["Board.canvas"])
+        #expect(prepared.attachmentFolders == ["Home/Plan": "Home/Plan.md"])
+    }
+
     @Test func anOversizedNoteIsNotPrepared() {
         let prepared = VaultImportPlanner.prepare(
             files: ["Huge.md": "0123456789", "Small.md": "ok"],

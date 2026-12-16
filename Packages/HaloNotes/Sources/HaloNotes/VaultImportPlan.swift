@@ -7,11 +7,14 @@ public struct VaultPreparedNote: Sendable, Equatable {
     public var path: String
     public var title: String
     public var body: String
+    /// Note links in `body`, including ones left unresolved.
+    public var occurrences: [VaultOccurrence]
 
-    public init(path: String, title: String, body: String) {
+    public init(path: String, title: String, body: String, occurrences: [VaultOccurrence] = []) {
         self.path = path
         self.title = title
         self.body = body
+        self.occurrences = occurrences
     }
 }
 
@@ -42,11 +45,24 @@ public struct VaultPreparation: Sendable, Equatable {
     public var notes: [VaultPreparedNote]
     public var oversized: [String]
     public var unreadable: [String]
+    public var skipped: [String]
+    public var opaque: [String]
+    /// Source paths whose allocated title is not the file's own name.
+    public var conflicts: [String]
+    public var attachmentFolders: [String: String]
 
-    public init(notes: [VaultPreparedNote], oversized: [String], unreadable: [String] = []) {
+    public init(
+        notes: [VaultPreparedNote], oversized: [String], unreadable: [String] = [],
+        skipped: [String] = [], opaque: [String] = [], conflicts: [String] = [],
+        attachmentFolders: [String: String] = [:]
+    ) {
         self.notes = notes
         self.oversized = oversized
         self.unreadable = unreadable
+        self.skipped = skipped
+        self.opaque = opaque
+        self.conflicts = conflicts
+        self.attachmentFolders = attachmentFolders
     }
 }
 
@@ -71,10 +87,7 @@ public enum VaultImportPlanner {
             }
             text[path] = decoded
         }
-        let prepared = prepare(
-            files: text, directories: directories, taken: taken, byteLimit: byteLimit)
-        return VaultPreparation(
-            notes: prepared.notes, oversized: prepared.oversized, unreadable: unreadable)
+        return finish(plan: plan, text: text, taken: taken, byteLimit: byteLimit, unreadable: unreadable)
     }
 
     /// Classifies the listing, drops oversized notes, assigns titles, then rewrites links.
@@ -84,17 +97,33 @@ public enum VaultImportPlanner {
         byteLimit: Int = noteByteLimit
     ) -> VaultPreparation {
         let plan = plan(files: Array(files.keys), directories: directories)
-        let accepted = plan.notes.filter { (files[$0]?.utf8.count ?? 0) <= byteLimit }
-        let oversized = plan.notes.filter { (files[$0]?.utf8.count ?? 0) > byteLimit }
+        return finish(plan: plan, text: files, taken: taken, byteLimit: byteLimit, unreadable: [])
+    }
+
+    private static func finish(
+        plan: VaultImportPlan, text: [String: String], taken: Set<String>, byteLimit: Int, unreadable: [String]
+    ) -> VaultPreparation {
+        let accepted = plan.notes.filter { path in
+            guard let body = text[path] else { return false }
+            return body.utf8.count <= byteLimit
+        }
+        let oversized = plan.notes.filter { path in
+            guard let body = text[path] else { return false }
+            return body.utf8.count > byteLimit
+        }
         let titles = Dictionary(
             uniqueKeysWithValues: VaultTitles.assign(accepted, taken: taken).map { ($0.path, $0.title) })
         let notes = accepted.map { path in
-            let body = files[path] ?? ""
-            let rewritten = VaultLinks.rewritingImport(
-                in: body, from: path, notes: accepted, taken: taken)
-            return VaultPreparedNote(path: path, title: titles[path] ?? path, body: rewritten.text)
+            let imported = VaultLinks.importing(
+                in: text[path] ?? "", from: path, notes: accepted, taken: taken)
+            return VaultPreparedNote(
+                path: path, title: titles[path] ?? path, body: imported.change.text,
+                occurrences: imported.occurrences)
         }
-        return VaultPreparation(notes: notes, oversized: oversized)
+        return VaultPreparation(
+            notes: notes, oversized: oversized, unreadable: unreadable, skipped: plan.skipped,
+            opaque: plan.opaque, conflicts: notes.filter { $0.title != stem($0.path) }.map(\.path),
+            attachmentFolders: plan.attachmentFolders)
     }
 
     public static func plan(files: [String], directories: [String]) -> VaultImportPlan {
