@@ -2343,7 +2343,7 @@ extension AppDelegate: NSMenuItemValidation {
             return mainWindowController?.correctableDictation != nil
         case #selector(moveLibraryItemsToTrash(_:)), #selector(deleteLibraryItemsImmediately(_:)):
             // Never the main window's item from another window, such as a Settings table row (D15).
-            return mainWindowController?.window.isKeyWindow == true
+            return mainWindowController?.validateMenuItem(menuItem) == true
         case #selector(checkForUpdates(_:)):
             return updates.policy.canCheckNow
         default:

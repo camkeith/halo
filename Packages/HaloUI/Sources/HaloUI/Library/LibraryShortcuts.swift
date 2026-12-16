@@ -214,7 +214,7 @@ public enum LibraryShortcuts {
         let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
         add(askAboutThis, "Ask About This", askOwner, ask)
         add(newAskChat, "New Chat", askOwner, ask)
-        add(deleteChatImmediately, "Delete Immediately", askOwner, ask)
+        add(deleteImmediately, "Delete Immediately", owner, registry.showsMoveToTrash ? .bound : .reserved)
         add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
         add(attachAskFiles, "Attach Files", askOwner, ask)
         add(stopAskReply, "Stop Reply", askOwner, ask)

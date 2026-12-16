@@ -921,7 +921,16 @@ import Testing
         }
         let meetingID = try await old.insertMeeting(title: "Planning session", createdAt: Date())
         let dictation = try #require(try await old.dictation(id: dictationID))
-        #expect(try await old.search(.dictation, query: "blueshift") == [dictationID])
+        // Exercise the original index directly because v5 predates the Trash filter in search.
+        let indexed = try await old.withDatabase { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT dictation.id FROM dictation JOIN dictation_fts ON dictation.rowid = dictation_fts.rowid
+                    WHERE dictation_fts MATCH 'blueshift'
+                    """)
+        }
+        #expect(indexed == [dictationID])
         await old.close()
 
         let header = try Data(contentsOf: fixture.databaseURL).prefix(16)

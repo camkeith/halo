@@ -449,7 +449,7 @@ import struct SwiftUI.Binding
             LibraryTrashItem(
                 id: "d", title: "", trashedAt: now, eraseAt: now.addingTimeInterval(86_400), kind: .dictation))
         #expect(state.copy(for: .deleteNow(id: "d", kind: .dictation)).title == "Delete this dictation now?")
-        #expect(state.copy(for: .emptyTrash).title == "Erase 2 items now?")
+        #expect(state.copy(for: .emptyTrash).title == "Erase 1 note and 1 dictation now?")
     }
 
     /// add-trash-everywhere D5: Delete Immediately says what is erased, by kind and count.
@@ -491,7 +491,7 @@ import struct SwiftUI.Binding
         #expect(rows.map(\.id) == ["dictation:a", "dictation:b"])
         #expect(rows.map(\.itemID) == ["a", "b"])
         #expect(rows[0].title == "Audio only")
-        #expect(rows[1].accessibilityLabel.hasPrefix("Call the bank, dictation, Trashed "))
+        #expect(rows[1].accessibilityLabel.hasPrefix("Call the bank, Dictation, Trashed "))
         #expect(rows[1].erasedText == "Erased in 2 days")
         state.select(.section(.trash))
         #expect(state.subtitle == "2 dictations")
@@ -515,7 +515,7 @@ import struct SwiftUI.Binding
         let shipping = EmptyStateCopy.section(.trash, registry: .shipping, keyName: "Fn")
         #expect(
             shipping.sentence
-                == "Chats, notes, meetings and dictations you delete stay here for 30 days, then Halo erases them.")
+                == "Notes, meetings, chats and dictations you delete stay here for 30 days, then Halo erases them.")
         let notes = LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .trash])
         #expect(
             EmptyStateCopy.section(.trash, registry: notes, keyName: "Fn").sentence

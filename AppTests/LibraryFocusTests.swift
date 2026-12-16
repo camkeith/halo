@@ -68,6 +68,8 @@ import Testing
         let window = controller.window
         model.state.selection = [LibraryWindowState.rowID(.note, note)]
         #expect(model.state.selectedNoteIDs == [note])
+        model.host.dictationsSelection = { "stale" }
+        #expect(model.deletionTargets == [LibraryWindowState.rowID(.note, note)])
 
         let menu = withAppMenusKept { MainMenu.make(registry: LibraryFixtures.registry) }
         let trash = try #require(
@@ -82,6 +84,14 @@ import Testing
         controller.searchLibrary(nil)
         try await waitUntil { toolbarSearchFieldIsEditing(window) }
         #expect(!controller.validateMenuItem(trash))
+        let erase = try #require(
+            ShortcutCollisions.items(in: menu).first {
+                $0.action == #selector(AppDelegate.deleteLibraryItemsImmediately(_:))
+            })
+        #expect(!controller.validateMenuItem(erase))
+        controller.deleteLibraryItemsImmediately(nil)
+        controller.moveLibraryItemsToTrash(nil)
+        #expect(model.state.alert == nil)
 
         let event = Key.commandDelete.event(in: window)
         #expect(!menu.performKeyEquivalent(with: event))

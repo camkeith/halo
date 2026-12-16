@@ -286,7 +286,7 @@ extension DictationsStore {
         // row) was.
         if selection.map({ id in !all.contains { $0.id == id } }) ?? true { selection = all.first?.id }
         // A dictation moved to Trash or erased from anywhere stops playing (add-trash-everywhere D3).
-        if let loaded = player.loadedID, !all.contains(where: { $0.id == loaded }) { player.stop() }
+        if let loaded = player.loadedID, !all.contains(where: { $0.id == loaded }) { unloadPlayer() }
         await loadRecord()
     }
 
@@ -916,7 +916,7 @@ extension DictationsStore {
     /// encrypted audio stay in Trash until Put Back, Delete Now, Empty Trash or the purge.
     func delete(id: String) async {
         guard let store, !isRunning(id) else { return }
-        if player.loadedID == id { player.stop() }
+        if player.loadedID == id { unloadPlayer() }
         let result: DictationTrashResult?
         do {
             result = try await store.trashDictations(ids: [id], at: Date())
@@ -944,7 +944,7 @@ extension DictationsStore {
     /// Settings › Privacy › Delete All Dictations, Move to Trash (add-trash-everywhere D8).
     func trashAll() async -> DictationsTrashOutcome {
         guard let store else { return .failed }
-        player.stop()
+        unloadPlayer()
         let result: DictationTrashResult?
         do {
             result = try await store.trashAllDictations(at: Date())

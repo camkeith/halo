@@ -524,10 +524,13 @@ public struct PrivacySettingsView: View {
 
     private func trashAlternative(for asked: Confirm) -> (title: String, action: @MainActor () -> Void)? {
         guard asked == .deleteAll else { return nil }
-        return (S.deleteAllMoveToTrash, {
-            actions.deleteAllDictations()
-            confirm = nil
-        })
+        return (
+            S.deleteAllMoveToTrash,
+            {
+                actions.deleteAllDictations()
+                confirm = nil
+            }
+        )
     }
 
     private var meetings: some View {

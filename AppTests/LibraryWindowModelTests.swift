@@ -340,6 +340,7 @@ import Testing
         await model.storeOpened()
         model.state.select(.section(.ask))
         model.state.open(.item(.chat, chat))
+        model.host.dictationsSelection = { "stale" }
         let item = NSMenuItem(
             title: "Move to Trash", action: #selector(AppDelegate.moveLibraryItemsToTrash(_:)), keyEquivalent: "")
         #expect(model.validate(item, editingText: false))
@@ -802,6 +803,16 @@ import Testing
         #expect(model.deletionTargets.isEmpty)
         model.state.select(.section(.dictations))
         #expect(model.deletionTargets == ["dictation:picked"])
+        model.perform(.deleteImmediately)
+        #expect(model.state.alert == .deleteImmediately(rowIDs: ["dictation:picked"]))
+        #expect(model.deletionTargets.isEmpty)
+        model.state.alert = nil
+        model.state.overlay = .palette
+        #expect(model.deletionTargets.isEmpty)
+        model.state.overlay = nil
+        model.state.setMode(.list)
+        #expect(model.deletionTargets.isEmpty)
+        model.state.setMode(.timeline)
         model.state.open(.item(.dictation, "shown"))
         #expect(model.deletionTargets == ["dictation:shown"])
         model.state.path = []

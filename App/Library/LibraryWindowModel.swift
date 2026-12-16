@@ -607,17 +607,16 @@ final class LibraryWindowModel {
                 state.sheet = .newFolder(parentID: nil)
             }
         case .moveToTrash:
-            let chats = state.trashableChatIDs
-            let notes = state.selectedNoteIDs
-            var dictations = deletableDictationIDs
-            if dictations.isEmpty, let selected = host.dictationsSelection() { dictations = [selected] }
-            if notes.isEmpty, dictations.isEmpty, chats.count == 1 {
-                moveChatToTrash(chats[0])
-            } else if chats.isEmpty {
-                moveNotesAndDictations(notes: notes, dictations: dictations)
+            let targets = deletionTargets
+            if let chat = state.trashableChatIDs.first, targets == [LibraryWindowState.rowID(.chat, chat)] {
+                moveChatToTrash(chat)
+            } else if !targets.isEmpty {
+                moveToTrash(targets)
             }
         case .deleteImmediately:
-            confirmDeleteImmediately()
+            let targets = deletionTargets
+            guard !targets.isEmpty, state.trashableChatIDs.isEmpty else { return }
+            state.alert = .deleteImmediately(rowIDs: targets)
         }
     }
 
@@ -638,12 +637,9 @@ final class LibraryWindowModel {
             return true
         case #selector(AppDelegate.libraryBack(_:)):
             return state.canGoBack
-        case #selector(AppDelegate.moveLibraryItemsToTrash(_:)):
-            let chats = state.trashableChatIDs
-            let hasDictation = !deletableDictationIDs.isEmpty || host.dictationsSelection() != nil
-            let hasItems = !state.selectedNoteIDs.isEmpty || hasDictation
-            return !editingText && state.overlay == nil && state.alert == nil
-                && (chats.count == 1 || (chats.isEmpty && hasItems))
+        case #selector(AppDelegate.moveLibraryItemsToTrash(_:)),
+            #selector(AppDelegate.deleteLibraryItemsImmediately(_:)):
+            return !editingText && !deletionTargets.isEmpty
         default:
             return true
         }
@@ -786,11 +782,28 @@ final class LibraryWindowModel {
         moveNotesAndDictations(notes: notes, dictations: dictations)
     }
 
-    /// Selected dictations that can leave the list. A recording one stays; the store also refuses it.
-    private var deletableDictationIDs: [String] {
-        state.orderedSelection.compactMap { route in
-            guard case .item(.dictation, let id) = route else { return nil }
-            return id
+    /// A pushed detail owns deletion. Only the visible history timeline owns the Dictations list selection.
+    var deletionTargets: [String] {
+        guard state.overlay == nil, state.alert == nil, state.sheet == nil, state.destination != .section(.trash)
+        else { return [] }
+        if let shown = state.path.last {
+            guard case .item(let kind, let id) = shown, kind == .dictation || kind == .note || kind == .chat else {
+                return []
+            }
+            return [LibraryWindowState.rowID(kind, id)]
+        }
+        if state.destination == .section(.dictations), state.ownedSections.contains(.dictations),
+            state.mode == .timeline, !state.isSearching
+        {
+            return host.dictationsSelection().map { [LibraryWindowState.rowID(.dictation, $0)] } ?? []
+        }
+        let selection = state.orderedSelection
+        if !state.trashableChatIDs.isEmpty, selection.count != 1 { return [] }
+        return selection.compactMap { route in
+            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation || kind == .chat else {
+                return nil
+            }
+            return LibraryWindowState.rowID(kind, id)
         }
     }
 
@@ -826,16 +839,6 @@ final class LibraryWindowModel {
         Task { await reload() }
     }
 
-    /// Delete Immediately… asks first, then erases the selected notes and dictations.
-    func confirmDeleteImmediately() {
-        let rowIDs = state.orderedSelection.compactMap { route -> String? in
-            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation else { return nil }
-            return LibraryWindowState.rowID(kind, id)
-        }
-        guard !rowIDs.isEmpty, state.alert == nil else { return }
-        state.alert = .deleteImmediately(rowIDs: rowIDs)
-    }
-
     /// Delete Immediately after its confirmation (add-trash-everywhere D5): erased now, not undoable.
     func deleteImmediately(_ rowIDs: [String]) {
         var notes: [String] = []
@@ -855,7 +858,7 @@ final class LibraryWindowModel {
         {
             state.path.removeLast()
         }
-        write(nil, touchesDictations: !dictations.isEmpty) { store, _ in
+        write(nil, touchesDictations: !dictations.isEmpty) { [notes, dictations] store, _ in
             for id in notes { try await store.deleteNoteNow(id: id) }
             for id in dictations { try await store.deleteDictation(id: id) }
             return []
@@ -898,6 +901,7 @@ final class LibraryWindowModel {
             // Trash cancelled a restored meeting's final pass.
             if rows.contains(where: { $0.kind == .meeting }) { await meetingPages?.coordinator?.queueWaitingPasses() }
             if rows.contains(where: \.kind.isTrashOnly) { host.personalizationChanged() }
+            if rows.contains(where: { $0.kind == .dictation }) { host.dictationsChanged() }
             await reload()
         }
     }
@@ -934,7 +938,7 @@ final class LibraryWindowModel {
             newNote: { [weak self] folderID in self?.host.newNote(folderID) },
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },
             deleteImmediately: { [weak self] ids in
-                self?.state.alert = .deleteImmediately(rowIDs: ids)
+                self?.deleteImmediately(ids)
             },
             undoNotice: { [weak self] in self?.undoNotice() },
             fileNotes: { [weak self] ids, folderID in

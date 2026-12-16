@@ -34,7 +34,7 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     public var trashedText: String { "Trashed " + trashedDate }
 
     public var accessibilityLabel: String {
-        "\(title), \(kind.singular), \(trashedText), \(erasedText)"
+        "\(title), \(kind.title), \(trashedText), \(erasedText)"
     }
 }
 
