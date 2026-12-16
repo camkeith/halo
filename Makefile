@@ -70,6 +70,12 @@ clean:
 build test test-tsan:
 	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
 
+# Synthetic data only. Never part of test or CI. Leave the Mac on AC and idle during packing.
+.PHONY: vault-acceptance
+vault-acceptance:
+	TEST_RUNNER_HALO_VAULT_ACCEPTANCE=1 $(PYTHON) -I -B Scripts/prepare-mlx-build.py test "$(CONFIG)" "$(DERIVED)" \
+		$(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloAppTests/VaultScaleAcceptanceTests
+
 test-mlx-preparation:
 	$(PYTHON) -I -B Scripts/test-prepare-mlx-build.py
 
