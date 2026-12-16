@@ -942,7 +942,7 @@ final class LibraryWindowModel {
             },
             undoNotice: { [weak self] in self?.undoNotice() },
             fileNotes: { [weak self] ids, folderID in
-                self?.write("Move to Folder") { store, now in
+                self?.write("Move to Folder", verifyNotesAccess: true) { store, now in
                     [try await store.fileNotes(ids: ids, folderID: folderID, at: now)].compactMap { $0 }
                 }
             },
@@ -954,12 +954,13 @@ final class LibraryWindowModel {
                 tagWrite { try await $0.untag(noteIDs: ids, path: path) }
             },
             createFolder: { [weak self] name, parentID in
-                self?.write("New Folder") { store, now in
+                self?.write("New Folder", verifyNotesAccess: true) { store, now in
                     [try await store.createFolder(name: name, parentID: parentID, at: now)]
                 }
             },
             renameFolder: { [weak self] id, name in
-                self?.write("Rename Folder") { store, now in [try await store.renameFolder(id: id, name: name, at: now)]
+                self?.write("Rename Folder", verifyNotesAccess: true) { store, now in
+                    [try await store.renameFolder(id: id, name: name, at: now)]
                 }
             },
             deleteFolder: { [weak self] id in
@@ -1066,12 +1067,18 @@ final class LibraryWindowModel {
     /// not predict (a name taken since, a folder child's name) is reported by the toast owner.
     private func write(
         _ name: String?, onSuccess: @escaping @MainActor () -> Void = {}, notice kinds: [ItemKind] = [],
-        touchesDictations: Bool = false,
+        touchesDictations: Bool = false, verifyNotesAccess: Bool = false,
         _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
     ) {
         guard let store else { return }
         Task {
             do {
+                if verifyNotesAccess {
+                    guard let notes else { return }
+                    if !notes.canWriteNotes() {
+                        guard await notes.verifyRecovery(), notes.canWriteNotes() else { return }
+                    }
+                }
                 let sets = try await operation(store, Date())
                 if let name, !sets.isEmpty {
                     let token = registerUndo(name: name) { sets }
