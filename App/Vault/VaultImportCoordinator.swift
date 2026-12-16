@@ -211,22 +211,10 @@ import Observation
         try await gate.waitForVaultWork()
     }
 
-    private nonisolated static func performFileWork<Value: Sendable>(
-        _ work: @escaping @Sendable () async throws -> Value
+    @concurrent private nonisolated static func performFileWork<Value: Sendable>(
+        _ work: @Sendable () async throws -> Value
     ) async throws -> Value {
-        #if DEBUG
-            let observer = VaultWorkTrace.observer
-            let task = Task.detached(priority: .utility) {
-                try await VaultWorkTrace.$observer.withValue(observer, operation: work)
-            }
-        #else
-            let task = Task.detached(priority: .utility, operation: work)
-        #endif
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            task.cancel()
-        }
+        try await work()
     }
 }
 
