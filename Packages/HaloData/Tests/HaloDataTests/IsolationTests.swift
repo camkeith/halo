@@ -136,6 +136,7 @@ private actor GateKeyStore: KeyStore {
     func saveDatabaseKey(_ data: Data) async throws { await memory.saveDatabaseKey(data) }
     func saveAudioKey(_ data: Data) async throws { await memory.saveAudioKey(data) }
     func saveRecoverySecret(_ data: Data) async throws { await memory.saveRecoverySecret(data) }
+    func retireRecoverySecret(matching secret: Data) async { await memory.retireRecoverySecret(matching: secret) }
     func removeDatabaseKey() async throws { await memory.removeDatabaseKey() }
     func removeAudioKey() async throws { await memory.removeAudioKey() }
 }

@@ -12,6 +12,8 @@ public protocol KeyStore: Sendable {
     func saveDatabaseKey(_ data: Data) async throws
     func saveAudioKey(_ data: Data) async throws
     func saveRecoverySecret(_ data: Data) async throws
+    /// Called under the library's recovery write serialization, after durable confirmation.
+    func retireRecoverySecret(matching secret: Data) async throws
     func removeDatabaseKey() async throws
     func removeAudioKey() async throws
 }
@@ -30,6 +32,9 @@ public actor MemoryKeyStore: KeyStore {
     public func saveDatabaseKey(_ data: Data) async { database = data }
     public func saveAudioKey(_ data: Data) async { audio = data }
     public func saveRecoverySecret(_ data: Data) async { recovery = data }
+    public func retireRecoverySecret(matching secret: Data) async {
+        if recovery == secret { recovery = nil }
+    }
     public func removeDatabaseKey() async { database = nil }
     public func removeAudioKey() async { audio = nil }
 }
@@ -81,6 +86,10 @@ public struct LoginKeychainStore: KeyStore, Sendable {
     public func saveDatabaseKey(_ data: Data) async throws { try set(Self.databaseAccount, data: data) }
     public func saveAudioKey(_ data: Data) async throws { try set(Self.audioAccount, data: data) }
     public func saveRecoverySecret(_ data: Data) async throws { try set(Self.recoveryAccount, data: data) }
+    public func retireRecoverySecret(matching secret: Data) async throws {
+        guard try item(Self.recoveryAccount) == secret else { return }
+        try remove(Self.recoveryAccount)
+    }
 
     public func removeDatabaseKey() async throws { try remove(Self.databaseAccount) }
     public func removeAudioKey() async throws { try remove(Self.audioAccount) }

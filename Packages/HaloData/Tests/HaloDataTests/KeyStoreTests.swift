@@ -7,6 +7,24 @@ import Testing
 @testable import HaloData
 
 @Suite struct KeyStoreTests {
+    @Test func retiresOnlyTheMatchingPendingRecoverySecret() async {
+        let keys = MemoryKeyStore()
+        let database = Data(repeating: 1, count: 32)
+        let audio = Data(repeating: 2, count: 32)
+        let pending = Data(repeating: 3, count: 16)
+        await keys.saveDatabaseKey(database)
+        await keys.saveAudioKey(audio)
+        await keys.saveRecoverySecret(pending)
+
+        await keys.retireRecoverySecret(matching: Data(repeating: 4, count: 16))
+        #expect(await keys.recoverySecret() == pending)
+        await keys.retireRecoverySecret(matching: pending)
+        await keys.retireRecoverySecret(matching: pending)
+        #expect(await keys.recoverySecret() == nil)
+        #expect(await keys.databaseKey() == database)
+        #expect(await keys.audioKey() == audio)
+    }
+
     @Test func attributesOmitTheDataProtectionKeychain() {
         let query = LoginKeychainStore.query(account: "k-db", bundleIdentifier: "io.github.camkeith.halo.dev")
         #expect(query[kSecAttrAccessible] == nil)

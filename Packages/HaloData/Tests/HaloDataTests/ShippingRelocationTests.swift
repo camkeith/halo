@@ -2491,6 +2491,11 @@ private actor LeaseProbeKeys: KeyStore {
         await memory.saveRecoverySecret(data)
     }
 
+    func retireRecoverySecret(matching secret: Data) async {
+        calls.append("retireRecoverySecret")
+        await memory.retireRecoverySecret(matching: secret)
+    }
+
     func removeDatabaseKey() async {
         calls.append("removeDatabaseKey")
         await memory.removeDatabaseKey()
