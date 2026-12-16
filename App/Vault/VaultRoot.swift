@@ -45,6 +45,101 @@ nonisolated final class VaultRoot {
         }
     }
 
+    struct Inventory: Equatable, Sendable {
+        fileprivate(set) var files: [String] = []
+        fileprivate(set) var directories: [String] = []
+        fileprivate(set) var skipped: [String] = []
+    }
+
+    enum ScanError: Error { case limitExceeded }
+
+    /// Metadata only. Reopen payloads through withReadableFile after planning.
+    func scan(maxDepth: Int = 64, maxEntries: Int = 100_000) throws -> Inventory {
+        try Self.withoutMaterializing {
+            var inventory = Inventory()
+            var remaining = min(maxEntries, 100_000)
+            var bytes = 32 * 1024 * 1024
+
+            func visit(_ parent: Descriptor, prefix: String, depth: Int) throws {
+                try Task.checkCancellation()
+                try validateAncestry(of: parent)
+                // dup would share the borrowed descriptor's directory offset across scans.
+                let fd = openat(parent.fd, ".", Self.directoryFlags)
+                guard fd >= 0 else { throw VaultPathError.io }
+                guard let stream = fdopendir(fd) else {
+                    close(fd)
+                    throw VaultPathError.io
+                }
+                defer { closedir(stream) }
+                var names: [String] = []
+                var seen = Set<String>()
+                var ambiguous = Set<String>()
+                while true {
+                    try Task.checkCancellation()
+                    errno = 0
+                    guard let entry = readdir(stream) else {
+                        guard errno == 0 else { throw VaultPathError.io }
+                        break
+                    }
+                    let length = Int(entry.pointee.d_namlen)
+                    let decoded = withUnsafeBytes(of: entry.pointee.d_name) {
+                        String(validating: $0.prefix(length), as: UTF8.self)
+                    }
+                    guard let name = decoded else { throw VaultPathError.invalidPath }
+                    if name == "." || name == ".." { continue }
+                    remaining -= 1
+                    bytes -= prefix.utf8.count + length
+                    guard remaining >= 0, bytes >= 0 else { throw ScanError.limitExceeded }
+                    names.append(name)
+                    let key = VaultPathPolicy.key(name)
+                    if !seen.insert(key).inserted { ambiguous.insert(key) }
+                }
+
+                for name in names {
+                    try Task.checkCancellation()
+                    let path = prefix + name
+                    guard VaultPathPolicy.isInputComponent(name), !VaultPathPolicy.isPackage(name),
+                        !ambiguous.contains(VaultPathPolicy.key(name))
+                    else {
+                        inventory.skipped.append(path)
+                        continue
+                    }
+                    var info = stat()
+                    guard fstatat(parent.fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                        throw VaultPathError.io
+                    }
+                    guard !excluded.contains(Identity(info)), info.st_dev == identity.device,
+                        info.st_flags & UInt32(UF_HIDDEN) == 0, (try? checkAvailability(info)) != nil
+                    else {
+                        inventory.skipped.append(path)
+                        continue
+                    }
+                    if Self.isDirectory(info) {
+                        guard depth < min(maxDepth, 64) else { throw ScanError.limitExceeded }
+                        let child = try openChildDirectory(name, in: parent)
+                        guard Identity(try Self.status(child)) == Identity(info) else {
+                            throw VaultPathError.unsupportedObject
+                        }
+                        inventory.directories.append(path)
+                        try visit(child, prefix: path + "/", depth: depth + 1)
+                    } else if (try? requireOrdinaryFile(info)) != nil {
+                        inventory.files.append(path)
+                    } else {
+                        inventory.skipped.append(path)
+                    }
+                }
+                try validateAncestry(of: parent)
+            }
+
+            try visit(directory, prefix: "", depth: 0)
+            inventory.files.sort()
+            inventory.directories.sort()
+            inventory.skipped.sort()
+            try Task.checkCancellation()
+            return inventory
+        }
+    }
+
     /// Inspect metadata without opening the final object for payload access.
     @discardableResult
     func inspect(_ path: String) throws -> stat {

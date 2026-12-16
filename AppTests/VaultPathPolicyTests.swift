@@ -5,6 +5,27 @@ import Testing
 @testable import Halo
 
 @Suite struct VaultPathPolicyTests {
+    @Test func scansFromFreshOffsetsWithoutChangingSource() throws {
+        try fixture { base in
+            let assets = try directory("Z", in: base)
+            let note = base.appending(path: "Z.md")
+            try write("original", to: note)
+            try write("image", to: assets.appending(path: "Image.png"))
+            try write("other", to: base.appending(path: "A.md"))
+            try write("first", to: base.appending(path: "1.md"))
+            try write("second", to: base.appending(path: "①.md"))
+            let root = try VaultRoot(picked: base, protecting: [])
+            let result = try root.scan()
+            #expect(result.files == ["A.md", "Z.md", "Z/Image.png"])
+            #expect(result.directories == ["Z"])
+            #expect(result.skipped == ["1.md", "①.md"])
+            #expect(throws: VaultRoot.ScanError.self) { try root.scan(maxDepth: 0) }
+            #expect(throws: VaultRoot.ScanError.self) { try root.scan(maxEntries: 5) }
+            #expect(try root.scan(maxDepth: 1, maxEntries: 6) == result)
+            #expect(try String(contentsOf: note, encoding: .utf8) == "original")
+        }
+    }
+
     @Test func readsNestedFileEvenAfterPickedPathIsReplaced() throws {
         try fixture { base in
             let pick = try directory("Pick", in: base)
@@ -45,6 +66,9 @@ import Testing
                 #expect(throws: VaultPathError.self) { try VaultRoot(picked: control, protecting: []) }
             }
             let root = try VaultRoot(picked: pick, protecting: [])
+            let scan = try root.scan()
+            #expect(scan.files.isEmpty && scan.directories.isEmpty)
+            #expect(scan.skipped == [".git", ".obsidian", "Example.app", "Hard.md", "Link", "Link.md", "Pipe"])
             for path in [
                 "", "/Outside.md", "../Outside.md", "A//B", "A/./B", "A/../B", "A/", "C:Drive.md",
                 "\\\\server\\file", "NUL\0.md", ".git/Note.md", ".obsidian/Note.md", "Example.app/Note.md",
@@ -84,6 +108,8 @@ import Testing
             let inspecting = try VaultRoot(picked: base, protecting: []) { info in
                 info.st_ino == inode ? UInt32(SF_DATALESS) : info.st_flags
             }
+            #expect(try root.scan().skipped == ["Renamed"])
+            #expect(try inspecting.scan().skipped == ["Placeholder.md"])
             #expect(throws: VaultPathError.unavailable) { try inspecting.inspect("Placeholder.md") }
             #expect(throws: VaultPathError.unavailable) {
                 try inspecting.withReadableFile("Placeholder.md") { _ in Issue.record("placeholder read") }
