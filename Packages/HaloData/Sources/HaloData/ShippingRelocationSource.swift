@@ -289,9 +289,10 @@ struct ShippingRelocationSource {
     }
 
     /// Two matching reads, 10 ms apart, with no hot journal. The inventory then freezes that picture.
+    /// A checkpoint can keep the files moving longer than the first quiet gap, so the window is 1 s.
     /// A file that is still changing when the window ends is inventoried as it is; a later change is still refused.
     private static func waitForStableFiles(in directory: Int32) throws {
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(1000))
         var previous = try relocationFingerprint(in: directory)
         while ContinuousClock.now < deadline {
             usleep(10_000)
@@ -346,11 +347,23 @@ struct ShippingRelocationSource {
     private static let journalMagic: [UInt8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
 
     /// True when the journal is gone or its header is no longer the hot-journal magic.
+    /// A hot journal whose bytes keep changing is a checkpoint or a secure-delete still in progress, and may
+    /// run for up to 1 s. A hot journal that does not change for 200 ms is a write still open, and is refused.
     private static func journalSettles(_ name: String, in directory: Int32) throws -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(1000))
+        var lastToken: String?
+        var unchangedSince: ContinuousClock.Instant?
         while true {
             if try !journalIsHot(name, in: directory) { return true }
-            if ContinuousClock.now >= deadline { return try !journalIsHot(name, in: directory) }
+            let token = try fileToken(name, in: directory)
+            let now = ContinuousClock.now
+            if token != lastToken {
+                lastToken = token
+                unchangedSince = now
+            } else if let unchangedSince, now >= unchangedSince.advanced(by: .milliseconds(200)) {
+                return false
+            }
+            if now >= deadline { return try !journalIsHot(name, in: directory) }
             usleep(5_000)
         }
     }
