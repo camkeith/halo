@@ -30,17 +30,22 @@ import Testing
 
     @Test func secondReadWhileFirstIsOutstandingIsUnknown() async {
         let policy = AXReaderPolicy()
-        let gate = AsyncStream.makeStream(of: Bool.self)
+        let started = AsyncStream.makeStream(of: Void.self)
+        let gate = AsyncStream.makeStream(of: Void.self)
         async let first = policy.read(pid: 9) { () -> Int? in
+            started.continuation.yield(())
             for await _ in gate.stream { break }
             return 1
         }
-        // Let the first request register its deadline window.
-        try? await Task.sleep(nanoseconds: 10_000_000)
+        // The yield happens after the policy records the in-flight window. A fixed sleep
+        // loses that race on a busy runner, and the second read then returns its own value.
+        var iterator = started.stream.makeAsyncIterator()
+        _ = await iterator.next()
         let second = await policy.read(pid: 9) { 2 as Int? }
         #expect(second == .unknown)
-        gate.continuation.yield(true)
+        gate.continuation.yield(())
         gate.continuation.finish()
+        started.continuation.finish()
         _ = await first
     }
 }

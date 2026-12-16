@@ -164,18 +164,15 @@ struct ShippingStagingWorkspace {
             _ = try ShippingDatabaseSnapshot.populate(
                 from: source, in: active, audioDirectories: destinations, key: key
             ) {
-                let copied = try inventory(payload, claim: claim, requireAllFolders: true)
+                // A recording's backup exclusion can move its ctime once, by a fraction of a millisecond,
+                // after the copy has returned. Wait until two reads agree, then require the checkpoint to
+                // leave that picture unchanged. A later ctime move is still a substituted leaf.
+                let copied = try stableCopiedInventory(payload, claim: claim)
                 mayDiscard = false
                 let callback = Result { try checkpoint(.copied) }
                 try validateBinding(wrapper, claim: claim)
                 let current = try inventory(payload, claim: claim, requireAllFolders: true)
-                guard
-                    copied.elementsEqual(
-                        current,
-                        by: {
-                            $0.name == $1.name && $0.identity == $1.identity && $0.fileGeneration == $1.fileGeneration
-                        })
-                else {
+                guard Self.sameInventory(copied, current) else {
                     // A same-shaped substituted leaf could pass the allowlist on a later retry.
                     guard fremovexattr(wrapper.fileDescriptor, Self.attribute, 0) == 0 else {
                         throw StoreError.fileSystem
@@ -275,6 +272,47 @@ struct ShippingStagingWorkspace {
         entries.append(Entry(parent: root, name: "pending", identity: claim.wrapper, isDirectory: true))
         // Validate the entire tree before the first removal. A later interruption keeps the claim on its wrapper.
         for entry in entries { try entry.remove() }
+    }
+
+    /// Two matching inventories, 10 ms apart. A ctime-only change is the exclusion attribute finishing.
+    /// Any other change, or a ctime that is still moving at 200 ms, is refused.
+    private func stableCopiedInventory(_ payload: FileHandle, claim: Claim) throws -> [Entry] {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        var previous = try inventory(payload, claim: claim, requireAllFolders: true)
+        while true {
+            usleep(10_000)
+            let current = try inventory(payload, claim: claim, requireAllFolders: true)
+            if Self.sameInventory(previous, current) { return current }
+            guard Self.ctimeOnly(previous, current) else { throw StoreError.invalidPath }
+            if ContinuousClock.now >= deadline { throw StoreError.invalidPath }
+            previous = current
+        }
+    }
+
+    private static func sameInventory(_ copied: [Entry], _ current: [Entry]) -> Bool {
+        copied.elementsEqual(
+            current,
+            by: { $0.name == $1.name && $0.identity == $1.identity && $0.fileGeneration == $1.fileGeneration })
+    }
+
+    /// Same leaves, inodes, sizes and modification times. Only the status-change time moved.
+    private static func ctimeOnly(_ copied: [Entry], _ current: [Entry]) -> Bool {
+        guard copied.count == current.count else { return false }
+        for (left, right) in zip(copied, current) {
+            guard left.name == right.name, left.identity == right.identity else { return false }
+            switch (left.fileGeneration, right.fileGeneration) {
+            case (nil, nil):
+                break
+            case (let before?, let after?):
+                guard before.device == after.device, before.inode == after.inode, before.size == after.size,
+                    before.modifiedSeconds == after.modifiedSeconds,
+                    before.modifiedNanoseconds == after.modifiedNanoseconds
+                else { return false }
+            default:
+                return false
+            }
+        }
+        return true
     }
 
     private func inventory(_ payload: FileHandle, claim: Claim, requireAllFolders: Bool) throws -> [Entry] {

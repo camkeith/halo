@@ -31,6 +31,24 @@ import Testing
                 log: { _ in }))
     }
 
+    @Test func snapshotForwardsSettledFieldGroupsWithoutPendingReplacements() {
+        let snapshot = PersonalizationSnapshot(commonWords: rareWords(), language: { .en })
+        let first = UUID()
+        let second = UUID()
+        let group = UUID()
+        var events: [(UUID, DictationOutcome, UUID?)] = []
+        var history = DictationHistorySink.none
+        history.settledWithFieldGroup = { events.append(($0, $1, $2)) }
+        let sink = snapshot.sink(wrapping: history)
+
+        sink.settledWithFieldGroup(first, .inserted(.verified), group)
+        sink.settledWithFieldGroup(second, .cancelled, nil)
+
+        #expect(events.map { $0.0 } == [first, second])
+        #expect(events.map { $0.1 } == [.inserted(.verified), .cancelled])
+        #expect(events.map { $0.2 } == [group, nil])
+    }
+
     @Test func addingAWordPublishesAGlossaryContainingIt() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }

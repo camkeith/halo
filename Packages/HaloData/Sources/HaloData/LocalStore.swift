@@ -150,6 +150,8 @@ public actor LocalStore {
     private static let migrationV6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     /// `v8-speech-timing.sql` (add-speech-timing D8), registered after the meeting migration in the lead's order.
     private static let migrationV8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
+    private static let fieldGroupsDigest = "3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9"
+    private static let dictationPrecisionDigest = "8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -998,33 +1000,45 @@ public actor LocalStore {
         }
     }
 
+    nonisolated func dictationStartInsert(
+        in db: Database, start: (second: String, fraction: TimeInterval)
+    ) throws -> (columns: SQL, values: SQL) {
+        // Only migration fixtures open a capped schema. Keep the original writer available to populate those stores.
+        if migrationTarget != nil,
+            try !db.columns(in: "dictation").contains(where: { $0.name == "created_at_fraction" })
+        {
+            return ("created_at", "\(start.second)")
+        }
+        return ("created_at, created_at_fraction", "\(start.second), \(start.fraction)")
+    }
+
     private func insertDictationNow(
         rawText: String, cleanedText: String?, bundleID: String?, createdAt: Date
     ) async throws -> String {
         let id = Self.newID()
         let timeZoneOffsetMinutes = TimeZone.current.secondsFromGMT(for: createdAt) / 60
-        let created = StoreTime.string(from: createdAt)
+        let start = StoreTime.dictationStart(createdAt)
         let expires = StoreTime.expires(after: createdAt)
         try await write { db in
+            let time = try self.dictationStartInsert(in: db, start: start)
             // A migration test can open a store stopped before v8-speech-timing. That table has no offset column.
             let hasOffset = try db.columns(in: "dictation").contains { $0.name == "tz_offset_min" }
             if hasOffset {
                 try db.execute(
-                    sql: """
+                    literal: """
                         INSERT INTO dictation (
-                          id, created_at, expires_at, bundle_id, raw_text, cleaned_text, tz_offset_min
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [id, created, expires, bundleID, rawText, cleanedText, timeZoneOffsetMinutes]
-                )
+                          id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text, tz_offset_min
+                        ) VALUES (
+                          \(id), \(time.values), \(expires), \(bundleID), \(rawText), \(cleanedText),
+                          \(timeZoneOffsetMinutes)
+                        )
+                        """)
             } else {
                 try db.execute(
-                    sql: """
-                        INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [id, created, expires, bundleID, rawText, cleanedText]
-                )
+                    literal: """
+                        INSERT INTO dictation (id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text)
+                        VALUES (\(id), \(time.values), \(expires), \(bundleID), \(rawText), \(cleanedText))
+                        """)
             }
         }
         return id
@@ -1333,10 +1347,11 @@ public actor LocalStore {
             // The title is a literal. The transcript columns are not selected. A dictation still recording has no
             // text yet and is not listed (add-dictation-history D2).
             sql = """
-                SELECT id, created_at, 'Dictation' AS title, app_name, audio_ms, state, outcome, recovered
+                SELECT id, created_at, created_at_fraction, 'Dictation' AS title, app_name, audio_ms, state, outcome,
+                  recovered
                 FROM dictation
                 WHERE state != 'recording'
-                ORDER BY created_at DESC, id DESC
+                ORDER BY created_at DESC, created_at_fraction DESC, id DESC
                 """
         case .meeting:
             sql = """
@@ -1378,12 +1393,14 @@ public actor LocalStore {
                 let title: String = row["title"]
                 guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
                 if scope == .dictation {
+                    let fraction: TimeInterval = row["created_at_fraction"]
                     let state: String = row["state"]
                     let outcome: String? = row["outcome"]
                     let recovered: Int = row["recovered"]
                     items.append(
                         LibraryRow(
-                            id: id, createdAt: createdAt, title: title, appName: row["app_name"],
+                            id: id, createdAt: createdAt.addingTimeInterval(fraction), title: title,
+                            appName: row["app_name"],
                             audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state),
                             outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1))
                     continue
@@ -1815,6 +1832,8 @@ public actor LocalStore {
         let v6 = try migrationSQL(name: "v6-retry-previous")
         let meetings = try migrationSQL(name: Self.meetingMigration)
         let v8 = try migrationSQL(name: "v8-speech-timing")
+        let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
+        let precision = try migrationSQL(name: "v11-dictation-start-precision")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1826,6 +1845,8 @@ public actor LocalStore {
         let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
+        let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
+        let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
@@ -1833,7 +1854,8 @@ public actor LocalStore {
             meetingDigest == Self.migrationMeetingDigest,
             notesDigest == Self.migrationNotesDigest,
             v8Digest == Self.migrationV8Digest,
-            dictionaryTrashDigest == Self.migrationDictionaryTrashDigest
+            dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
+            fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1865,8 +1887,9 @@ public actor LocalStore {
                 try db.execute(sql: ask)
             }
         }
-        // The v1 migration train: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
-        // v8-speech-timing, then v9-dictionary-snippet-trash. Field grouping and trash-everywhere are not on this branch.
+        // Registration order: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
+        // v8-speech-timing, v9-dictionary-snippet-trash, then v10-dictation-field-groups
+        // and v11-dictation-start-precision.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -1904,6 +1927,12 @@ public actor LocalStore {
         }
         migrator.registerMigration(Self.dictionaryTrashMigration) { db in
             try db.execute(sql: dictionaryTrash)
+        }
+        migrator.registerMigration("v10-dictation-field-groups") { db in
+            try db.execute(sql: fieldGroups)
+        }
+        migrator.registerMigration("v11-dictation-start-precision") { db in
+            try db.execute(sql: precision)
         }
         return migrator
     }

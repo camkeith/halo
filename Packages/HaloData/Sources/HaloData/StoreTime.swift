@@ -9,6 +9,13 @@ enum StoreTime {
         formatter().string(from: date)
     }
 
+    /// The Dictations cursor compares the stored UTC second, its fraction and the session ID.
+    static func dictationStart(_ date: Date) -> (second: String, fraction: TimeInterval) {
+        let time = date.timeIntervalSinceReferenceDate
+        let whole = floor(time)
+        return (string(from: Date(timeIntervalSinceReferenceDate: whole)), time - whole)
+    }
+
     /// Parses the stored form. It runs once per listed row, so it uses one immutable value-type style instead of a
     /// new formatter per call (improve-timeline Q2: a formatter per row made 10,000 rows take about a second).
     static func date(from string: String) -> Date? {

@@ -656,6 +656,7 @@
             ("dictations-loading", { D.window(.loading) }),
             ("dictations-unavailable", { D.window(.unavailable) }),
             ("dictations-list", { D.window(.list) }),
+            ("dictations-field-group", { D.window(.fieldGroup) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-list-delete", { D.window(.list, deleting: true) }),
             ("dictations-detail", { D.window(.detail) }),
