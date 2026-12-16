@@ -45,7 +45,7 @@ import HaloData
             let progress = NSAlert()
             progress.messageText = "Exporting to \(selection.folderName)"
             progress.informativeText =
-                "Cancel stops the export until the new folder is in place. After that, Halo finishes checking the files."
+                "You can cancel before the new folder is in place. After that, Halo finishes checking the files."
             if selection.includesHistory {
                 progress.informativeText += " Git history is prepared while this Mac is plugged in and idle."
             }
@@ -96,15 +96,20 @@ import HaloData
     }
 
     private func showResult(_ result: Result<URL, any Error>, in window: NSWindow) async {
-        guard window.isVisible else { return }
         let alert = NSAlert()
+        // Cancel dismisses the progress sheet immediately. The owner may close its window
+        // while an already installed export is still being verified.
+        func presentResult() async -> NSApplication.ModalResponse {
+            guard window.isVisible, window.attachedSheet == nil else { return alert.runModal() }
+            return await alert.beginSheetModal(for: window)
+        }
         switch result {
         case .success(let url):
             alert.messageText = "Export complete"
             alert.informativeText = "Your files are in \(url.lastPathComponent)."
             alert.addButton(withTitle: "Show in Finder")
             alert.addButton(withTitle: "Done")
-            if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn {
+            if await presentResult() == .alertFirstButtonReturn {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
             return
@@ -139,6 +144,6 @@ import HaloData
             }
         }
         alert.addButton(withTitle: "OK")
-        _ = await alert.beginSheetModal(for: window)
+        _ = await presentResult()
     }
 }
