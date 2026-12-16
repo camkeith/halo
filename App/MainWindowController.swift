@@ -65,6 +65,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.model.columnVisibility = .all
             self?.window.makeKey()
         }
+        calendar?.focusToolbarSearch = { [weak self] in
+            guard let self, calendarForMenuActions != nil, self.model.state.path.isEmpty else { return false }
+            perform(.search)
+            return true
+        }
         calendar?.setWindowVisible(window.occlusionState.contains(.visible))
         model.undoManager = { [weak window] in window?.undoManager }
         // Retry's "Undo Retry" goes on the window's own undo stack (add-dictation-history D9).
