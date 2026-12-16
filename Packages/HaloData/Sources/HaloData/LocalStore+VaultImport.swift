@@ -207,11 +207,13 @@ extension LocalStore {
                 try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT DISTINCT n.id, o.version_id FROM source_occurrence o
-                        JOIN note n ON n.current_version_id = o.version_id
-                        JOIN source_item i ON i.note_id = n.id
-                        WHERE i.source_id = ? AND o.pending_note_id = ?
-                        """, arguments: [note.sourceID, note.noteID]
+                        SELECT DISTINCT v.note_id AS id, o.version_id FROM source_occurrence o
+                        JOIN source_version v ON v.version_id = o.version_id
+                        WHERE o.pending_note_id = ? AND EXISTS (
+                            SELECT 1 FROM note n JOIN source_item i ON i.note_id = n.id
+                            WHERE n.id = v.note_id AND n.current_version_id = o.version_id AND i.source_id = ?
+                        )
+                        """, arguments: [note.noteID, note.sourceID]
                 ).map { ($0["id"], $0["version_id"]) }
             }
             let input = indexer.index(title: note.title, body: note.body)
