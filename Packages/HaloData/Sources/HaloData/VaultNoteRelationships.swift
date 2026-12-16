@@ -75,7 +75,7 @@ extension LocalStore {
                     LEFT JOIN graph_node target_node ON target_node.key = e.dst_key AND target_node.kind = 'note'
                     LEFT JOIN note target ON target.id = target_node.note_id AND target.trashed_at IS NULL
                     LEFT JOIN attachment a ON a.id = substr(e.dst_key, 12) AND e.dst_key GLOB 'attachment:*'
-                      AND e.type = 'EMBEDS' AND a.content_type IN (\(types))
+                      AND e.type IN ('LINKS_TO', 'EMBEDS') AND a.content_type IN (\(types))
                     WHERE ev.id > ? AND \(eligibility) \(filter)
                       AND (target.id IS NOT NULL OR a.id IS NOT NULL)
                       AND (e.type IN ('LINKS_TO', 'EMBEDS') OR e.type LIKE 'PROPERTY:%')
@@ -114,7 +114,7 @@ extension LocalStore {
                         \(sidecar) AS sidecar_note_id,
                         (SELECT MIN(n.id) FROM edge e JOIN edge_evidence ev ON ev.edge_id = e.id
                           \(Self.vaultNoteEvidenceJoins)
-                          WHERE e.dst_key = 'attachment:' || a.id AND e.type = 'EMBEDS' AND \(eligibility)
+                          WHERE e.dst_key = 'attachment:' || a.id AND e.type IN ('LINKS_TO', 'EMBEDS') AND \(eligibility)
                         ) AS reference_id
                       FROM attachment a JOIN note owner ON owner.id = a.note_id
                       WHERE a.id > ? AND a.content_type IN (\(types))

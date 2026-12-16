@@ -23,6 +23,34 @@ import Testing
         #expect(!files.contains { $0.path.contains("dictation") || $0.path.contains("Audio") })
     }
 
+    @Test func exactOccurrenceTargetsUseTheSharedPathPlan() throws {
+        let body = "[[Plan#Heading|home]] [[Plan|work]] [[Plan|unresolved]] ![[Photo.png|Map]]"
+        let links = HaloMarkdown.parse(body).links
+        let home = VaultExportNote(
+            id: "home", title: "Plan", folder: "Home", body: "",
+            attachments: [VaultExportAttachment(name: "Photo.png", bytes: Data(), id: "photo")])
+        let notes = [
+            home,
+            VaultExportNote(id: "work", title: "Plan", folder: "Work", body: ""),
+            VaultExportNote(id: "source", title: "Today", folder: "Other", body: body),
+        ]
+        let plan = try VaultMarkdownExport.plan(notes) { _, proposed, _ in proposed }
+        let rewritten = try plan.render(
+            noteID: "source", body: body,
+            occurrences: [
+                .init(range: links[0].range, target: .note("home")),
+                .init(range: links[1].range, target: .note("work")),
+                .init(range: links[3].range, target: .attachment("photo")),
+            ])
+        let text = String(decoding: rewritten.bytes, as: UTF8.self)
+        #expect(rewritten.path == "Other/Today.md")
+        #expect(plan.attachmentPaths["photo"] == "Home/Plan/Photo.png")
+        #expect(text.contains("[[../Home/Plan#Heading|home]]"))
+        #expect(text.contains("[[../Work/Plan|work]]"))
+        #expect(text.contains("[[Plan|unresolved]]"))
+        #expect(text.contains("![[../Home/Plan/Photo.png|Map]]"))
+    }
+
     @Test func aTiedTitleIsLeftAsWritten() throws {
         let notes = [
             VaultExportNote(id: "a", title: "Today", folder: "", body: "See [[Plan]].\n"),

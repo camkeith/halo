@@ -6,12 +6,24 @@ import HaloNotes
 /// destination, write a file, or include history.
 enum VaultObsidianExport {
     static func files(_ notes: [VaultExportNote]) throws -> [VaultExportFile] {
-        var allocators: [String: VaultNameAllocator] = [:]
-        return try VaultMarkdownExport.files(notes) { parent, proposed, identity in
-            var allocator = allocators[parent] ?? VaultNameAllocator()
-            let file = allocator.allocate(proposed, id: stableID(identity))
-            allocators[parent] = allocator
-            return file
+        var allocator = Allocator()
+        return try VaultMarkdownExport.files(notes) { allocator.allocate($0, $1, $2) }
+    }
+
+    static func plan(_ notes: [VaultExportNote]) throws -> VaultMarkdownExport.Plan {
+        var allocator = Allocator()
+        return try VaultMarkdownExport.plan(notes) { allocator.allocate($0, $1, $2) }
+    }
+
+    private struct Allocator {
+        private var parents: [String: VaultNameAllocator] = [:]
+
+        mutating func allocate(_ parent: String, _ proposed: String, _ identity: String) -> String {
+            var allocator = parents[parent] ?? VaultNameAllocator()
+            let readable = String(proposed.map { "[]#|".contains($0) ? "-" : $0 })
+            let name = allocator.allocate(readable, id: stableID(identity))
+            parents[parent] = allocator
+            return name
         }
     }
 
