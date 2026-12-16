@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 nonisolated final class VaultRoot: Sendable {
     private let directory: Descriptor
@@ -7,6 +8,7 @@ nonisolated final class VaultRoot: Sendable {
     private let boundary: Identity
     private let protectedDirectories: [Descriptor]
     private let excluded: Set<Identity>
+    private let created = OSAllocatedUnfairLock(initialState: [String: String]())
     private let staging: Bool
     private let flags: @Sendable (stat) -> UInt32
 
@@ -219,7 +221,9 @@ nonisolated final class VaultRoot: Sendable {
         try requirePortableStagingPath(path)
         try Self.withoutMaterializing {
             let (parent, name) = try parentAndName(path)
-            _ = try createPrivateDirectory(name, in: parent)
+            let child = try createPrivateDirectory(name, in: parent)
+            let stamp = try Self.stamp(Self.status(child))
+            created.withLock { $0[path] = stamp }
         }
     }
 
@@ -236,6 +240,7 @@ nonisolated final class VaultRoot: Sendable {
             }
             try requireOrdinaryFile(info)
             guard unlinkat(parent.fd, name, 0) == 0 else { throw VaultPathError.io }
+            created.withLock { $0[path] = nil }
         }
     }
 
@@ -247,7 +252,9 @@ nonisolated final class VaultRoot: Sendable {
             try validateAncestry(of: parent)
             let file = try Descriptor(
                 openat(parent.fd, name, O_WRONLY | O_CREAT | O_EXCL | Self.noLinks, mode_t(0o600)))
-            try requireOrdinaryFile(Self.status(file))
+            let info = try Self.status(file)
+            try requireOrdinaryFile(info)
+            created.withLock { $0[path] = Self.stamp(info) }
             try validateAncestry(of: parent)
             return try withExtendedLifetime(file) { try body(file.fd) }
         }
@@ -394,5 +401,112 @@ nonisolated final class VaultRoot: Sendable {
         }
 
         deinit { close(fd) }
+    }
+}
+
+nonisolated extension VaultRoot {
+    // A copied tree and a reused inode must not inherit retirement authority.
+    private static func stamp(_ info: stat) -> String {
+        let birth = info.st_birthtimespec
+        return "\(info.st_dev):\(info.st_ino):\(info.st_gen):\(birth.tv_sec):\(birth.tv_nsec)"
+    }
+
+    var creationEvidence: [String: String] { created.withLock { $0 } }
+
+    func directoryStamp() throws -> String {
+        try Self.stamp(Self.status(directory))
+    }
+
+    static func ownedStamp(_ info: stat) throws -> String {
+        guard info.st_uid == geteuid(), info.st_mode & 0o077 == 0 else { throw VaultPathError.unsupportedObject }
+        return stamp(info)
+    }
+
+    private static func validChild(_ name: String) -> Bool {
+        let prefix = ".halo-vault-stage-"
+        if name.hasPrefix(prefix), let id = UUID(uuidString: String(name.dropFirst(prefix.count))) {
+            return name == prefix + id.uuidString.lowercased()
+        }
+        return VaultNameAllocator.isPortable(name)
+    }
+
+    /// Missing means ENOENT only. A link, inaccessible entry or non-directory is a conflict.
+    func managedChild(_ name: String) throws -> VaultRoot? {
+        guard !staging, Self.validChild(name) else { throw VaultPathError.invalidPath }
+        return try Self.withoutMaterializing {
+            try validateAncestry(of: directory)
+            var info = stat()
+            if fstatat(directory.fd, name, &info, AT_SYMLINK_NOFOLLOW_ANY) != 0 {
+                guard errno == ENOENT else { throw VaultPathError.io }
+                return nil
+            }
+            let child = try openChildDirectory(name, in: directory)
+            guard try Self.ownedStamp(info) == Self.stamp(Self.status(child)) else {
+                throw VaultPathError.unsupportedObject
+            }
+            return try VaultRoot(
+                child, boundary: boundary, protecting: protectedDirectories, staging: true, inspectFlags: flags)
+        }
+    }
+
+    func install(_ stage: Staging, as visible: String, replacing old: VaultRoot?) throws {
+        guard !staging, stage.root.boundary == boundary, VaultNameAllocator.isPortable(visible) else {
+            throw VaultPathError.invalidPath
+        }
+        try Self.withoutMaterializing {
+            try validateAncestry(of: directory)
+            guard try Self.ownedStamp(metadata(stage.name, in: directory)) == stage.root.directoryStamp() else {
+                throw VaultPathError.unsupportedObject
+            }
+            if let old {
+                guard try Self.ownedStamp(metadata(visible, in: directory)) == old.directoryStamp() else {
+                    throw VaultPathError.unsupportedObject
+                }
+            }
+            let operation = UInt32(old == nil ? RENAME_EXCL : RENAME_SWAP)
+            guard renameatx_np(directory.fd, stage.name, directory.fd, visible, operation) == 0 else {
+                throw VaultPathError.io
+            }
+        }
+    }
+
+    func syncDirectory() throws {
+        guard fsync(directory.fd) == 0 else { throw VaultPathError.io }
+    }
+
+    /// Only after the whole remaining inventory matches a receipt or live creation evidence.
+    func unlinkOwned(_ path: String, stamp: String, directory isFolder: Bool) throws {
+        try Self.withoutMaterializing {
+            let parent: Descriptor
+            let name: String
+            if staging {
+                try requirePortableStagingPath(path)
+                (parent, name) = try parentAndName(path)
+            } else {
+                guard isFolder, path.hasPrefix(".halo-vault-stage-"), Self.validChild(path) else {
+                    throw VaultPathError.invalidPath
+                }
+                try validateAncestry(of: directory)
+                (parent, name) = (directory, path)
+            }
+            let info = try metadata(name, in: parent)
+            guard try Self.ownedStamp(info) == stamp, Self.isDirectory(info) == isFolder else {
+                throw VaultPathError.unsupportedObject
+            }
+            if !isFolder { try requireOrdinaryFile(info) }
+            guard unlinkat(parent.fd, name, isFolder ? AT_REMOVEDIR : 0) == 0 else { throw VaultPathError.io }
+        }
+    }
+
+    func payloadHandle(_ path: String) throws -> FileHandle {
+        try withReadableFile(path) { fd in
+            let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)
+            guard copy >= 0 else { throw VaultPathError.io }
+            return FileHandle(fileDescriptor: copy, closeOnDealloc: true)
+        }
+    }
+
+    static func readChunk(_ handle: FileHandle) throws -> Data? {
+        try withoutMaterializing { try handle.read(upToCount: 65_536) }
     }
 }

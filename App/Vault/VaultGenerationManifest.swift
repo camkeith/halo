@@ -12,19 +12,29 @@ nonisolated struct VaultManifestEntry: Sendable, Equatable {
         case note
         case attachment
         case history
+        case table
+        case metadata
     }
 
     static func make(path: String, bytes: Data) -> VaultManifestEntry {
+        make(path: path, byteCount: bytes.count, digest: SHA256.hash(data: bytes))
+    }
+
+    static func make(path: String, byteCount: Int, digest: SHA256Digest) -> VaultManifestEntry {
         let kind: Kind
         if path == VaultSnapshotWriter.historyDirectory || path.hasPrefix(VaultSnapshotWriter.historyDirectory + "/") {
             kind = .history
+        } else if path == VaultGenerationManifest.fileName || path == "export.json" {
+            kind = .metadata
+        } else if path.hasSuffix(".jsonl") {
+            kind = .table
         } else if path.lowercased().hasSuffix(".md") {
             kind = .note
         } else {
             kind = .attachment
         }
         return VaultManifestEntry(
-            path: path, kind: kind, byteCount: bytes.count, sha256: Self.hex(SHA256.hash(data: bytes)))
+            path: path, kind: kind, byteCount: byteCount, sha256: Self.hex(digest))
     }
 
     private static func hex(_ digest: SHA256Digest) -> String {
