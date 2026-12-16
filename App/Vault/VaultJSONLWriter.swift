@@ -46,10 +46,60 @@ nonisolated enum VaultJSONLWriter {
         return [notes, versions]
     }
 
+    static func writeSources(
+        from store: LocalStore, into staging: VaultRoot, waitForWork: @Sendable () async throws -> Void
+    ) async throws -> [Table] {
+        let sources = try await writeTable(
+            "sources.jsonl", fields: sourceFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultSourceExportPage(after: after) })
+        var madePayloadDirectory = false
+        let assets = try await writeTable(
+            "source-assets.jsonl", fields: sourceAssetFields, into: staging, waitForWork: waitForWork, id: { $0.id },
+            readPage: { after in try await store.vaultSourceAssetExportPage(after: after) },
+            beforeRecord: { asset in
+                if !madePayloadDirectory {
+                    try staging.makeDirectory(VaultSourceAssetExportRow.payloadDirectory)
+                    madePayloadDirectory = true
+                }
+                try await writeSourceAsset(asset, from: store, into: staging, waitForWork: waitForWork)
+            })
+        return [sources, assets]
+    }
+
+    private static func writeSourceAsset(
+        _ asset: VaultSourceAssetExportRow, from store: LocalStore, into staging: VaultRoot,
+        waitForWork: @Sendable () async throws -> Void
+    ) async throws {
+        let components = try VaultPathPolicy.components(asset.originalRelativeName)
+        guard !components.contains(where: VaultPathPolicy.isPackage),
+            let name = components.last, (name as NSString).pathExtension.lowercased() == asset.kind.rawValue,
+            let id = UUID(uuidString: asset.id),
+            let bytes = try await store.vaultSourceAssetBytes(id: id), bytes.count == asset.byteCount
+        else { throw VaultPathError.io }
+
+        let output = try newHandle(asset.payloadPath, in: staging)
+        defer { try? output.close() }
+        var hash = SHA256()
+        for start in stride(from: bytes.startIndex, to: bytes.endIndex, by: 65_536) {
+            try await waitForWork()
+            try Task.checkCancellation()
+            let chunk = bytes[start..<min(start + 65_536, bytes.endIndex)]
+            try output.write(contentsOf: chunk)
+            hash.update(data: chunk)
+        }
+        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == asset.sha256 else {
+            throw VaultPathError.io
+        }
+        try await waitForWork()
+        try Task.checkCancellation()
+        try output.synchronize()
+    }
+
     private static func writeTable<Record: Encodable>(
         _ file: String, fields: [Field], into staging: VaultRoot,
         waitForWork: @Sendable () async throws -> Void, id: (Record) -> String,
-        readPage: (String?) async throws -> [Record]
+        readPage: (String?) async throws -> [Record],
+        beforeRecord: (Record) async throws -> Void = { _ in }
     ) async throws -> Table {
         try await waitForWork()
         try Task.checkCancellation()
@@ -68,6 +118,7 @@ nonisolated enum VaultJSONLWriter {
             for record in page {
                 try await waitForWork()
                 try Task.checkCancellation()
+                try await beforeRecord(record)
                 var line = try encoder.encode(record)
                 line.append(10)
                 try output.write(contentsOf: line)
@@ -141,4 +192,21 @@ nonisolated enum VaultJSONLWriter {
         Field(name: "provenance", meaning: "Optional import provenance of this version"),
         Field(name: "taint", meaning: "Provenance runs with half-open UTF-16 ranges"),
     ]
+
+    private static let sourceFields = [
+        Field(name: "id", meaning: "Stable import source identifier"),
+        Field(name: "kind", meaning: "Import kind"),
+        Field(name: "createdAt", meaning: "Import creation time in UTC"),
+    ]
+
+    private static let sourceAssetFields = [
+        Field(name: "id", meaning: "Stable opaque asset identifier"),
+        Field(name: "sourceID", meaning: "Owning identifier in sources.jsonl"),
+        Field(name: "kind", meaning: "Original format, canvas or base"),
+        Field(name: "originalRelativeName", meaning: "Validated original name for manual restoration"),
+        Field(name: "byteCount", meaning: "Exact original payload size in bytes"),
+        Field(name: "sha256", meaning: "SHA-256 of the exact original payload"),
+        Field(name: "payloadPath", meaning: "Bundle-relative path to the inert payload file"),
+    ]
+
 }
