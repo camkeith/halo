@@ -343,6 +343,54 @@ enum ChangeJournal {
         )
     }
 
+    /// Sets `trashed_at` on every listed dictation that is settled (not `recording`) and not in Trash yet, in one
+    /// owner `trashed-dictations` set whose refs hold the count only (add-trash-everywhere D2). Nil, with nothing
+    /// written, when no dictation changed. Text and audio stay.
+    static func trashDictations(_ db: Database, ids: [String], createdAt: String) throws -> (setID: String, count: Int)?
+    {
+        var fields: [Field] = []
+        var seen: Set<String> = []
+        for id in ids where seen.insert(id).inserted {
+            guard
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT state, trashed_at FROM dictation WHERE id = ?", arguments: [id])
+            else { continue }
+            let state: String = row["state"]
+            let existing: String? = row["trashed_at"]
+            guard state != "recording", existing == nil else { continue }
+            try db.execute(sql: "UPDATE dictation SET trashed_at = ? WHERE id = ?", arguments: [createdAt, id])
+            fields.append(Field(kind: "dictation", objectID: id, name: "trashed_at", afterValue: createdAt))
+        }
+        guard !fields.isEmpty else { return nil }
+        let setID = try insertSet(
+            db, refs: objectRefs([], count: fields.count), author: .owner, turnID: nil,
+            messageKey: "trashed-dictations", createdAt: createdAt, fields: fields)
+        return (setID, fields.count)
+    }
+
+    /// Clears `trashed_at` on every listed dictation in Trash, in one owner `restored-dictations` set. Nil when none
+    /// was in Trash.
+    static func restoreDictations(_ db: Database, ids: [String], createdAt: String) throws -> (
+        setID: String, count: Int
+    )? {
+        var fields: [Field] = []
+        var seen: Set<String> = []
+        for id in ids where seen.insert(id).inserted {
+            guard
+                let existing = try String.fetchOne(
+                    db, sql: "SELECT trashed_at FROM dictation WHERE id = ? AND trashed_at IS NOT NULL",
+                    arguments: [id])
+            else { continue }
+            try db.execute(sql: "UPDATE dictation SET trashed_at = NULL WHERE id = ?", arguments: [id])
+            fields.append(Field(kind: "dictation", objectID: id, name: "trashed_at", beforeValue: existing))
+        }
+        guard !fields.isEmpty else { return nil }
+        let setID = try insertSet(
+            db, refs: objectRefs([], count: fields.count), author: .owner, turnID: nil,
+            messageKey: "restored-dictations", createdAt: createdAt, fields: fields)
+        return (setID, fields.count)
+    }
+
     /// Purges the note immediately. Does not set `trashed_at`. Handlers run before the note row is deleted.
     static func deleteNow(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
         guard try Row.fetchOne(db, sql: "SELECT id FROM note WHERE id = ?", arguments: [noteID]) != nil else {
@@ -475,6 +523,9 @@ enum ChangeJournal {
         for group in groups where group.kind == AskJournal.objectKind {
             guard includesAsk else { throw StoreError.invalidChat }
             try reversal.revertChat(id: group.id, fields: group.fields)
+        }
+        for group in groups where group.kind == "dictation" {
+            try reversal.revertDictation(id: group.id, fields: group.fields)
         }
         for group in groups where group.kind == "folder" {
             try reversal.deleteFolder(id: group.id, fields: group.fields)
@@ -770,6 +821,7 @@ enum ChangeJournal {
         "tag": ["path"],
         "property": ["type"],
         AskJournal.objectKind: ["title", "trashed_at"],
+        "dictation": ["trashed_at"],
     ]
 
     private static func storedFields(_ db: Database, changeSetID: String) throws -> [Field] {
@@ -1204,6 +1256,26 @@ extension ChangeJournal {
             }
         }
 
+        /// A dictation's `trashed_at`, compare-and-swap like a note's (add-trash-everywhere D2). A purged dictation
+        /// never gets here: its delete trigger tombstoned the set.
+        mutating func revertDictation(id: String, fields: [Field]) throws {
+            guard let row = try Row.fetchOne(db, sql: "SELECT trashed_at FROM dictation WHERE id = ?", arguments: [id])
+            else { throw StoreError.invalidJournal }
+            let trashedAt: String? = row["trashed_at"]
+            for field in fields where field.name == "trashed_at" {
+                guard field.afterValue == trashedAt else {
+                    keep("trashed_at")
+                    continue
+                }
+                try db.execute(
+                    sql: "UPDATE dictation SET trashed_at = ? WHERE id = ?", arguments: [field.beforeValue, id])
+                inverse.append(
+                    Field(
+                        kind: "dictation", objectID: id, name: "trashed_at", beforeValue: trashedAt,
+                        afterValue: field.beforeValue))
+            }
+        }
+
         /// The three-way merge against the versions. A kept title is not copied into the recorded set. A note that
         /// ends outside Trash gets " 2" (then " 3") when a note not in Trash holds the title (add-notes-editor D7).
         private mutating func revertText(noteID: String, fields: [Field], note: Row, endsInTrash: Bool) throws {
@@ -1383,6 +1455,9 @@ public enum ChangeMessage {
         case "created-tag": return name.map { "Created the tag #\($0)" } ?? "Created a tag"
         case "renamed-tag": return name.map { "Renamed a tag to #\($0)" } ?? "Renamed a tag"
         case "deleted-tag": return name.map { "Deleted the tag #\($0)" } ?? "Deleted a tag"
+        case "trashed-dictations":
+            return count == 1 ? "Moved a dictation to Trash" : "Moved \(count) dictations to Trash"
+        case "restored-dictations": return count == 1 ? "Put back a dictation" : "Put back \(count) dictations"
         case "undone": return "Undid a change"
         default: throw StoreError.invalidJournal
         }

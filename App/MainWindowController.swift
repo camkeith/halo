@@ -305,10 +305,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     @objc func moveLibraryItemsToTrash(_ sender: Any?) {
-        showAndPerform(.moveToTrash)
+        guard canDeleteSelection else { return }
+        perform(.moveToTrash)
     }
 
-    @objc func deleteChatImmediately(_ sender: Any?) {
+    private func deleteChatImmediately() {
         guard let id = chatForImmediateDeletion else { return }
         confirmingChatDeletion = true
         Task {
@@ -327,6 +328,20 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             !(window.firstResponder is NSText)
         else { return nil }
         return ids.first
+    }
+
+    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {
+        guard canDeleteSelection else { return }
+        if model.state.trashableChatIDs.isEmpty {
+            perform(.deleteImmediately)
+        } else {
+            deleteChatImmediately()
+        }
+    }
+
+    private var canDeleteSelection: Bool {
+        window.isKeyWindow && window.attachedSheet == nil && !(window.firstResponder is NSText)
+            && !model.deletionTargets.isEmpty
     }
 
     /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
@@ -510,7 +525,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if menuItem.action == #selector(copyAskAnswer(_:)) { return copyAnswerAction != nil }
         if menuItem.action == #selector(stopAskReply(_:)) { return stopReplyAction != nil }
         if menuItem.action == #selector(attachAskFiles(_:)) { return attachFilesAction != nil }
-        if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
+        if menuItem.action == #selector(moveLibraryItemsToTrash(_:)) { return canDeleteSelection }
+        if menuItem.action == #selector(deleteLibraryItemsImmediately(_:)) {
+            return canDeleteSelection && (model.state.trashableChatIDs.isEmpty || chatForImmediateDeletion != nil)
+        }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         if menuItem.action == #selector(goToDate(_:)) { return goToDateAction != nil }
         if menuItem.action == #selector(libraryBack(_:)), hasKeyCalendarPopover { return false }

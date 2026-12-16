@@ -68,6 +68,8 @@ import Testing
         let window = controller.window
         model.state.selection = [LibraryWindowState.rowID(.note, note)]
         #expect(model.state.selectedNoteIDs == [note])
+        model.host.dictationsSelection = { _ in "stale" }
+        #expect(model.deletionTargets == [LibraryWindowState.rowID(.note, note)])
 
         let menu = withAppMenusKept { MainMenu.make(registry: LibraryFixtures.registry) }
         let trash = try #require(
@@ -82,6 +84,14 @@ import Testing
         controller.searchLibrary(nil)
         try await waitUntil { toolbarSearchFieldIsEditing(window) }
         #expect(!controller.validateMenuItem(trash))
+        let erase = try #require(
+            ShortcutCollisions.items(in: menu).first {
+                $0.action == #selector(AppDelegate.deleteLibraryItemsImmediately(_:))
+            })
+        #expect(!controller.validateMenuItem(erase))
+        controller.deleteLibraryItemsImmediately(nil)
+        controller.moveLibraryItemsToTrash(nil)
+        #expect(model.state.alert == nil)
 
         let event = Key.commandDelete.event(in: window)
         #expect(!menu.performKeyEquivalent(with: event))
@@ -89,6 +99,46 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await store.store.trashRows().isEmpty)
         #expect(model.state.snapshot.notes.map(\.id) == [note])
+    }
+
+    /// File › Move to Trash and Delete Immediately… never reach the main window's dictation from another window,
+    /// such as Settings with a Dictionary row selected (add-trash-everywhere D15): disabled there, and the app
+    /// delegate's fallback trashes nothing.
+    @Test func trashCommandsAreOffWhileAnotherWindowIsKey() async throws {
+        let delegate = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        delegate.libraryBack(nil)
+        let controller = try #require(delegate.mainWindowController)
+        defer { controller.window.close() }
+        controller.window.setFrameAutosaveName("")
+        try await Task.sleep(for: .milliseconds(300))
+        delegate.libraryModel.state.path = [.item(.dictation, "shown-dictation")]
+        #expect(delegate.libraryModel.deletionTargets == ["dictation:shown-dictation"])
+
+        let settings = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        settings.isReleasedWhenClosed = false
+        defer { settings.close() }
+        // Key while the test app is active; with activation refused, no window is key. Either way the main window
+        // is not, which is what the menu checks.
+        NSApp.activate()
+        settings.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(!controller.window.isKeyWindow)
+
+        let actions = [
+            #selector(AppDelegate.moveLibraryItemsToTrash(_:)),
+            #selector(AppDelegate.deleteLibraryItemsImmediately(_:)),
+        ]
+        for action in actions {
+            let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+            #expect(!delegate.validateMenuItem(item))
+        }
+        delegate.moveLibraryItemsToTrash(nil)
+        delegate.deleteLibraryItemsImmediately(nil)
+        #expect(delegate.libraryModel.state.alert == nil)
+        #expect(delegate.libraryModel.state.path == [.item(.dictation, "shown-dictation")])
+        #expect(!controller.window.isKeyWindow, "the fallback does not bring the main window forward")
     }
 
     @Test(arguments: [Key.delete, .deleteForward])
@@ -136,7 +186,7 @@ import Testing
         try #require(model.state.selection == [rowID])
         try #require(window.makeFirstResponder(table) && window.firstResponder === table)
         window.sendEvent(key.event(in: window))
-        try await waitUntil { model.state.alert == .deleteNow(id: note) }
+        try await waitUntil { model.state.alert == .deleteNow(id: note, kind: .note) }
         #expect(Set(try await store.store.trashRows().map(\.id)) == [note, other])
     }
 

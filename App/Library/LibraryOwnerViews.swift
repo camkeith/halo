@@ -61,17 +61,17 @@ enum LibraryOwnerViews {
         }
     }
 
-    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store. `deleting` opens
-    /// the list's Delete confirmation for that dictation. `meeting` is the page drawn for any meeting item.
+    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store.
+    /// `meeting` is the page drawn for any meeting item.
     static func fixed(
-        _ state: DictationsViewState, actions: DictationsActions = DictationsActions(), deleting: String? = nil,
+        _ state: DictationsViewState, actions: DictationsActions = DictationsActions(),
         meeting: MeetingViewState? = nil, dialog: MeetingViewDialog? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in
             switch ref {
             case .section(.dictations):
                 AnyView(
-                    DictationListView(state: state, actions: actions, focusSearch: {}, deleting: deleting))
+                    DictationListView(state: state, actions: actions, focusSearch: {}))
             case .item(.dictation, let id):
                 AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil, actions: actions))
             case .item(.meeting, _):
@@ -126,7 +126,7 @@ enum LibraryOwnerViews {
         return id.flatMap { dictations.canPlay(id: $0) ? $0 : nil }
     }
 
-    /// The model's actions, with Open pushing the detail and a successful Delete popping the deleted dictation's
+    /// The model's actions, with Open pushing the detail and a successful Move to Trash popping that dictation's
     /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
@@ -145,6 +145,10 @@ enum LibraryOwnerViews {
                 guard !dictations.summaries.contains(where: { $0.id == id }) else { return }
                 library?.state.path.removeAll { $0 == .item(.dictation, id) }
             }
+        }
+        // Delete Immediately… asks in the window, which erases it and pops its detail (add-trash-everywhere D5).
+        actions.deleteImmediately = { [weak library] id in
+            library?.state.alert = .deleteImmediately(rowIDs: [LibraryWindowState.rowID(.dictation, id)])
         }
         return actions
     }

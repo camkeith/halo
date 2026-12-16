@@ -40,7 +40,7 @@ struct LibrarySidebar: View {
                 Section("Library") {
                     if library.contains(.folders) { folders }
                     if library.contains(.tags) { tags }
-                    if library.contains(.trash) {
+                    if library.contains(.trash), state.showsTrash {
                         SidebarRow(
                             title: LibrarySection.trash.title, systemImage: LibrarySection.trash.systemImage,
                             count: state.trash.count, countKind: nil

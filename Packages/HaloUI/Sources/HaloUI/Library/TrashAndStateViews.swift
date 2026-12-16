@@ -61,7 +61,7 @@ struct TrashView: View {
     }
 }
 
-/// Trash's toolbar actions: Restore acts on the selection; Empty Trash… on everything, as a text button as in Finder,
+/// Trash's toolbar actions: Put Back acts on the selection; Empty Trash… on everything, as a text button as in Finder,
 /// so it never sits as a second trash glyph beside another. Delete Now… is in the row menu and on the Delete key.
 struct TrashToolbar: ToolbarContent {
     @Binding var state: LibraryWindowState

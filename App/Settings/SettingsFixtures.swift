@@ -351,6 +351,13 @@
             paneWindow(8, advanced: AdvancedSettingsViewState(reportCopied: true))
         }
 
+        /// Privacy after Delete All Dictations moved 12 dictations to Trash, with Undo (add-trash-everywhere D8).
+        static func privacyTrashedWindow() -> NSWindow {
+            var state = privacyState
+            state.history.movedToTrash = 12
+            return paneWindow(6, privacy: state)
+        }
+
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
             paneWindow(8, advanced: AdvancedSettingsViewState(showFineness: false))

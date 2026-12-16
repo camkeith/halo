@@ -25,6 +25,8 @@ import Testing
         #expect(
             shipping.visibleSections
                 == [.home, .calendar, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
+        #expect(shipping.showsTrashActions)
+        #expect(shipping.showsMoveToTrash)
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
         #expect(shipping.primaryShortcutDigit(for: .calendar) == 2)
         #expect(shipping.primaryShortcutDigit(for: .ask) == 3)
@@ -123,7 +125,7 @@ import Testing
         #expect(shipping.keepsTrash)
         #expect(LibrarySectionRegistry(shipped: [.home, .meetings]).keepsTrash)
         let dictationsOnly = LibraryTestSupport.dictationsOnly
-        #expect(!dictationsOnly.keepsTrash)
+        #expect(dictationsOnly.keepsTrash)
         #expect(!dictationsOnly.showsNoteActions)
         #expect(!dictationsOnly.showsTagLens(hasTags: true))
         #expect(!dictationsOnly.showsKindsMenu)
