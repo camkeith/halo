@@ -45,6 +45,9 @@
                     name: "calendar-popover-go-to-date-typed",
                     make: { CalendarSnapshotFixture.makeWindow(typed: true) },
                     afterShow: CalendarSnapshotFixture.openGoToDate),
+                Entry(
+                    name: "library-vault-locked", make: { L.window(L.load(.unavailable)) },
+                    afterShow: L.openLockedVault),
             ] + calendarWindows
 
         /// The Calendar section over the fixture calendar (add-calendar-views D37, tasks 14.2 and 14.3): Monday,
@@ -402,6 +405,10 @@
             ("ask-all-chats", { askAllChatsWindow() }),
             ("ask-landing", { askLandingWindow(chats: true) }),
             ("ask-landing-first-chat", { askLandingWindow(chats: false) }),
+            ("library-vault-review", { L.vaultSources(.review) }),
+            ("library-vault-importing", { L.vaultSources(.importing) }),
+            ("library-vault-interrupted", { L.vaultSources(.interrupted) }),
+            ("library-vault-changed", { L.vaultSources(.changed) }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
