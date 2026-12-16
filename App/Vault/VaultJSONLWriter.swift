@@ -46,6 +46,31 @@ nonisolated enum VaultJSONLWriter {
         return [notes, versions]
     }
 
+    static func writeNoteRelationships(
+        from store: LocalStore, into staging: VaultRoot, waitForWork: @Sendable () async throws -> Void
+    ) async throws -> [Table] {
+        let links = try await writeTable(
+            "note-links.jsonl", fields: noteLinkFields, into: staging, waitForWork: waitForWork, id: { $0.cursor },
+            readPage: { after in try await store.vaultNoteLinkExportPage(after: after) })
+        var madePayloadDirectory = false
+        let attachments = try await writeTable(
+            "note-attachments.jsonl", fields: nativeAttachmentFields, into: staging, waitForWork: waitForWork,
+            id: { $0.id }, readPage: { after in try await store.vaultNativeAttachmentExportPage(after: after) },
+            beforeRecord: { attachment in
+                if !madePayloadDirectory {
+                    try staging.makeDirectory(VaultNativeAttachmentExportRow.payloadDirectory)
+                    madePayloadDirectory = true
+                }
+                guard let bytes = try await store.vaultNativeAttachmentBytes(id: attachment.id) else {
+                    throw VaultPathError.io
+                }
+                try await writePayload(
+                    bytes, path: attachment.payloadPath, byteCount: attachment.byteCount,
+                    sha256: attachment.sha256, into: staging, waitForWork: waitForWork)
+            })
+        return [links, attachments]
+    }
+
     static func writeSources(
         from store: LocalStore, into staging: VaultRoot, waitForWork: @Sendable () async throws -> Void
     ) async throws -> [Table] {
@@ -74,10 +99,20 @@ nonisolated enum VaultJSONLWriter {
         guard !components.contains(where: VaultPathPolicy.isPackage),
             let name = components.last, (name as NSString).pathExtension.lowercased() == asset.kind.rawValue,
             let id = UUID(uuidString: asset.id),
-            let bytes = try await store.vaultSourceAssetBytes(id: id), bytes.count == asset.byteCount
+            let bytes = try await store.vaultSourceAssetBytes(id: id)
         else { throw VaultPathError.io }
 
-        let output = try newHandle(asset.payloadPath, in: staging)
+        try await writePayload(
+            bytes, path: asset.payloadPath, byteCount: asset.byteCount, sha256: asset.sha256, into: staging,
+            waitForWork: waitForWork)
+    }
+
+    private static func writePayload(
+        _ bytes: Data, path: String, byteCount: Int, sha256: String, into staging: VaultRoot,
+        waitForWork: @Sendable () async throws -> Void
+    ) async throws {
+        guard bytes.count == byteCount else { throw VaultPathError.io }
+        let output = try newHandle(path, in: staging)
         defer { try? output.close() }
         var hash = SHA256()
         for start in stride(from: bytes.startIndex, to: bytes.endIndex, by: 65_536) {
@@ -87,7 +122,7 @@ nonisolated enum VaultJSONLWriter {
             try output.write(contentsOf: chunk)
             hash.update(data: chunk)
         }
-        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == asset.sha256 else {
+        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == sha256 else {
             throw VaultPathError.io
         }
         try await waitForWork()
@@ -233,6 +268,30 @@ nonisolated enum VaultJSONLWriter {
         Field(name: "sourceID", meaning: "Optional import source identifier of the note"),
         Field(name: "provenance", meaning: "Optional import provenance of this version"),
         Field(name: "taint", meaning: "Provenance runs with half-open UTF-16 ranges"),
+    ]
+
+    private static let noteLinkFields = [
+        Field(name: "noteID", meaning: "Source identifier in notes.jsonl"),
+        Field(name: "versionID", meaning: "Source identifier in note-versions.jsonl"),
+        Field(name: "targetNoteID", meaning: "Target identifier in notes.jsonl for a note link"),
+        Field(
+            name: "targetAttachmentID", meaning: "Target identifier in note-attachments.jsonl for an attachment embed"),
+        Field(name: "start", meaning: "Start of the complete occurrence in the version body, in UTF-16 units"),
+        Field(name: "end", meaning: "Exclusive end of the complete occurrence in the version body, in UTF-16 units"),
+        Field(name: "anchor", meaning: "Optional authored target anchor"),
+        Field(name: "type", meaning: "Link, embed, or link-valued property relationship type"),
+        Field(name: "taint", meaning: "Provenance classification of this occurrence"),
+    ]
+
+    private static let nativeAttachmentFields = [
+        Field(name: "id", meaning: "Stable attachment identifier"),
+        Field(name: "noteID", meaning: "Canonical owner or referencing identifier in notes.jsonl"),
+        Field(name: "name", meaning: "Stored attachment display name"),
+        Field(name: "contentType", meaning: "Supported MIME type of the original bytes"),
+        Field(name: "byteCount", meaning: "Exact original payload size in bytes"),
+        Field(name: "sha256", meaning: "SHA-256 of the exact original payload"),
+        Field(name: "taint", meaning: "Provenance classification of the attachment"),
+        Field(name: "payloadPath", meaning: "Bundle-relative path to the attachment payload"),
     ]
 
     private static let sourceFields = [
