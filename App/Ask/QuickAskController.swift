@@ -4,7 +4,7 @@ import HaloUI
 import Observation
 import SwiftUI
 
-@Observable final class QuickAskController {
+@MainActor @Observable final class QuickAskController {
     struct Display {
         let id: CGDirectDisplayID?
         let visibleFrame: CGRect
