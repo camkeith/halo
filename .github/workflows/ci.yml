@@ -82,7 +82,8 @@ jobs:
       - run: ${HALO_SLOT:+"$HALO_SLOT" test} make build
       - run: make smoke
       - run: make notices-check
-      - run: ${HALO_SLOT:+"$HALO_SLOT" test} make test
+      # Hosted AppKit tests share keyboard focus with other jobs on this Mac.
+      - run: ${HALO_SLOT:+"$HALO_SLOT" gui} make test
       - name: Record App test results
         shell: bash
         run: |
