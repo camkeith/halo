@@ -1,0 +1,149 @@
+import Foundation
+import GRDB
+import Testing
+
+@testable import HaloData
+
+@Suite struct VaultAssetOwnershipTests {
+    private let bytes = Data([0xEF, 0xBB, 0xBF, 0xFF, 0, 0x0D, 0x0A, 0x7B, 0x7D])
+
+    private func asset(_ name: String = "Folder/Board.canvas") -> VaultSourceAsset {
+        VaultSourceAsset(
+            id: UUID(), sourceID: "batch", entryID: name, originalRelativeName: name,
+            kind: name.hasSuffix(".base") ? .base : .canvas)
+    }
+
+    @Test func assetOnlyImportRoundTripsAfterReopenAndRetry() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let first = fixture.store()
+        try await first.open()
+        try await first.beginVaultImport(sourceID: "batch", at: Date())
+        let canvas = asset()
+        let base = asset("Folder/Board.base")
+        try await first.importVaultSourceAsset(canvas, bytes: bytes)
+        try await first.importVaultSourceAsset(canvas, bytes: bytes)
+        try await first.importVaultSourceAsset(base, bytes: Data())
+        await #expect(throws: StoreError.conflict) {
+            try await first.importVaultSourceAsset(canvas, bytes: Data())
+        }
+        try await first.finishVaultImport(sourceID: "batch")
+        await first.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == bytes)
+        #expect(try await store.vaultSourceAssetBytes(id: base.id) == Data())
+        #expect(
+            try await store.vaultImportStatuses() == [
+                VaultImportStatus(sourceID: "batch", complete: true, noteCount: 0, assetCount: 2)
+            ])
+        let counts = try await store.withDatabase { db in
+            try [
+                Int.fetchOne(db, sql: "SELECT count(*) FROM note"), Int.fetchOne(db, sql: "SELECT count(*) FROM edge"),
+            ]
+        }
+        #expect(counts == [0, 0])
+        #expect(try await store.attachmentData(name: "Board.canvas") == nil)
+        await store.close()
+    }
+
+    @Test func interruptedStageCannotPublishAfterCloseAndReopen() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await store.beginVaultImport(sourceID: "batch", at: Date())
+        let canvas = asset()
+        let stage = await store.stagingURL
+        await #expect(throws: StoreError.notOpen) {
+            try await store.importVaultSourceAsset(canvas, bytes: bytes) {
+                try await store.exclusive { try await store.sweepAttachmentFiles() }
+                #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path).count == 1)
+                await store.close()
+                try await store.open()
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty)
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == nil)
+        try await store.importVaultSourceAsset(canvas, bytes: bytes)
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == bytes)
+        await store.close()
+    }
+
+    @Test func anotherOpenKeepsLiveStage() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await store.beginVaultImport(sourceID: "batch", at: Date())
+        let canvas = asset()
+        let second = fixture.store()
+        try await store.importVaultSourceAsset(canvas, bytes: bytes) {
+            try await second.open()
+            await second.close()
+        }
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == bytes)
+        await store.close()
+    }
+
+    @Test func restartAndSourceDeletionSweepOnlyUnownedCiphertext() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let indexer = FakeNoteIndexer()
+        await store.setNoteIndexer(indexer)
+        let note = try await store.createNote(title: "Native", at: Date())
+        let name = try await store.addAttachment(
+            noteID: note, name: "photo.png", contentType: "image/png", data: bytes, taint: .thirdParty, at: Date())
+        try await store.commitNote(id: note, title: "Native", body: "![[\(name)]]", author: .owner, at: Date())
+        try await store.beginVaultImport(sourceID: "batch", at: Date())
+        let canvas = asset()
+        try await store.importVaultSourceAsset(canvas, bytes: bytes)
+        let directory = await store.attachmentsURL
+        let committed = directory.appending(path: canvas.id.uuidString.lowercased())
+        let orphan = directory.appending(path: UUID().uuidString.lowercased())
+        let ciphertext = try Data(contentsOf: committed)
+        #expect(ciphertext != bytes)
+        try ciphertext.write(to: orphan)
+        let stage = await store.stagingURL.appending(
+            path: UUID().uuidString.lowercased() + LocalStore.vaultAssetStageSuffix)
+        try ciphertext.write(to: stage)
+        await store.close()
+
+        try await store.open()
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        #expect(!FileManager.default.fileExists(atPath: stage.path))
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == bytes)
+        try await store.exclusive {
+            try await store.write { db in
+                try db.execute(sql: "DELETE FROM source WHERE id = 'batch'")
+            }
+            try await store.sweepAttachmentFiles()
+        }
+        #expect(!FileManager.default.fileExists(atPath: committed.path))
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == nil)
+        #expect(try await store.attachmentData(name: name)?.data == bytes)
+        await store.close()
+    }
+
+    @Test func invalidMappingAndOversizeFailBeforeStaging() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        for name in ["/root.canvas", "../bad.canvas", "Folder//bad.canvas", "Folder/.obsidian/bad.canvas", "bad.png"] {
+            await #expect(throws: StoreError.invalidPath) {
+                try await store.importVaultSourceAsset(asset(name), bytes: bytes)
+            }
+        }
+        await #expect(throws: StoreError.attachmentTooLarge) {
+            try await store.importVaultSourceAsset(
+                asset(), bytes: Data(count: LocalStore.vaultSourceAssetByteLimit + 1))
+        }
+        let stage = await store.stagingURL
+        #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty)
+        await store.close()
+    }
+}

@@ -198,6 +198,7 @@ public actor LocalStore {
     private var relocationWriterLease: ShippingLibraryLease?
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
+    var vaultAssetStages: Set<String> = []
     var pool: DatabasePool?
     /// The Ask observations started on `pool`, which a close stops first (issue #220).
     let askObservations = AskObservations()
@@ -333,6 +334,10 @@ public actor LocalStore {
         for key in Array(openJournals.keys) {
             closeJournal(key)
         }
+        for stage in vaultAssetStages {
+            try? removeRelative("Staging/\(stage)")
+        }
+        vaultAssetStages.removeAll()
         // A pool alias can outlive this actor: a value observation releases its pool later, on the writer queue.
         // Close the connections now, before unlocking, so the last close (a WAL checkpoint under an exclusive lock)
         // never runs during the next open, which fails at once on a busy lock (issue #214).
@@ -2469,6 +2474,16 @@ public actor LocalStore {
             let name = child.lastPathComponent
             let recordingID = name.hasSuffix(".haloaudio") ? String(name.dropLast(".haloaudio".count)) : nil
             if !paths.contains(relative), !(recordingID.map(ids.contains) ?? false) {
+                if prefix == "Staging", name.hasSuffix(Self.vaultAssetStageSuffix) {
+                    // A second store can open the same root while a utility task is sealing this payload.
+                    let fd = Darwin.open(child.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK)
+                    if fd < 0, errno == EWOULDBLOCK { continue }
+                    if fd >= 0 {
+                        defer { _ = Darwin.close(fd) }
+                        try fileManager.removeItem(at: child)
+                        continue
+                    }
+                }
                 try fileManager.removeItem(at: child)
             }
         }

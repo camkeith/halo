@@ -41,15 +41,9 @@ extension LocalStore {
             let id = Self.newID()
             var keyData = try randomBytes(32)
             defer { keyData.resetBytes(in: 0..<keyData.count) }
-            let sealed: Data
-            do {
-                let box = try AES.GCM.seal(
-                    data, using: SymmetricKey(data: keyData), authenticating: Self.attachmentAAD(id))
-                guard let combined = box.combined else { throw StoreError.fileSystem }
-                sealed = combined
-            } catch {
-                throw StoreError.fileSystem
-            }
+            let sealed = try Self.sealAttachment(data, id: id, key: keyData)
+            let lease = try await self.attachmentPublicationLease()
+            defer { try? lease.close() }
             let staging = try self.fileURL("Staging/\(id).haloattach")
             try self.ensureAttachmentsDirectory()
             try self.writePrivate(sealed, to: staging)
@@ -122,9 +116,7 @@ extension LocalStore {
                 throw StoreError.fileSystem
             }
             do {
-                let box = try AES.GCM.SealedBox(combined: sealed)
-                let data = try AES.GCM.open(
-                    box, using: SymmetricKey(data: row.key), authenticating: Self.attachmentAAD(row.id))
+                let data = try Self.openAttachment(sealed, id: row.id, key: row.key)
                 return AttachmentContent(name: row.name, contentType: row.type, data: data)
             } catch {
                 throw StoreError.fileSystem
@@ -148,14 +140,19 @@ extension LocalStore {
         }
     }
 
-    /// Unlinks every note attachment file under `Attachments/` that no row names, after a full TRUNCATE checkpoint so
+    /// Unlinks every note or source asset file under `Attachments/` that no row names, after a full TRUNCATE checkpoint so
     /// a deleted row's key is not left in a freed page or the WAL. Does nothing, and checkpoints nothing, when none is
-    /// left. Only a note attachment's own name (a lowercase UUID with no extension) is a candidate: Ask's chat files
+    /// left. Only a lowercase UUID with no extension is a candidate. Ask's chat files
     /// (`<id>.haloatt`) share the folder and are swept only by `sweepAttachments()`, so this never deletes them.
     func sweepAttachmentFiles() async throws {
-        guard attachmentsDirectoryExists() else { return }
+        guard attachmentsDirectoryExists(), let lease = try attachmentSweepLease() else { return }
+        defer { try? lease.close() }
         let paths = try await read { db in
-            try String.fetchSet(db, sql: "SELECT relative_path FROM attachment")
+            guard try db.tableExists("source_asset") else {
+                return try String.fetchSet(db, sql: "SELECT relative_path FROM attachment")
+            }
+            return try String.fetchSet(
+                db, sql: "SELECT relative_path FROM attachment UNION SELECT 'Attachments/' || id FROM source_asset")
         }
         let children = try fileManager.contentsOfDirectory(at: attachmentsURL, includingPropertiesForKeys: nil)
         let orphans = children.filter { child in
@@ -204,6 +201,21 @@ extension LocalStore {
     static func isNoteAttachmentName(_ name: String) -> Bool {
         guard let uuid = UUID(uuidString: name) else { return false }
         return uuid.uuidString.lowercased() == name
+    }
+
+    static func sealAttachment(_ data: Data, id: String, key: Data) throws -> Data {
+        do {
+            let box = try AES.GCM.seal(data, using: SymmetricKey(data: key), authenticating: attachmentAAD(id))
+            guard let combined = box.combined else { throw StoreError.fileSystem }
+            return combined
+        } catch {
+            throw StoreError.fileSystem
+        }
+    }
+
+    static func openAttachment(_ sealed: Data, id: String, key: Data) throws -> Data {
+        let box = try AES.GCM.SealedBox(combined: sealed)
+        return try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: attachmentAAD(id))
     }
 
     /// Binds a sealed file to its row, so swapping two files fails to open.
