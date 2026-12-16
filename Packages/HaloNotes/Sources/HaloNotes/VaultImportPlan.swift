@@ -1,6 +1,20 @@
 import Foundation
 
 /// One read-only classification of a vault listing. The source folder is not opened here.
+/// One note ready to copy into Halo: its source path, the title that avoids collisions,
+/// and the body with links rewritten to those titles.
+public struct VaultPreparedNote: Sendable, Equatable {
+    public var path: String
+    public var title: String
+    public var body: String
+
+    public init(path: String, title: String, body: String) {
+        self.path = path
+        self.title = title
+        self.body = body
+    }
+}
+
 public struct VaultImportPlan: Sendable, Equatable {
     /// Markdown notes, relative to the vault root.
     public var notes: [String]
@@ -23,6 +37,22 @@ public struct VaultImportPlan: Sendable, Equatable {
 }
 
 public enum VaultImportPlanner {
+    /// Classifies the listing, assigns titles, then rewrites each note's links.
+    /// `files` maps a relative path to its UTF-8 text. Hidden trees are ignored.
+    public static func prepare(
+        files: [String: String], directories: [String] = [], taken: Set<String> = []
+    ) -> [VaultPreparedNote] {
+        let plan = plan(files: Array(files.keys), directories: directories)
+        let titles = Dictionary(
+            uniqueKeysWithValues: VaultTitles.assign(plan.notes, taken: taken).map { ($0.path, $0.title) })
+        return plan.notes.map { path in
+            let body = files[path] ?? ""
+            let rewritten = VaultLinks.rewritingImport(
+                in: body, from: path, notes: plan.notes, taken: taken)
+            return VaultPreparedNote(path: path, title: titles[path] ?? path, body: rewritten.text)
+        }
+    }
+
     public static func plan(files: [String], directories: [String]) -> VaultImportPlan {
         var notes: [String] = []
         var opaque: [String] = []
