@@ -6,6 +6,31 @@
 
 The evidence baseline is `c67bcb47a8115270aa48be6826f3e820b796836f`, not the Apply base. The Notes editor donor was read from Git objects at `53c8cefc9daec3a98988c8158f5cec7bd72bd10f`, including its D7/D15/D22/D23, package manifest, attachment API and synthesis amendment to 15b. No branch snapshot substitutes for the integrated API and migration checks. Vault does not require meeting, Ask or graph producers to supply export content.
 
+### Integrated predecessor
+
+The owner requested Vault for the 0.0.2 release. This branch integrated `develop` at `471093e8882a39e1ba1a6be9165cce05ecbf510f`. It includes the shipped Notes editor, canonical folders and title keys, `NoteIndexAdapter`, retained versions, the sealed attachment path and sweep, and `NotesWorkGate` on the controller's shared `DictationGuard`. Vault follows the existing `v12-trash` registration. `v13-notes-vault` is the candidate identifier for this base. Recheck the registered tail and record the final assignment before adding SQL.
+
+All predecessor SQL resources are byte-identical to that commit. Their SHA-256 values match the pins in `LocalStore.swift`, in registration order below. The `v6-ask` resource has a conditional legacy path. The meeting migration preserves its former `v4` and `v5` receipts, Notes recognizes `v5-notes-editor`, and Trash recognizes `v6-trash`. Notes and Trash validate the former schema before accepting the receipt.
+
+| Migration resource | SHA-256 |
+|---|---|
+| `v1.sql` | `f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7` |
+| `v2.sql` | `9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90` |
+| `v3.sql` | `1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d` |
+| `v4-library-views.sql` | `3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65` |
+| `v5-personalization.sql` | `653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da` |
+| `v6-retry-previous.sql` | `eb5e6d8edbdf61567a498d4856c8b9908e8377286d357608262c9c2f2b3e2ad8` |
+| `v6-ask.sql` | `83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5` |
+| `v6-meeting-capture.sql` | `3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561` |
+| `v7-notes-editor.sql` | `b4c0aed18b3d2c305fd4743319fc2917944304618a84e72c32024ff49bfe5557` |
+| `v8-speech-timing.sql` | `21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75` |
+| `v9-dictionary-snippet-trash.sql` | `faea0362f9e43bc6c6de9429f51b10caf2d79c6568aef33017bbcbc3a7cfa352` |
+| `v10-dictation-field-groups.sql` | `3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9` |
+| `v11-dictation-start-precision.sql` | `8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116` |
+| `v12-trash.sql` | `bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81` |
+
+The upstream `0.9.0` tags match the checked-in lockfiles for Swift Markdown (`25cb61d3482054b09ae76ca4f281b1bfe7fe5a43`) and Swift cmark (`08ddb528923cc1a6527e02b7a1aee9e516ca749a`). The package manifest, workspace pins and license files are byte-identical to the predecessor. Both acknowledgements are wired into About. The five focused HaloNotes vault suites executed 32 passing tests on this base. Reopen tests with the new migration and the device acceptance runs still need their own receipts.
+
 ## Decisions
 
 ### D1. App-owned I/O; pure Markdown transforms
