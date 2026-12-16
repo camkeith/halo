@@ -71,10 +71,12 @@ import Testing
 
     @Test func theWriterDoesNotStartGit() throws {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "App/Vault/VaultGitPack.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
-        #expect(!text.contains("Process"))
-        #expect(!text.contains("/usr/bin/git"))
+            .appending(path: "App/Vault")
+        for name in ["VaultGitPack.swift", "VaultGitWriter.swift"] {
+            let text = try String(contentsOf: source.appending(path: name), encoding: .utf8)
+            #expect(!text.contains("Process"))
+            #expect(!text.contains("/usr/bin/git"))
+        }
     }
 }
 

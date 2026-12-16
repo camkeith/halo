@@ -296,3 +296,9 @@ private nonisolated func index(_ records: [(id: Data, crc: UInt32, offset: UInt6
     body.append(Data(Insecure.SHA1.hash(data: body)))
     return body
 }
+
+extension VaultGitPack {
+    nonisolated static func entryHeader(code: UInt8, size: Int) -> Data {
+        typeAndSize(code: code, size: size)
+    }
+}
