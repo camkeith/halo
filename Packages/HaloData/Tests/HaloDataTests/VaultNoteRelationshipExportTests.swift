@@ -5,6 +5,26 @@ import Testing
 @testable import HaloData
 
 @Suite struct VaultNoteRelationshipExportTests {
+    @Test func exportReadsAnExistingAttachmentAboveTheImportLimit() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let time = Date()
+        let note = try await store.createNote(title: "Existing attachment", at: time)
+        let bytes = Data(repeating: 0xa3, count: LocalStore.vaultImportAssetByteLimit + 1)
+        let name = try await store.addAttachment(
+            noteID: note, name: "existing.pdf", contentType: "application/pdf", data: bytes, taint: .firstParty,
+            at: time)
+        _ = try await store.commitNote(
+            id: note, title: "Existing attachment", body: "![[\(name)]]", author: .owner, at: time.addingTimeInterval(1)
+        )
+        let row = try #require(try await store.vaultNativeAttachmentExportPage().first)
+        #expect(try await store.vaultNativeAttachmentBytes(id: row.id) == bytes)
+        await store.close()
+    }
+
     @Test func projectsOnlyResolvedVersionEvidenceAndRetainedPayloads() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

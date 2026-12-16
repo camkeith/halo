@@ -57,12 +57,14 @@ import Testing
         let canvas = asset()
         let stage = await store.stagingURL
         await #expect(throws: StoreError.notOpen) {
-            try await store.importVaultSourceAsset(canvas, bytes: bytes) {
-                try await store.exclusive { try await store.sweepAttachmentFiles() }
-                #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path).count == 1)
-                await store.close()
-                try await store.open()
-            }
+            try await store.importVaultSourceAsset(
+                canvas, bytes: bytes,
+                didStage: {
+                    try await store.exclusive { try await store.sweepAttachmentFiles() }
+                    #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path).count == 1)
+                    await store.close()
+                    try await store.open()
+                })
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty)
         #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == nil)
@@ -79,11 +81,35 @@ import Testing
         try await store.beginVaultImport(sourceID: "batch", at: Date())
         let canvas = asset()
         let second = fixture.store()
-        try await store.importVaultSourceAsset(canvas, bytes: bytes) {
-            try await second.open()
-            await second.close()
-        }
+        try await store.importVaultSourceAsset(
+            canvas, bytes: bytes,
+            didStage: {
+                try await second.open()
+                await second.close()
+            })
         #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == bytes)
+        await store.close()
+    }
+
+    @Test func cancellationAfterOpeningAStageLeavesNoAsset() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await store.beginVaultImport(sourceID: "batch", at: Date())
+        let canvas = asset()
+        let staging = await store.stagingURL
+        await #expect(throws: CancellationError.self) {
+            try await store.importVaultSourceAsset(
+                canvas, bytes: bytes,
+                waitForWork: {
+                    if try !FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty {
+                        throw CancellationError()
+                    }
+                })
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == nil)
         await store.close()
     }
 
@@ -140,7 +166,7 @@ import Testing
         }
         await #expect(throws: StoreError.attachmentTooLarge) {
             try await store.importVaultSourceAsset(
-                asset(), bytes: Data(count: LocalStore.vaultSourceAssetByteLimit + 1))
+                asset(), bytes: Data(count: LocalStore.vaultImportAssetByteLimit + 1))
         }
         let stage = await store.stagingURL
         #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty)

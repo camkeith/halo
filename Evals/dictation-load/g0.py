@@ -153,11 +153,11 @@ def report(path: Path) -> int:
 # The first counter measures useful progress for each leg. Every counter must
 # advance across the run. Each mode is gated separately, even under vault-pack.
 VAULT_MODES = {
-    ("vault-import", "import"): ("committed", "scanned", "parsed", "indexed"),
+    ("vault-import", "import"): ("committed", "scanned", "parsed", "indexed", "maxSizeAssets"),
     ("vault-pack", "fresh"): ("markdownBytes", "published", "verified"),
     ("vault-pack", "managed"): ("markdownBytes", "published", "verified", "retired"),
     ("vault-pack", "history"): ("packBytes", "markdownBytes", "published", "verified", "acIdleChecks"),
-    ("vault-jsonl", "jsonl"): ("jsonlBytes", "records", "published", "verified"),
+    ("vault-jsonl", "jsonl"): ("jsonlBytes", "records", "published", "verified", "maxSizeAssets"),
 }
 FIXTURES = (("3s", 48000), ("6.5s", 104000))
 BOOTSTRAP_DRAWS = 10000
@@ -307,7 +307,10 @@ def vault_measurements(plan, rows):
         if under_load:
             for name in counters:
                 totals[name] += count(work[name])
-            require(work[counters[0]] > 0 and work.get("acIdleChecks", 1) > 0, "no eligible pre-key work")
+            require(
+                work[counters[0]] > 0 and work.get("acIdleChecks", 1) > 0 and work.get("maxSizeAssets", 1) > 0,
+                "no eligible pre-key work",
+            )
             # One synchronous exchange can have finished with its verification still in flight at key-down.
             published = work.get("published", 0)
             require(0 <= published - work.get("verified", 0) <= 1, "unmatched verification count")

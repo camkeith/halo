@@ -150,9 +150,10 @@ def check(g0):
             zero = observations(test_plan, counters)
             if g0.vault_measurements(test_plan, zero)["failed"]:
                 raise AssertionError("rejected valid synthetic " + mode)
-            zero[1]["work"][counters[0]] = 0
-            try:
-                g0.vault_measurements(test_plan, zero)
-            except ValueError:
-                continue
-            raise AssertionError("accepted paused-only " + mode)
+            for counter in [counters[0], *(["maxSizeAssets"] if "maxSizeAssets" in counters else [])]:
+                negative = [zero[0], dict(zero[1], work=dict(zero[1]["work"], **{counter: 0})), *zero[2:]]
+                try:
+                    g0.vault_measurements(test_plan, negative)
+                except ValueError:
+                    continue
+                raise AssertionError(f"accepted {mode} without evidence for {counter}")

@@ -179,9 +179,10 @@ extension LocalStore {
     }
 
     /// One cancellation boundary per entry. A retry with the same review skips committed members.
-    public func importVaultNote(_ note: VaultImportNote, attachments: [VaultImportAttachment] = [], at time: Date)
-        async throws
-    {
+    public func importVaultNote(
+        _ note: VaultImportNote, attachments: [VaultImportAttachment] = [], at time: Date,
+        waitForWork: @Sendable () async throws -> Void = {}
+    ) async throws {
         let linked = Set(note.occurrences.compactMap { $0.targetAttachmentID })
         let ids = Set(attachments.map { $0.id })
         guard ids.count == attachments.count, linked.isSubset(of: ids) else { throw StoreError.conflict }
@@ -191,14 +192,16 @@ extension LocalStore {
         }
         for attachment in attachments {
             guard Self.attachmentContentTypes.contains(attachment.contentType) else { throw StoreError.attachmentType }
-            guard attachment.bytes.count <= Self.attachmentByteLimit else { throw StoreError.attachmentTooLarge }
+            guard attachment.bytes.count <= Self.vaultImportAssetByteLimit else { throw StoreError.attachmentTooLarge }
             guard Self.attachmentName(attachment.name) == attachment.name, !TitleKey.make(attachment.name).isEmpty
             else { throw StoreError.invalidPath }
-            let prepared = try await prepareVaultFile(attachment.bytes, id: attachment.id.uuidString.lowercased())
+            let prepared = try await prepareVaultFile(
+                attachment.bytes, id: attachment.id.uuidString.lowercased(), waitForWork: waitForWork)
             staged.append(
                 VaultImportFile(input: attachment, prepared: prepared, sidecar: !linked.contains(attachment.id)))
         }
         let files = staged
+        try await waitForWork()
         try await exclusive {
             guard let indexer = self.noteIndexer else { throw StoreError.invalidJournal }
             try await self.requireNotesWriteAccess()

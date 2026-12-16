@@ -80,7 +80,8 @@ nonisolated enum VaultRetainedHistoryExport {
                 }
                 let after = assetUsers[id] ?? 0
                 if before == 0, after > 0 {
-                    guard let bytes = try await store.vaultNativeAttachmentBytes(id: id) else {
+                    guard let bytes = try await store.vaultNativeAttachmentBytes(id: id, waitForWork: waitForWork)
+                    else {
                         throw VaultExportError.invalidated
                     }
                     changes.append(.put(path: path, bytes: bytes))

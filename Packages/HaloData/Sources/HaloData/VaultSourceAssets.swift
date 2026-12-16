@@ -45,22 +45,27 @@ public struct VaultSourceAsset: Sendable {
 }
 
 extension LocalStore {
-    public static let vaultSourceAssetByteLimit = 100_000_000
+    /// Keep one-shot attachment encryption below the Vault's dictation CPU budget on the qualification Mac.
+    public static let vaultImportAssetByteLimit = 8_000_000
     static let vaultAssetStageSuffix = ".halovaultasset"
 
     /// Stages checked review bytes without occupying the store or its SQL writer.
-    public func importVaultSourceAsset(_ asset: VaultSourceAsset, bytes: Data) async throws {
-        try await importVaultSourceAsset(asset, bytes: bytes, didStage: {})
+    public func importVaultSourceAsset(
+        _ asset: VaultSourceAsset, bytes: Data, waitForWork: @Sendable () async throws -> Void = {}
+    ) async throws {
+        try await importVaultSourceAsset(asset, bytes: bytes, waitForWork: waitForWork, didStage: {})
     }
 
     func importVaultSourceAsset(
-        _ asset: VaultSourceAsset, bytes: Data, didStage: @Sendable () async throws -> Void
+        _ asset: VaultSourceAsset, bytes: Data, waitForWork: @Sendable () async throws -> Void = {},
+        didStage: @Sendable () async throws -> Void
     ) async throws {
         guard asset.isValidName else { throw StoreError.invalidPath }
-        guard bytes.count <= Self.vaultSourceAssetByteLimit else { throw StoreError.attachmentTooLarge }
-        let prepared = try await prepareVaultFile(bytes, id: asset.fileID)
+        guard bytes.count <= Self.vaultImportAssetByteLimit else { throw StoreError.attachmentTooLarge }
+        let prepared = try await prepareVaultFile(bytes, id: asset.fileID, waitForWork: waitForWork)
         defer { discardVaultStage(prepared.stage, directory: prepared.directory) }
         try await didStage()
+        try await waitForWork()
         try await exclusive {
             try Task.checkCancellation()
             guard self.vaultAssetStages.contains(prepared.stage) else { throw StoreError.notOpen }
@@ -122,7 +127,10 @@ extension LocalStore {
         if vaultAssetStages.remove(stage) != nil { _ = unlinkat(directory.fileDescriptor, stage, 0) }
     }
 
-    func prepareVaultFile(_ bytes: Data, id: String) async throws -> PreparedVaultFile {
+    func prepareVaultFile(
+        _ bytes: Data, id: String, waitForWork: @Sendable () async throws -> Void
+    ) async throws -> PreparedVaultFile {
+        try await waitForWork()
         let stage = Self.newID() + Self.vaultAssetStageSuffix
         let directory = try await exclusive {
             try Task.checkCancellation()
@@ -138,16 +146,8 @@ extension LocalStore {
             return (handle, FileHandle(fileDescriptor: staged, closeOnDealloc: true))
         }
         do {
-            let protection = Self.canApplyClassA
-            let work = Task.detached(priority: .utility) {
-                try Self.stageVaultAsset(
-                    bytes, id: id, output: directory.1, completeProtection: protection)
-            }
-            let prepared = try await withTaskCancellationHandler {
-                try await work.value
-            } onCancel: {
-                work.cancel()
-            }
+            let prepared = try await Self.stageVaultAsset(
+                bytes, id: id, output: directory.1, completeProtection: Self.canApplyClassA, waitForWork: waitForWork)
             return PreparedVaultFile(
                 stage: stage, directory: directory.0, lock: directory.1, key: prepared.key, digest: prepared.digest)
         } catch {
@@ -156,23 +156,29 @@ extension LocalStore {
         }
     }
 
-    private nonisolated static func stageVaultAsset(
-        _ bytes: Data, id: String, output: FileHandle, completeProtection: Bool
-    ) throws -> (key: Data, digest: String) {
+    @concurrent private nonisolated static func stageVaultAsset(
+        _ bytes: Data, id: String, output: FileHandle, completeProtection: Bool,
+        waitForWork: @Sendable () async throws -> Void
+    ) async throws -> (key: Data, digest: String) {
+        try await waitForWork()
         try Task.checkCancellation()
         let key = try randomBytes(32)
-        let sealed = try sealAttachment(bytes, id: id, key: key)
-        try Task.checkCancellation()
+        let sealed = try VaultWorkTrace.measure { try sealAttachment(bytes, id: id, key: key) }
+        if bytes.count == Self.vaultImportAssetByteLimit { VaultWorkTrace.count(.maxSizeAssets) }
         var hash = SHA256()
         for offset in stride(from: bytes.startIndex, to: bytes.endIndex, by: 65_536) {
+            try await waitForWork()
             try Task.checkCancellation()
-            hash.update(data: bytes[offset..<min(bytes.endIndex, offset + 65_536)])
+            VaultWorkTrace.measure { hash.update(data: bytes[offset..<min(bytes.endIndex, offset + 65_536)]) }
         }
         if completeProtection { try AttachmentFile.setCompleteProtection(output.fileDescriptor) }
         for offset in stride(from: sealed.startIndex, to: sealed.endIndex, by: 65_536) {
+            try await waitForWork()
             try Task.checkCancellation()
             try output.write(contentsOf: sealed[offset..<min(sealed.endIndex, offset + 65_536)])
         }
+        try await waitForWork()
+        try Task.checkCancellation()
         try output.synchronize()
         guard fcntl(output.fileDescriptor, F_FULLFSYNC) == 0 else { throw StoreError.fileSystem }
         return (key, hash.finalize().map { String(format: "%02x", $0) }.joined())
@@ -210,7 +216,10 @@ extension LocalStore {
     }
 
     /// Opens the file under the store lock, then reads and decrypts outside it. The descriptor survives a sweep.
-    public func vaultSourceAssetBytes(id: UUID) async throws -> Data? {
+    public func vaultSourceAssetBytes(
+        id: UUID, waitForWork: @Sendable () async throws -> Void = {}
+    ) async throws -> Data? {
+        try await waitForWork()
         let fileID = id.uuidString.lowercased()
         let input = try await exclusive {
             let row = try await self.read { db -> (Data, Int, String)? in
@@ -237,14 +246,41 @@ extension LocalStore {
             return (handle, row.0, row.1, row.2)
         }
         guard let (file, key, count, expectedDigest) = input else { return nil }
-        return try await Task.detached(priority: .utility) {
-            guard let sealed = try file.read(upToCount: count + 29), sealed.count == count + 28 else {
+        return try await Self.readVaultFile(
+            file, id: fileID, key: key, count: count, expectedDigest: expectedDigest, waitForWork: waitForWork)
+    }
+
+    @concurrent nonisolated static func readVaultFile(
+        _ file: FileHandle, id: String, key: Data, count: Int, expectedDigest: String? = nil,
+        waitForWork: @Sendable () async throws -> Void
+    ) async throws -> Data {
+        let sealedSize = count + 28
+        var sealed = Data()
+        sealed.reserveCapacity(sealedSize)
+        while sealed.count < sealedSize {
+            try await waitForWork()
+            try Task.checkCancellation()
+            guard let chunk = try file.read(upToCount: min(65_536, sealedSize - sealed.count)), !chunk.isEmpty else {
                 throw StoreError.fileSystem
             }
-            let bytes = try Self.openAttachment(sealed, id: fileID, key: key)
-            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-            guard digest == expectedDigest else { throw StoreError.fileSystem }
-            return bytes
-        }.value
+            sealed.append(chunk)
+        }
+        try await waitForWork()
+        try Task.checkCancellation()
+        guard try file.read(upToCount: 1)?.isEmpty ?? true else { throw StoreError.fileSystem }
+        let bytes = try VaultWorkTrace.measure { try openAttachment(sealed, id: id, key: key) }
+        if let expectedDigest {
+            var hash = SHA256()
+            for offset in stride(from: bytes.startIndex, to: bytes.endIndex, by: 65_536) {
+                try await waitForWork()
+                try Task.checkCancellation()
+                VaultWorkTrace.measure { hash.update(data: bytes[offset..<min(bytes.endIndex, offset + 65_536)]) }
+            }
+            guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expectedDigest else {
+                throw StoreError.fileSystem
+            }
+        }
+        if bytes.count == Self.vaultImportAssetByteLimit { VaultWorkTrace.count(.maxSizeAssets) }
+        return bytes
     }
 }

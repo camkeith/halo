@@ -104,6 +104,8 @@ Sources uses the nonprimary registry slot and owner view: import action, job sta
 
 Run bounded CPU work off the main actor at `.utility` (P4 for scan, parse, index) or `.background` (P6 for Git packing, AC and idle only, never during capture). Check the integrated `DictationGuard` at enqueue and between work steps, park until release and shed under memory pressure. Stop between CPU items at most 10 ms apart; width no greater than the efficiency-core count. Chunk hashing, I/O and compression; constrain indivisible operations by measured admission caps or reject files before review. Split SQL batches to avoid blocking dictation or pinning WAL indefinitely. Keep foreground progress and Cancel responsive while paused. No ML work. Owner-initiated Markdown and JSONL exports are not scheduled backups. Scheduled sealing is not enabled while O2 is open (D21/D30, report 14 §§9, 10).
 
+The candidate limits new Vault attachment and opaque asset imports to 8,000,000 bytes per file and shows larger files as skipped in review. On the M4 Max, ten synthetic in-memory AES-GCM samples at that size took at most 2.32 ms to seal and 1.71 ms to open. At 100,000,000 bytes the maxima were 35.21 ms and 24.19 ms. Import and JSONL paired workloads include an asset at the new limit and require observed asset work before key-down. Existing stored attachments remain eligible for export. Their ciphertext reads yield between chunks. Whole-file decryption of larger existing attachments still needs paired qualification.
+
 ## Integration
 
 | Shared paths in the future implementation | Contract and merge check |

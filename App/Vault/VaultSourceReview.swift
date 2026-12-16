@@ -68,13 +68,18 @@ nonisolated struct VaultSourceReview: Sendable {
         var oversized: Set<String> = []
         var unavailable: Set<String> = []
 
-        func bytesAt(_ path: String) async throws -> Data? {
+        func bytesAt(_ path: String, limit: Int) async throws -> Data? {
             try Task.checkCancellation()
-            if let cached = loaded[path] { return cached }
+            if let cached = loaded[path] {
+                guard cached.count <= limit else {
+                    oversized.insert(path)
+                    return nil
+                }
+                return cached
+            }
             if oversized.contains(path) || unavailable.contains(path) { return nil }
             do {
-                let limit = min(remaining, VaultImportPlanner.noteByteLimit)
-                let file = try await read(path, from: root, limit: limit, waitForWork: waitForWork)
+                let file = try await read(path, from: root, limit: min(remaining, limit), waitForWork: waitForWork)
                 loaded[path] = file.bytes
                 fingerprints[path] = file.fingerprint
                 remaining -= file.bytes.count
@@ -90,15 +95,15 @@ nonisolated struct VaultSourceReview: Sendable {
             }
         }
 
-        for path in plan.notes { _ = try await bytesAt(path) }
+        for path in plan.notes { _ = try await bytesAt(path, limit: VaultImportPlanner.noteByteLimit) }
         try await waitForWork()
         var preparation = try await VaultImportPlanner.prepare(
             listing: inventory.files, directories: inventory.directories, noteBytes: loaded, taken: taken,
-            readAttachment: bytesAt)
+            readAttachment: { try await bytesAt($0, limit: LocalStore.vaultImportAssetByteLimit) })
         VaultWorkTrace.count(.parsed, by: preparation.notes.count)
         var opaque: [String] = []
         for path in preparation.opaque {
-            if try await bytesAt(path) != nil { opaque.append(path) }
+            if try await bytesAt(path, limit: LocalStore.vaultImportAssetByteLimit) != nil { opaque.append(path) }
         }
         preparation.opaque = opaque
         preparation.oversized = oversized.sorted()

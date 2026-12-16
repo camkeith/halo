@@ -62,7 +62,9 @@ nonisolated enum VaultJSONLWriter {
                     try staging.makeDirectory(VaultNativeAttachmentExportRow.payloadDirectory)
                     madePayloadDirectory = true
                 }
-                guard let bytes = try await store.vaultNativeAttachmentBytes(id: attachment.id) else {
+                guard
+                    let bytes = try await store.vaultNativeAttachmentBytes(id: attachment.id, waitForWork: waitForWork)
+                else {
                     throw VaultPathError.io
                 }
                 try await writePayload(
@@ -100,7 +102,7 @@ nonisolated enum VaultJSONLWriter {
         guard !components.contains(where: VaultPathPolicy.isPackage),
             let name = components.last, (name as NSString).pathExtension.lowercased() == asset.kind.rawValue,
             let id = UUID(uuidString: asset.id),
-            let bytes = try await store.vaultSourceAssetBytes(id: id)
+            let bytes = try await store.vaultSourceAssetBytes(id: id, waitForWork: waitForWork)
         else { throw VaultPathError.io }
 
         try await writePayload(

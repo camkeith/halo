@@ -96,7 +96,8 @@ nonisolated enum VaultObsidianExport {
         for asset in assets {
             try await waitForWork()
             guard let path = layout.attachmentPaths[asset.id],
-                let bytes = try await store.vaultNativeAttachmentBytes(id: asset.id), bytes.count == asset.byteCount
+                let bytes = try await store.vaultNativeAttachmentBytes(id: asset.id, waitForWork: waitForWork),
+                bytes.count == asset.byteCount
             else { throw VaultPathError.io }
             try await VaultSnapshotWriter.stageFile(
                 VaultExportFile(path: path, bytes: bytes), into: staging, waitForWork: waitForWork)

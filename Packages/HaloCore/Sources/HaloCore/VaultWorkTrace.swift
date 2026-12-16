@@ -10,7 +10,7 @@ public enum VaultWorkEvent: Sendable {
 
 public enum VaultWorkCounter: String, Sendable {
     case scanned, parsed, indexed, committed
-    case markdownBytes, packBytes, records, jsonlBytes
+    case markdownBytes, packBytes, records, jsonlBytes, maxSizeAssets
     case published, verified, retired, acIdleChecks
 }
 

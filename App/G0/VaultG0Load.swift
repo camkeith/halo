@@ -77,11 +77,11 @@
     extension G0VaultMode {
         nonisolated var counters: [VaultWorkCounter] {
             switch self {
-            case .import: [.scanned, .parsed, .indexed, .committed]
+            case .import: [.scanned, .parsed, .indexed, .committed, .maxSizeAssets]
             case .fresh: [.markdownBytes, .published, .verified]
             case .managed: [.markdownBytes, .published, .verified, .retired]
             case .history: [.markdownBytes, .packBytes, .published, .verified, .acIdleChecks]
-            case .jsonl: [.records, .jsonlBytes, .published, .verified]
+            case .jsonl: [.records, .jsonlBytes, .published, .verified, .maxSizeAssets]
             }
         }
     }
@@ -123,6 +123,19 @@
             }
             _ = try await store.insertDictation(
                 rawText: "Synthetic dictation for export.", cleanedText: nil, bundleID: nil, createdAt: now)
+            if mode == .import || mode == .jsonl {
+                let bytes = Data(repeating: 0xa3, count: LocalStore.vaultImportAssetByteLimit)
+                if mode == .import {
+                    try bytes.write(to: source.appending(path: "Board.canvas"))
+                } else {
+                    let asset = VaultSourceAsset(
+                        id: UUID(), sourceID: "g0-fixture", entryID: "board", originalRelativeName: "Board.canvas",
+                        kind: .canvas)
+                    try await store.beginVaultImport(sourceID: asset.sourceID, at: now)
+                    try await store.importVaultSourceAsset(asset, bytes: bytes)
+                    try await store.finishVaultImport(sourceID: asset.sourceID)
+                }
+            }
         }
 
         func start(meter: VaultG0Meter) async throws {
@@ -155,7 +168,7 @@
             }
             try await gate.waitForVaultWork()
             let sources = try await store.vaultImportStatuses()
-            for source in sources {
+            for source in sources where mode == .import {
                 if let preview = try await store.vaultForgetPreview(sourceID: source.sourceID) {
                     guard case .forgotten = try await store.forgetVaultSource(confirming: preview) else {
                         throw StoreError.conflict

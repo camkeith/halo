@@ -138,8 +138,11 @@ extension LocalStore {
     }
 
     /// Opens the sealed attachment under store exclusivity and decrypts outside it.
-    public func vaultNativeAttachmentBytes(id: String) async throws -> Data? {
+    public func vaultNativeAttachmentBytes(
+        id: String, waitForWork: @Sendable () async throws -> Void = {}
+    ) async throws -> Data? {
         guard Self.isNoteAttachmentName(id) else { throw StoreError.invalidPath }
+        try await waitForWork()
         let input = try await exclusive {
             let row = try await self.read { db -> (Data, Int)? in
                 guard
@@ -169,11 +172,6 @@ extension LocalStore {
             return (handle, key, count)
         }
         guard let (file, key, count) = input else { return nil }
-        return try await Task.detached(priority: .utility) {
-            guard let sealed = try file.read(upToCount: count + 29), sealed.count == count + 28 else {
-                throw StoreError.fileSystem
-            }
-            return try Self.openAttachment(sealed, id: id, key: key)
-        }.value
+        return try await Self.readVaultFile(file, id: id, key: key, count: count, waitForWork: waitForWork)
     }
 }

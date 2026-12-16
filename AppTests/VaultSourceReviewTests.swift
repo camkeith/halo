@@ -168,13 +168,14 @@ import Testing
 
     @Test func oversizedOpaqueFilesAreExcludedBeforeReviewWithoutConsumingTheBudget() async throws {
         try await fixture { base in
-            let oversized = ["A.base", "B.canvas"]
+            let oversized = ["A.base", "B.canvas", "Photo.png"]
+            try Data("![[Photo.png]]".utf8).write(to: base.appending(path: "Note.md"))
             for name in oversized {
                 let file = base.appending(path: name)
                 try Data().write(to: file)
                 let handle = try FileHandle(forWritingTo: file)
                 defer { try? handle.close() }
-                try handle.truncate(atOffset: 100_000_001)
+                try handle.truncate(atOffset: UInt64(LocalStore.vaultImportAssetByteLimit + 1))
             }
             let small = Data([0, 0xFF])
             try small.write(to: base.appending(path: "C.canvas"))
@@ -182,7 +183,7 @@ import Testing
                 in: VaultRoot(picked: base, protecting: []), taken: [], byteBudget: 100_000_000)
             #expect(review.preparation.oversized == oversized)
             #expect(review.preparation.opaque == ["C.canvas"])
-            #expect(try await review.revalidate() == ["C.canvas": small])
+            #expect(try await review.revalidate() == ["C.canvas": small, "Note.md": Data("![[Photo.png]]".utf8)])
         }
     }
 
