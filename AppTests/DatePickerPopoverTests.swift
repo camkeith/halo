@@ -1563,11 +1563,13 @@ private enum PickerKeyRoute: String {
     }
 
     /// A click through the event queue, so a transient popover sees the mouse-down as it does a real one.
-    /// A posted click can be dropped while the test host is not the real frontmost app, so a field click that
-    /// did not open the picker is delivered to the window directly until the picker appears.
+    /// A posted click can be dropped while the test host is not the real frontmost app, so a click that was
+    /// meant to open a closed picker is delivered to the window directly until the picker appears. A click
+    /// that closed an open picker is not repeated, or the retry would open it again.
     func click(_ key: String) async throws {
+        let opening = pickerWindow == nil && key != "outside"
         try await click(at: point(key), in: window)
-        guard key != "outside" else { return }
+        guard opening else { return }
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
         while pickerWindow == nil, clock.now < deadline {
@@ -1625,18 +1627,23 @@ private enum PickerKeyRoute: String {
     }
 
     /// Clicks the picker element with this identifier or label, at the middle of its frame.
+    /// Delivered to the window directly. A posted click is dropped while the test host is not frontmost,
+    /// which leaves the time field unfocused and Apply unpressed.
     func clickItem(_ id: String? = nil, label: String? = nil) async throws {
         let picker = try #require(pickerWindow, "no picker")
+        let point: NSPoint
         if !AXIsProcessTrusted(), let content = pickerContent, let id, let field = textField(id, in: content) {
-            let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
-            try await click(at: point, in: picker)
-            return
+            point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+        } else {
+            let item = try #require(
+                pickerItems.first { (id != nil && $0.id == id) || (label != nil && $0.label == label) },
+                "no element \(id ?? label ?? ""): \(pickerItems.map(\.label))")
+            let screen = NSPoint(x: item.frame.midX, y: item.frame.midY)
+            point = picker.convertPoint(fromScreen: screen)
         }
-        let item = try #require(
-            pickerItems.first { (id != nil && $0.id == id) || (label != nil && $0.label == label) },
-            "no element \(id ?? label ?? ""): \(pickerItems.map(\.label))")
-        let screen = NSPoint(x: item.frame.midX, y: item.frame.midY)
-        try await click(at: picker.convertPoint(fromScreen: screen), in: picker)
+        try await postMouse(.leftMouseDown, at: point, in: picker, direct: true)
+        try await postMouse(.leftMouseUp, at: point, in: picker, direct: true)
+        try await Task.sleep(for: .milliseconds(300))
     }
 
     /// A key as the key window receives it, key equivalents first.
