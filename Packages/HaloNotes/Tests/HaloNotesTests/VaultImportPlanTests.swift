@@ -1,3 +1,4 @@
+import Foundation
 import HaloNotes
 import Testing
 
@@ -26,6 +27,21 @@ import Testing
         #expect(today?.body == "See [[Plan (Work)#Budget|budget]].\n")
         #expect(work?.title == "Plan (Work)")
         #expect(prepared.notes.contains { $0.path == ".git/config" } == false)
+        #expect(prepared.oversized.isEmpty)
+    }
+
+    @Test func invalidUTF8IsNotPrepared() {
+        var bom = Data([0xEF, 0xBB, 0xBF])
+        bom.append(contentsOf: Data("See [[Plan]].\n".utf8))
+        let prepared = VaultImportPlanner.prepare(files: [
+            "Ok.md": bom,
+            "Plan.md": Data("Budget\n".utf8),
+            "Broken.md": Data([0xFF, 0xFE, 0x61]),
+            "Board.canvas": Data([0x00, 0xFF]),
+        ])
+        #expect(prepared.unreadable == ["Broken.md"])
+        #expect(prepared.notes.map(\.path) == ["Ok.md", "Plan.md"])
+        #expect(prepared.notes.first { $0.path == "Ok.md" }?.body == "\u{FEFF}See [[Plan]].\n")
         #expect(prepared.oversized.isEmpty)
     }
 

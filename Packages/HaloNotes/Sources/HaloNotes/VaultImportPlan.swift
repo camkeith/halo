@@ -36,14 +36,17 @@ public struct VaultImportPlan: Sendable, Equatable {
     }
 }
 
-/// Prepared notes plus the paths refused for size. Nothing here is written to the library.
+/// Prepared notes plus the paths refused for size or for bytes that are not UTF-8.
+/// Nothing here is written to the library.
 public struct VaultPreparation: Sendable, Equatable {
     public var notes: [VaultPreparedNote]
     public var oversized: [String]
+    public var unreadable: [String]
 
-    public init(notes: [VaultPreparedNote], oversized: [String]) {
+    public init(notes: [VaultPreparedNote], oversized: [String], unreadable: [String] = []) {
         self.notes = notes
         self.oversized = oversized
+        self.unreadable = unreadable
     }
 }
 
@@ -51,6 +54,28 @@ public enum VaultImportPlanner {
     /// A note larger than this is skipped before title assignment. Matches the editor's
     /// per-file ceiling.
     public static let noteByteLimit = 100_000_000
+
+    /// Classifies the listing, drops notes that are not strict UTF-8 or that exceed the
+    /// byte ceiling, assigns titles, then rewrites links. Invalid bytes are not replaced.
+    public static func prepare(
+        files: [String: Data], directories: [String] = [], taken: Set<String> = [],
+        byteLimit: Int = noteByteLimit
+    ) -> VaultPreparation {
+        let plan = plan(files: Array(files.keys), directories: directories)
+        var text: [String: String] = [:]
+        var unreadable: [String] = []
+        for path in plan.notes {
+            guard let data = files[path], let decoded = decode(data) else {
+                unreadable.append(path)
+                continue
+            }
+            text[path] = decoded
+        }
+        let prepared = prepare(
+            files: text, directories: directories, taken: taken, byteLimit: byteLimit)
+        return VaultPreparation(
+            notes: prepared.notes, oversized: prepared.oversized, unreadable: unreadable)
+    }
 
     /// Classifies the listing, drops oversized notes, assigns titles, then rewrites links.
     /// `files` maps a relative path to its text. Hidden trees are ignored.
@@ -101,6 +126,16 @@ public enum VaultImportPlanner {
         }
         return VaultImportPlan(
             notes: notes, attachmentFolders: attachments, opaque: opaque, skipped: skipped)
+    }
+
+    /// Strict UTF-8. A leading byte order mark is kept, because `String`'s UTF-8
+    /// decoder drops that signature and a later rewrite must still see it.
+    private static func decode(_ data: Data) -> String? {
+        guard var text = String(data: data, encoding: .utf8) else { return nil }
+        if data.starts(with: [0xEF, 0xBB, 0xBF]), !text.hasPrefix("\u{FEFF}") {
+            text.insert("\u{FEFF}", at: text.startIndex)
+        }
+        return text
     }
 
     private static func cleaned(_ path: String) -> String? {
