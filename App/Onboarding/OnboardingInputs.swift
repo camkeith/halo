@@ -36,7 +36,9 @@ struct OnboardingInputs: Equatable {
     var anywhereWait: WaitReason?
     /// What the Any app step proved, for its primary action and the Complete row.
     var anywhereResult: AnywhereStep.Result?
-    /// The key Halo tells the user to press (add-onboarding-shortcuts D20), `DictationSettings.instructedKey`.
+    /// The key the copy names (add-onboarding-shortcuts D20). While VoiceOver runs this is the available key:
+    /// Fn, Right Option or Right Command stay, and a reserved Control and Option key stays here so
+    /// `dictationKeyBlockedByVoiceOver` can replace the hold instruction (issue #134).
     var dictationKey: DictationKey = .fn
     var voiceOver = false
     /// The input devices for the Microphone step's picker; nil hides it.

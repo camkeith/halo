@@ -97,12 +97,13 @@ extension LocalStore {
     }
 
     /// Stores how the session settled.
-    public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws {
+    public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID? = nil) async throws {
         let key = Self.key(id)
         try await exclusive {
             try await self.write { db in
                 try db.execute(
-                    sql: "UPDATE dictation SET outcome = ? WHERE id = ?", arguments: [outcome.rawValue, key])
+                    sql: "UPDATE dictation SET outcome = ?, field_group_id = ? WHERE id = ?",
+                    arguments: [outcome.rawValue, outcome == .inserted ? fieldGroupID.map(Self.key) : nil, key])
             }
         }
     }
@@ -119,10 +120,23 @@ extension LocalStore {
     public func dictationSummaries(
         before: DictationSummary?, limit: Int, range: DateInterval?
     ) async throws -> [DictationSummary] {
-        let cursor = before.map { (StoreTime.string(from: $0.createdAt), $0.id) }
+        let cursor = before.map { summary in
+            let time = StoreTime.dictationStart(summary.createdAt)
+            return (time.second, time.fraction, summary.id)
+        }
         return try await exclusive {
             try await self.read { db in
                 try Self.summaries(db, cursor: cursor, id: nil, limit: limit, range: range)
+            }
+        }
+    }
+
+    /// Dictations that began inside `interval` (its end excluded), oldest first, for the calendar's dictation lane
+    /// (add-calendar-views D7, D29). A live `recording` row is not listed.
+    public func dictationSummaries(in interval: DateInterval) async throws -> [DictationSummary] {
+        try await exclusive {
+            try await self.read { db in
+                Array(try Self.summaries(db, cursor: nil, id: nil, limit: -1, range: interval).reversed())
             }
         }
     }
@@ -136,13 +150,14 @@ extension LocalStore {
         }
     }
 
+    /// `limit` -1 lists every row.
     private static func summaries(
-        _ db: Database, cursor: (String, String)?, id: String?, limit: Int, range: DateInterval? = nil
+        _ db: Database, cursor: (String, TimeInterval, String)?, id: String?, limit: Int, range: DateInterval? = nil
     ) throws -> [DictationSummary] {
         let shown = LibrarySearch.copyTextSQL("dictation")
         var sql = """
-            SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
-              ai_edit_undone,
+            SELECT id, created_at, created_at_fraction, app_name, audio_ms, state, outcome, recovered, language, engine,
+              ai_edit_undone, field_group_id,
               (corrected_text IS NOT NULL) AS corrected,
               (cleaned_text IS NOT NULL AND cleaned_text != raw_text
                 AND trim(cleaned_text, \(LibrarySearch.spacesAndLines)) != '') AS cleaned_differs,
@@ -162,18 +177,17 @@ extension LocalStore {
             arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
         }
         if let cursor {
-            sql += " AND (created_at, id) < (?, ?)"
-            arguments += [cursor.0, cursor.1]
+            sql += " AND (created_at, created_at_fraction, id) < (?, ?, ?)"
+            arguments += [cursor.0, cursor.1, cursor.2]
         }
         if let id {
             sql += " AND id = ?"
             arguments += [id]
         }
-        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        sql += " ORDER BY created_at DESC, created_at_fraction DESC, id DESC LIMIT ?"
         arguments += [limit]
         return try Row.fetchAll(db, sql: sql, arguments: arguments).map { row in
-            let stamp: String = row["created_at"]
-            guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+            let createdAt = try dictationStartDate(row)
             let state: String = row["state"]
             let outcome: String? = row["outcome"]
             let recovered: Int = row["recovered"]
@@ -189,7 +203,8 @@ extension LocalStore {
                 outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
                 shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
                 hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1,
-                corrected: corrected == 1, hasCopyText: hasCopyText == 1)
+                corrected: corrected == 1, hasCopyText: hasCopyText == 1,
+                fieldGroupID: (row["field_group_id"] as String?).flatMap(UUID.init(uuidString:)))
         }
     }
 
@@ -557,7 +572,12 @@ extension LocalStore {
     private static func isTombstoned(_ db: Database, _ pair: TombstonePair) throws -> Bool {
         try Bool.fetchOne(
             db,
-            sql: "SELECT EXISTS (SELECT 1 FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?)",
+            sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM vocabulary_tombstone
+                  WHERE span_folded = ? AND term_folded = ? AND trashed_at IS NULL
+                )
+                """,
             arguments: [pair.spanFold, pair.termFold]) ?? false
     }
 
@@ -674,20 +694,38 @@ extension LocalStore {
         }
         try setMode(0o600, at: staging)
         let wrapped = try wrap(fileKey: fileKey, audioKey: audioKey)
-        let stamp = StoreTime.string(from: createdAt)
+        let start = StoreTime.dictationStart(createdAt)
         let expires = expiresAt.map { StoreTime.string(from: $0) } ?? StoreTime.forever
         let audioExpires = audioExpiresAt.map { StoreTime.string(from: $0) }
         let headerBytes = header.count
         do {
             try await durableWrite { db in
-                try db.execute(
-                    sql: """
-                        INSERT INTO dictation (
-                          id, created_at, expires_at, bundle_id, raw_text, cleaned_text, state, language, mode, app_name,
-                          tz_offset_min
-                        ) VALUES (?, ?, ?, ?, '', NULL, 'recording', ?, ?, ?, ?)
-                        """,
-                    arguments: [id, stamp, expires, bundleID, language, mode, appName, timeZoneOffsetMinutes])
+                let time = try self.dictationStartInsert(in: db, start: start)
+                // A test can open a store stopped before v8-speech-timing, which has no offset column.
+                let hasOffset = try db.columns(in: "dictation").contains { $0.name == "tz_offset_min" }
+                if hasOffset {
+                    try db.execute(
+                        literal: """
+                            INSERT INTO dictation (
+                              id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text, state, language,
+                              mode, app_name, tz_offset_min
+                            ) VALUES (
+                              \(id), \(time.values), \(expires), \(bundleID), '', NULL, 'recording', \(language),
+                              \(mode), \(appName), \(timeZoneOffsetMinutes)
+                            )
+                            """)
+                } else {
+                    try db.execute(
+                        literal: """
+                            INSERT INTO dictation (
+                              id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text, state, language,
+                              mode, app_name
+                            ) VALUES (
+                              \(id), \(time.values), \(expires), \(bundleID), '', NULL, 'recording', \(language),
+                              \(mode), \(appName)
+                            )
+                            """)
+                }
                 try db.execute(
                     sql: """
                         INSERT INTO recording (
@@ -696,7 +734,8 @@ extension LocalStore {
                         ) VALUES (?, 'dictation', ?, ?, ?, ?, 1, 0, ?, ?, ?)
                         """,
                     arguments: [
-                        recordingID, id, stamp, audioExpires, SpeechAudioFormat.sampleRate, headerBytes, relative,
+                        recordingID, id, start.second, audioExpires, SpeechAudioFormat.sampleRate, headerBytes,
+                        relative,
                         wrapped,
                     ])
             }
@@ -776,18 +815,36 @@ extension LocalStore {
             fields.audioMilliseconds = Self.milliseconds(samples)
         }
         let arguments = Self.textArguments(fields) + [id]
+        let withoutTiming: StatementArguments = [
+            fields.rawText, fields.cleanedText ?? fields.rawText, fields.cleanupModel, fields.cleanupMilliseconds,
+            fields.engine, fields.language, fields.audioMilliseconds, fields.decodeMilliseconds, id,
+        ]
         let finished = fields
         try await durableWrite { db in
             try Self.storeEnd(db, end)
-            try db.execute(
-                sql: """
-                    UPDATE dictation SET
-                      raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
-                      engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms), decode_ms = ?,
-                      speech_ms = ?, word_count = ?, state = 'done'
-                    WHERE id = ?
-                    """,
-                arguments: arguments)
+            // A test can finish a journal in a store stopped before v8-speech-timing.
+            let hasTiming = try db.columns(in: "dictation").contains { $0.name == "speech_ms" }
+            if hasTiming {
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET
+                          raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
+                          engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
+                          decode_ms = ?, speech_ms = ?, word_count = ?, state = 'done'
+                        WHERE id = ?
+                        """,
+                    arguments: arguments)
+            } else {
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET
+                          raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
+                          engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
+                          decode_ms = ?, state = 'done'
+                        WHERE id = ?
+                        """,
+                    arguments: withoutTiming)
+            }
             try Self.storeReplacements(db, id: id, finished.replacements)
         }
         try await settleNoAudio(end)
@@ -1125,14 +1182,17 @@ extension LocalStore {
         ]
     }
 
+    private static func dictationStartDate(_ row: Row) throws -> Date {
+        guard let second = StoreTime.date(from: row["created_at"]) else { throw StoreError.fileSystem }
+        let fraction: TimeInterval? = row["created_at_fraction"]
+        return second.addingTimeInterval(fraction ?? 0)
+    }
+
     private static func record(_ row: Row, recording: RecordingInfo?, replacements: [StoredReplacement]) throws
         -> DictationRecord
     {
-        let created: String = row["created_at"]
-        let expires: String = row["expires_at"]
-        guard let createdAt = StoreTime.date(from: created), let expiresAt = StoreTime.date(from: expires) else {
-            throw StoreError.fileSystem
-        }
+        let createdAt = try dictationStartDate(row)
+        guard let expiresAt = StoreTime.date(from: row["expires_at"]) else { throw StoreError.fileSystem }
         let raw: String = row["raw_text"]
         let cleaned: String? = row["cleaned_text"]
         let stateText: String = row["state"]

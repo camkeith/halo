@@ -1,7 +1,8 @@
 import AppKit
 import HaloUI
+import Observation
 
-/// The main menu (design.md D4). Every command is nil-targeted, so it travels the responder chain. The library's
+/// The main menu (design.md D4). Most commands are nil-targeted, so they travel the responder chain. The library's
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
@@ -44,11 +45,11 @@ enum MainMenu {
             ])
         NSApp.helpMenu = helpMenu
 
-        let mainMenu = NSMenu()
+        let mainMenu = LibraryMainMenu(title: "")
         // The Format menu holds only note commands, so it exists only when Notes ship.
         let notes = registry.showsNoteActions
         let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
-        let formatMenu = notes ? [Self.formatMenu()] : []
+        let formatMenu = notes ? [Self.formatMenu(italicKey: !registry.visibleSections.contains(.calendar))] : []
         let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
         var menus: [NSMenu] = [appMenu(checksForUpdates: checksForUpdates)]
         menus += fileMenu
@@ -62,7 +63,27 @@ enum MainMenu {
             holder.submenu = submenu
             mainMenu.addItem(holder)
         }
+        if registry.visibleSections.contains(.calendar) {
+            let eventMenu = calendarEventMenu(controller: keyLibraryController)
+            let holder = NSMenuItem(title: eventMenu.title, action: nil, keyEquivalent: "")
+            holder.submenu = eventMenu
+            mainMenu.configureEventMenu(holder)
+        }
         return mainMenu
+    }
+
+    static func calendarEventMenu(controller: @escaping () -> MainWindowController?) -> NSMenu {
+        let menu = CalendarEventMenu(controller: controller)
+        let info = chordItem("Get Info", #selector(CalendarEventMenu.getInfo(_:)), LibraryShortcuts.calendarGetInfo)
+        info.target = menu
+        menu.addItem(info)
+        return menu
+    }
+
+    /// Includes the scoped Event menu even when the key window does not currently show Calendar.
+    static func itemsForShortcutValidation(in menu: NSMenu) -> [NSMenuItem] {
+        guard let holder = (menu as? LibraryMainMenu)?.eventHolder, holder.menu == nil else { return menu.items }
+        return menu.items + [holder]
     }
 
     private static func askMenu() -> NSMenu {
@@ -162,12 +183,16 @@ enum MainMenu {
 
     /// Format: Markdown around the selection or the word at the caret, as one Undo, only in an editable note
     /// (add-notes-editor D11). Link… is ⌘K in the editor, where the palette otherwise takes ⌘K (D11, task 15.3).
-    static func formatMenu() -> NSMenu {
-        menu(
+    static func formatMenu(italicKey: Bool) -> NSMenu {
+        let italic =
+            italicKey
+            ? chordItem("Italic", #selector(HaloTextView.formatItalic(_:)), NoteShortcuts.italic)
+            : item("Italic", #selector(HaloTextView.formatItalic(_:)))
+        return menu(
             "Format",
             [
                 chordItem("Bold", #selector(HaloTextView.formatBold(_:)), NoteShortcuts.bold),
-                chordItem("Italic", #selector(HaloTextView.formatItalic(_:)), NoteShortcuts.italic),
+                italic,
                 chordItem(
                     "Strikethrough", #selector(HaloTextView.formatStrikethrough(_:)), NoteShortcuts.strikethrough),
                 chordItem("Highlight", #selector(HaloTextView.formatHighlight(_:)), NoteShortcuts.highlight),
@@ -215,7 +240,10 @@ enum MainMenu {
 
     /// The visible primary sections with Command-digits by position, the modes some visible section offers, Back and
     /// the palette, then the window items.
-    private static func viewMenu(registry: LibrarySectionRegistry) -> NSMenu {
+    static func viewMenu(
+        registry: LibrarySectionRegistry = .shipping,
+        controller: @escaping @MainActor () -> MainWindowController? = keyLibraryController
+    ) -> NSMenu {
         var items: [NSMenuItem] = []
         for section in registry.visibleSections(in: .primary) {
             guard let digit = registry.primaryShortcutDigit(for: section) else { continue }
@@ -232,20 +260,79 @@ enum MainMenu {
             item.representedObject = mode.rawValue
             items.append(item)
         }
+        if registry.visibleSections.contains(.calendar) {
+            items.append(
+                chordItem("Go to Date…", #selector(MainWindowController.goToDate(_:)), LibraryShortcuts.goToDate))
+        }
         if registry.showsNoteActions {
-            // Answered by the note view and its text view; a later view can answer the size keys its own way (D5).
+            // The note view answers these. With Calendar, Command-+ and Command-- are Zoom;
+            // the text view answers them when those items are disabled (add-notes-editor D5).
+            let sizeKey = !registry.visibleSections.contains(.calendar)
             items += [
                 chordItem(
                     "Reading View", #selector(MainWindowController.toggleReadingView(_:)), NoteShortcuts.readingView),
-                chordItem("Bigger", #selector(HaloTextView.makeTextLarger(_:)), NoteShortcuts.bigger),
-                chordItem("Smaller", #selector(HaloTextView.makeTextSmaller(_:)), NoteShortcuts.smaller),
+                sizeKey
+                    ? chordItem("Bigger", #selector(HaloTextView.makeTextLarger(_:)), NoteShortcuts.bigger)
+                    : item("Bigger", #selector(HaloTextView.makeTextLarger(_:))),
+                sizeKey
+                    ? chordItem("Smaller", #selector(HaloTextView.makeTextSmaller(_:)), NoteShortcuts.smaller)
+                    : item("Smaller", #selector(HaloTextView.makeTextSmaller(_:))),
                 chordItem("Actual Size", #selector(HaloTextView.makeTextStandardSize(_:)), NoteShortcuts.actualSize),
                 chordItem(
                     "Show Inspector", #selector(MainWindowController.toggleNoteInspector(_:)), NoteShortcuts.inspector),
                 .separator(),
             ]
         }
-        items += [
+        let menu = LibraryViewMenu(controller: controller)
+        items.forEach(menu.addItem)
+        if registry.visibleSections.contains(.calendar) {
+            let today = item("Go to Today", #selector(LibraryViewMenu.goToToday(_:)))
+            today.target = menu
+            today.isHidden = true
+            menu.addItem(today)
+            menu.todayItem = today
+            let showList = item("Show Calendar List", #selector(LibraryViewMenu.showCalendarList(_:)))
+            showList.target = menu
+            showList.isHidden = true
+            menu.addItem(showList)
+            menu.showListItem = showList
+            let refresh = chordItem(
+                "Refresh Calendars", #selector(LibraryViewMenu.refreshCalendars(_:)), LibraryShortcuts.refreshCalendars)
+            refresh.target = menu
+            refresh.isHidden = true
+            refresh.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(refresh)
+            menu.refreshItem = refresh
+            // D20: shown while Calendar shows; their chords work only then (validated by the window's state).
+            let separator = NSMenuItem.separator()
+            separator.isHidden = true
+            menu.addItem(separator)
+            menu.calendarItems.append(separator)
+            func calendarItem(
+                _ title: String, _ chord: KeyChord, _ command: MainWindowController.CalendarViewCommand,
+                alternate: Bool = false
+            ) {
+                let item = chordItem(title, #selector(LibraryViewMenu.performCalendarCommand(_:)), chord)
+                item.target = menu
+                item.isHidden = true
+                item.allowsKeyEquivalentWhenHidden = true
+                menu.addItem(item)
+                menu.calendarCommands[ObjectIdentifier(item)] = command
+                if !alternate { menu.calendarItems.append(item) }
+            }
+            for (index, name) in ["Day", "Week", "Month", "Year"].enumerated() {
+                calendarItem(name, LibraryShortcuts.calendarView(index: index + 1), .view(index + 1))
+            }
+            calendarItem("Previous Period", LibraryShortcuts.previousPeriod, .period(-1))
+            calendarItem("Next Period", LibraryShortcuts.nextPeriod, .period(1))
+            calendarItem("Previous Day", LibraryShortcuts.previousDay, .day(-1))
+            calendarItem("Next Day", LibraryShortcuts.nextDay, .day(1))
+            calendarItem("Zoom In", LibraryShortcuts.zoomIn, .zoom(1))
+            calendarItem("Zoom In", LibraryShortcuts.zoomInUnshifted, .zoom(1), alternate: true)
+            calendarItem("Zoom Out", LibraryShortcuts.zoomOut, .zoom(-1))
+            menu.delegate = menu
+        }
+        let windowItems = [
             chordItem("Back", #selector(AppDelegate.libraryBack(_:)), LibraryShortcuts.back),
             .separator(),
             chordItem(
@@ -254,7 +341,8 @@ enum MainMenu {
             item("Show Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]
-        return menu("View", items)
+        windowItems.forEach(menu.addItem)
+        return menu
     }
 
     /// Playback (add-transcript-player D13), between View and Window as media apps have it. The main window answers
@@ -303,5 +391,155 @@ enum MainMenu {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         return item
+    }
+}
+
+/// A native Calendar popover can be key. Resolve its owning library window, not the last window the app opened.
+@MainActor private func keyLibraryController() -> MainWindowController? {
+    var window = NSApp.keyWindow
+    while let current = window {
+        if let controller = current.delegate as? MainWindowController { return controller }
+        window = current.parent
+    }
+    return nil
+}
+
+private nonisolated final class LibraryMainMenu: NSMenu {
+    @MainActor private(set) var eventHolder: NSMenuItem?
+    @MainActor private var scopeRevision = 0
+
+    @MainActor func configureEventMenu(_ holder: NSMenuItem) {
+        eventHolder = holder
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyWindowChanged), name: name, object: nil)
+        }
+        updateEventMenu()
+    }
+
+    @MainActor @objc private func keyWindowChanged() {
+        // A parent can resign before its popover becomes key. Read the final key window.
+        Task { @MainActor in updateEventMenu() }
+    }
+
+    @MainActor private func updateEventMenu() {
+        guard let eventHolder else { return }
+        scopeRevision += 1
+        let revision = scopeRevision
+        let refresh: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, self.scopeRevision == revision else { return }
+            self.updateEventMenu()
+        }
+        let show = withObservationTracking {
+            keyLibraryController()?.isShowingCalendar == true
+        } onChange: {
+            Task { await refresh() }
+        }
+        if show, eventHolder.menu == nil {
+            // Directly after View, so the Controls menu keeps its place before Window.
+            insertItem(eventHolder, at: indexOfItem(withTitle: "View") + 1)
+        } else if !show, eventHolder.menu === self {
+            removeItem(eventHolder)
+        }
+    }
+}
+
+private nonisolated final class CalendarEventMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
+    @MainActor private let controller: () -> MainWindowController?
+
+    @MainActor init(controller: @escaping () -> MainWindowController?) {
+        self.controller = controller
+        super.init(title: "Event")
+        delegate = self
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in items where item.action == #selector(performEventAction(_:)) { removeItem(item) }
+        for action in controller()?.calendarEventMenuActions ?? [] {
+            let item = NSMenuItem(
+                title: action.command.title, action: #selector(performEventAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = action.command.rawValue
+            item.toolTip = action.help
+            addItem(item)
+        }
+    }
+
+    @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(performEventAction(_:)) {
+            return controller()?.calendarEventMenuActions.contains { $0.command.rawValue == menuItem.tag } == true
+        }
+        return controller()?.canGetCalendarInfo == true
+    }
+
+    @MainActor @objc func getInfo(_ sender: Any?) {
+        controller()?.getCalendarInfo()
+    }
+
+    @MainActor @objc private func performEventAction(_ sender: NSMenuItem) {
+        guard let command = CalendarEventActions.Command(rawValue: sender.tag) else { return }
+        controller()?.performCalendarEventMenuAction(command)
+    }
+}
+
+private nonisolated final class LibraryViewMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
+    @MainActor private let controller: @MainActor () -> MainWindowController?
+    @MainActor weak var todayItem: NSMenuItem?
+    @MainActor weak var showListItem: NSMenuItem?
+    @MainActor weak var refreshItem: NSMenuItem?
+    /// The D20 items drawn while Calendar shows (the unshifted Zoom In stays hidden, its chord still works).
+    @MainActor var calendarItems: [NSMenuItem] = []
+    @MainActor var calendarCommands: [ObjectIdentifier: MainWindowController.CalendarViewCommand] = [:]
+
+    @MainActor init(controller: @escaping @MainActor () -> MainWindowController?) {
+        self.controller = controller
+        super.init(title: "View")
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @MainActor private var todayController: MainWindowController? {
+        guard let controller = controller(), controller.canGoToCalendarToday else { return nil }
+        return controller
+    }
+
+    @MainActor private var refreshController: MainWindowController? {
+        guard let controller = controller(), controller.canRefreshCalendars else { return nil }
+        return controller
+    }
+
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
+        let showingCalendar = controller()?.isShowingCalendar == true
+        todayItem?.isHidden = !showingCalendar
+        showListItem?.isHidden = !showingCalendar
+        refreshItem?.isHidden = refreshController == nil
+        for item in calendarItems { item.isHidden = !showingCalendar }
+    }
+
+    @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let command = calendarCommands[ObjectIdentifier(menuItem)] {
+            return controller()?.canPerform(command) == true
+        }
+        if menuItem === todayItem { return todayController != nil }
+        if menuItem === showListItem { return controller()?.canShowCalendarList == true }
+        return refreshController != nil
+    }
+
+    @MainActor @objc func goToToday(_ sender: Any?) {
+        todayController?.goToCalendarToday()
+    }
+
+    @MainActor @objc func refreshCalendars(_ sender: Any?) {
+        refreshController?.refreshCalendars()
+    }
+
+    @MainActor @objc func showCalendarList(_ sender: Any?) {
+        controller()?.showCalendarList()
+    }
+
+    @MainActor @objc func performCalendarCommand(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let command = calendarCommands[ObjectIdentifier(item)] else { return }
+        controller()?.perform(command)
     }
 }

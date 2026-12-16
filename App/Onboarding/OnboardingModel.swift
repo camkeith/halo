@@ -57,6 +57,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored var onShowKeyboardShortcuts: () -> Void = {}
     /// A recorder on the Shortcuts step saved a chord, so the App's other shortcut surfaces refresh (D12).
     @ObservationIgnored var onShortcutsChanged: () -> Void = {}
+    /// Get Started or Download Later recorded the current terms, so the hotkey listener may start (OD-15).
+    @ObservationIgnored var onTermsAccepted: () -> Void = {}
     /// Gives the open recorder keyboard focus, so Change starts recording at once (D8); the window sets it.
     @ObservationIgnored var focusRecorder: @MainActor () -> Void = {}
 
@@ -231,7 +233,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
-            dictationKey: dictation.settings.instructedKey(globeActs: globeActs),
+            dictationKey: advertisedDictationKey,
             voiceOver: voiceOver, environment: environment,
             microphone: dictation.settings.microphone, microphoneName: dictation.settings.microphoneName,
             ledger: ledger, routedAround: routedAround, modelDownloadsOffline: installs.isOffline,
@@ -242,11 +244,22 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// The Globe key does something other than Do Nothing.
     private var globeActs: Bool { monitor.report.globe != .doNothing }
 
-    /// The shortcut sheet for the instructed key (add-onboarding-shortcuts D10).
+    /// The key the steps name. VoiceOver reserves Control and Option, including the Fn fallback, so a working
+    /// stored key is named instead. A stored Control and Option key stays, and the steps say it is reserved
+    /// (issue #134). The stored key is unchanged.
+    private var advertisedDictationKey: DictationKey {
+        let instructed = dictation.settings.instructedKey(globeActs: globeActs)
+        guard voiceOver else { return instructed }
+        return dictation.settings.availableInstructionKey(voiceOverRunning: true) ?? instructed
+    }
+
+    /// The shortcut sheet for the instructed key (add-onboarding-shortcuts D10). While VoiceOver runs, Hold and
+    /// Lock name the reservation instead of advertising Control and Option (issue #134).
     private var sheet: ShortcutSheet {
         _ = shortcutsTick
         return ShortcutSheetInputs.make(
-            settings: dictation.settings, globeActs: globeActs, lookup: dictation.lookup(), registry: .shipping)
+            settings: dictation.settings, globeActs: globeActs, lookup: dictation.lookup(), registry: .shipping,
+            voiceOverRunning: voiceOver)
     }
 
     private var shortcutsInputs: ShortcutsInputs {
@@ -833,6 +846,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let report = monitor.report
         switch step {
         case .welcome:
+            acceptWelcomeTerms()
             downloadModels()
             advance()
         case .microphone, .tryIt:
@@ -871,11 +885,20 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         }
     }
 
+    /// Get Started and Download Later record the bundled terms version and the date (update-legal-terms OD-15).
+    private func acceptWelcomeTerms() {
+        TermsAssent(defaults: progress.defaults).record(in: progress.defaults, at: Date())
+        onTermsAccepted()
+    }
+
     /// Download Later on Welcome, Continue on a Microphone step without a device, and Open System Settings in
     /// the body of a stale typing or Input Monitoring step.
     private func secondary() {
         switch step {
-        case .welcome, .microphone: advance()
+        case .welcome:
+            acceptWelcomeTerms()
+            advance()
+        case .microphone: advance()
         case .typing: openWithGuide(.typing)
         case .hotkey: openWithGuide(.inputMonitoring)
         case .anywhere:

@@ -124,6 +124,7 @@ public struct LibrarySnapshot: Equatable, Sendable {
         case .note: notes
         case .meeting: meetings
         case .dictation: dictations
+        case .word, .spelling, .suggestion, .snippet: []
         }
     }
 }

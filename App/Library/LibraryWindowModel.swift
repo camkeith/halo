@@ -5,6 +5,7 @@ import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
+import SwiftUI
 
 /// The search the model runs (design.md D1): the store's `searchLibrary` by default. Hosted tests inject one to
 /// drive out-of-order completions.
@@ -52,6 +53,8 @@ final class LibraryWindowModel {
         var dictationsShown: @MainActor () -> Void = {}
         /// Try Again opened the store that failed at launch, so the App can hand it to dictation history.
         var storeReopened: @MainActor () -> Void = {}
+        /// A palette command the Calendar section carries out (add-calendar-views D20).
+        var calendarCommand: @MainActor (PaletteCommand) -> Void = { _ in }
         /// New Note in a folder, or in no folder (add-notes-editor D18).
         var newNote: @MainActor (_ folderID: String?) -> Void = { _ in }
         /// The switcher's "Create note": the note with this title, created when missing, opened (D18).
@@ -62,6 +65,8 @@ final class LibraryWindowModel {
         var dictationsSelection: @MainActor () -> String? = { nil }
         /// A dictation moved to or left Trash, so the Dictations list reads again.
         var dictationsChanged: @MainActor () -> Void = {}
+        /// Trash put back, Delete Now or Empty Trash changed dictionary or snippet rows.
+        var personalizationChanged: @MainActor () -> Void = {}
     }
 
     /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
@@ -71,6 +76,7 @@ final class LibraryWindowModel {
         didSet { stateChanged(from: oldValue) }
     }
 
+    var columnVisibility: NavigationSplitViewVisibility = .automatic
     @ObservationIgnored var host = Host()
     /// What a meeting's page needs (add-meeting-capture D16); set once the library opens meetings, nil before and in
     /// a test host, so a meeting item keeps the built-in view.
@@ -101,6 +107,8 @@ final class LibraryWindowModel {
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var requestedSearchRange: DateInterval?
+    @ObservationIgnored private var calendarObservers: [(NotificationCenter, any NSObjectProtocol)] = []
     @ObservationIgnored private let copyClock: any Clock<Duration>
     @ObservationIgnored private var copiedTasks: [String: Task<Void, Never>] = [:]
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
@@ -116,6 +124,8 @@ final class LibraryWindowModel {
     @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
     /// Moves the clock at each minute boundary while the main window is visible.
     @ObservationIgnored private var minuteTask: Task<Void, Never>?
+    /// Each move of the window's clock, for the calendar, which shares it (add-calendar-views D29).
+    @ObservationIgnored var clockTicked: (@MainActor (Date) -> Void)?
 
     /// `store` is nil for a test host, which keeps the empty snapshot and never opens the real library. With a store
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
@@ -139,6 +149,7 @@ final class LibraryWindowModel {
                 guard let store else { return SearchResults(groups: [], problems: query.problems) }
                 return try await store.searchLibrary(query, kinds: kinds, range: range, calendar: calendar)
             }
+        let calendarMoved = HomeCalendarModeMigration.run(defaults: defaults)
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
         self.pasteboard = PasteboardWriter(pasteboard: pasteboard, sourceBundleID: Bundle.main.bundleIdentifier ?? "")
@@ -148,23 +159,56 @@ final class LibraryWindowModel {
             searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, clock: currentDate())
         observeClockAndMotion()
+        if calendarMoved && registry.shipped.contains(.calendar) { state.notice = .calendarMoved }
     }
 
     isolated deinit {
         minuteTask?.cancel()
         for (center, token) in observers { center.removeObserver(token) }
         for task in copiedTasks.values { task.cancel() }
+        for (center, observer) in calendarObservers { center.removeObserver(observer) }
+    }
+
+    /// Keep Lens bounds and their calendar observable even when the user leaves the library idle.
+    func observeCalendar(
+        in center: NotificationCenter = .default, now: @escaping @Sendable () -> Date = { Date() },
+        calendar: @escaping @MainActor () -> Calendar = { .current }
+    ) {
+        guard calendarObservers.isEmpty else { return }
+        state.useLiveClock(now)
+        let refresh = { @MainActor [weak self] in
+            guard let self else { return }
+            let civilCalendar = calendar()
+            let day = civilCalendar.startOfDay(for: now())
+            guard state.observedDay != day || state.calendar != civilCalendar else { return }
+            var next = state
+            next.observedDay = day
+            next.calendar = civilCalendar
+            state = next
+        }
+        let notifications: [(NotificationCenter, Notification.Name)] = [
+            (center, .NSCalendarDayChanged), (center, .NSSystemTimeZoneDidChange),
+            (center, .NSSystemClockDidChange), (center, NSLocale.currentLocaleDidChangeNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+        ]
+        for (center, name) in notifications {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { refresh() }
+            }
+            calendarObservers.append((center, observer))
+        }
+        refresh()
     }
 
     // MARK: The clock and Reduce Motion (improve-timeline D8, D13)
 
-    /// Moves the clock on a day change and a system clock change (on the injected center), and on wake; follows
-    /// Reduce Motion. Each is a state change, not motion.
+    /// Moves the clock on a day change and a system clock or time zone change (on the injected center), and on wake;
+    /// follows Reduce Motion. Each is a state change, not motion.
     private func observeClockAndMotion() {
         let workspace = workspaceNotificationCenter
         let names: [(NotificationCenter, Notification.Name)] = [
             (notificationCenter, .NSCalendarDayChanged), (notificationCenter, .NSSystemClockDidChange),
-            (workspace, NSWorkspace.didWakeNotification),
+            (notificationCenter, .NSSystemTimeZoneDidChange), (workspace, NSWorkspace.didWakeNotification),
         ]
         for (center, name) in names {
             let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -183,9 +227,13 @@ final class LibraryWindowModel {
         observers.append((workspace, motion))
     }
 
+    /// The wall clock the window's clock follows.
+    var clockNow: Date { currentDate() }
+
     private func tick() {
         let now = currentDate()
         if state.clock != now { state.clock = now }
+        clockTicked?(now)
     }
 
     private func resyncClock() {
@@ -269,8 +317,8 @@ final class LibraryWindowModel {
         let kinds = registry.visibleKinds
         do {
             func rows(_ kind: ItemKind) async throws -> [HaloUI.LibraryItem] {
-                guard kinds.contains(kind) else { return [] }
-                return try await store.libraryRows(Self.scope(kind)).map { row in
+                guard kinds.contains(kind), let scope = Self.scope(kind) else { return [] }
+                return try await store.libraryRows(scope).map { row in
                     HaloUI.LibraryItem(
                         id: row.id, title: row.title, createdAt: row.createdAt, kind: kind, folderID: row.folderID,
                         tagIDs: row.tagIDs, appName: row.appName, audioMilliseconds: row.audioMilliseconds,
@@ -303,7 +351,7 @@ final class LibraryWindowModel {
                 // dictations with Dictations.
                 trash = try await store.trashRows().compactMap { row in
                     let kind = Self.kind(row.kind)
-                    guard kinds.contains(kind) else { return nil }
+                    guard kinds.contains(kind) || kind.isTrashOnly else { return nil }
                     return LibraryTrashItem(
                         id: row.id, title: row.title, trashedAt: row.trashedAt, eraseAt: row.eraseAt, kind: kind)
                 }
@@ -350,7 +398,13 @@ final class LibraryWindowModel {
                 memory.set(mode, for: section)
             }
         }
-        if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds {
+        let clockChanged = old.observedDay != state.observedDay || old.fixedNow != state.fixedNow
+        let boundsChanged = clockChanged && requestedSearchRange != state.effectiveLens.range
+        let searchContextChanged = state.isSearching && (old.calendar != state.calendar || boundsChanged)
+        if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds
+            || searchContextChanged
+        {
+            if searchContextChanged, state.search != nil { state.search = nil }
             runSearch()
         }
         if old.path != state.path { loadTexts() }
@@ -429,7 +483,10 @@ final class LibraryWindowModel {
         searchTask?.cancel()
         searchGeneration += 1
         let generation = searchGeneration
-        guard state.isSearching else {
+        guard state.isSearching,
+            !(state.destination == .section(.calendar) && state.ownedSections.contains(.calendar))
+        else {
+            requestedSearchRange = nil
             if state.search != nil { state.search = nil }
             return
         }
@@ -438,17 +495,19 @@ final class LibraryWindowModel {
         for path in state.effectiveLens.tagPaths.sorted() { query = query.scoped(tag: path) }
         if case .folder(let id) = state.destination, let path = folderPath(id) { query = query.scoped(path: path) }
         let kinds = state.searchKinds
-        let range = state.lens.range
+        let range = state.effectiveLens.range
+        let rangePreset = state.lens.rangePreset
+        requestedSearchRange = range
         let calendar = state.calendar
         let search = self.search
         searchTask = Task { [weak self] in
             do {
-                let results = try await search(query, Set(kinds.map(Self.scope)), range, calendar)
+                let results = try await search(query, Set(kinds.compactMap(Self.scope)), range, calendar)
                 guard let self, !results.isCancelled, generation == self.searchGeneration else { return }
                 self.state.search = SearchResultsState(
                     query: text, groups: results.groups.map(Self.group), problems: results.problems,
                     section: self.state.section, registry: self.state.registry, kinds: kinds, range: range,
-                    calendar: calendar, now: self.state.now)
+                    calendar: calendar, now: self.state.now, rangePreset: rangePreset)
             } catch is CancellationError {
                 return
             } catch StoreError.notOpen {
@@ -496,25 +555,26 @@ final class LibraryWindowModel {
         }
     }
 
-    /// Copies the dictations' text (cleaned, else raw) in the given row order, joined by one blank line, as a normal
+    /// Copies the dictations' shown text in the given row order, joined by one blank line, as a normal
     /// pasteboard string: the user asked for this copy (D3). The rows confirm by motion, with no toast, and
     /// VoiceOver hears "Copied".
-    func copyDictations(_ ids: [String]) async {
-        guard let store, !ids.isEmpty else { return }
+    @discardableResult func copyDictations(_ ids: [String]) async -> Bool {
+        guard let store, !ids.isEmpty else { return false }
         let texts: [String: String]
         do {
             texts = try await store.dictationTexts(ids: ids)
         } catch {
             HaloLog.store.notice("dictation copy failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return
+            return false
         }
         let copied = ids.compactMap { id -> (id: String, text: String)? in
             guard let text = texts[id], !text.isEmpty else { return nil }
             return (id, text)
         }
-        guard !copied.isEmpty, pasteboard.copyPlain(copied.map(\.text).joined(separator: "\n\n")) else { return }
+        guard !copied.isEmpty, pasteboard.copyPlain(copied.map(\.text).joined(separator: "\n\n")) else { return false }
         showCopied(copied.map { LibraryWindowState.rowID(.dictation, $0.id) })
         announce(copied.count == 1 ? DictationsCopy.copied : "Copied \(copied.count) dictations")
+        return true
     }
 
     private func showCopied(_ rowIDs: [String]) {
@@ -717,7 +777,7 @@ final class LibraryWindowModel {
                 switch kind {
                 case .note: notes.append(item)
                 case .dictation: dictations.append(item)
-                case .meeting, .chat: break
+                case .meeting, .chat, .word, .spelling, .suggestion, .snippet: break
                 }
             } else {
                 notes.append(id)
@@ -785,7 +845,7 @@ final class LibraryWindowModel {
             switch kind {
             case .note: notes.append(id)
             case .dictation: dictations.append(id)
-            case .meeting, .chat: break
+            case .meeting, .chat, .word, .spelling, .suggestion, .snippet: break
             }
         }
         guard !notes.isEmpty || !dictations.isEmpty else { return }
@@ -819,6 +879,9 @@ final class LibraryWindowModel {
                             continue
                         }
                         set = restored.changeSetID
+                    case .word, .spelling, .suggestion, .snippet:
+                        guard let trashKind = Self.trashKind(row.kind) else { continue }
+                        set = try await store.restorePersonalization(id: row.itemID, kind: trashKind, at: now)
                     // A chat is put back alone through `restoreTrashRows`.
                     case .chat: continue
                     }
@@ -828,9 +891,13 @@ final class LibraryWindowModel {
             } catch {
                 host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
-            if !sets.isEmpty { registerUndo(name: "Restore") { [sets] in sets } }
+            if !sets.isEmpty {
+                let name = rows.allSatisfy(\.kind.usesPutBack) ? "Put Back" : "Restore"
+                registerUndo(name: name) { [sets] in sets }
+            }
             // Trash cancelled a restored meeting's final pass.
             if rows.contains(where: { $0.kind == .meeting }) { await meetingPages?.coordinator?.queueWaitingPasses() }
+            if rows.contains(where: \.kind.isTrashOnly) { host.personalizationChanged() }
             await reload()
         }
     }
@@ -855,6 +922,7 @@ final class LibraryWindowModel {
                 case .openSettings: host.openSettings(nil)
                 case .diagnostics: host.showDiagnostics()
                 case .copyLastTranscript: host.copyLastTranscript()
+                case .calendar(let command): host.calendarCommand(command)
                 case .createNote(let title): host.createNote(title)
                 case .toggleMeeting: host.recordMeeting()
                 case .newChat: host.newAskChat()
@@ -919,6 +987,7 @@ final class LibraryWindowModel {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
+            host.personalizationChanged()
             if erased.ids.isEmpty {
                 await reload()
             } else {
@@ -954,14 +1023,10 @@ final class LibraryWindowModel {
         guard let store else { return }
         Task {
             do {
-                let kind: TrashKind =
-                    switch row.kind {
-                    case .meeting: .meeting
-                    case .dictation: .dictation
-                    case .note, .chat: .note
-                    }
+                guard let kind = Self.trashKind(row.kind) else { return }
                 if try await store.deleteTrashedItem(id: row.itemID, kind: kind) {
                     state.selection.remove(rowID)
+                    if row.kind.isTrashOnly { host.personalizationChanged() }
                 }
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
@@ -978,17 +1043,18 @@ final class LibraryWindowModel {
         guard !sets.isEmpty else { return }
         noticeSerial += 1
         noticeUndo = (token, sets)
-        state.notice = .movedToTrash(kinds, serial: noticeSerial)
+        state.notice = nil
+        state.trashNotice = .movedToTrash(kinds, serial: noticeSerial)
     }
 
     /// The notice's Undo: the same change as Edit › Undo Move to Trash, which it removes, so the two never both run.
     func undoNotice() {
-        state.notice = nil
+        state.trashNotice = nil
         guard let pending = noticeUndo else { return }
         noticeUndo = nil
         if let token = pending.token { undoManager()?.removeAllActions(withTarget: token) }
         let sets = pending.sets
-        revert(name: "Put Back") { sets }
+        revert(name: "Put Back", in: undoManager()) { sets }
     }
 
     /// Runs one store write, registers its Undo under `name` (nil: not undoable), then reloads. The write returns the
@@ -1116,6 +1182,10 @@ final class LibraryWindowModel {
         let token = UndoToken()
         // The handler holds the token, so the target lives as long as the registration does.
         manager.registerUndo(withTarget: token) { [weak self, weak manager, token] _ in
+            if self?.noticeUndo?.token === token {
+                self?.state.trashNotice = nil
+                self?.noticeUndo = nil
+            }
             withExtendedLifetime(token) { self?.revert(name: name, in: manager, pending) }
         }
         manager.setActionName(name)
@@ -1163,6 +1233,7 @@ final class LibraryWindowModel {
             } else if outcome.kept {
                 host.postOutcome(.keptLaterChange(operation))
             }
+            host.dictationsChanged()
             await reload()
             if let index = state.path.firstIndex(where: { route in
                 guard case .item(.chat, let id) = route else { return false }
@@ -1186,22 +1257,40 @@ final class LibraryWindowModel {
         }
     }
 
-    static func scope(_ kind: ItemKind) -> SearchScope {
+    static func scope(_ kind: ItemKind) -> SearchScope? {
         switch kind {
         case .chat: .chat
         case .note: .note
         case .meeting: .meeting
         case .dictation: .dictation
+        case .word, .spelling, .suggestion, .snippet: nil
         }
     }
 
-    static func scopes(_ kinds: Set<ItemKind>) -> Set<SearchScope> { Set(kinds.map(scope)) }
+    static func scopes(_ kinds: Set<ItemKind>) -> Set<SearchScope> { Set(kinds.compactMap(scope)) }
 
     private static func kind(_ trash: TrashKind) -> ItemKind {
         switch trash {
         case .note: .note
         case .meeting: .meeting
         case .chat: .chat
+        case .dictation: .dictation
+        case .word: .word
+        case .spelling: .spelling
+        case .suggestion: .suggestion
+        case .snippet: .snippet
+        }
+    }
+
+    private static func trashKind(_ kind: ItemKind) -> TrashKind? {
+        switch kind {
+        case .note: .note
+        case .meeting: .meeting
+        case .chat: .chat
+        case .word: .word
+        case .spelling: .spelling
+        case .suggestion: .suggestion
+        case .snippet: .snippet
         case .dictation: .dictation
         }
     }

@@ -44,6 +44,24 @@ struct PersonalizationJournal {
         }
     }
 
+    /// Sets `trashed_at` on one live row. A missing or already trashed row records nothing.
+    mutating func trash(_ db: Database, _ kind: PersonalizationKind, id: String, at stamp: String) throws {
+        try track(db, kind, id: id) {
+            try db.execute(
+                sql: "UPDATE \(kind.table) SET trashed_at = ? WHERE id = ? AND trashed_at IS NULL",
+                arguments: [stamp, id])
+        }
+    }
+
+    /// Clears `trashed_at` on one trashed row. A missing or live row records nothing.
+    mutating func untrash(_ db: Database, _ kind: PersonalizationKind, id: String) throws {
+        try track(db, kind, id: id) {
+            try db.execute(
+                sql: "UPDATE \(kind.table) SET trashed_at = NULL WHERE id = ? AND trashed_at IS NOT NULL",
+                arguments: [id])
+        }
+    }
+
     /// Writes one change set with a field row per recorded change. No change throws `invalidJournal`.
     func commit(
         _ db: Database, messageKey: String, author: ChangeAuthor, turnID: String?, createdAt: String
@@ -123,13 +141,23 @@ struct PersonalizationJournal {
             }
             let wrote = try decode(after)
             let unchanged = current.keys.allSatisfy { column in
-                usageColumns(change.kind).contains(column) || current[column] == wrote[column]
+                if usageColumns(change.kind).contains(column) { return true }
+                // Rows written before `trashed_at` existed omit it. Null and a missing key are the same live row.
+                if column == "trashed_at" {
+                    return (current[column] ?? .null) == (wrote[column] ?? .null)
+                }
+                return current[column] == wrote[column]
             }
             var hasOtherAliases = false
             if change.kind == .dictionaryEntry {
                 hasOtherAliases =
                     try Bool.fetchOne(
-                        db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_alias WHERE entry_id = ?)",
+                        db,
+                        sql: """
+                            SELECT EXISTS (
+                              SELECT 1 FROM dictionary_alias WHERE entry_id = ? AND trashed_at IS NULL
+                            )
+                            """,
                         arguments: [change.id]) ?? false
             }
             guard unchanged, !hasOtherAliases else {
@@ -150,6 +178,16 @@ struct PersonalizationJournal {
             var restore: [String] = []
             for column in columns {
                 if current[column] == wrote[column] { restore.append(column) } else { keep(column) }
+            }
+            if restore.contains("trashed_at"), (old["trashed_at"] ?? .null) == .null,
+                try liveKeyTaken(db, change.kind, values: old, id: change.id)
+            {
+                // A candidate dictation recorded again while this one was in Trash keeps the higher count.
+                if change.kind == .learnCandidate {
+                    _ = try mergedIntoExisting(db, change.kind, values: old)
+                }
+                keep("trashed_at")
+                restore.removeAll { $0 == "trashed_at" }
             }
             guard !restore.isEmpty else { continue }
             if restore.contains("folded") { try requireFreeKey(db, change.kind, values: old, id: change.id) }
@@ -228,9 +266,61 @@ struct PersonalizationJournal {
         }
         guard case .text(let folded) = values["folded"] else { return }
         if let existing = try String.fetchOne(
-            db, sql: "SELECT \(column) FROM \(kind.table) WHERE folded = ? AND id != ?", arguments: [folded, id])
+            db,
+            sql: "SELECT \(column) FROM \(kind.table) WHERE folded = ? AND id != ? AND trashed_at IS NULL",
+            arguments: [folded, id])
         {
             throw StoreError.duplicate(existingTerm: existing)
+        }
+    }
+
+    /// True when putting this row back would collide with a live key. A trashed row does not count.
+    private static func liveKeyTaken(
+        _ db: Database, _ kind: PersonalizationKind, values: [String: StoredValue], id: String
+    ) throws -> Bool {
+        func text(_ column: String) -> String? {
+            if case .text(let value) = values[column] { value } else { nil }
+        }
+        switch kind {
+        case .dictionaryEntry, .snippet:
+            guard let folded = text("folded") else { return false }
+            return try Bool.fetchOne(
+                db,
+                sql: "SELECT EXISTS (SELECT 1 FROM \(kind.table) WHERE folded = ? AND id != ? AND trashed_at IS NULL)",
+                arguments: [folded, id]) ?? false
+        case .dictionaryAlias:
+            guard let entry = text("entry_id"), let folded = text("folded") else { return false }
+            return try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (
+                      SELECT 1 FROM dictionary_alias
+                      WHERE entry_id = ? AND folded = ? AND id != ? AND trashed_at IS NULL
+                    )
+                    """,
+                arguments: [entry, folded, id]) ?? false
+        case .vocabularyTombstone:
+            guard let span = text("span_folded"), let term = text("term_folded") else { return false }
+            return try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (
+                      SELECT 1 FROM vocabulary_tombstone
+                      WHERE span_folded = ? AND term_folded = ? AND id != ? AND trashed_at IS NULL
+                    )
+                    """,
+                arguments: [span, term, id]) ?? false
+        case .learnCandidate:
+            guard let wrong = text("wrong_folded"), let right = text("right_text") else { return false }
+            return try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (
+                      SELECT 1 FROM learn_candidate
+                      WHERE wrong_folded = ? AND right_text = ? AND id != ? AND trashed_at IS NULL
+                    )
+                    """,
+                arguments: [wrong, right, id]) ?? false
         }
     }
 
@@ -257,26 +347,42 @@ struct PersonalizationJournal {
                     db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_entry WHERE id = ?)", arguments: [entry]) ?? false
             let pairExists =
                 try Bool.fetchOne(
-                    db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_alias WHERE entry_id = ? AND folded = ?)",
+                    db,
+                    sql: """
+                        SELECT EXISTS (
+                          SELECT 1 FROM dictionary_alias
+                          WHERE entry_id = ? AND folded = ? AND trashed_at IS NULL
+                        )
+                        """,
                     arguments: [entry, folded]) ?? false
             return !entryExists || pairExists
         case .vocabularyTombstone:
             guard let span = text("span_folded"), let term = text("term_folded") else { return false }
             return try Bool.fetchOne(
                 db,
-                sql: "SELECT EXISTS (SELECT 1 FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?)",
+                sql: """
+                    SELECT EXISTS (
+                      SELECT 1 FROM vocabulary_tombstone
+                      WHERE span_folded = ? AND term_folded = ? AND trashed_at IS NULL
+                    )
+                    """,
                 arguments: [span, term]) ?? false
         case .learnCandidate:
             guard let wrong = text("wrong_folded"), let right = text("right_text"),
                 try Bool.fetchOne(
                     db,
-                    sql: "SELECT EXISTS (SELECT 1 FROM learn_candidate WHERE wrong_folded = ? AND right_text = ?)",
+                    sql: """
+                        SELECT EXISTS (
+                          SELECT 1 FROM learn_candidate
+                          WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
+                        )
+                        """,
                     arguments: [wrong, right]) ?? false
             else { return false }
             try db.execute(
                 sql: """
                     UPDATE learn_candidate SET count = max(count, ?), dismissed = max(dismissed, ?)
-                    WHERE wrong_folded = ? AND right_text = ?
+                    WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
                     """,
                 arguments: [integer("count"), integer("dismissed"), wrong, right])
             return true
@@ -332,6 +438,110 @@ enum StoredValue: Codable, Equatable, Sendable {
         case .text(let text): text.databaseValue
         case .integer(let number): number.databaseValue
         case .null: .null
+        }
+    }
+}
+
+/// Erases dictionary and snippet rows that are already in Trash, and the copies of those rows the change
+/// journal kept. Not undoable: the trash change set edits `trashed_at`, so a missing row stays missing.
+enum PersonalizationTrash {
+    private static let tables = [
+        "dictionary_alias", "dictionary_entry", "snippet", "learn_candidate", "vocabulary_tombstone",
+    ]
+
+    /// Deletes every trashed personalization row, or only those trashed at or before `cutoff`. Returns how many
+    /// rows the deletes reported. Alias rows of a deleted word are included, because the word's foreign key
+    /// would remove them without visiting their journal rows.
+    static func purgeAll(_ db: Database, cutoff: String?) throws -> Int {
+        var doomed: [String: [String]] = [:]
+        for table in tables {
+            let ids: [String]
+            if let cutoff {
+                ids = try String.fetchAll(
+                    db,
+                    sql: "SELECT id FROM \(table) WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+                    arguments: [cutoff])
+            } else {
+                ids = try String.fetchAll(db, sql: "SELECT id FROM \(table) WHERE trashed_at IS NOT NULL")
+            }
+            doomed[table] = ids
+        }
+        let entryIDs = doomed["dictionary_entry"] ?? []
+        if !entryIDs.isEmpty {
+            var aliases = Set(doomed["dictionary_alias"] ?? [])
+            for slice in slices(entryIDs, size: 400) {
+                let marks = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+                let more = try String.fetchAll(
+                    db,
+                    sql: "SELECT id FROM dictionary_alias WHERE entry_id IN (\(marks))",
+                    arguments: StatementArguments(slice))
+                aliases.formUnion(more)
+            }
+            doomed["dictionary_alias"] = aliases.sorted()
+        }
+        for table in tables {
+            try scrubJournal(db, kind: table, ids: doomed[table] ?? [])
+        }
+        var count = 0
+        for table in tables {
+            let ids = doomed[table] ?? []
+            guard !ids.isEmpty else { continue }
+            for slice in slices(ids, size: 400) {
+                let marks = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+                try db.execute(
+                    sql: "DELETE FROM \(table) WHERE id IN (\(marks))",
+                    arguments: StatementArguments(slice))
+                count += db.changesCount
+            }
+        }
+        return count
+    }
+
+    /// Deletes one trashed row. A word's spellings go with it. A live or missing row deletes nothing.
+    static func purgeOne(_ db: Database, id: String, kind: TrashKind) throws -> Bool {
+        let table: String
+        switch kind {
+        case .word: table = "dictionary_entry"
+        case .spelling: table = "dictionary_alias"
+        case .suggestion: table = "learn_candidate"
+        case .snippet: table = "snippet"
+        case .note, .meeting, .chat, .dictation: return false
+        }
+        guard
+            try String.fetchOne(
+                db, sql: "SELECT id FROM \(table) WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id]) != nil
+        else { return false }
+        if kind == .word {
+            let aliases = try String.fetchAll(
+                db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ?", arguments: [id])
+            try scrubJournal(db, kind: "dictionary_alias", ids: aliases)
+        }
+        try scrubJournal(db, kind: table, ids: [id])
+        try db.execute(sql: "DELETE FROM \(table) WHERE id = ?", arguments: [id])
+        return db.changesCount > 0
+    }
+
+    private static func slices(_ ids: [String], size: Int) -> [[String]] {
+        var result: [[String]] = []
+        var start = 0
+        while start < ids.count {
+            let end = min(start + size, ids.count)
+            result.append(Array(ids[start..<end]))
+            start = end
+        }
+        return result
+    }
+
+    /// Clears the row JSON the journal stored for these ids. The change set remains, without the words.
+    private static func scrubJournal(_ db: Database, kind: String, ids: [String]) throws {
+        for slice in slices(ids, size: 400) {
+            let marks = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+            try db.execute(
+                sql: """
+                    UPDATE change_field SET before_value = NULL, after_value = NULL
+                    WHERE object_kind = ? AND object_id IN (\(marks))
+                    """,
+                arguments: StatementArguments([kind] + slice))
         }
     }
 }

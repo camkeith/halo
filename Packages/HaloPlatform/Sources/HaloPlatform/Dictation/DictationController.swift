@@ -128,6 +128,9 @@ public struct InputEnvironment: Sendable, Equatable {
         public var snippetClipboard: @MainActor () -> String?
         /// Pairs learned from the same field at the next dictation, for the store to record (D12).
         public var learned: @MainActor (UUID, [LearnedPair]) -> Void
+        /// False until the current terms are accepted. The app passes the preferences record. Tests and the G0
+        /// runner leave the default, which allows a session (update-legal-terms OD-15).
+        public var termsAccepted: @MainActor () -> Bool
 
         public init(
             source: any KeyEventSource,
@@ -158,7 +161,8 @@ public struct InputEnvironment: Sendable, Equatable {
             glossary: @escaping @MainActor () -> AppGlossary = { .empty },
             snippets: @escaping @MainActor () -> SnippetSet = { .empty },
             snippetClipboard: @escaping @MainActor () -> String? = { nil },
-            learned: @escaping @MainActor (UUID, [LearnedPair]) -> Void = { _, _ in }
+            learned: @escaping @MainActor (UUID, [LearnedPair]) -> Void = { _, _ in },
+            termsAccepted: @escaping @MainActor () -> Bool = { true }
         ) {
             self.source = source
             self.hotkeys = hotkeys
@@ -189,6 +193,7 @@ public struct InputEnvironment: Sendable, Equatable {
             self.snippets = snippets
             self.snippetClipboard = snippetClipboard
             self.learned = learned
+            self.termsAccepted = termsAccepted
         }
     }
 
@@ -419,6 +424,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let snippets: @MainActor () -> SnippetSet
     @ObservationIgnored private let snippetClipboard: @MainActor () -> String?
     @ObservationIgnored private let learned: @MainActor (UUID, [LearnedPair]) -> Void
+    /// The terms gate. False keeps the hotkey listener off and refuses a new session (OD-15).
+    @ObservationIgnored private let termsAccepted: @MainActor () -> Bool
     /// The last verified insertion, in memory only and never logged (D12).
     @ObservationIgnored private var insertionRecord: InsertionRecord?
 
@@ -450,6 +457,7 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var serviceTail: Task<Void, Never>?
     /// The last queued insertion; results insert one at a time in session order (D7).
     @ObservationIgnored private var insertionTail: Task<Void, Never>?
+    @ObservationIgnored private var fieldGroups = DictationFieldGroups()
     private final class PastePermit: Sendable {
         let open = Mutex(true)
     }
@@ -496,6 +504,7 @@ public struct InputEnvironment: Sendable, Equatable {
         snippets = dependencies.snippets
         snippetClipboard = dependencies.snippetClipboard
         learned = dependencies.learned
+        termsAccepted = dependencies.termsAccepted
         let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
         registrar = SessionKeyRegistrar(registering, pauseChord: nil)
     }
@@ -511,8 +520,9 @@ public struct InputEnvironment: Sendable, Equatable {
     // MARK: Lifecycle
 
     /// Creates the key listener (when the health monitor reports hotkey listening ready, D3), starts consuming its
-    /// events and the capture's events, and prepares capture.
+    /// events and the capture's events, and prepares capture. Does nothing until the current terms are accepted.
     public func startListening() {
+        guard termsAccepted() else { return }
         if eventsTask == nil {
             eventsTask = Task { [weak self, events = source.events] in
                 for await event in events { self?.handle(event) }
@@ -605,7 +615,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// Start Dictation in the status item menu: a toggle session into the app that is frontmost (status item menus
     /// do not activate Halo).
     public func startFromMenu() {
-        guard !suspended, machine.snapshot.active == nil else { return }
+        guard termsAccepted(), !suspended, machine.snapshot.active == nil else { return }
         pendingFrontmost = frontmost()
         feed(.toggle)
         pendingFrontmost = nil
@@ -626,6 +636,7 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// Start only when the clicked editor is the in-process target. Never fall back to another app.
     public func startFromComposer(fieldID: UUID) {
+        guard termsAccepted() else { return }
         let snapshot = machine.snapshot
         guard !suspended, !feeding, snapshot.active == nil, snapshot.finalizing.isEmpty,
             let target = inProcessTarget?(), target.id == fieldID
@@ -675,7 +686,9 @@ public struct InputEnvironment: Sendable, Equatable {
         }
         guard !suspended else { return }
         switch action {
-        case .toggleDictation: feed(.toggle)
+        case .toggleDictation:
+            guard machine.snapshot.active != nil || termsAccepted() else { return }
+            feed(.toggle)
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
@@ -1462,7 +1475,7 @@ public struct InputEnvironment: Sendable, Equatable {
             }
             outcome = .cancelled
         }
-        historySettled(session, outcome)
+        historySettled(session, outcome, field: insertion?.confirmedField)
         if session.landedAt == nil { feed(.settled(session.number, outcome)) }
         logDone(session, outcome: outcome, insertion: insertion)
     }
@@ -1722,10 +1735,11 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// How a transcribed session ended.
-    private func historySettled(_ session: Session, _ outcome: DictationOutcome) {
+    private func historySettled(_ session: Session, _ outcome: DictationOutcome, field: DictationField? = nil) {
         guard session.journal == .transcribed else { return }
         session.journal = .ended
-        history.settled(session.id, outcome)
+        let group = fieldGroups.record(field, session: session.number)
+        history.settledWithFieldGroup(session.id, outcome, group)
     }
 
     /// A session with no words: its journaled audio is kept to transcribe later when `keepingAudio` (a failure),
@@ -1733,6 +1747,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func historyEnded(_ session: Session, keepingAudio: Bool) {
         guard session.journal == .recording else { return }
         session.journal = .ended
+        _ = fieldGroups.record(nil, session: session.number)
         if keepingAudio, session.journaled > 0 {
             history.untranscribed(session.id)
         } else {

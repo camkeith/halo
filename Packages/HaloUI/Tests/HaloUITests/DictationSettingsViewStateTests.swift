@@ -139,6 +139,32 @@ import Testing
         #expect(unknown.first?.text.hasPrefix("An app has secure input on.") == true)
     }
 
+    /// VoiceOver reserves Control and Option, so Secure Input must not say that chord still works (issue #134).
+    /// The chosen key stays selected. Fn, Right Option and Right Command still do.
+    @Test func voiceOverDoesNotClaimAReservedChordStillWorksUnderSecureInput() {
+        let reserved = state {
+            $0.secureInput = true
+            $0.secureInputApp = "1Password"
+            $0.key = .controlOption
+            $0.voiceOverRunning = true
+        }
+        #expect(reserved.key == .controlOption)
+        #expect(
+            reserved.statusRows.map(\.text) == [
+                "1Password has secure input on. Halo won't type into password fields."
+            ])
+        let option = state {
+            $0.secureInput = true
+            $0.secureInputApp = "1Password"
+            $0.key = .rightOption
+            $0.voiceOverRunning = true
+        }.statusRows
+        #expect(
+            option.map(\.text) == [
+                "1Password has secure input on. Holding Right Option still works; Halo won't type into password fields."
+            ])
+    }
+
     @Test func statusOrder() {
         let rows = state {
             $0.hotkeyReady = false

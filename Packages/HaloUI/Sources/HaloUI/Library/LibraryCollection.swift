@@ -189,7 +189,7 @@ extension LibraryViewState {
         case .meeting:
             if item.inPerson { return "In person" }
             return item.appName.flatMap { $0.isEmpty ? nil : $0 }
-        case .note, .chat:
+        case .note, .chat, .word, .spelling, .suggestion, .snippet:
             return nil
         }
     }
@@ -210,7 +210,7 @@ extension LibraryViewState {
                 recovered: item.recovered, fineness: item.fineness, showFineness: showFineness)
         case .meeting:
             DictationLedger(meetingMilliseconds: item.audioMilliseconds, phase: item.meetingPhase)
-        case .note, .chat:
+        case .note, .chat, .word, .spelling, .suggestion, .snippet:
             DictationLedger()
         }
     }

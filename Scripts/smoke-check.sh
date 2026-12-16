@@ -294,9 +294,9 @@ if [ "$CONFIG" = Debug ]; then
 fi
 report 17 llama-confinement "$p"
 
-# 18. Meeting capture can ask for system audio and the calendar (add-meeting-capture D13): both usage
-#     strings are present and the signed entitlements hold the calendar entitlement, which the
-#     Hardened Runtime requires for EventKit.
+# 18. Meeting capture can ask for system audio and the calendar (add-meeting-capture D13), and the Calendar
+#     section can read events (add-calendar-views D30): both usage strings are present and the signed
+#     entitlements hold the calendar entitlement, which the Hardened Runtime requires for EventKit.
 p=""
 [ -n "$(plist "$APP" NSAudioCaptureUsageDescription)" ] || p+="NSAudioCaptureUsageDescription empty; "
 [ -n "$(plist "$APP" NSCalendarsFullAccessUsageDescription)" ] || p+="NSCalendarsFullAccessUsageDescription empty; "

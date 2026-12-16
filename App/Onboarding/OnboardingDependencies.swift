@@ -105,6 +105,12 @@ extension ResourceCoordinator: ModelInstalling {}
         storeRemoved()
     }
 
+    /// Clears the removed mark for `id` only, when Settings downloads it again outside this sequence.
+    func unskip(_ id: ModelSpec.ID) {
+        guard skipped.remove(id) != nil else { return }
+        storeRemoved()
+    }
+
     /// Settings' Remove and Delete Downloaded Models: each model stays out of the next launch's resume until a
     /// Download asks for it again, then the installer deletes its files one at a time.
     func remove(_ ids: [ModelSpec.ID]) {
@@ -243,7 +249,8 @@ struct OnboardingDictation {
             settings: wiring.settings, cleanupSettings: wiring.cleanupSettings, cleaner: wiring.cleaner,
             lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled }, source: .live(controller),
             setSuspended: { controller.suspended = $0 },
-            startListener: { controller.startListening() }, environment: { InputEnvironment.current() },
+            startListener: { [weak wiring] in wiring?.startListenerIfAccepted() },
+            environment: { InputEnvironment.current() },
             suspendShortcuts: { shortcuts.suspend($0) },
             shortcutConflicts: { shortcuts.conflicts(sessionHeld: controller.sessionHotkeys) },
             lookup: { shortcuts.lookup },

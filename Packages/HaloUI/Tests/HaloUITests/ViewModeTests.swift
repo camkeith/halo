@@ -5,9 +5,11 @@ import Testing
 
 @Suite struct ViewModeTests {
     @Test func applicabilityTable() {
-        #expect(LibraryViewMode.modes(for: .home) == [.timeline, .list, .calendar])
+        // Home's and Meetings' Calendar mode retired with the Calendar section (add-calendar-views D2).
+        #expect(LibraryViewMode.modes(for: .home) == [.timeline, .list])
         #expect(LibraryViewMode.modes(for: .notes) == [.timeline, .list])
-        #expect(LibraryViewMode.modes(for: .meetings) == [.timeline, .list, .calendar])
+        #expect(LibraryViewMode.modes(for: .meetings) == [.timeline, .list])
+        #expect(LibraryViewMode.modes(for: .calendar).isEmpty)
         #expect(LibraryViewMode.modes(for: .dictations) == [.timeline, .list])
         for section in [LibrarySection.folders, .tags, .trash] {
             #expect(LibraryViewMode.modes(for: section) == [.list])
@@ -19,11 +21,17 @@ import Testing
         #expect(LibraryViewMode.allCases.map(\.menuDigit) == [1, 2, 3, 4, 5])
     }
 
-    @Test func calendarIsNotOfferedForDictations() {
-        #expect(!LibraryViewMode.modes(for: .dictations).contains(.calendar))
-        let memory = ViewModeMemory(defaults: LibraryTestSupport.defaults())
+    @Test func calendarModeIsNotOfferedAnywhere() {
+        for section in LibrarySection.allCases {
+            #expect(!LibraryViewMode.modes(for: section).contains(.calendar))
+        }
+        let defaults = LibraryTestSupport.defaults()
+        let memory = ViewModeMemory(defaults: defaults)
         memory.set(.calendar, for: .dictations)
         #expect(memory.mode(for: .dictations) == .timeline)
+        // A stored Calendar mode from before the section falls back to Home's default.
+        defaults.set("calendar", forKey: "library.mode.home")
+        #expect(memory.mode(for: .home) == .timeline)
     }
 
     @Test func trashHasASingleMode() {
@@ -43,14 +51,14 @@ import Testing
     @Test func modeIsRememberedPerSection() {
         let defaults = LibraryTestSupport.defaults()
         let memory = ViewModeMemory(defaults: defaults)
-        memory.set(.calendar, for: .home)
+        memory.set(.list, for: .home)
         memory.set(.list, for: .dictations)
-        #expect(memory.mode(for: .home) == .calendar)
+        #expect(memory.mode(for: .home) == .list)
         #expect(memory.mode(for: .dictations) == .list)
-        #expect(defaults.string(forKey: "library.mode.home") == "calendar")
+        #expect(defaults.string(forKey: "library.mode.home") == "list")
         #expect(defaults.string(forKey: "library.mode.dictations") == "list")
         // A new memory over the same defaults reads the same modes.
-        #expect(ViewModeMemory(defaults: defaults).mode(for: .home) == .calendar)
+        #expect(ViewModeMemory(defaults: defaults).mode(for: .home) == .list)
     }
 
     @Test func aStoredModeThatNoLongerAppliesFallsBack() {

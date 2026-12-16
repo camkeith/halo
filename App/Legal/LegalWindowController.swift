@@ -36,14 +36,17 @@ final class LegalWindowController {
     }
 
     private var windows: [Document: NSWindow] = [:]
+    private var scrolls: [Document: LegalDocumentScroll] = [:]
     private var sparkleNoticeWindow: NSWindow?
     private var thirdPartyNoticesWindow: NSWindow?
 
-    func show(_ document: Document) {
+    /// Brings the document's window forward and, for a link to a section, scrolls to that heading.
+    func show(_ document: Document, anchor: String? = nil) {
         let window = windows[document] ?? make(document)
         windows[document] = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        if let anchor { scrolls[document]?.show(anchor) }
     }
 
     func showSparkleNotice(_ notice: String) {
@@ -91,18 +94,20 @@ final class LegalWindowController {
     /// A window of fixed Markdown, for snapshots. It does not open the browser.
     static func makeWindow(markdown: String, title: String) -> NSWindow {
         let document = LegalDocument.parse(markdown)
-        return window(title: title, document: document, select: { _ in }, openBrowser: { _ in })
+        return window(title: title, document: document, scroll: nil, select: { _, _ in }, openBrowser: { _ in })
     }
 
     private func make(_ document: Document) -> NSWindow {
         let markdown =
             document.markdown ?? "# \(document.title)\n\nThis document isn't in this copy of Halo."
         let parsed = LegalDocument.parse(markdown)
+        let scroll = LegalDocumentScroll()
+        scrolls[document] = scroll
         let window = Self.window(
-            title: document.title, document: parsed,
-            select: { [weak self] name in
+            title: document.title, document: parsed, scroll: scroll,
+            select: { [weak self] name, anchor in
                 guard let next = Document(rawValue: name) else { return }
-                self?.show(next)
+                self?.show(next, anchor: anchor)
             },
             openBrowser: { NSWorkspace.shared.open($0) })
         window.isReleasedWhenClosed = false
@@ -110,8 +115,8 @@ final class LegalWindowController {
     }
 
     private static func window(
-        title: String, document: LegalDocument, select: @escaping @MainActor (String) -> Void,
-        openBrowser: @escaping @MainActor (URL) -> Void
+        title: String, document: LegalDocument, scroll: LegalDocumentScroll?,
+        select: @escaping @MainActor (String, String?) -> Void, openBrowser: @escaping @MainActor (URL) -> Void
     ) -> NSWindow {
         window(title: title, content: LegalDocumentView(document: document, select: select, openBrowser: openBrowser))
     }

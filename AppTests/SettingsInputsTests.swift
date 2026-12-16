@@ -105,6 +105,22 @@ import Testing
             ])
     }
 
+    /// The pane reads VoiceOver into the same sentence (issue #134). Control and Option stays selected.
+    @Test func voiceOverReachesTheSecureInputSentence() {
+        var report = OnboardingFixtures.granted
+        report.secureInput = true
+        report.secureInputApp = "1Password"
+        var inputs = Self.inputs(report: report) { $0.key = .controlOption }
+        inputs.voiceOverRunning = true
+        let state = Self.state(inputs)
+        #expect(state.key == .controlOption)
+        #expect(state.voiceOverRunning)
+        #expect(
+            state.statusRows.map(\.text) == [
+                "1Password has secure input on. Halo won't type into password fields."
+            ])
+    }
+
     @Test func listenerFailed() {
         var inputs = Self.inputs()
         inputs.listener = .failed
@@ -501,10 +517,10 @@ import Testing
         let alwaysOn = AlwaysOnSettings(defaults: defaults)
         let history = DictationHistorySettings(defaults: defaults)
         history.keep = .forever
-        history.audio = .sevenDays
+        history.audio = .thirtyDays
         history.showFineness = false
         alwaysOn.audioRetention = .sevenDays
-        // No dictation is older than 30 days, so nothing is asked.
+        // No dictation is older than 30 days and no audio older than 7 days, so nothing is asked.
         let counts = FakeHistoryCounts()
         let model = HistorySettingsModel(settings: history)
         model.store = counts
@@ -518,12 +534,12 @@ import Testing
         #expect(PersonalizationSettings(defaults: defaults).learn)
         #expect(try await library.store.dictionaryEntries().map(\.term) == ["Siobhan"])
         #expect(history.keep == .thirtyDays)
-        #expect(history.audio == .sameAsDictations)
+        #expect(history.audio == .sevenDays)
         #expect(history.showFineness)
         #expect(alwaysOn.audioRetention == .oneDay)
         let stored = DictationHistorySettings(defaults: defaults)
         #expect(stored.keep == .thirtyDays)
-        #expect(stored.audio == .sameAsDictations)
+        #expect(stored.audio == .sevenDays)
         #expect(stored.showFineness)
     }
 
@@ -531,7 +547,7 @@ import Testing
     @Test func resetFromForeverAsksBeforeDeleting() async {
         let history = temporaryHistorySettings()
         history.keep = .forever
-        history.audio = .sevenDays
+        history.audio = .thirtyDays
         history.showFineness = false
         let counts = FakeHistoryCounts(dictations: 4)
         let model = HistorySettingsModel(settings: history)
@@ -542,11 +558,51 @@ import Testing
         #expect(history.showFineness)
         model.cancel()
         #expect(history.keep == .forever)
-        #expect(history.audio == .sevenDays)
+        #expect(history.audio == .thirtyDays)
         await model.reset()
         model.confirm()
         #expect(history.keep == .thirtyDays)
+        #expect(history.audio == .sevenDays)
+    }
+
+    /// update-legal-terms: the audio default is 7 days, so a reset from a longer audio window that would delete the
+    /// audio of dictations older than 7 days states how many and asks; Cancel keeps the longer window.
+    @Test func resetFromALongerAudioWindowAsksBeforeDeletingAudio() async {
+        let history = temporaryHistorySettings()
+        history.audio = .sameAsDictations
+        let counts = FakeHistoryCounts(audio: 5)
+        let model = HistorySettingsModel(settings: history, now: { Self.now })
+        model.store = counts
+        await model.reset()
+        #expect(model.state.confirmation == PrivacySettingsViewState.shortenAudio(count: 5, window: "7 days"))
+        #expect(await counts.dictationCutoffs.isEmpty)
+        #expect(await counts.audioCutoffs == [Self.now.addingTimeInterval(-7 * 86_400)])
+        model.cancel()
         #expect(history.audio == .sameAsDictations)
+        await model.reset()
+        model.confirm()
+        #expect(history.keep == .thirtyDays)
+        #expect(history.audio == .sevenDays)
+    }
+
+    /// A reset from Forever with Same as dictations names the dictations it deletes and the audio of the newer ones.
+    @Test func resetThatDeletesDictationsAndAudioNamesBoth() async {
+        let history = temporaryHistorySettings()
+        history.keep = .forever
+        history.audio = .sameAsDictations
+        let thirtyDaysAgo = Self.now.addingTimeInterval(-30 * 86_400)
+        let counts = FakeHistoryCounts(dictations: 3, audio: 8, olderAudio: 3, olderThan: thirtyDaysAgo)
+        let model = HistorySettingsModel(settings: history, now: { Self.now })
+        model.store = counts
+        await model.reset()
+        #expect(
+            model.state.confirmation
+                == PrivacySettingsViewState.shortenDictationsAndAudio(
+                    count: 3, window: "30 days", audioCount: 5, audioWindow: "7 days"))
+        #expect(history.keep == .forever)
+        model.confirm()
+        #expect(history.keep == .thirtyDays)
+        #expect(history.audio == .sevenDays)
     }
 
     /// From Don't keep, a reset turns history back on at once; nothing existing is deleted.
@@ -566,13 +622,21 @@ import Testing
     actor FakeHistoryCounts: HistorySettingsStore {
         var dictations = 0
         var audio = 0
+        /// Audio counted for cutoffs at or before `olderThan` (the audio of dictations a reset deletes anyway).
+        var olderAudio: Int?
+        var olderThan: Date?
         private(set) var dictationCutoffs: [Date] = []
         private(set) var audioCutoffs: [Date] = []
         private let read: @Sendable (Int) async throws -> Int
 
-        init(dictations: Int = 0, audio: Int = 0, read: @escaping @Sendable (Int) async throws -> Int = { $0 }) {
+        init(
+            dictations: Int = 0, audio: Int = 0, olderAudio: Int? = nil, olderThan: Date? = nil,
+            read: @escaping @Sendable (Int) async throws -> Int = { $0 }
+        ) {
             self.dictations = dictations
             self.audio = audio
+            self.olderAudio = olderAudio
+            self.olderThan = olderThan
             self.read = read
         }
 
@@ -583,6 +647,7 @@ import Testing
 
         func dictationAudioCount(createdBefore date: Date) async throws -> Int {
             audioCutoffs.append(date)
+            if let olderAudio, let olderThan, date <= olderThan { return try await read(olderAudio) }
             return try await read(audio)
         }
     }
@@ -651,7 +716,7 @@ import Testing
         #expect(model.state.confirmation == nil)
         #expect(model.state.needsLibrary)
         await model.setAudio(.oneDay)
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
         #expect(model.state.needsLibrary)
 
         // A longer window still applies and clears the line.
@@ -698,8 +763,8 @@ import Testing
         let (model, settings) = Self.historyModel(counts)
         await model.setAudio(.oneDay)
         #expect(settings.keep == .thirtyDays)
-        #expect(settings.audio == .sameAsDictations)
-        #expect(model.state.audio == "sameAsDictations")
+        #expect(settings.audio == .sevenDays)
+        #expect(model.state.audio == "sevenDays")
         #expect(model.state.confirmation == nil)
         #expect(await counts.audioCutoffs.count == 1)
     }
@@ -753,7 +818,7 @@ import Testing
         #expect(settings.audio == .sevenDays)
         model.confirm()
         #expect(settings.keep == .thirtyDays)
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
@@ -791,7 +856,7 @@ import Testing
             model.cancel()
             #expect(model.state.keep == "thirtyDays")
         }
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
     }
 
     @Test func shorteningTheAudioWindowAsksWithTheCountAndCancelRestoresIt() async {
@@ -801,11 +866,11 @@ import Testing
         #expect(
             model.state.confirmation == "Delete the audio of 12 dictations older than 24 hours now? The text stays.")
         #expect(model.state.audio == "oneDay")
-        #expect(settings.audio == .sameAsDictations)
+        #expect(settings.audio == .sevenDays)
         #expect(await counts.audioCutoffs == [Self.now.addingTimeInterval(-86_400)])
         model.cancel()
-        #expect(model.state.audio == "sameAsDictations")
-        #expect(settings.audio == .sameAsDictations)
+        #expect(model.state.audio == "sevenDays")
+        #expect(settings.audio == .sevenDays)
         await model.setAudio(.untilTranscribed)
         #expect(
             model.state.confirmation == "Delete the audio of 12 transcribed dictations now? The text stays.")
@@ -815,10 +880,15 @@ import Testing
     }
 
     @Test func theAudioPickerOffersOnlyChoicesShorterThanTheDictationWindow() async {
-        let (model, _) = Self.historyModel(FakeHistoryCounts())
+        let (model, settings) = Self.historyModel(FakeHistoryCounts())
         #expect(model.state.audioChoices == ["untilTranscribed", "oneDay", "sevenDays", "sameAsDictations"])
         await model.setKeep(.oneDay)
         #expect(model.state.audioChoices == ["untilTranscribed", "sameAsDictations"])
+        // The 7-day audio choice is kept and shown as Same as dictations; a longer window brings 7 days back.
+        #expect(model.state.audio == "sameAsDictations")
+        #expect(settings.audio == .sevenDays)
+        await model.setKeep(.forever)
+        #expect(model.state.audio == "sevenDays")
         // The pane's option ids and titles are the stored settings' raw values and titles, in the same order.
         #expect(PrivacySettingsViewState.keepOptions.map(\.id) == DictationKeep.allCases.map(\.rawValue))
         #expect(PrivacySettingsViewState.keepOptions.map(\.title) == DictationKeep.allCases.map(\.title))

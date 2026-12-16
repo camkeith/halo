@@ -324,7 +324,8 @@
             let screen = view.firstRect(forCharacterRange: range, actualRange: nil)
             let point = view.convert(
                 window.convertPoint(fromScreen: NSPoint(x: screen.minX, y: screen.minY)), from: nil)
-            popUp(MainMenu.formatMenu(), at: point, in: view)
+            // Calendar owns the italic chord when that section is visible.
+            popUp(MainMenu.formatMenu(italicKey: false), at: point, in: view)
         }
 
         /// The Properties panel's type menu for `due`, opened as a click opens it.

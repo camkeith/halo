@@ -33,6 +33,11 @@ struct MeetingAnnouncer {
         }
     }
 
+    /// Copy Message uses the same spoken confirmation as the other Copy controls (issue #92).
+    @MainActor func announceCopied() {
+        post(DictationsCopy.copied, .medium)
+    }
+
     @MainActor func announce(_ notice: MeetingNotice) {
         let (text, priority) = Self.announcement(for: notice)
         post(text, priority)

@@ -16,9 +16,6 @@ import Testing
     /// "3:42 PM, Send the pricing deck to Ana, dictation"; a meeting adds its source, length and state ("1:00 PM,
     /// Design review, meeting, Zoom, 42:10").
     private static let rowLabel = /^\d{1,2}:\d{2}\s?[AP]M, .+, (dictation|note|meeting(, .+)?)$/
-    /// "Friday, December 4, 3 dictations" or "Sunday, December 6, nothing".
-    private static let dayLabel =
-        /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Z][a-z]+ \d{1,2}, (nothing|\d+ (dictation|note|meeting)s?(, \d+ (dictation|note|meeting)s?)*)$/
 
     /// "3 hours later".
     private static let gapLabel = /^[0-9]+ hours later$/
@@ -92,82 +89,6 @@ import Testing
             let other = rows.filter { !$0.isHeader && !$0.inner.isEmpty }
             #expect(other.allSatisfy { $0.inner.count == 1 }, "rows speak \(other.map(\.inner))")
             #expect(other.count == 5, "rows speak \(other.map(\.inner))")
-        }
-    }
-
-    /// The Calendar header reads previous, Today, next, the title as a header, then the period control
-    /// (improve-timeline D12).
-    @Test(arguments: [CalendarGrid.Period.week, .month])
-    func calendarHeaderReadsInOrder(_ period: CalendarGrid.Period) async throws {
-        let state = LibraryFixtures.state(mode: .calendar, period: period)
-        let (window, elements) = try await shownTree(state, name: "calendar-header-\(period)")
-        defer { window.close() }
-        withOffSpaceKnownIssue(window) {
-            let header = try #require(CalendarHeaderNodes(elements, period: period), "\(summary(elements))")
-            #expect(header.title.isHeading, "title \(header.title.node.path)")
-            #expect(!header.title.node.label.isEmpty)
-        }
-    }
-
-    /// Buttons stay put (improve-timeline D12): the previous, Today and next buttons keep their place for a short
-    /// and a long title, before the title, with the period control the trailing element of the header.
-    @Test func calendarButtonsStayPut() async throws {
-        let calendar = LibraryFixtures.calendar
-        func day(_ month: Int, _ day: Int) -> Date {
-            calendar.date(from: DateComponents(year: 2026, month: month, day: day))!
-        }
-        let cases: [(CalendarGrid.Period, DateInterval)] = [
-            (.month, calendar.dateInterval(of: .month, for: day(5, 15))!),
-            (.month, calendar.dateInterval(of: .month, for: day(9, 15))!),
-            (.week, DateInterval(start: day(11, 30), end: day(12, 7))),
-        ]
-        var places: [[CGFloat]] = []
-        for (index, (period, range)) in cases.enumerated() {
-            var state = LibraryFixtures.state(mode: .calendar, period: period)
-            // A period with no item shows the filtered-empty state, so each period holds one.
-            state.snapshot.dictations.append(
-                HaloUI.LibraryItem(
-                    id: "stay-\(index)", title: "Dictation", createdAt: range.start.addingTimeInterval(36_000),
-                    kind: .dictation, preview: "A dictation in this period.", appName: "Mail",
-                    audioMilliseconds: 3_000))
-            state.lens.range = range
-            let (window, elements) = try await shownTree(state, name: "calendar-stay-\(index)")
-            defer { window.close() }
-            withOffSpaceKnownIssue(window) {
-                let header = try #require(CalendarHeaderNodes(elements, period: period), "\(summary(elements))")
-                let buttons = [header.previous, header.today, header.next].compactMap(\.frame)
-                let title = try #require(header.title.node.frame)
-                let control = try #require(header.control.frame)
-                #expect(buttons.count == 3)
-                let origin = window.frame.minX
-                places.append(buttons.map { $0.minX - origin })
-                #expect(buttons.allSatisfy { $0.maxX <= title.minX }, "buttons \(buttons), title \(title)")
-                #expect(
-                    (buttons + [title]).allSatisfy { $0.maxX < control.maxX }, "control \(control), title \(title)")
-            }
-        }
-        // Places come only from windows read on the active Space; an off-Space read recorded a known issue above.
-        guard let first = places.first else { return }
-        for place in places {
-            #expect(zip(place, first).allSatisfy { abs($0 - $1) <= 0.5 }, "button places \(places)")
-        }
-    }
-
-    @Test func dayCellsAreOneLabeledElement() async throws {
-        let state = LibraryFixtures.state(mode: .calendar, period: .month)
-        let (window, elements) = try await shownTree(state, name: "calendar-month")
-        defer { window.close() }
-
-        withOffSpaceKnownIssue(window) {
-            let days = elements.filter { $0.label.wholeMatch(of: Self.dayLabel) != nil }
-            #expect(days.count == 42, "\(days.count) day cells; \(summary(elements))")
-            for day in days {
-                #expect(day.role == "AXButton", "\(day.label) has role \(day.role)")
-                #expect(day.inner.isEmpty, "\(day.label) has inner elements \(day.inner)")
-            }
-            let friday = days.first { $0.label.hasPrefix("Friday, December 4") }
-            #expect(friday?.label == "Friday, December 4, 1 note, 2 dictations", "\(friday?.label ?? "none")")
-            assertButtonsHaveTitles(elements)
         }
     }
 
@@ -252,36 +173,6 @@ import Testing
         }
     } catch {
         Issue.record(error)
-    }
-}
-
-/// The Calendar header's elements in reading order: previous, Today, next, the title, then the period control.
-private struct CalendarHeaderNodes {
-    let previous: AXNode
-    let today: AXNode
-    let next: AXNode
-    let title: (node: AXNode, isHeading: Bool)
-    let control: AXNode
-
-    /// Nil unless all five are found in this order.
-    init?(_ elements: [AXNode], period: CalendarGrid.Period) {
-        let unit = period == .week ? "week" : "month"
-        guard let previous = elements.firstIndex(where: { $0.role == "AXButton" && $0.label == "Previous \(unit)" }),
-            let today = elements[previous...].firstIndex(where: { $0.role == "AXButton" && $0.label == "Today" }),
-            let next = elements[today...].firstIndex(where: { $0.role == "AXButton" && $0.label == "Next \(unit)" }),
-            let title = elements[next...].dropFirst().firstIndex(where: {
-                !$0.label.isEmpty && ($0.role == "AXHeading" || $0.role == "AXStaticText")
-            }),
-            let control = elements[title...].dropFirst().firstIndex(where: {
-                $0.role == "AXRadioGroup" || $0.role == "AXTabGroup" || $0.label == "Period"
-            })
-        else { return nil }
-        self.previous = elements[previous]
-        self.today = elements[today]
-        self.next = elements[next]
-        let node = elements[title]
-        self.title = (node, node.role == "AXHeading")
-        self.control = elements[control]
     }
 }
 

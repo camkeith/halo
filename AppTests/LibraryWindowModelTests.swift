@@ -12,8 +12,25 @@ import Testing
 /// The live main window model (add-library-views D1, D3, D9, D12, D14, D20): search ordering, menu commands and
 /// their validation, Copy, Undo and Redo through the window's undo manager, and the unavailable state. Stores are
 /// temporary with `MemoryKeyStore`; defaults use a suite; Copy uses a private pasteboard.
-@Suite @MainActor struct LibraryWindowModelTests {
+@Suite(.serialized) @MainActor struct LibraryWindowModelTests {
     // MARK: Search (D9)
+
+    @Test func emptySearchNamesTheSelectedLensPreset() async throws {
+        let model = LibraryWindowModel(
+            store: nil, search: { _, _, _, _ in SearchResults(groups: [], problems: []) },
+            defaults: LibraryTestStore.defaults())
+        var state = model.state
+        state.calendar = PickerRig.calendar
+        state.calendar.firstWeekday = 1
+        state.fixedNow = PickerRig.date(2026, 12, 5)
+        state.destination = .section(.dictations)
+        state.lens.rangePreset = .last7Days
+        state.lens.query = "pricing"
+        model.state = state
+
+        try await waitUntil { model.state.search?.query == "pricing" }
+        #expect(model.state.search?.noResult?.sentence == "No matches for 'pricing' in dictations in the last 7 days.")
+    }
 
     @Test func outOfOrderCompletionKeepsNewerResults() async throws {
         let stub = SearchStub(holdFirst: true)
@@ -64,6 +81,254 @@ import Testing
         #expect(delegate.libraryModel.state.destination == .section(.home))
     }
 
+    @Test func libraryFixtureAndTestHostDoNotUseTheSavedWindowFrame() throws {
+        let delegate = try #require(NSApp.delegate as? AppDelegate)
+        let host = try #require(delegate.mainWindowController)
+        #expect(host.window.frameAutosaveName.isEmpty)
+
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model)
+        defer { controller.window.close() }
+        #expect(controller.window.frameAutosaveName.isEmpty)
+    }
+
+    #if DEBUG
+        @Test func seededCustomLensSurvivesAdaptiveLayout() async throws {
+            let window = LibraryFixtures.customRange
+            defer {
+                for child in window.childWindows ?? [] where PickerRig.isPicker(child) { child.close() }
+                window.close()
+            }
+            try await PickerRig.activate(window)
+            try await requirePickerCondition("the visible Lens to retain its seeded picker request") {
+                window.childWindows?.contains { $0.isVisible && PickerRig.isPicker($0) } == true
+            }
+        }
+    #endif
+
+    @Test func customLensRangeCancelsAppliesAndReturnsFocus() async throws {
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        model.state = LibraryFixtures.state(registry: .shipping)
+        model.state.fixedNow = PickerRig.now
+        model.state.calendar = PickerRig.calendar
+        let controller = MainWindowController(model: model)
+        let window = controller.window
+        defer { window.close() }
+        try await PickerRig.activate(window)
+        let table = try #require(collectionTable(in: window))
+        let fullKeyboardAccess = NSApp.isFullKeyboardAccessEnabled
+        let last7Days = DateInterval(start: PickerRig.date(2026, 12, 1), end: PickerRig.date(2026, 12, 8))
+        let last30Days = DateInterval(start: PickerRig.date(2026, 11, 8), end: PickerRig.date(2026, 12, 8))
+
+        for key in [Key.escape, .returnKey] {
+            try #require(window.makeFirstResponder(table))
+            let picker = try await openCustomLensRange(in: window, model: model, label: "All time")
+            if case .escape = key {
+                for character in "Dec 2 to 4" { NSApp.sendEvent(Key.character(String(character)).event(in: picker)) }
+                try await requirePickerCondition("the edited range preview") {
+                    AXItem.picker(in: picker).items.contains {
+                        $0.id == DatePickerIdentifier.apply && $0.label == "Apply Dec 2 to 4"
+                    }
+                }
+            }
+            NSApp.sendEvent(key.event(in: picker))
+            let label: String
+            if case .escape = key {
+                try await requirePickerCondition("the picker to close without applying") {
+                    window.isKeyWindow && !picker.isVisible && !model.state.isRangePickerOpen
+                }
+                #expect(model.state.effectiveLens.range == nil)
+                #expect(model.state.lens.rangePreset == nil)
+                label = "All time"
+            } else {
+                try await requirePickerCondition("Return to commit the exact default range") {
+                    window.isKeyWindow && !picker.isVisible && !model.state.isRangePickerOpen
+                        && model.state.lens.rangePreset == .last7Days && model.state.effectiveLens.range == last7Days
+                }
+                label = "Last 7 days"
+            }
+            try await requirePickerCondition("the range menu to read \(label)") {
+                self.lensRangeButton(in: window, titled: label) != nil
+            }
+            try expectLensRangeFocus(
+                in: window, label: label, fullKeyboardAccess: fullKeyboardAccess, previous: table)
+        }
+
+        let fixedRange = DateInterval(start: PickerRig.date(2026, 12, 2), end: PickerRig.date(2026, 12, 5))
+        let fixedLabel = "Dec 2 to 4"
+        try #require(window.makeFirstResponder(table))
+        let typedPicker = try await openCustomLensRange(in: window, model: model, label: "Last 7 days")
+        for character in fixedLabel { NSApp.sendEvent(Key.character(String(character)).event(in: typedPicker)) }
+        try await requirePickerCondition("the typed fixed range preview") {
+            AXItem.picker(in: typedPicker).items.contains {
+                $0.id == DatePickerIdentifier.apply && $0.label == "Apply Dec 2 to 4"
+            }
+        }
+        NSApp.sendEvent(Key.returnKey.event(in: typedPicker))
+        try await requirePickerCondition("Return to commit the typed range with an exclusive end") {
+            window.isKeyWindow && !typedPicker.isVisible && !model.state.isRangePickerOpen
+                && model.state.lens.rangePreset == nil && model.state.effectiveLens.range == fixedRange
+                && self.lensRangeButton(in: window, titled: fixedLabel) != nil
+        }
+        try expectLensRangeFocus(
+            in: window, label: fixedLabel, fullKeyboardAccess: fullKeyboardAccess, previous: table)
+
+        try #require(window.makeFirstResponder(table))
+        let picker = try await openCustomLensRange(in: window, model: model, label: fixedLabel, marked: "Custom…")
+        let chipID = "date-picker-chip-last-30-days"
+        try await requirePickerCondition("a visible Last 30 days chip") {
+            AXItem.picker(in: picker).items.contains { $0.id == chipID && !$0.frame.isEmpty }
+        }
+        let chip = try #require(AXItem.picker(in: picker).items.first { $0.id == chipID && !$0.frame.isEmpty })
+        let point = picker.convertPoint(fromScreen: NSPoint(x: chip.frame.midX, y: chip.frame.midY))
+        try await PickerRig.clickInside(picker, at: point)
+        try await requirePickerCondition("the chip click to close the picker") {
+            !picker.isVisible && !model.state.isRangePickerOpen
+        }
+        try await requirePickerCondition("one chip click to commit the exact Last 30 days range") {
+            window.isKeyWindow && model.state.lens.rangePreset == .last30Days
+                && model.state.effectiveLens.range == last30Days
+        }
+        let label = "Last 30 days"
+        try await requirePickerCondition("the range menu to read \(label)") {
+            self.lensRangeButton(in: window, titled: label) != nil
+        }
+        try expectLensRangeFocus(in: window, label: label, fullKeyboardAccess: fullKeyboardAccess, previous: table)
+
+        let range = try #require(lensRangeButton(in: window, titled: label))
+        #expect(trackLensRangeMenu(range) == [label])
+    }
+
+    private func expectLensRangeFocus(
+        in window: NSWindow, label: String, fullKeyboardAccess: Bool, previous: NSTableView
+    ) throws {
+        if fullKeyboardAccess {
+            let focused = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
+            #expect(focused.accessibilityLabel() == label)
+            #expect(focused.accessibilityIdentifier() == "library-lens-range")
+        } else {
+            // The rail moves VoiceOver to its now line as the range changes, so the keyboard's own focus is compared.
+            #expect(window.firstResponder === previous, "\(responderReport(window))")
+        }
+    }
+
+    private func openCustomLensRange(
+        in window: NSWindow, model: LibraryWindowModel, label: String, marked: String? = nil
+    ) async throws -> NSWindow {
+        let range = try #require(lensRangeButton(in: window, titled: label))
+        let checkedBeforeOpening = try #require(
+            trackLensRangeMenu(range, choosing: "Custom…"), "range menu did not track")
+        try #require(checkedBeforeOpening == [marked ?? label])
+        try await requirePickerCondition("Custom… to request presentation") { model.state.isRangePickerOpen }
+        func keyPicker() -> NSWindow? {
+            window.childWindows?.first { $0.isVisible && $0.isKeyWindow && PickerRig.isPicker($0) }
+        }
+        // AppKit can report both the library and its transient child as key; inspect the host's child directly.
+        try await requirePickerCondition("Custom… to open a key picker") { keyPicker() != nil }
+        let picker = try #require(keyPicker())
+        try await requirePickerCondition(
+            "the range picker's typed line to own focus (\(responderReport(picker)); AX \(focusReport(picker)))"
+        ) {
+            guard picker.isKeyWindow, let field = editedField(picker),
+                let focused = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol
+            else { return false }
+            // The AX focus can name an element inside the typed line, such as its field editor, rather than the line.
+            if focusedAncestorIdentifiers(focused).contains(DatePickerIdentifier.typedLine) { return true }
+            guard Self.prompt(of: field) == "Type a range, like last 2 weeks" else { return false }
+            if focused.isEqual(picker.firstResponder) { return true }
+            guard focused.accessibilityRole() == .textField else { return false }
+            // AppKit can expose the native field's cell rather than SwiftUI's labeled AX element.
+            // Match the actual editor's owner, then identify the range field by its prompt, not its position.
+            return focused.isEqual(field) || focused.isEqual(field.cell) || (focused as? NSCell)?.controlView === field
+        }
+        // Measured now: a range that just changed can still be moving Home's header, and the Lens bar with it.
+        let button = try #require(lensRangeButton(in: window, titled: label))
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        #expect(picker.frame.minX < anchor.midX && anchor.midX < picker.frame.maxX)
+        #expect(min(abs(picker.frame.maxY - anchor.minY), abs(picker.frame.minY - anchor.maxY)) < 24)
+        return picker
+    }
+
+    /// The identifiers of the focused element and its first AX ancestors, nearest first.
+    private func focusedAncestorIdentifiers(_ focused: any NSAccessibilityProtocol) -> [String] {
+        var ids: [String] = []
+        var element: (any NSAccessibilityProtocol)? = focused
+        for _ in 0..<4 {
+            guard let current = element else { break }
+            if let id = current.accessibilityIdentifier(), !id.isEmpty { ids.append(id) }
+            element = current.accessibilityParent() as? any NSAccessibilityProtocol
+        }
+        return ids
+    }
+
+    /// A field's prompt, whether AppKit holds it as a plain or an attributed placeholder.
+    private static func prompt(of field: NSTextField) -> String? {
+        field.placeholderString ?? field.placeholderAttributedString?.string
+    }
+
+    /// The focused AX element and its first ancestors as type, role and identifier, for a failure message.
+    private func focusReport(_ picker: NSWindow) -> String {
+        let field = editedField(picker)
+        let cell = NSApp.accessibilityFocusedUIElement as? NSCell
+        var parts: [String] = [
+            "field prompt \(field.flatMap(Self.prompt(of:)) ?? "nil"), cell of field \(cell?.controlView === field)"
+        ]
+        var element = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol
+        for _ in 0..<4 {
+            guard let current = element else { break }
+            let role = current.accessibilityRole()?.rawValue ?? "nil"
+            parts.append("\(type(of: current)) \(role) \(current.accessibilityIdentifier() ?? "nil")")
+            element = current.accessibilityParent() as? any NSAccessibilityProtocol
+        }
+        return parts.joined(separator: " < ")
+    }
+
+    @discardableResult
+    func trackLensRangeMenu(_ range: NSPopUpButton, choosing title: String? = nil) -> [String]? {
+        let selection = MenuSelection()
+        // SwiftUI builds the native menu on tracking, not when it creates the pop-up button.
+        let tracking = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+        ) { notification in
+            guard let menu = notification.object as? NSMenu else { return }
+            let tracked = MainActorMenu(menu)
+            MainActor.assumeIsolated {
+                guard tracked.value.indexOfItem(withTitle: "Custom…") >= 0 else { return }
+                let index = title.map { tracked.value.indexOfItem(withTitle: $0) } ?? -1
+                // SwiftUI can expose the checkmark as an item image rather than a native on state.
+                selection.markedTitles = tracked.value.items.filter { $0.image != nil || $0.state == .on }.map(\.title)
+                RunLoop.main.perform(inModes: [.eventTracking, .default]) {
+                    MainActor.assumeIsolated {
+                        tracked.value.cancelTracking()
+                        if index >= 0 { tracked.value.performActionForItem(at: index) }
+                    }
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(tracking) }
+        range.performClick(nil)
+
+        return selection.markedTitles
+    }
+
+    @MainActor private final class MenuSelection {
+        var markedTitles: [String]?
+
+    }
+
+    func lensRangeButton(in window: NSWindow, titled title: String) -> NSPopUpButton? {
+        // The SwiftUI menu has a native button even when the hosting view exposes no AX descendants.
+        window.contentView.flatMap { content in
+            allViews(in: content).compactMap { $0 as? NSPopUpButton }.first { $0.title == title }
+        }
+    }
+
+    // The observer and the tracking-mode callback both execute on the main thread.
+    private struct MainActorMenu: @unchecked Sendable {
+        let value: NSMenu
+        init(_ value: NSMenu) { self.value = value }
+    }
+
     @Test func moveToTrashActsOnTheOpenChat() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }
@@ -93,7 +358,11 @@ import Testing
         #expect(!controller.validateMenuItem(modeItem(.calendar)))
         #expect(controller.validateMenuItem(modeItem(.list)))
         model.perform(.section(.home))
-        #expect(controller.validateMenuItem(modeItem(.calendar)))
+        #expect(!controller.validateMenuItem(modeItem(.calendar)))
+        #expect(controller.validateMenuItem(modeItem(.timeline)))
+        // Calendar draws its own views and offers no library mode (add-calendar-views D2).
+        model.perform(.section(.calendar))
+        for mode in LibraryViewMode.allCases { #expect(!controller.validateMenuItem(modeItem(mode))) }
     }
 
     /// With Dictations owned, the View menu offers its modes, Timeline (the owner's list) and List (DESIGN.md), and
@@ -453,16 +722,16 @@ import Testing
         #expect(!model.state.showsTrash)
 
         model.moveToTrash([LibraryWindowState.rowID(.dictation, id)])
-        try await waitUntil { model.state.trash.map(\.id) == [id] && model.state.notice != nil }
+        try await waitUntil { model.state.trash.map(\.id) == [id] && model.state.trashNotice != nil }
         #expect(model.state.trash.first?.kind == .dictation)
         #expect(model.state.snapshot.dictations.isEmpty)
         #expect(model.state.showsTrash)
-        #expect(model.state.notice?.text == "Moved to Trash")
+        #expect(model.state.trashNotice?.text == "Moved to Trash")
         #expect(undo.undoActionName == "Move to Trash")
         #expect(changes.count >= 1)
 
         model.undoNotice()
-        #expect(model.state.notice == nil)
+        #expect(model.state.trashNotice == nil)
         try await waitUntil { model.state.trash.isEmpty && model.state.snapshot.dictations.map(\.id) == [id] }
         try await waitUntil { undo.canUndo && undo.undoActionName == "Put Back" }
         undo.undo()
@@ -480,9 +749,9 @@ import Testing
         model.undoManager = { undo }
         await model.storeOpened()
         model.moveToTrash([LibraryWindowState.rowID(.dictation, id)])
-        try await waitUntil { model.state.notice != nil && undo.canUndo }
+        try await waitUntil { model.state.trashNotice != nil && undo.canUndo }
         undo.undo()
-        #expect(model.state.notice == nil)
+        #expect(model.state.trashNotice == nil)
         try await waitUntil { model.state.trash.isEmpty }
         model.undoNotice()
         try await Task.sleep(for: .milliseconds(200))

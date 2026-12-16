@@ -92,6 +92,68 @@ import Testing
         #expect(ids == (0..<450).reversed().map { String(format: "d%04d", $0) })
     }
 
+    @Test func summariesInAnIntervalOldestFirst() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        try await store.withWrite { db in
+            for (index, offset) in [-1.0, 0, 30, 3_599.5, 3_600].enumerated() {
+                try db.execute(
+                    sql: """
+                        INSERT INTO dictation (id, created_at, expires_at, raw_text, cleaned_text, state)
+                        VALUES (?, ?, ?, ?, NULL, ?)
+                        """,
+                    arguments: [
+                        "d\(index)", StoreTime.string(from: base.addingTimeInterval(offset)), StoreTime.forever,
+                        "row \(index)", index == 2 ? "recording" : "done",
+                    ])
+            }
+        }
+        let rows = try await store.dictationSummaries(in: DateInterval(start: base, duration: 3_600))
+        // The start is included, the end excluded, and a live recording is not listed.
+        #expect(rows.map(\.id) == ["d1", "d3"])
+    }
+
+    @Test func sameSecondFieldChangesStayInSessionOrderAcrossPagesAndReopen() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        // UUID order would put the standalone row between the two confirmed members.
+        let ids = ["1", "f", "2", "3"].map { UUID(uuidString: "00000000-0000-4000-8000-00000000000" + $0)! }
+        let base = Date(timeIntervalSinceReferenceDate: floor(Date().timeIntervalSinceReferenceDate))
+        let starts = [0.9, 1.1, 1.8, 2.1].map { base.addingTimeInterval($0) }
+        let pair = UUID()
+        let groups = [pair, pair, UUID(), UUID()]
+        for index in ids.indices {
+            try await beginJournal(store, id: ids[index], at: starts[index])
+            try await store.finishDictationJournal(id: ids[index], text: textFields("session \(index)"))
+            try await store.setDictationOutcome(id: ids[index], .inserted, fieldGroupID: groups[index])
+        }
+
+        let expected = ids.reversed().map(LocalStore.key)
+        let before = try await store.dictationSummaries(before: nil, limit: ids.count)
+        #expect(before.map(\.id) == expected)
+        #expect(before.map(\.createdAt) == Array(starts.reversed()))
+        #expect(before.map(\.fieldGroupID) == Array(groups.reversed()))
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.open()
+        for size in [1, 2] {
+            var paged: [DictationSummary] = []
+            for _ in stride(from: 0, to: ids.count, by: size) {
+                let page = try await reopened.dictationSummaries(before: paged.last, limit: size)
+                try #require(page.count == size)
+                paged += page
+            }
+            #expect(paged == before)
+            #expect(try await reopened.dictationSummaries(before: paged.last, limit: size).isEmpty)
+        }
+        #expect(try await reopened.dictation(id: expected[0])?.createdAt == starts[3])
+    }
+
     @Test func previewFollowsTheShownText() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

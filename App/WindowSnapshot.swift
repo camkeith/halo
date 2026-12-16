@@ -1,27 +1,384 @@
 #if DEBUG
     import AppKit
+    import Darwin
     import HaloCore
     import HaloUI
     import ScreenCaptureKit
     import SwiftUI
+
+    @MainActor
+    protocol SnapshotPlacement {
+        func place(on screen: NSScreen)
+    }
+
+    extension SnapshotGeometry {
+        static func place(_ window: NSWindow, on screen: NSScreen?) {
+            if let fixture = window as? SnapshotPlacement, let screen {
+                fixture.place(on: screen)
+            } else {
+                window.center()
+            }
+        }
+    }
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
     /// server composites it, through ScreenCaptureKit's no-consent path for the app's own windows, then exits
     /// (fix-main-window-chrome D5, D6).
     @MainActor
     enum WindowSnapshot {
+        struct Entry {
+            let name: String
+            let make: @MainActor () -> NSWindow
+            var afterShow: (@MainActor (NSWindow) async throws -> (@MainActor () -> Void))?
+            /// Whether `afterShow` opens a popover (one child window); false for a hook that only sets state.
+            var opensChild = true
+            /// How long the capture waits after `afterShow`, longer when the hook starts a refresh.
+            var settle: Duration = .milliseconds(350)
+        }
+
+        static let windows =
+            standaloneWindows.map { Entry(name: $0.name, make: $0.make) } + [
+                Entry(
+                    name: "calendar-popover-go-to-date-empty", make: { CalendarSnapshotFixture.makeWindow() },
+                    afterShow: CalendarSnapshotFixture.openGoToDate),
+                Entry(
+                    name: "calendar-popover-go-to-date-typed",
+                    make: { CalendarSnapshotFixture.makeWindow(typed: true) },
+                    afterShow: CalendarSnapshotFixture.openGoToDate),
+            ] + calendarWindows
+
+        /// The Calendar section over the fixture calendar (add-calendar-views D37, tasks 14.2 and 14.3): Monday,
+        /// December 7, 2026 at 2:18 PM in Los Angeles, the default router, so what users get on develop.
+        private static var calendarWindows: [Entry] {
+            typealias C = CalendarSectionSnapshot
+            typealias O = CalendarSectionSnapshot.Options
+            func section(_ name: String, _ options: O = O()) -> Entry {
+                Entry(name: name, make: { C.window(options) })
+            }
+            func popover(
+                _ name: String, _ options: O = O(),
+                open: @escaping @MainActor (NSWindow) async throws -> (@MainActor () -> Void)
+            ) -> Entry {
+                Entry(name: name, make: { C.window(options) }, afterShow: open)
+            }
+            func elsewhere(
+                _ name: String, _ itemID: String, change: @escaping @MainActor (CalendarFixtureBackend) -> Void
+            ) -> Entry {
+                Entry(
+                    name: name, make: { C.window(O()) }, afterShow: C.openEvent(itemID, thenElsewhere: change),
+                    settle: .seconds(1.5))
+            }
+            func state(
+                _ name: String, _ options: O = O(),
+                apply: @escaping @MainActor (NSWindow) async throws -> (@MainActor () -> Void)
+            ) -> Entry {
+                Entry(name: name, make: { C.window(options) }, afterShow: apply, opensChild: false)
+            }
+            func with(_ change: (inout O) -> Void) -> O {
+                var options = O()
+                change(&options)
+                return options
+            }
+            typealias D = CalendarSnapshotData
+            func at(_ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date { D.at(day, hour, minute) }
+            let everything = D.events + D.statusEvents + D.moreEvents
+            let monthOverflow = with {
+                $0.view = .month
+                $0.events = everything + D.allDayEvents
+            }
+            return [
+                section("calendar-week-afternoon-now"),
+                section("calendar-week-listening", with { $0.listening = true }),
+                section("calendar-week-5-day", with { $0.settings = { $0.daysPerWeek = 5 } }),
+                section("calendar-week-week-numbers", with { $0.settings = { $0.showWeekNumbers = true } }),
+                section("calendar-week-hidden-button", with { $0.hiddenCalendars = ["team"] }),
+                section("calendar-week-empty", with { $0.events = [] }),
+                section("calendar-week-zoom-96", with { $0.settings = { $0.hourHeight = 96 } }),
+                section("calendar-view-chord-tip", with { $0.notice = CalendarChordTip.viewChords.notice() }),
+                section("calendar-day", with { $0.view = .day }),
+                section("calendar-month", with { $0.view = .month }),
+                section("calendar-year", with { $0.view = .year }),
+                section("calendar-access-not-asked", with { $0.authorization = .notDetermined }),
+                section("calendar-access-denied", with { $0.authorization = .denied }),
+                section("calendar-access-restricted", with { $0.authorization = .restricted }),
+                section("calendar-access-write-only", with { $0.authorization = .writeOnly }),
+                section("calendar-fetch-error", with { $0.failsFetch = true }),
+                section("calendar-week-morning", with { $0.now = at(7, 8, 40) }),
+                section(
+                    "calendar-week-overlap",
+                    with {
+                        $0.now = at(9, 14, 50)
+                        $0.events = D.events.filter {
+                            !["cluster-c", "cluster-d", "cluster-e"].contains($0.fields.itemID)
+                        }
+                    }),
+                section("calendar-week-dense-cluster", with { $0.now = at(9, 14, 50) }),
+                // Issue #201: the events without a column are listed as rows, then "+N more" only for the rest.
+                section("calendar-week-overlap-3", with { $0.events = D.events + D.overlapEvents(3) }),
+                section("calendar-week-overlap-5", with { $0.events = D.events + D.overlapEvents(5) }),
+                section("calendar-week-overlap-10", with { $0.events = D.events + D.overlapEvents(10) }),
+                section(
+                    "calendar-day-overlap-3",
+                    with {
+                        $0.view = .day
+                        $0.now = at(10, 14, 0)
+                        $0.events = D.events + D.overlapEvents(3)
+                    }),
+                section(
+                    "calendar-day-overlap-5",
+                    with {
+                        $0.view = .day
+                        $0.now = at(10, 14, 0)
+                        $0.events = D.events + D.overlapEvents(5)
+                    }),
+                section(
+                    "calendar-day-overlap-10",
+                    with {
+                        $0.view = .day
+                        $0.now = at(10, 14, 0)
+                        $0.events = D.events + D.overlapEvents(10)
+                    }),
+                section("calendar-week-block-text", with { $0.now = at(8, 11, 30) }),
+                section("calendar-week-all-day", with { $0.events = D.events + D.allDayEvents }),
+                state(
+                    "calendar-week-all-day-open", with { $0.events = D.events + D.allDayEvents },
+                    apply: C.apply { $0.model.allDayExpanded = true }),
+                section(
+                    "calendar-week-statuses",
+                    with {
+                        $0.now = at(8, 10)
+                        $0.events = D.events + D.statusEvents
+                        $0.settings = { $0.showDeclined = true }
+                    }),
+                section(
+                    "calendar-week-colors",
+                    with {
+                        $0.now = at(9, 12)
+                        $0.events = everything
+                    }),
+                section("calendar-week-halo-layer", with { $0.now = at(7, 10) }),
+                section(
+                    "calendar-week-past",
+                    with {
+                        $0.now = at(16, 10)
+                        $0.showing = at(7, 12)
+                    }),
+                section("calendar-week-calendars-group", with { $0.hiddenCalendars = ["holidays", "birthdays"] }),
+                state(
+                    "calendar-week-selected-in-progress", with { $0.hiddenCalendars = ["team"] },
+                    apply: C.select("design-review")),
+                state(
+                    "calendar-week-slot-cursor",
+                    apply: C.apply {
+                        $0.model.selection = nil
+                        $0.model.slotCursor = at(8, 16, 0)
+                    }),
+                section(
+                    "calendar-week-time-zone",
+                    with {
+                        $0.events = everything
+                        $0.settings = {
+                            $0.timeZoneSupport = true
+                            $0.displayZoneID = "America/New_York"
+                        }
+                    }),
+                section(
+                    "calendar-day-dst-23",
+                    with {
+                        $0.view = .day
+                        $0.showing = D.calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12))
+                    }),
+                state("calendar-day-ledger-selected", with { $0.view = .day }, apply: C.select("design-review")),
+                section(
+                    "calendar-month-overflow",
+                    with {
+                        $0.view = .month
+                        $0.events = everything + D.allDayEvents
+                    }),
+                section("calendar-search-results", with { $0.query = "review" }),
+                section("calendar-loading-skeleton", with { $0.stallsFetch = 8 }),
+                section("calendar-home-mode-notice", with { $0.notice = .calendarMoved }),
+                Entry(name: "settings-calendar", make: { C.settingsWindow() }),
+                Entry(name: "settings-calendar-denied", make: { C.settingsWindow(authorization: .denied) }),
+                popover("calendar-popover-own", open: C.openEvent("dinner")),
+                // Design review (Work) and the customer call (Team) overlap, so a week column at this width lists
+                // both as rows of one block (issue #201); each popover points at its own row.
+                popover("calendar-popover-in-progress", open: C.openEvent("design-review")),
+                popover("calendar-popover-starting-soon", open: C.openEvent("customer-call")),
+                popover("calendar-popover-invited-needs-reply", open: C.openEvent("planning")),
+                popover("calendar-popover-invited-tentative", open: C.openEvent("lunch")),
+                popover("calendar-popover-canceled", open: C.openEvent("vendor-demo")),
+                popover("calendar-popover-repeating", open: C.openEvent("standup")),
+                popover("calendar-popover-read-only", open: C.openEvent("holiday")),
+                popover("calendar-popover-birthday", open: C.openEvent("mom-birthday")),
+                popover("calendar-popover-long-title", open: C.openEvent("alex-sync")),
+                popover("calendar-popover-month-pill", with { $0.view = .month }, open: C.openEvent("dentist")),
+                popover("calendar-popover-dictation", open: C.openDictation("fixture-dictation-3")),
+                popover(
+                    "calendar-popover-increased-contrast", with { $0.increaseContrast = true },
+                    open: C.openEvent("dinner")),
+                popover(
+                    "calendar-popover-dictation-increased-contrast", with { $0.increaseContrast = true },
+                    open: C.openDictation("fixture-dictation-3")),
+                popover(
+                    "calendar-popover-hidden-calendars-increased-contrast",
+                    with {
+                        $0.increaseContrast = true
+                        $0.hiddenCalendars = ["team", "family"]
+                    }, open: C.openHiddenList),
+                elsewhere("calendar-popover-updated-elsewhere", "dinner") {
+                    $0.update(itemID: "dinner") {
+                        $0.fields.title = "Dinner with Jordan and Sam"
+                        $0.fields.location = "Nopa, 560 Divisadero St"
+                    }
+                },
+                elsewhere("calendar-popover-moved-elsewhere", "dinner") { backend in
+                    let start = CalendarSnapshotData.at(14, 18, 30)
+                    backend.update(itemID: "dinner") {
+                        $0.fields.start = start
+                        $0.fields.end = start.addingTimeInterval(90 * 60)
+                    }
+                },
+                elsewhere("calendar-popover-deleted-elsewhere", "dinner") { $0.remove(itemID: "dinner") },
+                elsewhere("calendar-popover-became-read-only", "dinner") {
+                    $0.update(itemID: "dinner") { $0.fields.calendarID = "holidays" }
+                },
+                elsewhere("calendar-popover-access-lost", "dinner") { $0.revokeAccess() },
+                popover(
+                    "calendar-popover-dictation-cluster", with { $0.now = at(7, 10) },
+                    open: C.openDictation("fixture-dictation-0")),
+                popover(
+                    "calendar-popover-organized", with { $0.events = everything },
+                    open: C.openEvent("launch-retro")),
+                popover(
+                    "calendar-popover-invited-accepted",
+                    with {
+                        $0.now = at(8, 8, 30)
+                        $0.events = everything
+                    }, open: C.openEvent("board-prep")),
+                popover(
+                    "calendar-popover-declined",
+                    with {
+                        $0.now = at(9, 10, 30)
+                        $0.events = everything
+                        $0.settings = { $0.showDeclined = true }
+                    }, open: C.openEvent("offsite-planning")),
+                popover("calendar-popover-all-day", with { $0.events = everything }, open: C.openEvent("rent")),
+                popover("calendar-popover-multi-day-all-day", open: C.openEvent("offsite")),
+                popover(
+                    "calendar-popover-multi-day-timed",
+                    with {
+                        $0.now = at(10, 21)
+                        $0.events = everything
+                    }, open: C.openEvent("red-eye")),
+                popover(
+                    "calendar-popover-repeating-detached",
+                    with {
+                        $0.now = at(10, 9, 30)
+                        $0.events = everything
+                    }, open: C.openEvent("standup-moved")),
+                popover(
+                    "calendar-popover-time-zone",
+                    with {
+                        $0.now = at(8, 7, 30)
+                        $0.events = everything
+                        $0.settings = { $0.timeZoneSupport = true }
+                    }, open: C.openEvent("london-call")),
+                popover(
+                    "calendar-popover-floating-time",
+                    with {
+                        $0.now = at(8, 7)
+                        $0.events = everything
+                    }, open: C.openEvent("yoga")),
+                popover(
+                    "calendar-popover-long-notes", with { $0.events = everything }, open: C.openEvent("research")),
+                popover(
+                    "calendar-popover-many-invitees", with { $0.events = everything },
+                    open: C.openEvent("all-hands")),
+                popover(
+                    "calendar-popover-tall-block", with { $0.events = everything }, open: C.openEvent("workshop")),
+                popover(
+                    "calendar-popover-edge-leading",
+                    with {
+                        $0.now = at(6, 10, 30)
+                        $0.events = everything
+                    }, open: C.openEvent("brunch")),
+                popover(
+                    "calendar-popover-hidden-calendars", with { $0.hiddenCalendars = ["team", "family"] },
+                    open: C.openHiddenList),
+                popover(
+                    "calendar-popover-hidden-calendars-shown", with { $0.hiddenCalendars = ["team", "family"] },
+                    open: C.openHiddenListShowing("team")),
+                popover(
+                    "calendar-popover-hidden-calendars-halo-kind",
+                    with {
+                        $0.hiddenCalendars = ["team"]
+                        $0.settings = { $0.haloKinds.remove(.dictation) }
+                    }, open: C.openHiddenList),
+                state("calendar-hover-block", apply: C.hovering("dinner")),
+                state("calendar-week-mid-swipe", apply: C.swiping(columns: 1.4)),
+                popover("calendar-popover-day-overflow", monthOverflow, open: C.openOverflow(holding: "dinner")),
+                popover(
+                    "calendar-popover-day-overflow-event", monthOverflow,
+                    open: C.openOverflow(holding: "dinner", choose: true)),
+                popover(
+                    "calendar-popover-day-overflow-live", monthOverflow,
+                    open: C.openOverflow(holding: "dinner") { backend in
+                        backend.update(itemID: "dinner") { $0.fields.title = "Dinner with Jordan and Sam" }
+                        backend.remove(itemID: "pto-alex")
+                    }),
+                popover(
+                    "calendar-popover-day-overflow-increased-contrast",
+                    with {
+                        $0 = monthOverflow
+                        $0.increaseContrast = true
+                    }, open: C.openOverflow(holding: "dinner")),
+                // Overlapping events: the list block shows the rows that fit, and its "+N more" opens the cluster's
+                // whole list (the last event is always behind it). Day's wide column needs fourteen at one time.
+                popover(
+                    "calendar-popover-cluster-overflow",
+                    with {
+                        $0.now = at(10, 14, 0)
+                        $0.events = D.events + D.overlapEvents(10)
+                    }, open: C.openOverflow(holding: "overlap-9")),
+                popover(
+                    "calendar-popover-cluster-overflow-day-view",
+                    with {
+                        $0.view = .day
+                        $0.now = at(10, 14, 0)
+                        $0.events = D.events + D.overlapEvents(14, every: 0)
+                    }, open: C.openOverflow(holding: "overlap-13")),
+                popover(
+                    "calendar-popover-long-notes-expanded", with { $0.events = everything },
+                    open: C.pressing("Show More", after: C.openEvent("research"))),
+                popover("calendar-popover-edge-bottom", with { $0.events = everything }, open: C.openEvent("red-eye")),
+                popover(
+                    "calendar-popover-loading",
+                    with {
+                        $0.events = D.events.map { event in
+                            var event = event
+                            if event.fields.itemID == "planning" { event.detailStallSeconds = 5 }
+                            return event
+                        }
+                    }, open: C.openEvent("planning")),
+                popover("calendar-popover-dictation-deleted", open: C.openDictationThenDelete("fixture-dictation-3")),
+                popover(
+                    "calendar-popover-dictation-copied", with { $0.confirmsCopy = true },
+                    open: C.pressing("Copy", after: C.openDictation("fixture-dictation-3"))),
+                popover("calendar-popover-keyboard-focus", open: C.tabbing(after: C.openEvent("dinner"))),
+            ]
+        }
+
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        typealias Entry = (name: String, make: @MainActor () -> NSWindow)
-
-        static let windows: [Entry] = fixed + notch + AskFixtures.entries
+        private static let standaloneWindows = fixed + notch + AskFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
-        private static let notch = NotchFixtures.names.map { name -> Entry in
+        private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
             (name: "notch-\(name)", make: { NotchFixtures.window(name) })
         }
 
-        private static let fixed: [Entry] = [
+        private static let fixed: [(name: String, make: @MainActor () -> NSWindow)] = [
             (
                 "ask-quit-alert",
                 {
@@ -47,8 +404,6 @@
             ("ask-landing-first-chat", { askLandingWindow(chats: false) }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
-            ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
-            ("library-shipping-home-calendar-week", { L.window(L.shipped(mode: .calendar, period: .week)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
             ("library-shipping-meetings", { L.window(L.meetingsRecording) }),
             ("library-shipping-meetings-empty", { L.window(L.emptyLibrary(.meetings)) }),
@@ -72,7 +427,6 @@
             ("library-home-timeline-lens", { L.window(L.lensed) }),
             ("library-home-list", { L.window(L.state(mode: .list)) }),
             ("library-home-list-multiselect", { L.window(L.multiselect) }),
-            ("library-home-calendar-month", { L.window(L.state(mode: .calendar)) }),
             ("library-notes-timeline", { L.window(L.state(destination: .section(.notes))) }),
             ("library-folder", { L.window(L.state(destination: .folder("folder-work"))) }),
             ("library-tag", { L.window(L.state(destination: .tag("project/halo"))) }),
@@ -98,7 +452,34 @@
             ("library-rail-kinds", { L.window(L.railKinds) }),
             ("library-rail-selected", { L.window(L.railSelected) }),
             ("library-rail-past-range", { L.window(L.railPastRange) }),
-            ("library-calendar-week-span", { L.window(L.calendarWeekSpan) }),
+            // add-date-picker D16
+            ("date-picker-fields", { DatePickerFixtures.fields() }),
+            ("date-picker-date", { DatePickerFixtures.single(mode: .date) }),
+            ("date-picker-date-time", { DatePickerFixtures.single() }),
+            ("date-picker-date-time-24h", { DatePickerFixtures.single(twentyFourHour: true) }),
+            ("date-picker-date-time-remove", { DatePickerFixtures.single(optional: true) }),
+            ("date-picker-empty-optional", { DatePickerFixtures.single(optional: true, empty: true) }),
+            ("date-picker-typed", { DatePickerFixtures.single(sample: .typed) }),
+            ("date-picker-typed-pending", { DatePickerFixtures.single(mode: .date, sample: .pending) }),
+            ("date-picker-typed-unreadable", { DatePickerFixtures.single(sample: .unreadable) }),
+            ("date-picker-typed-rolled", { DatePickerFixtures.single(optional: true, empty: true, sample: .rolled) }),
+            ("date-picker-typed-time-only", { DatePickerFixtures.single(sample: .timeOnly) }),
+            ("date-picker-time-zone", { DatePickerFixtures.single(sample: .timeZone) }),
+            ("date-picker-time-error", { DatePickerFixtures.single(sample: .timeError) }),
+            ("date-picker-month-four-rows", { DatePickerFixtures.grid(.fourRows) }),
+            ("date-picker-month-six-rows", { DatePickerFixtures.grid(.sixRows) }),
+            ("date-picker-hover", { DatePickerFixtures.grid(.hover) }),
+            ("date-picker-focused-day", { DatePickerFixtures.grid(.focus) }),
+            ("date-picker-flipped", { DatePickerFixtures.edge(.bottom) }),
+            ("date-picker-edge-shifted", { DatePickerFixtures.edge(.right) }),
+            ("date-picker-edge-left", { DatePickerFixtures.edge(.left) }),
+            ("date-picker-nested", { DatePickerFixtures.nested() }),
+            ("date-picker-contrast", { DatePickerFixtures.contrast() }),
+            ("date-picker-range-contrast", { DatePickerFixtures.rangeContrast() }),
+            ("date-picker-range-dragging", { DatePickerFixtures.range(.dragging) }),
+            ("date-picker-range-across-months", { DatePickerFixtures.range(.acrossMonths) }),
+            ("date-picker-range-typed", { DatePickerFixtures.range(.typed) }),
+            ("date-picker-range-unreadable", { DatePickerFixtures.range(.unreadable) }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
@@ -254,6 +635,7 @@
                 "legal-terms-license",
                 { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
+            ("terms-assent", { TermsAssentPresenter.snapshotWindow() }),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
             ("floating-bar-listening-hour", { FloatingBarFixtures.window(.listeningHour) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
@@ -278,6 +660,7 @@
             ("dictations-loading", { D.window(.loading) }),
             ("dictations-unavailable", { D.window(.unavailable) }),
             ("dictations-list", { D.window(.list) }),
+            ("dictations-field-group", { D.window(.fieldGroup) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-list-delete", { D.window(.list, deleting: true) }),
             ("dictations-moved-to-trash", { D.movedToTrashWindow() }),
@@ -789,6 +1172,7 @@
             case missingScreen
             case missingWindow
             case missingDisplay
+            case emptyCapture
             case missingPNG
             case emptyFilter
             case noMatchingEntry
@@ -890,25 +1274,20 @@
         /// When the run started or last wrote a PNG.
         private static var lastProgress = ContinuousClock.now
 
-        /// The window as composited on screen, at backing scale, in sRGB, without its shadow, with its attached sheet
-        /// and child windows (a popover) where they lie over it (add-personalization D19, add-notes-editor D25).
-        static func capture(_ window: NSWindow) async throws -> CGImage {
+        /// The window and its visible attachments as composited on its display, at backing scale in sRGB,
+        /// clipped to the display and without shadows, with an open menu where it lies over the window.
+        static func capture(_ window: NSWindow, requiredChildCount: Int = 0) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
                     as? CGDirectDisplayID
             else { throw SnapshotError.missingScreen }
-            let frame = window.frame
-            // ScreenCaptureKit measures from the display's top-left corner.
-            let sourceRect = CGRect(
-                x: frame.minX - screen.frame.minX,
-                y: screen.frame.maxY - frame.maxY,
-                width: frame.width,
-                height: frame.height
-            )
+            let capture = SnapshotGeometry.capture(window, on: screen.frame)
+            guard !capture.sourceRect.isEmpty else { throw SnapshotError.emptyCapture }
             return try await grab(
-                windowIDs: related(window).map { CGWindowID($0.windowNumber) },
+                windowIDs: capture.windows.map { CGWindowID($0.windowNumber) },
+                requiredChildCount: requiredChildCount,
                 displayID: displayID,
-                sourceRect: sourceRect,
+                sourceRect: capture.sourceRect,
                 scale: window.backingScaleFactor
             )
         }
@@ -926,16 +1305,19 @@
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
         nonisolated private static func grab(
             windowIDs: [CGWindowID],
+            requiredChildCount: Int,
             displayID: CGDirectDisplayID,
             sourceRect: CGRect,
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
-            guard content.windows.contains(where: { $0.windowID == windowIDs.first }) else {
-                throw SnapshotError.missingWindow
-            }
-            // A menu the window opened is the process's own pop-up menu window (add-notes-editor D25).
             let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+            let scWindows = content.windows.filter { windowIDs.contains($0.windowID) }
+            let hasRequiredWindows = SnapshotGeometry.hasRequiredWindows(
+                windowIDs, available: Set(scWindows.map(\.windowID)), requiredChildCount: requiredChildCount
+            )
+            guard hasRequiredWindows else { throw SnapshotError.missingWindow }
+            // A menu the window opened is the process's own pop-up menu window (add-notes-editor D25).
             let windows = content.windows.filter {
                 windowIDs.contains($0.windowID) || ($0.isOnScreen && $0.windowLayer == menuLevel)
             }
@@ -962,49 +1344,68 @@
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
 
-        private static func run(folder: String, entries: [Entry]) async throws {
+        /// Show the parent first, then let the entry attach its native popover. The hook returns its cleanup.
+        static func show(
+            _ window: NSWindow, entry: Entry, appearance: NSAppearance.Name
+        ) async throws -> (@MainActor () -> Void)? {
+            // Closing a window with a transform animation still in flight can crash.
+            window.animationBehavior = .none
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: appearance)
+            // A child panel (the production bar host) follows the app, not its parent, so it is set too.
+            for child in window.childWindows ?? [] { child.appearance = window.appearance }
+            // Join the active Space even if another app is full-screen. AppKit asserts when canJoinAllSpaces meets
+            // moveToActiveSpace (Quick Ask's panel), so that flag goes first.
+            window.collectionBehavior.remove(.moveToActiveSpace)
+            window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
+            SnapshotGeometry.place(window, on: NSScreen.main)
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            // Lets the glass and the toolbar settle (D6, K2).
+            try await Task.sleep(for: .seconds(1.5))
+            guard let cleanup = try await entry.afterShow?(window) else { return nil }
+            do {
+                try await Task.sleep(for: entry.settle)
+                return cleanup
+            } catch {
+                cleanup()
+                throw error
+            }
+        }
+
+        static func keyStatus(_ window: NSWindow) -> String {
+            if (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true { return "panel" }
+            let isKey = SnapshotGeometry.visibleTree(rootedAt: window).contains(where: \.isKeyWindow)
+            return "\(isKey)"
+        }
+
+        static func prepareOutputDirectory(_ folder: String) throws -> URL {
             // `open` launches with `/` as the working directory, so a relative folder is refused.
             guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
-            let directory = URL(filePath: folder, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // A trailing slash can make mkdir follow a dangling final symlink on macOS.
+            let path = folder.lastIndex(where: { $0 != "/" }).map { String(folder[...$0]) } ?? "/"
+            // Claim the leaf in one operation. Foundation's intermediate-directory creation accepts an existing leaf.
+            guard mkdir(path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+
+        private static func run(folder: String, entries: [Entry]) async throws {
+            let directory = try prepareOutputDirectory(folder)
             for entry in entries {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
-                    // No open or close animation. AppKit's window transform animation crashes
-                    // (SIGSEGV) if it is still deallocating when the window is closed, which
-                    // ended the snapshot run on Privacy Policy and skipped Terms.
-                    window.animationBehavior = .none
-                    window.isReleasedWhenClosed = false
-                    // The window's own appearance, and the app's for its sheets, menus and popovers; the system
-                    // appearance is never touched.
-                    window.appearance = NSAppearance(named: appearance)
+                    defer { dismiss(window) }
                     NSApp.appearance = NSAppearance(named: appearance)
-                    // A child panel (the production bar host) follows the app, not its parent, so it is set too.
-                    for child in window.childWindows ?? [] { child.appearance = window.appearance }
-                    // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
-                    // places the window on a Space that is not showing and the capture fails.
-                    // AppKit asserts when canJoinAllSpaces meets moveToActiveSpace (Quick Ask's panel), and that
-                    // exception, caught by the run loop inside this task, left the process crashing at a later
-                    // main-actor isolation check.
-                    window.collectionBehavior.remove(.moveToActiveSpace)
-                    window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
-                    window.center()
-                    window.makeKeyAndOrderFront(nil)
-                    takeActivation()
-                    window.contentView?.layoutSubtreeIfNeeded()
-                    window.displayIfNeeded()
                     // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
                     try await NoteFixtures.prepare(window)
-                    // Lets the glass and the toolbar settle (D6, K2).
-                    try await Task.sleep(for: .seconds(1.5))
-                    // The Settings guide never becomes key by design (D15).
+                    let closePopover = try await show(window, entry: entry, appearance: appearance)
+                    defer { closePopover?() }
                     if !isGuide(window) {
-                        // With a sheet or a popover open, that window is key in place of its parent.
                         var isKey = related(window).contains(where: \.isKeyWindow)
-                        // Another app can take activation mid-run; ask again for up to 15 s, and let the glass settle
-                        // once the window is key again. While a person works in another app it stays theirs, so
-                        // after one window stays inactive the later ones ask once: the run ends and fails on
-                        // key=false.
                         if !isKey {
                             for _ in 0..<(keyRefused ? 1 : 30) where !isKey {
                                 window.makeKeyAndOrderFront(nil)
@@ -1016,21 +1417,36 @@
                             if isKey { try await Task.sleep(for: .seconds(1)) }
                         }
                     }
+                    let childCount =
+                        entry.afterShow == nil ? requiredChildCount(for: entry.name) : entry.opensChild ? 1 : 0
                     let file = "\(entry.name)-\(label).png"
-                    let (key, image) = try await captureAppearance(window, file: file)
+                    let (key, image) = try await captureAppearance(
+                        window, file: file, capture: { try await capture($0, requiredChildCount: childCount) })
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
-                    try png.write(to: directory.appending(path: file))
+                    try png.write(to: directory.appending(path: file), options: .withoutOverwriting)
                     lastProgress = .now
                     // The file name only, never the folder.
-                    let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    var line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    if let child = window.childWindows?.first(where: \.isVisible) {
+                        let size = child.frame.size
+                        line += " popover=\(Int(size.width))x\(Int(size.height))"
+                    }
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
                     try await NoteFixtures.finish(window)
-                    dismiss(window)
                 }
             }
             NoteFixtures.removeStores()
+        }
+
+        private static func requiredChildCount(for name: String) -> Int {
+            switch name {
+            case "date-picker-fields": 0
+            case "date-picker-nested": 2
+            case "library-shipping-lens-custom": 1
+            default: name.hasPrefix("date-picker-") ? 1 : 0
+            }
         }
 
         /// Captures one appearance, retrying a failed capture after `captureRetryDelays`. The sheet, popover and
@@ -1039,7 +1455,7 @@
         static func captureAppearance(
             _ window: NSWindow,
             file: String,
-            capture: @MainActor (NSWindow) async throws -> CGImage = WindowSnapshot.capture,
+            capture: @MainActor (NSWindow) async throws -> CGImage = { try await WindowSnapshot.capture($0) },
             reshow: @MainActor (NSWindow) -> Void = WindowSnapshot.reshow,
             sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         ) async throws -> (key: String, image: CGImage) {
@@ -1064,20 +1480,12 @@
                             expected.contains { old in !current.contains { $0 === old } }
                             || wasVisible.contains { !$0.isVisible }
                         guard !lost else { throw SnapshotError.attachedWindowClosed }
-                        return (keyState(window), try await capture(window))
+                        return (keyStatus(window), try await capture(window))
                     }
                 )
             } catch {
                 throw CaptureFailure(file: file, attempts: attempts, underlying: error)
             }
-        }
-
-        /// The window's `key=` value for its line, read just before each capture.
-        private static func keyState(_ window: NSWindow) -> String {
-            // The Settings guide never becomes key by design (D15), so its line says so instead.
-            if isGuide(window) { return "panel" }
-            // With a sheet or a popover open, that window is key in place of its parent.
-            return "\(window.isKeyWindow || attachedWindows(window).contains(where: \.isKeyWindow))"
         }
 
         private static func isGuide(_ window: NSWindow) -> Bool {

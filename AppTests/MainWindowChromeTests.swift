@@ -6,11 +6,11 @@ import Testing
 @testable import Halo
 
 /// A main window state the chrome is checked in: the empty shipping window, the fixture library (registry with
-/// Notes) in Home Timeline, Home List, Home Calendar Week and Month and Trash (add-library-views D15, K2), and
-/// Dictations' owner views: the list as the section root, the library's no-match results over it, and a pushed
-/// detail (D18).
+/// Notes) in Home Timeline, Home List and Trash (add-library-views D15, K2), and Dictations' owner views: the list as
+/// the section root, the library's no-match results over it, and a pushed detail (D18). The Calendar section has its
+/// own case per `CalendarViewKind` (`calendarGroundSpansWindow`).
 enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
-    case empty, homeTimeline, homeList, homeCalendarWeek, homeCalendarMonth, trash, dictationsList
+    case empty, homeTimeline, homeList, trash, dictationsList
     case dictationsNoMatches, dictationsDetail
 
     var testDescription: String { rawValue }
@@ -20,8 +20,6 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         case .empty: LibraryWindowState()
         case .homeTimeline: LibraryFixtures.state(mode: .timeline)
         case .homeList: LibraryFixtures.state(mode: .list)
-        case .homeCalendarWeek: LibraryFixtures.state(mode: .calendar, period: .week)
-        case .homeCalendarMonth: LibraryFixtures.state(mode: .calendar, period: .month)
         case .trash: LibraryFixtures.state(destination: .section(.trash), mode: .list)
         case .dictationsList, .dictationsNoMatches, .dictationsDetail:
             DictationsFixtures.windowState(sample)
@@ -33,7 +31,7 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         switch self {
         case .dictationsList, .dictationsNoMatches, .dictationsDetail:
             LibraryOwnerViews.fixed(DictationsFixtures.state(sample))
-        case .empty, .homeTimeline, .homeList, .homeCalendarWeek, .homeCalendarMonth, .trash:
+        case .empty, .homeTimeline, .homeList, .trash:
             { _ in nil }
         }
     }
@@ -45,10 +43,6 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         default: .list
         }
     }
-
-    /// Where the column check runs, as a fraction of the way from the sidebar to the trailing toolbar items. The
-    /// Calendar header holds its controls on the trailing side, so its column is sampled in the middle.
-    var columnFraction: CGFloat { self == .homeCalendarWeek || self == .homeCalendarMonth ? 0.5 : 1 }
 }
 
 /// The main window's chrome as a whole window: the detail runs under the floating sidebar and the toolbar, with no
@@ -97,6 +91,33 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         )
     }
 
+    /// Calendar's views share one ground scroll view that runs under the sidebar and the toolbar; the grid's own
+    /// scroll views sit inside it.
+    @Test(arguments: CalendarViewKind.allCases)
+    func calendarGroundSpansWindow(_ view: CalendarViewKind) async throws {
+        let calendar = CalendarSectionHarness()
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model, calendar: calendar.section)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        calendar.section.showView(view)
+        model.state.select(.section(.calendar))
+        window.orderFront(nil)
+        let content = try #require(window.contentView)
+        let sidebar = sidebarScrollViews(in: window)
+        #expect(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return descendants(of: content).compactMap { $0 as? NSScrollView }.contains { scroll in
+                    let frame = scroll.convert(scroll.bounds, to: nil)
+                    return !sidebar.contains { $0 === scroll } && abs(frame.minX - content.bounds.minX) <= 0.5
+                        && abs(frame.minY - content.bounds.minY) <= 0.5
+                        && abs(frame.maxY - content.bounds.maxY) <= 0.5
+                }
+            }, "no scroll view of \(view) fills the column")
+    }
+
     @Test(
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
         .timeLimit(.minutes(1)),
@@ -131,14 +152,16 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         let trailingItems = items.map(\.minX).filter { $0 > width / 2 }
         #expect(!trailingItems.isEmpty, "no trailing toolbar item found")
         let trailingX = min(width, trailingItems.min() ?? width) - 2 * inset
-        // A middle column also runs clear of the leading items (the mode picker and the title).
-        let leadingX = max(sidebarMaxX + 2, items.map(\.maxX).filter { $0 <= width / 2 }.max() ?? 0)
-        let columnStart = chrome.columnFraction < 1 ? leadingX : sidebarMaxX + 2
-        let columnPoint = columnStart + (trailingX - columnStart) * chrome.columnFraction
-        let columnX = px(columnPoint)
+        let columnX = px(trailingX)
         let rowEndX = px(trailingX)
         var samples: [(check: String, x: Int, y: Int)] = []
-        for y in px(6)...px(toolbarHeight + 24) { samples.append(("column", columnX, y)) }
+        // A control the column crosses (Home's mode picker, whose selected List segment is now its last) is a control
+        // on the ground, not the ground: its frame and glass are skipped.
+        let controls = items.map { $0.insetBy(dx: -4, dy: -4) }
+        for y in px(6)...px(toolbarHeight + 24) {
+            let point = CGPoint(x: CGFloat(columnX) / scale, y: window.frame.height - CGFloat(y) / scale)
+            if !controls.contains(where: { $0.contains(point) }) { samples.append(("column", columnX, y)) }
+        }
         for x in px(sidebarMaxX + 2)...rowEndX { samples.append(("row", x, px(6))) }
         let cornerRows = Array(px(6)...px(14)) + Array(px(toolbarHeight - 4)...px(toolbarHeight + 24))
         for x in px(sidebarMaxX + 2)...px(sidebarMaxX + 6) {
@@ -171,44 +194,6 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
                 """
             )
             return
-        }
-    }
-
-    /// Calendar fills the column (library-navigation "Calendar fills the column"): the rule that closes the week
-    /// columns and the month grid sits within the content inset of the column's bottom, in the middle of the column.
-    @Test(
-        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
-        .timeLimit(.minutes(1)),
-        arguments: [ChromeCase.homeCalendarWeek, .homeCalendarMonth]
-    )
-    func calendarReachesTheColumnBottom(_ chrome: ChromeCase) async throws {
-        let window = MainWindowController.makeWindow(state: chrome.state, ownerView: chrome.ownerView)
-        defer { window.close() }
-        window.appearance = NSAppearance(named: .aqua)
-        window.center()
-        window.orderFront(nil)
-        try await Task.sleep(for: .seconds(1.5))
-        guard let image = try await captureForCheck(window) else { return }
-        let bitmap = NSBitmapImageRep(cgImage: image)
-        let scale = window.backingScaleFactor
-        func px(_ points: CGFloat) -> Int { Int((points * scale).rounded(.down)) }
-        let sidebarMaxX = try #require(
-            sidebarScrollViews(in: window).map { $0.convert($0.bounds, to: nil).maxX }.max(),
-            "no sidebar scroll view found"
-        )
-        let x = px(sidebarMaxX + (window.frame.width - sidebarMaxX) / 2)
-        let bottom = window.frame.height - HaloTokens.Layout.contentInset
-        let token = HaloTokens.Color.ground.value(for: .aqua)
-        let ground = RGBA(r: Int(token >> 16 & 0xff), g: Int(token >> 8 & 0xff), b: Int(token & 0xff), a: 255)
-        if isBlack(rgba(bitmap, x, px(window.frame.height / 2))) {
-            Issue.record("capture is blank; the GUI session must be awake and unlocked")
-            return
-        }
-        let band = px(bottom - 6)...px(bottom + 2)
-        let rule = band.contains { !rgba(bitmap, x, $0).matches(ground, within: 4) }
-        if !rule {
-            let saved = save(image, "calendar-\(chrome.rawValue)")
-            Issue.record("no rule within the content inset of the column bottom (\(chrome.rawValue)); capture \(saved)")
         }
     }
 

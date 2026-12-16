@@ -504,9 +504,10 @@ private final class GuardState: Sendable {
         HaloLog.models.notice("\(id, privacy: .public) \(Self.logName(state), privacy: .public)")
     }
 
-    /// The state name, and for a failure its case with the repository-relative path, the byte counts, or the
-    /// error description with the home folder shown as `~` (no token is ever sent, so none can appear).
-    private static func logName(_ state: ModelReadiness) -> String {
+    /// The state name, and for a failure its case with the repository-relative path or the error description with
+    /// the home folder shown as `~` (no token is ever sent, so none can appear). A space failure logs no byte counts:
+    /// the free space on the volume is a fact about the Mac that the Privacy Policy says Halo never stores.
+    static func logName(_ state: ModelReadiness) -> String {
         switch state {
         case .missing: "missing"
         case .queued(let position): "queued \(position)"
@@ -515,8 +516,7 @@ private final class GuardState: Sendable {
         case .verifying: "verifying"
         case .ready: "ready"
         case .failed(.integrity(let error)): "failed integrity \(error)"
-        case .failed(.insufficientSpace(let required, let available)):
-            "failed insufficientSpace required \(required) available \(available)"
+        case .failed(.insufficientSpace): "failed insufficientSpace"
         case .failed(.offline): "failed offline"
         case .failed(.download(let description)): "failed download \(homeAbbreviated(description))"
         case .failed(.fileSystem(let description)): "failed fileSystem \(homeAbbreviated(description))"

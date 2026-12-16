@@ -12,7 +12,7 @@
         )
 
         private func entries(_ names: String...) -> [WindowSnapshot.Entry] {
-            names.map { name in (name: name, make: { @MainActor in NSWindow() }) }
+            names.map { name in WindowSnapshot.Entry(name: name, make: { @MainActor in NSWindow() }) }
         }
 
         @Test func noFilterArgumentSelectsEverything() throws {

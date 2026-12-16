@@ -18,11 +18,13 @@ import Testing
     private let v6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     private let v8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
     private let trashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
-    /// `migrationIdentifiers()` reads registration order (`ORDER BY rowid`). `v12-trash` registers after
-    /// `v8-speech-timing`.
+    private let fieldGroupsDigest = "3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9"
+    private let dictationPrecisionDigest = "8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116"
+    /// `migrationIdentifiers()` reads them in the order they were applied: the v1 train's registration order.
     private let identifiers = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
-        "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing", "v12-trash",
+        "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing", "v9-dictionary-snippet-trash",
+        "v10-dictation-field-groups", "v11-dictation-start-precision", "v12-trash",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -88,14 +90,29 @@ import Testing
                 .map { row in row.databaseValues.map(\.description) }
         }
         // v5 appends corrected_text, v6-retry-previous the five previous_* columns (0 for
-        // previous_ai_edit_undone), and v8-speech-timing five nullable timing columns. Every v3 column is unchanged.
+        // previous_ai_edit_undone), v8-speech-timing five nullable timing columns, then
+        // field_group_id (NULL) and created_at_fraction (0). Every v3 column is unchanged.
         let v3Row = try #require(before)
         let v6Row = try #require(after)
         #expect(Array(v6Row.prefix(v3Row.count)) == v3Row)
+        let extra = Array(v6Row.dropFirst(v3Row.count))
         #expect(
-            Array(v6Row.dropFirst(v3Row.count)) == [
+            Array(extra.prefix(11)) == [
                 "NULL", "NULL", "NULL", "NULL", "0", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL",
             ])
+        #expect(extra.count == 14)
+        #expect(extra.last == "NULL")
+        let (group, fraction) = try await store.withDatabase { db -> (String?, Double) in
+            let added = try #require(
+                try Row.fetchOne(
+                    db, sql: "SELECT field_group_id, created_at_fraction FROM dictation WHERE id = ?",
+                    arguments: [id]))
+            let group: String? = added["field_group_id"]
+            let fraction: Double = added["created_at_fraction"]
+            return (group, fraction)
+        }
+        #expect(group == nil)
+        #expect(fraction == 0)
         let record = try #require(try await store.meeting(id: meeting))
         #expect(record.state == .done)
         #expect(record.title == "Before meetings")
@@ -284,6 +301,124 @@ import Testing
         #expect(try await store.migrationIdentifiers() == identifiers)
         let meeting = try await store.insertMeeting(title: "After", createdAt: Date())
         #expect(try await store.meeting(id: meeting)?.state == .done)
+        await store.close()
+    }
+
+    @Test func dictationGroupingAndPrecisionMigrationsMatchTheirPins() throws {
+        let files = [
+            ("v10-dictation-field-groups", fieldGroupsDigest),
+            ("v11-dictation-start-precision", dictationPrecisionDigest),
+        ]
+        for (name, pin) in files {
+            let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/\(name).sql")
+            let hash = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+            #expect(hash == pin)
+        }
+    }
+
+    @Test func v10TiesKeepTheirOrderAlongsidePreciseNewStarts() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v10-dictation-field-groups")
+        try await old.open()
+        let second = floor(Date().timeIntervalSinceReferenceDate)
+        let base = Date(timeIntervalSinceReferenceDate: second)
+        var oldIDs: [String] = []
+        for offset in [0.2, 0.8] {
+            let id = try await old.insertDictation(
+                rawText: "original", cleanedText: nil, bundleID: nil, createdAt: base.addingTimeInterval(offset))
+            oldIDs.append(id)
+        }
+        let group = UUID()
+        for id in oldIDs {
+            try await old.setDictationOutcome(id: try #require(UUID(uuidString: id)), .inserted, fieldGroupID: group)
+        }
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        let exact = try await store.insertDictation(rawText: "exact", cleanedText: nil, bundleID: nil, createdAt: base)
+        // The largest representable instant in this second must still use its original whole-second bucket.
+        let lastInstant = Date(timeIntervalSinceReferenceDate: (second + 1).nextDown)
+        let newest = try await store.insertDictation(
+            rawText: "precise", cleanedText: nil, bundleID: nil, createdAt: lastInstant)
+        let stamp = try await store.withDatabase { db in
+            try String.fetchOne(db, sql: "SELECT created_at FROM dictation WHERE id = ?", arguments: [newest])
+        }
+        #expect(stamp == StoreTime.string(from: base))
+        await store.close()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let rows = try await store.dictationSummaries(before: nil, limit: 10)
+        let expectedIDs = [newest] + (oldIDs + [exact]).sorted(by: >)
+        #expect(rows.map(\.id) == expectedIDs)
+        #expect(rows.map(\.createdAt) == [lastInstant, base, base, base])
+        #expect(try await store.dictation(id: newest)?.createdAt == lastInstant)
+        // The library's own list (Home and the List mode) shows the same order and instants.
+        let library = try await store.libraryRows(.dictation)
+        #expect(library.map(\.id) == rows.map(\.id) && library.map(\.createdAt) == rows.map(\.createdAt))
+        #expect(rows.filter { oldIDs.contains($0.id) }.allSatisfy { $0.fieldGroupID == group })
+        for (index, row) in rows.enumerated() {
+            let next = try await store.dictationSummaries(before: row, limit: 1)
+            #expect(next == Array(rows.dropFirst(index + 1).prefix(1)))
+        }
+    }
+
+    /// Earlier development builds applied v10 and v11 before `v6-retry-previous` existed. Such a library gains v6
+    /// through the dictionary trash migration on its next open and keeps its groups, its exact starts and its search.
+    @Test func aLibraryGroupedBeforeV6GainsTheRetryColumns() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        await fixture.keys.saveDatabaseKey(key)
+        await fixture.keys.saveAudioKey(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true)
+        let folder = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations")
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in try db.useRawKey(key) }
+        let pool = try DatabasePool(path: fixture.databaseURL.path, configuration: configuration)
+        var migrator = DatabaseMigrator()
+        // Development builds applied v10 and v11 before v6, and before Ask, meetings and notes.
+        let applied = [
+            "v1", "v2", "v3", "v4-library-views", "v5-personalization",
+            "v10-dictation-field-groups", "v11-dictation-start-precision",
+        ]
+        let gained = [
+            "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
+            "v9-dictionary-snippet-trash", "v12-trash",
+        ]
+        for name in applied {
+            let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)
+            migrator.registerMigration(name) { db in try db.execute(sql: sql) }
+        }
+        try migrator.migrate(pool)
+        let group = UUID().uuidString.lowercased()
+        let second = StoreTime.string(from: Date())
+        try await pool.write { db in
+            for (id, fraction) in [("a", 0.75), ("b", 0.25)] {
+                try db.execute(
+                    sql: """
+                        INSERT INTO dictation (
+                          id, created_at, created_at_fraction, expires_at, raw_text, outcome, field_group_id
+                        ) VALUES (?, ?, ?, ?, 'grouped early', 'inserted', ?)
+                        """,
+                    arguments: [id, second, fraction, StoreTime.forever, group])
+            }
+        }
+        try pool.close()
+
+        let store = fixture.store()
+        try await store.open()
+        let receipts = try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(receipts == applied + gained)
+        #expect(try await store.migrationIdentifiers() == applied + gained)
+        let rows = try await store.dictationSummaries(before: nil, limit: 10)
+        #expect(rows.map(\.id) == ["a", "b"])
+        #expect(rows.allSatisfy { $0.fieldGroupID?.uuidString.lowercased() == group })
+        #expect(try await store.search(.dictation, query: "grouped").sorted() == ["a", "b"])
+        #expect(try await store.dictation(id: "a")?.previousText == nil)
         await store.close()
     }
 
@@ -518,11 +653,12 @@ import Testing
         #expect(hash == trashDigest)
     }
 
-    /// A v5 library gains `trashed_at` (NULL for every dictation, so nothing is in Trash) and the purge trigger.
-    @Test func aV5DictationGainsTrashOutOfTrash() async throws {
+    /// A v5 or v11 library gains `trashed_at` (NULL for every dictation, so nothing is in Trash) and the purge trigger.
+    @Test(arguments: ["v5-personalization", "v11-dictation-start-precision"])
+    func aDictationGainsTrashOutOfTrash(target: String) async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
-        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: target)
         try await old.open()
         let id = try await old.insertDictation(
             rawText: "before trash", cleanedText: nil, bundleID: nil, createdAt: Date())
@@ -761,16 +897,30 @@ import Testing
             rawText: "a rough transcript", cleanedText: "A cleaned transcript.", bundleID: "com.apple.Notes",
             createdAt: Date())
         try await old.setCorrectedText(id: dictationID, text: "The synthetic blueshift dictation.")
-        _ = try await old.addWord(term: "Halocline", aliases: ["halo cline"], starred: true)
-        _ = try await old.addSnippet(trigger: "fixture signoff", expansion: "Thanks from the migration fixture.")
+        // v5 has no trashed_at. The current dictionary API writes that column, so this fixture inserts the v5 rows.
+        let stamp = StoreTime.string(from: Date())
+        try await old.withWrite { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO dictionary_entry (id, term, folded, source, starred, created_at)
+                    VALUES ('entry-halocline', 'Halocline', ?, 'manual', 1, ?)
+                    """,
+                arguments: [TermFold.key("Halocline"), stamp])
+            try db.execute(
+                sql: """
+                    INSERT INTO dictionary_alias (id, entry_id, text, folded, source, last_seen_at)
+                    VALUES ('alias-halocline', 'entry-halocline', 'halo cline', ?, 'manual', ?)
+                    """,
+                arguments: [TermFold.key("halo cline"), stamp])
+            try db.execute(
+                sql: """
+                    INSERT INTO snippet (id, trigger_phrase, folded, expansion, created_at, updated_at)
+                    VALUES ('snippet-signoff', 'fixture signoff', ?, 'Thanks from the migration fixture.', ?, ?)
+                    """,
+                arguments: [SnippetFold.key("fixture signoff"), stamp, stamp])
+        }
         let meetingID = try await old.insertMeeting(title: "Planning session", createdAt: Date())
         let dictation = try #require(try await old.dictation(id: dictationID))
-        let dictionary = try await old.dictionaryEntries()
-        let aliases = try await old.aliases()
-        let snippets = try await old.snippets()
-        try #require(dictionary.count == 1)
-        try #require(aliases.count == 1)
-        try #require(snippets.count == 1)
         #expect(try await old.search(.dictation, query: "blueshift") == [dictationID])
         await old.close()
 
@@ -781,6 +931,12 @@ import Testing
         let upgraded = fixture.store()
         try await upgraded.open()
         #expect(try await upgraded.migrationIdentifiers() == identifiers)
+        let dictionary = try await upgraded.dictionaryEntries()
+        let aliases = try await upgraded.aliases()
+        let snippets = try await upgraded.snippets()
+        #expect(dictionary.map(\.term) == ["Halocline"])
+        #expect(aliases.map(\.text) == ["halo cline"])
+        #expect(snippets.map(\.trigger) == ["fixture signoff"])
         #expect(try await upgraded.search(.meeting, query: "planning") == [meetingID])
         let meeting = try #require(try await upgraded.meeting(id: meetingID))
         #expect(meeting.title == "Planning session")
@@ -883,6 +1039,10 @@ import Testing
         let second = fixture.store()
         try await second.open()
         #expect(try await second.migrationIdentifiers() == identifiers)
+        let appliedOrder = try await second.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(appliedOrder == identifiers)
         #expect(try await second.dictationRawText(id: id) == "once")
         let count = try await second.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation")

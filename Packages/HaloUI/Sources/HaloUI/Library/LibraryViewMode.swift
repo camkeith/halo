@@ -32,11 +32,13 @@ public enum LibraryViewMode: String, CaseIterable, Hashable, Sendable {
     /// The digit of the mode's Option-Command chord.
     public var menuDigit: Int { Self.allCases.firstIndex(of: self)! + 1 }
 
-    /// The D4 applicability table, restricted to what this change ships.
+    /// The D4 applicability table, restricted to what this build ships. Home's and Meetings' Calendar mode retired
+    /// when Calendar became its own section, which draws its own views and offers no library mode
+    /// (add-calendar-views D2). The `calendar` case stays so Board and Graph keep their digits.
     public static func modes(for section: LibrarySection) -> [LibraryViewMode] {
         switch section {
-        case .home, .meetings: [.timeline, .list, .calendar]
-        case .notes, .dictations: [.timeline, .list]
+        case .home, .meetings, .notes, .dictations: [.timeline, .list]
+        case .calendar: []
         default: [.list]
         }
     }

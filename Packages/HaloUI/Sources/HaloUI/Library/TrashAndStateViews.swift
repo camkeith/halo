@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// Chats and dictations say Put Back. Notes and meetings say Restore.
-private func trashRestoreTitle(_ rows: [TrashRowState]) -> String {
-    rows.allSatisfy { $0.kind == .chat || $0.kind == .dictation } ? "Put Back" : "Restore"
-}
-
 /// Trash: newest trash first, the title over the kind, "Trashed <date>" and when Halo erases the item. A meeting keeps
 /// its audio in Trash and Restore returns it (add-meeting-capture D6).
 /// Restore, Delete Now… and Empty Trash… from the context menu; Restore and Empty Trash… from the toolbar; Delete
@@ -14,6 +9,11 @@ struct TrashView: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
     @State private var hoveredRowID: String?
+
+    static func restoreTitle(_ rows: [TrashRowState]) -> String {
+        guard !rows.isEmpty else { return "Restore" }
+        return rows.allSatisfy(\.kind.usesPutBack) ? "Put Back" : "Restore"
+    }
 
     var body: some View {
         let rows = state.trashRows
@@ -36,7 +36,7 @@ struct TrashView: View {
             .contextMenu(forSelectionType: String.self) { ids in
                 let rows = state.restorableTrashRows(in: ids)
                 if !rows.isEmpty {
-                    Button(trashRestoreTitle(rows)) { actions.restore(rows.map(\.id)) }
+                    Button(Self.restoreTitle(rows)) { actions.restore(rows.map(\.id)) }
                 }
                 if rows.count == 1, let row = rows.first {
                     Button("Delete Now…") { state.alert = .deleteNow(id: row.itemID, kind: row.kind) }
@@ -69,7 +69,7 @@ struct TrashToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         let rows = state.restorableTrashRows(in: state.selection)
-        let restoreTitle = trashRestoreTitle(rows)
+        let restoreTitle = TrashView.restoreTitle(rows)
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 actions.restore(rows.map(\.id))
@@ -229,8 +229,8 @@ struct LibraryItemView: View {
                     }
                     .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: copied)
                 }
-                .accessibilityLabel("Copy")
-                .help("Copy")
+                .accessibilityLabel(copied ? DictationsCopy.copied : DictationsCopy.copy)
+                .help(DictationsCopy.copy)
                 .disabled(text == nil)
             }
         }

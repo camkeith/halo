@@ -78,9 +78,13 @@ public struct ShortcutEntry: Equatable, Sendable {
 /// menus, the palette hints, the collision test and the dictation recorder's refusal.
 public enum LibraryShortcuts {
     static let owner = "add-library-views"
+    static let calendarOwner = "add-calendar-views"
+    static let calendarEditing = "add-calendar-editing"
 
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
+    public static let goToDate = KeyChord("t", [.shift, .command])
+    public static let refreshCalendars = KeyChord("r", .command)
     public static let back = KeyChord("[", .command)
     public static let askAboutThis = KeyChord("j", .command)
     public static let copyAnswer = KeyChord("c", [.shift, .command])
@@ -100,6 +104,22 @@ public enum LibraryShortcuts {
     /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
     /// Selection for Find does not hold the chord here.
     public static let correctDictation = KeyChord("e", .command)
+    public static let calendarGetInfo = KeyChord("i", .command)
+    public static let previousPeriod = KeyChord(KeyChord.leftArrow, .command)
+    public static let nextPeriod = KeyChord(KeyChord.rightArrow, .command)
+    /// ⌃⌘, beside the ⌃⌘ digits that choose a view: ⌥⌘← and ⌥⌘→ are the transcript player's skips (add-transcript-player D13).
+    public static let previousDay = KeyChord(KeyChord.leftArrow, [.control, .command])
+    public static let nextDay = KeyChord(KeyChord.rightArrow, [.control, .command])
+    public static let zoomIn = KeyChord("+", .command)
+    /// The unshifted key under "+", so Command-= zooms in on a US layout as it does in Calendar.
+    public static let zoomInUnshifted = KeyChord("=", .command)
+    public static let zoomOut = KeyChord("-", .command)
+
+    /// Control-Command-1 to Control-Command-4: Day, Week, Month and Year while Calendar shows (D20).
+    public static func calendarView(index: Int) -> KeyChord { KeyChord(String(index), [.control, .command]) }
+
+    /// D, W, M and Y in the calendar view (D20).
+    public static let calendarViewKeys = ["d", "w", "m", "y"]
 
     /// The Controls menu (add-transcript-player D13). The skips take Option-Command because Command-arrows are
     /// add-time-views'. Play or Pause has no menu chord: Space stays with the views (the list, the reading text and
@@ -137,12 +157,45 @@ public enum LibraryShortcuts {
         }
         for mode in LibraryViewMode.allCases {
             switch mode {
-            case .timeline, .list, .calendar: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
+            case .timeline, .list: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
+            case .calendar:
+                // Home's Calendar mode retired; the digit stays taken so it is not reused by accident.
+                add(Self.viewMode(mode), "View as Calendar, retired by add-calendar-views", calendarOwner, .reserved)
             case .board: add(Self.viewMode(mode), "View as Board", "add-meeting-notes", .reserved)
             case .graph: add(Self.viewMode(mode), "View as Graph", "add-graph-view", .reserved)
             }
         }
         add(searchLibrary, "Search Library", owner, .bound)
+        if registry.visibleSections.contains(.calendar) {
+            add(goToDate, "Go to Date", calendarOwner, .bound)
+            add(refreshCalendars, "Refresh Calendars", calendarOwner, .bound)
+            add(calendarGetInfo, "Get Info", calendarOwner, .bound)
+            for (index, name) in ["Day", "Week", "Month", "Year"].enumerated() {
+                add(calendarView(index: index + 1), name, calendarOwner, .bound)
+            }
+            add(previousPeriod, "Previous Period", calendarOwner, .bound)
+            add(nextPeriod, "Next Period", calendarOwner, .bound)
+            add(previousDay, "Previous Day", calendarOwner, .bound)
+            add(nextDay, "Next Day", calendarOwner, .bound)
+            add(zoomIn, "Zoom In", calendarOwner, .bound)
+            add(zoomInUnshifted, "Zoom In", calendarOwner, .bound)
+            add(zoomOut, "Zoom Out", calendarOwner, .bound)
+            add(KeyChord("t", []), "Go to Today", calendarOwner, .bound, .view)
+            for (key, name) in zip(calendarViewKeys, ["Day", "Week", "Month", "Year"]) {
+                add(KeyChord(key, []), "\(name) View", calendarOwner, .bound, .view)
+            }
+            // Calendar's write chords, kept free for the change that edits events (D20). New Event takes
+            // Shift-Option-Command-N because Ask's New Chat binds Option-Command-N.
+            add(KeyChord("n", [.shift, .option, .command]), "New Event", calendarEditing, .reserved)
+            add(KeyChord("d", .command), "Duplicate Event", calendarEditing, .reserved)
+            for (arrow, name) in [
+                (KeyChord.upArrow, "Earlier"), (KeyChord.downArrow, "Later"), (KeyChord.leftArrow, "a Day Back"),
+                (KeyChord.rightArrow, "a Day On"),
+            ] {
+                add(KeyChord(arrow, [.control, .option]), "Move Event \(name)", calendarEditing, .reserved)
+            }
+            add(KeyChord(KeyChord.deleteKey, []), "Delete Event", calendarEditing, .reserved, .view)
+        }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)
         add(copy, "Copy", owner, .bound)
@@ -181,16 +234,18 @@ public enum LibraryShortcuts {
         add(NoteShortcuts.findNext, "Find Next", editor, notes)
         add(NoteShortcuts.findPrevious, "Find Previous", editor, notes)
         add(NoteShortcuts.bold, "Bold", editor, notes)
-        add(NoteShortcuts.italic, "Italic", editor, notes)
         add(NoteShortcuts.strikethrough, "Strikethrough", editor, notes)
         add(NoteShortcuts.highlight, "Highlight", editor, notes)
         add(NoteShortcuts.readingView, "Reading View", editor, notes)
         add(NoteShortcuts.inspector, "Show Inspector", editor, notes)
-        // A note's text view answers the size actions; add-time-views' views answer the same keys as Zoom In and
-        // Zoom Out through the responder chain (D5), so one menu item serves both.
-        add(NoteShortcuts.bigger, "Bigger, or Zoom In in time views", editor, notes)
-        add(NoteShortcuts.smaller, "Smaller, or Zoom Out in time views", editor, notes)
         add(NoteShortcuts.actualSize, "Actual Size", editor, notes)
+        // Calendar binds ⌘I as Get Info and ⌘+ ⌘− as Zoom, one row each (noChordAppearsTwice). Without Calendar
+        // the editor owns them. The text view answers the keys when Calendar's items are disabled (D5).
+        if !registry.visibleSections.contains(.calendar) {
+            add(NoteShortcuts.italic, "Italic", editor, notes)
+            add(NoteShortcuts.bigger, "Bigger, or Zoom In in time views", editor, notes)
+            add(NoteShortcuts.smaller, "Smaller, or Zoom Out in time views", editor, notes)
+        }
         for digit in 1...4 {
             add(KeyChord(String(digit), [.control, .option]), "Inspector tab \(digit)", editor, notes, .view)
         }
@@ -221,9 +276,13 @@ public enum LibraryShortcuts {
         add(KeyChord("h", [.control, .shift, .command]), "Hide While Presenting", "improve-notch-island", .global)
 
         // Reserved by planned changes (synthesis 5.5).
-        add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)
-        add(KeyChord(KeyChord.leftArrow, .command), "Previous Period", "add-time-views", .reserved)
-        add(KeyChord(KeyChord.rightArrow, .command), "Next Period", "add-time-views", .reserved)
+        // Calendar binds the period chords (D20). Without it they stay add-time-views'. ⌘+ and ⌘− are the note
+        // editor's until Calendar binds them as Zoom. Go to Date is Shift-Command-T, so Control-Command-G is not
+        // reserved. New Note, Today, Find, Save Version and Show Inspector are added above with the note chords.
+        if !registry.visibleSections.contains(.calendar) {
+            add(previousPeriod, "Previous Period", "add-time-views", .reserved)
+            add(nextPeriod, "Next Period", "add-time-views", .reserved)
+        }
         add(KeyChord("t", [.control, .command]), "Show Timeline Strip", "add-time-views", .reserved)
         add(KeyChord("n", [.shift, .command]), "New Meeting Note", "add-meeting-capture", .reserved)
         add(KeyChord("p", [.option, .command]), "Pause or Resume Recording", "add-meeting-capture", .reserved)

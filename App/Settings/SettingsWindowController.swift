@@ -9,13 +9,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Dictionary, Snippets, Ask and Meetings with a library, Notes, Models, Privacy,
-/// Advanced, About), opening on Dictation. Titled with the selected pane's name, closable, not resizable, full-size
-/// content, at the token size (add-personalization D16, add-notes-editor D21). Each pane owns one scroll view (a
-/// grouped form, or the Dictionary and Snippets tables) and paints `ground` under the toolbar. Changes write settings
-/// at once; dictionary and snippet edits are journaled and undone through the window's undo manager. The Microphone
-/// meter runs its own capture only while the window is key and shows the Dictation pane (the only pane that draws
-/// it), Microphone is allowed and no dictation runs.
+/// data today (General, Dictation, Calendar, Dictionary, Snippets, Ask, Meetings with a library, Notes, Models,
+/// Privacy, Advanced, About), opening on Dictation. Titled with the selected pane's name, closable, not resizable,
+/// full-size content, at the token size (add-personalization D16, add-calendar-views, add-notes-editor D21). Each pane
+/// owns one scroll view (a grouped form, or the Dictionary and Snippets tables) and paints `ground` under the
+/// toolbar. Changes write settings at once; dictionary and snippet edits are journaled and undone through the
+/// window's undo manager. The Microphone meter runs its own capture only while the window is key and shows the
+/// Dictation pane (the only pane that draws it), Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
@@ -26,6 +26,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// The dictionary and snippets once the library is open; nil before, or while it is locked.
         var personalStore: @MainActor () -> PersonalizationStore?
         var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
+        var postTrashNotice:
+            @MainActor (_ key: String, _ title: String, _ undo: @escaping @MainActor () -> Bool) ->
+                Void = { _, _, _ in }
+        var retireTrashNotice: @MainActor (String) -> Void = { _ in }
+        var reloadLibrary: @MainActor () -> Void = {}
         /// The common-word answers for the Dictionary pane's sounds-like note (D5).
         var commonWords: SpellCheckerCommonWords
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
@@ -77,6 +82,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        var onboardingInstalls: OnboardingInstalls? = nil
         var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
@@ -86,6 +92,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Finds the "Keep my wording in" apps.
         var apps: AppLookup
         var lowPower: LowPowerState
+        var calendar: CalendarSection? = nil
         /// Settings › Meetings and Privacy's meeting rows (add-meeting-capture D17); nil until the library opens
         /// meetings, and in tests that do not need them.
         var meetings: MeetingsSources? = nil
@@ -114,6 +121,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     static var contentSize: NSSize {
         NSSize(width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight)
+    }
+
+    /// Removes downloaded models and marks each as removed, so the launch resume does not download it again.
+    static func removeModels(
+        _ ids: [ModelSpec.ID], using installs: OnboardingInstalls?, coordinator: (any ModelInstalling)?
+    ) async {
+        // Withhold the entire batch before a deletion can yield to the running install sequence.
+        for id in ids { installs?.skip(id) }
+        guard let remover = installs?.installer ?? coordinator else { return }
+        for id in ids { await remover.remove(id) }
     }
 
     /// A window over the panes; the live window, the snapshot fixtures and tests use it. `selectedIndex` 1 is Dictation.
@@ -203,12 +220,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 downloadBoosting: { coordinator?.requestDownload(boosting) },
                 cancelBoosting: { coordinator?.cancel(boosting) },
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
-                postOutcome: sources.postPaneOutcome))
+                postOutcome: sources.postPaneOutcome, postTrashNotice: sources.postTrashNotice,
+                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(
                 store: sources.personalStore,
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) },
-                postOutcome: sources.postPaneOutcome))
+                postOutcome: sources.postPaneOutcome, postTrashNotice: sources.postTrashNotice,
+                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary))
         dictionary.undoManager = undoManager
         snippets.undoManager = undoManager
     }
@@ -351,6 +370,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let ask = sources.ask {
             let host = AskSettingsHost(sources: ask, undoManager: undoManager)
             panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(host)), at: 4)
+        }
+        // Calendar after Dictation (add-calendar-views D21), inserted after Ask so Ask stays after Snippets.
+        if let calendar = sources.calendar {
+            panes.insert(
+                Tab(label: "Calendar", symbol: "calendar", view: AnyView(CalendarSettingsPane(section: calendar))),
+                at: 2)
         }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
@@ -733,7 +758,7 @@ private struct DictationHost: View {
     }
 
     var body: some View {
-        let inputs = Self.withReduceMotion(live.reduceMotion) {
+        var inputs = Self.withReduceMotion(live.reduceMotion) {
             SettingsInputs(
                 settings: sources.settings, personalization: sources.personalization, report: sources.report(),
                 environment: live.environment,
@@ -745,6 +770,8 @@ private struct DictationHost: View {
                 lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
                 shortcuts: sources.shortcuts(), notchAvailable: IslandLiveLink.islandAvailable())
         }
+        // Read again when VoiceOver changes: that observation bumps `shortcutsRevision` (issue #134).
+        inputs.voiceOverRunning = NSWorkspace.shared.isVoiceOverEnabled
         let _ = live.shortcutsRevision
         var state = SettingsInputs.makeState(inputs)
         state.alsoAddToToday = sources.notes.dictationToToday
@@ -799,8 +826,10 @@ private struct ModelsHost: View {
                 modelDownloadsOffline: sources.network?.isOffline ?? false),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
-                // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
-                download: { sources.coordinator?.requestDownload($0) },
+                download: { id in
+                    sources.onboardingInstalls?.unskip(id)
+                    sources.coordinator?.requestDownload(id)
+                },
                 verify: { id in
                     let coordinator = sources.coordinator
                     Task { await coordinator?.verify(id) }
@@ -1009,11 +1038,15 @@ struct PrivacyHost: View {
                     // launch's resume until downloaded again.
                     sources.removeModels(ModelRegistry.all.map(\.id))
                     let coordinator = sources.coordinator
+                    let installs = sources.onboardingInstalls
                     let llm = sources.languageModels
-                    let specs = ModelRegistry.meetings + (llm?.specs ?? [])
-                    for spec in llm?.specs ?? [] { llm?.removing(spec.id) }
+                    let languageSpecs = llm?.specs ?? []
+                    for spec in languageSpecs { llm?.removing(spec.id) }
                     Task {
-                        for spec in specs { await coordinator?.remove(spec.id) }
+                        // Only the setup models join the launch resume, so only they are marked as removed.
+                        await SettingsWindowController.removeModels(
+                            ModelRegistry.all.map(\.id), using: installs, coordinator: coordinator)
+                        for spec in languageSpecs { await coordinator?.remove(spec.id) }
                     }
                 },
                 resetSettings: { sources.resetSettings() },

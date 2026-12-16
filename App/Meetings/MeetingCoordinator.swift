@@ -833,7 +833,9 @@ enum MeetingStartSource: Sendable, Equatable {
             onOpenSettings?()
             return true
         case .copyMessage:
-            return dependencies.pasteboard.copyPlain(MeetingNotice.consentMessage)
+            guard dependencies.pasteboard.copyPlain(MeetingNotice.consentMessage) else { return false }
+            dependencies.announcer.announceCopied()
+            return true
         case .record, .notNow, .resume, .delete, .open:
             return false
         }

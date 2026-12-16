@@ -171,6 +171,9 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var secureInput: Bool
     /// The app holding Secure Input; nil when unknown.
     public var secureInputApp: String?
+    /// VoiceOver is running. It reserves Control and Option, so status copy must not say that chord still works
+    /// (issue #134). The chosen key stays selected.
+    public var voiceOverRunning: Bool
 
     public var key: Key
     public var keyBehavior: KeyBehavior
@@ -265,6 +268,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         clipboardPolicySkip: Bool = false,
         secureInput: Bool = false,
         secureInputApp: String? = nil,
+        voiceOverRunning: Bool = false,
         key: Key = .fn,
         keyBehavior: KeyBehavior = .hold,
         controlOption: Bool = false,
@@ -302,6 +306,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.clipboardPolicySkip = clipboardPolicySkip
         self.secureInput = secureInput
         self.secureInputApp = secureInputApp
+        self.voiceOverRunning = voiceOverRunning
         self.key = key
         self.keyBehavior = keyBehavior
         self.controlOption = controlOption
@@ -391,10 +396,14 @@ public struct DictationSettingsViewState: Sendable, Equatable {
                     text: "macOS asks before apps read the clipboard, so Halo leaves your words on it after pasting."))
         }
         if secureInput {
+            // VoiceOver swallows Control and Option, so that chord does not still work. Fn, Right Option and
+            // Right Command do (issue #134). The chosen key stays selected.
+            let reserved = voiceOverRunning && key == .controlOption
+            let holding = reserved ? "" : "Holding \(name) still works; "
             rows.append(
                 StatusRow(
                     id: "secureInput", status: .attention,
-                    text: "\(secureInputApp ?? "An app") has secure input on. Holding \(name) still works; "
+                    text: "\(secureInputApp ?? "An app") has secure input on. \(holding)"
                         + "Halo won't type into password fields."))
         }
         return rows + cleanup.statusRows

@@ -24,6 +24,13 @@ import Observation
         /// The import file the user chose (an open panel on the Settings window), or nil.
         var chooseFile: @MainActor () async -> URL?
         var postOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
+        /// Undo toast for a bulk move to Trash. The closure runs the Settings window's Undo.
+        var postTrashNotice:
+            @MainActor (_ key: String, _ title: String, _ undo: @escaping @MainActor () -> Bool) ->
+                Void = { _, _, _ in }
+        var retireTrashNotice: @MainActor (String) -> Void = { _ in }
+        /// Trash in the main window reads the library again.
+        var reloadLibrary: @MainActor () -> Void = {}
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -284,12 +291,18 @@ import Observation
     // MARK: Undo
 
     /// The journal's Undo of one change set (Edit › Undo in the Settings window).
-    func undo(_ changeSetID: String) {
+    func undo(_ changeSetID: String, retiring trashNotice: String? = nil) {
         undoWork = Task {
+            var undone = false
             if let store = environment.store() {
-                if await !store.undo(changeSetID) { environment.postOutcome(.undoFailed(.words)) }
+                undone = await store.undo(changeSetID)
+                if !undone { environment.postOutcome(.undoFailed(.words)) }
             } else {
                 failure = Self.lockedFailure
+            }
+            if undone, let trashNotice {
+                environment.retireTrashNotice(trashNotice)
+                environment.reloadLibrary()
             }
             await reload()
         }
@@ -308,7 +321,20 @@ import Observation
         do {
             let id = try await store.edit(body)
             if let id, let messageKey {
-                PaneUndo.register(undoManager, messageKey: messageKey) { [weak self] in self?.undo(id) }
+                let notice = SettingsPaneOutcome.trashNotice(for: messageKey)
+                PaneUndo.register(undoManager, messageKey: messageKey) { [weak self] in
+                    self?.undo(id, retiring: notice?.key)
+                }
+                if let notice {
+                    environment.postTrashNotice(notice.key, notice.title) { [weak self] in
+                        guard let self, let manager = self.undoManager, manager.canUndo,
+                            manager.undoActionName == (ChangeMessage.undoName(forKey: messageKey) ?? "")
+                        else { return false }
+                        manager.undo()
+                        return true
+                    }
+                    environment.reloadLibrary()
+                }
             }
             await reload()
             return true

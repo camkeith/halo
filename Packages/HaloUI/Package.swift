@@ -20,7 +20,7 @@ let package = Package(
         ),
         .testTarget(
             name: "HaloUITests",
-            dependencies: ["HaloUI"],
+            dependencies: ["HaloUI", .product(name: "HaloCore", package: "HaloCore")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
     ]

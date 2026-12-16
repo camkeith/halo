@@ -385,9 +385,10 @@ struct DiagnosticsInputs: Equatable {
         case .paused(let completed, let total): "paused \(completed)/\(total)"
         case .verifying: "verifying"
         case .ready: "ready \(spec.revision.prefix(8))"
-        // The failure's kind only: a file system description can name a path.
+        // The failure's kind only: a file system description can name a path, and the byte counts of a space
+        // failure include the volume's free space, which the Privacy Policy says Halo never stores or copies out.
         case .failed(.integrity): "failed integrity"
-        case .failed(.insufficientSpace(let required, let available)): "failed space \(required)/\(available)"
+        case .failed(.insufficientSpace): "failed space"
         case .failed(.offline): "failed offline"
         case .failed(.download): "failed download"
         case .failed(.fileSystem): "failed fileSystem"

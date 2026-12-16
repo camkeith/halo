@@ -129,6 +129,9 @@ struct ShippingRelocationSource {
 
         let lease = try ShippingLibraryLease(library)
         let directory = library.fileDescriptor
+        // A closing pool can still truncate the WAL or finish a rollback journal after close returns.
+        // Snapshot the files only once that settles. A change after this returns is still a refusal.
+        try waitForStableFiles(in: directory)
         var files: [String] = []
         var snapshotInputs: [String: FileGeneration] = [:]
         var audioDirectories: [String: AudioDirectory] = [:]
@@ -161,8 +164,12 @@ struct ShippingRelocationSource {
                 var info = stat()
                 guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw StoreError.fileSystem }
                 guard info.st_mode & S_IFMT == S_IFDIR else { throw StoreError.invalidPath }
+            case "halo.db-journal":
+                // WAL mode does not relocate a rollback journal. A commit can leave one behind for a
+                // moment, still carrying its header. A journal that stays hot is a write still open.
+                guard try journalSettles(name, in: directory) else { throw StoreError.invalidPath }
             default:
-                throw StoreError.invalidPath
+                guard try nameDisappears(name, in: directory) else { throw StoreError.invalidPath }
             }
         }
         guard files.contains("halo.db") else { throw StoreError.invalidPath }
@@ -183,9 +190,12 @@ struct ShippingRelocationSource {
             let folders: [String: ShippingLibraryLease.Identity]
         }
         let root = lease.library.fileDescriptor
-        let transient = Set(["Exports.tmp", "halo.db-shm"])
+        let transient = Set(["Exports.tmp", "halo.db-shm", "halo.db-journal"])
         let included = Set(snapshotInputs.keys).union(audioDirectories.keys)
         guard Set(try Self.names(in: root)).subtracting(transient) == included else { throw StoreError.invalidPath }
+        // The name is transient only while it is a retired journal. A hot journal, a link, or a second
+        // name for the database means the directory changed after the inventory.
+        try refuseHotJournal()
         _ = try Self.fileGeneration(of: "halo.db-shm", in: root)
         var exports = stat()
         if fstatat(root, "Exports.tmp", &exports, AT_SYMLINK_NOFOLLOW) == 0 {
@@ -231,6 +241,7 @@ struct ShippingRelocationSource {
 
     /// Includes optional inputs that were absent at inventory. Legacy writer quiescence remains required.
     func validateSnapshotInputs() throws {
+        try refuseHotJournal()
         for name in ["halo.db", "halo.db-wal", "recovery.bin"] {
             let current = try Self.fileGeneration(of: name, in: lease.library.fileDescriptor)
             guard current == snapshotInputs[name] else { throw StoreError.invalidPath }
@@ -267,6 +278,133 @@ struct ShippingRelocationSource {
         }
         guard let generation = FileGeneration(info) else { throw StoreError.invalidPath }
         return generation
+    }
+
+    /// A missing or zeroed journal is not part of the copy. A journal that is still hot after the
+    /// settle window, or a link, is refused. The header can appear for a moment after the inventory.
+    private func refuseHotJournal() throws {
+        guard try Self.journalSettles("halo.db-journal", in: lease.library.fileDescriptor) else {
+            throw StoreError.invalidPath
+        }
+    }
+
+    /// Two matching reads, 10 ms apart, with no hot journal. The inventory then freezes that picture.
+    /// A checkpoint can keep the files moving longer than the first quiet gap, so the window is 1 s.
+    /// A file that is still changing when the window ends is inventoried as it is; a later change is still refused.
+    private static func waitForStableFiles(in directory: Int32) throws {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(1000))
+        var previous = try relocationFingerprint(in: directory)
+        while ContinuousClock.now < deadline {
+            usleep(10_000)
+            if try journalIsHot("halo.db-journal", in: directory) {
+                previous = try relocationFingerprint(in: directory)
+                continue
+            }
+            let current = try relocationFingerprint(in: directory)
+            if current == previous { return }
+            previous = current
+        }
+    }
+
+    private static func relocationFingerprint(in directory: Int32) throws -> [String] {
+        var parts: [String] = []
+        for name in try names(in: directory).sorted() {
+            switch name {
+            case "halo.db-shm":
+                break
+            case "halo.db", "halo.db-wal", "recovery.bin", "Exports.tmp", "halo.db-journal":
+                parts.append(name + "\t" + (try fileToken(name, in: directory)))
+            case "Audio", "Staging":
+                guard let child = try ShippingLibraryLease.openDirectory(name, in: directory) else {
+                    parts.append(name + "\tmissing")
+                    continue
+                }
+                var nested: [String] = []
+                for audio in try names(in: child.fileDescriptor).sorted() {
+                    nested.append(audio + "\t" + (try fileToken(audio, in: child.fileDescriptor)))
+                }
+                parts.append(name + "\t" + nested.joined(separator: "\n"))
+            default:
+                parts.append("extra\t" + name)
+            }
+        }
+        return parts
+    }
+
+    private static func fileToken(_ name: String, in directory: Int32) throws -> String {
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            if errno == ENOENT { return "gone" }
+            throw StoreError.fileSystem
+        }
+        let modified = info.st_mtimespec
+        let changed = info.st_ctimespec
+        return
+            "\(info.st_mode) \(info.st_nlink) \(info.st_ino) \(info.st_size) \(modified.tv_sec).\(modified.tv_nsec) \(changed.tv_sec).\(changed.tv_nsec)"
+    }
+
+    /// SQLite's rollback-journal magic. A header of zeros is a journal secure-delete has already retired.
+    private static let journalMagic: [UInt8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
+
+    /// True when the journal is gone or its header is no longer the hot-journal magic.
+    /// A hot journal whose bytes keep changing is a checkpoint or a secure-delete still in progress, and may
+    /// run for up to 1 s. A hot journal that does not change for 200 ms is a write still open, and is refused.
+    private static func journalSettles(_ name: String, in directory: Int32) throws -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(1000))
+        var lastToken: String?
+        var unchangedSince: ContinuousClock.Instant?
+        while true {
+            if try !journalIsHot(name, in: directory) { return true }
+            let token = try fileToken(name, in: directory)
+            let now = ContinuousClock.now
+            if token != lastToken {
+                lastToken = token
+                unchangedSince = now
+            } else if let unchangedSince, now >= unchangedSince.advanced(by: .milliseconds(200)) {
+                return false
+            }
+            if now >= deadline { return try !journalIsHot(name, in: directory) }
+            usleep(5_000)
+        }
+    }
+
+    private static func journalIsHot(_ name: String, in directory: Int32) throws -> Bool {
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            if errno == ENOENT { return false }
+            throw StoreError.fileSystem
+        }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { throw StoreError.invalidPath }
+        guard info.st_size >= 8 else { return false }
+        let descriptor = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return false }
+            throw StoreError.fileSystem
+        }
+        defer { _ = close(descriptor) }
+        var magic = [UInt8](repeating: 0, count: 8)
+        let count = magic.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, 8, 0) }
+        guard count == 8 else { throw StoreError.fileSystem }
+        return magic == journalMagic
+    }
+
+    /// An atomic replace can show a temporary name for a moment. A name that is still there is not the library.
+    private static func nameDisappears(_ name: String, in directory: Int32) throws -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        while ContinuousClock.now < deadline {
+            var info = stat()
+            if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+                guard errno == ENOENT else { throw StoreError.fileSystem }
+                return true
+            }
+            usleep(5_000)
+        }
+        var info = stat()
+        if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw StoreError.fileSystem }
+            return true
+        }
+        return false
     }
 
     static func names(in directory: Int32) throws -> [String] {

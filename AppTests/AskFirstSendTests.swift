@@ -643,6 +643,7 @@ import Testing
         session.updateScope("chats")
         // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
         session.updateScope("meetings")
+        try await AskFirstSendTests.waitForAsk { session.draftFiles.first != nil }
         let card = try #require(session.draftFiles.first?.id)
 
         let outside = MouseDestination(
@@ -1219,6 +1220,8 @@ import Testing
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
         await session.attachFiles(in: window)
+        // The card has to be on the session before the queued send captures it (issue #213).
+        try await waitForAsk { session.draftFiles.first != nil }
         let ref = try #require(session.draftFiles.first?.file.reference)
         let queuedText = "Which deck was it?"
         type(queuedText)
@@ -1318,6 +1321,7 @@ import Testing
         let chatID = try #require(session.transcript?.thread.id)
         let parent = try #require(session.preview?.versionID)
         await session.attachFiles(in: window)
+        try await waitForAsk { session.draftFiles.first != nil }
         let ref = try #require(session.draftFiles.first?.file.reference)
         try send("Unsent follow-up")
         try await waitForAsk { button("Send Now") != nil && composer()?.string == "" }
@@ -1398,6 +1402,7 @@ import Testing
         let parent = try #require(session.preview?.versionID)
 
         await session.attachFiles(in: window)
+        try await waitForAsk { session.draftFiles.first != nil }
         let ref = try #require(session.draftFiles.first?.file.reference)
         send("Which deck was it?")
         try await waitForStore { await runner.queuedMessage(in: chatID)?.version.text == "Which deck was it?" }

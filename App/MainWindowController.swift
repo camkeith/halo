@@ -16,6 +16,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
+    private let calendar: CalendarSection?
     /// The note views' shared context, once the library opened (add-notes-editor D18).
     private let notes: @MainActor () -> NoteViewContext?
     private let ask: AskSession?
@@ -28,28 +29,37 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(
-        model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil,
+        model: LibraryWindowModel, dictations: DictationsModel? = nil, calendar: CalendarSection? = nil,
+        ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
-        present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) }
+        present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) },
+        savesWindowFrame: Bool = false
     ) {
         self.model = model
         self.dictations = dictations
+        self.calendar = calendar
         self.notes = notes
         self.ask = ask
         self.present = present
-        if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
+        if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
             MainWindowHost(
-                model: model, actions: model.makeActions(),
-                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations, ask: ask, notes: notes),
+                model: model, actions: model.makeActions(), calendar: calendar,
+                ownerView: LibraryOwnerViews.make(
+                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes),
                 ask: ask))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
-        window.setFrameAutosaveName("HaloMainWindow")
+        if savesWindowFrame { window.setFrameAutosaveName("HaloMainWindow") }
         self.window = window
         super.init()
         window.delegate = self
+        calendar?.revealCalendarSidebar = { [weak self] in
+            self?.model.columnVisibility = .all
+            self?.window.makeKey()
+        }
+        calendar?.setWindowVisible(window.occlusionState.contains(.visible))
         model.undoManager = { [weak window] in window?.undoManager }
         // Retry's "Undo Retry" goes on the window's own undo stack (add-dictation-history D9).
         dictations?.undoManager = window.undoManager
@@ -98,7 +108,19 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     @objc func showLibrarySection(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let section = LibrarySection(rawValue: raw) else { return }
+        let event = NSApp.currentEvent
+        selectSection(section, viaChord: event?.type == .keyDown && event?.modifierFlags.contains(.command) == true)
+    }
+
+    /// Selects `section`. A ⌘1 to ⌘4 chord pressed in Calendar still does that, and says once how Calendar
+    /// changes its view (D36).
+    func selectSection(_ section: LibrarySection, viaChord: Bool) {
+        let wasCalendar = isShowingCalendar
         showAndPerform(.section(section))
+        guard viaChord, wasCalendar, let digit = model.state.registry.primaryShortcutDigit(for: section),
+            CalendarChordTip.viewChordDigits.contains(digit)
+        else { return }
+        calendar?.offerTip(.viewChords, leftCalendar: section != .calendar)
     }
 
     @objc func askAboutThis(_ sender: Any?) {
@@ -175,8 +197,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     @objc func libraryBack(_ sender: Any?) {
+        guard !hasKeyCalendarPopover else { return }
         showAndPerform(.back)
     }
+
+    var hasKeyCalendarPopover: Bool { calendar?.popovers.isKey == true }
 
     @objc func showCommandPalette(_ sender: Any?) {
         showAndPerform(.palette)
@@ -184,6 +209,91 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     @objc func searchLibrary(_ sender: Any?) {
         showAndPerform(.search)
+    }
+
+    @objc func goToDate(_ sender: Any?) {
+        goToDateAction?()
+    }
+
+    private var goToDateAction: (() -> Void)? {
+        guard model.state.destination == .section(.calendar) else { return nil }
+        return calendar?.activatePeriodTitle
+    }
+
+    var isShowingCalendar: Bool {
+        calendar != nil && model.state.destination == .section(.calendar)
+    }
+
+    var canRefreshCalendars: Bool {
+        isShowingCalendar && calendar?.model.service.access == .fullAccess
+    }
+
+    var canGoToCalendarToday: Bool {
+        isShowingCalendar && model.state.overlay == nil && model.state.sheet == nil
+    }
+
+    func goToCalendarToday() {
+        guard canGoToCalendarToday else { return }
+        calendar?.today()
+    }
+
+    var canGetCalendarInfo: Bool {
+        isShowingCalendar && model.state.overlay == nil && model.state.sheet == nil
+            && !(NSApp.keyWindow?.firstResponder is NSText) && calendar?.canGetEventInfo == true
+    }
+
+    func getCalendarInfo() {
+        guard canGetCalendarInfo else { return }
+        calendar?.getEventInfo()
+    }
+
+    private var calendarForMenuActions: CalendarSection? {
+        guard isShowingCalendar, model.state.overlay == nil, model.state.sheet == nil else { return nil }
+        return calendar
+    }
+
+    var canShowCalendarList: Bool { calendarForMenuActions != nil }
+
+    /// View's Calendar commands (D20): Day to Year, the period and day steps, and zoom.
+    enum CalendarViewCommand: Equatable {
+        case view(Int)
+        case period(Int)
+        case day(Int)
+        case zoom(Int)
+    }
+
+    func canPerform(_ command: CalendarViewCommand) -> Bool {
+        guard let section = calendarForMenuActions else { return false }
+        // A field in this window or in a key popover over it keeps ⌘ and ⌥⌘ arrows for its text.
+        let editingText = NSApp.keyWindow?.firstResponder is NSText || window.firstResponder is NSText
+        switch command {
+        case .view: return true
+        case .period: return !editingText
+        case .day: return !editingText && section.canStepDay
+        case .zoom(let steps): return section.canZoom(steps)
+        }
+    }
+
+    func perform(_ command: CalendarViewCommand) {
+        guard canPerform(command), let section = calendarForMenuActions else { return }
+        switch command {
+        case .view(let index): section.perform(.calendarView(index))
+        case .period(let steps): section.perform(steps < 0 ? .previousPeriod : .nextPeriod)
+        case .day(let steps): section.stepDay(steps)
+        case .zoom(let steps): section.zoom(steps)
+        }
+    }
+
+    func showCalendarList() { calendarForMenuActions?.showCalendarList() }
+
+    var calendarEventMenuActions: [CalendarEventActions.Item] { calendarForMenuActions?.eventMenuActions ?? [] }
+
+    func performCalendarEventMenuAction(_ command: CalendarEventActions.Command) {
+        calendarForMenuActions?.performEventMenuAction(command)
+    }
+
+    func refreshCalendars() {
+        calendar?.model.service.refreshCommand()
     }
 
     @objc func openQuickly(_ sender: Any?) {
@@ -405,6 +515,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if menuItem.action == #selector(stopAskReply(_:)) { return stopReplyAction != nil }
         if menuItem.action == #selector(attachAskFiles(_:)) { return attachFilesAction != nil }
         if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
+        if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
+        if menuItem.action == #selector(goToDate(_:)) { return goToDateAction != nil }
+        if menuItem.action == #selector(libraryBack(_:)), hasKeyCalendarPopover { return false }
         if let action = menuItem.action, Self.playbackActions.contains(action) {
             guard NSApp.keyWindow === window else { return false }
             return Self.playbackEnabled(
@@ -414,9 +527,24 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return model.validate(menuItem, editingText: editing)
     }
 
-    /// Playback stops when the window closes (add-dictation-history D8), and so does the Timeline's minute clock; open
-    /// notes save (add-notes-editor D7).
+    /// The Timeline's clock moves each minute, and Calendar observes its events, only while the window is visible
+    /// (improve-timeline D13).
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        let visible = window.occlusionState.contains(.visible)
+        calendar?.setWindowVisible(visible)
+        model.setWindowVisible(visible)
+    }
+
+    func windowWillBeginSheet(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        calendar?.dismissGridPopovers()
+    }
+
+    /// Playback stops when the window closes (add-dictation-history D8), and so do Calendar observation and the
+    /// Timeline's minute clock. Open notes save (add-notes-editor D7).
     func windowWillClose(_ notification: Notification) {
+        calendar?.setWindowVisible(false)
         ask?.endCopyPresentation()
         isOpen = false
         dictations?.stopPlayback()
@@ -429,11 +557,6 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     func windowDidBecomeKey(_ notification: Notification) {
         ask?.notices?.refreshVisibility()
-    }
-
-    /// The Timeline's clock moves each minute only while the window is visible (improve-timeline D13).
-    func windowDidChangeOcclusionState(_ notification: Notification) {
-        model.setWindowVisible(window.occlusionState.contains(.visible))
     }
 
     // MARK: The shown dictation (add-transcript-player D9)
@@ -515,21 +638,43 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 private struct MainWindowHost: View {
     @Bindable var model: LibraryWindowModel
     let actions: LibraryActions
+    let calendar: CalendarSection?
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
     let ask: AskSession?
 
     var body: some View {
-        MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
-            .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
-            .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                ask?.notices?.refreshVisibility()
+        MainWindowView(
+            state: $model.state, actions: actions, columnVisibility: $model.columnVisibility,
+            sidebarAccessory: sidebarAccessory, sidebarFooterAccessory: sidebarFooterAccessory,
+            submitSearch: submitSearch, ownerView: ownerView
+        )
+        .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
+        .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            ask?.notices?.refreshVisibility()
+        }
+        .task {
+            await ask?.watchActivity { count in
+                if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
             }
-            .task {
-                await ask?.watchActivity { count in
-                    if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
-                }
-            }
+        }
+    }
+
+    private func submitSearch() {
+        guard model.state.destination == .section(.calendar), model.state.path.isEmpty,
+            calendar?.openSearchResult(query: model.state.lens.query) == true
+        else { return }
+        model.state.lens.query = ""
+    }
+
+    private var sidebarAccessory: AnyView? {
+        guard model.state.destination == .section(.calendar), let calendar else { return nil }
+        return AnyView(CalendarListView(section: calendar, inSidebar: true))
+    }
+
+    private var sidebarFooterAccessory: AnyView? {
+        guard model.state.destination == .section(.calendar), let calendar else { return nil }
+        return AnyView(CalendarMiniMonthView(section: calendar))
     }
 }
 
