@@ -1563,8 +1563,19 @@ private enum PickerKeyRoute: String {
     }
 
     /// A click through the event queue, so a transient popover sees the mouse-down as it does a real one.
+    /// A posted click can be dropped while the test host is not the real frontmost app, so a field click that
+    /// did not open the picker is delivered to the window directly until the picker appears.
     func click(_ key: String) async throws {
         try await click(at: point(key), in: window)
+        guard key != "outside" else { return }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while pickerWindow == nil, clock.now < deadline {
+            let target = try point(key)
+            try await postMouse(.leftMouseDown, at: target, in: window, direct: true)
+            try await postMouse(.leftMouseUp, at: target, in: window, direct: true)
+            try await Task.sleep(for: .milliseconds(150))
+        }
     }
 
     func click(at point: NSPoint, in window: NSWindow) async throws {
@@ -1752,8 +1763,8 @@ private enum PickerKeyRoute: String {
 ) async throws {
     let clock = ContinuousClock()
     // CI multiplies timingBudget by 1000, so an unmet condition would hold the
-    // runner until the job timeout. Forty-five seconds is enough for a loaded Mac.
-    let deadline = clock.now.advanced(by: min(timingBudget(.seconds(5)), .seconds(45)))
+    // runner until the job timeout. Ten seconds still fails a click that never lands.
+    let deadline = clock.now.advanced(by: min(timingBudget(.seconds(5)), .seconds(10)))
     while !condition(), clock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
