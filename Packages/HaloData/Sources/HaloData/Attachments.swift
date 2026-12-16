@@ -129,6 +129,12 @@ extension LocalStore {
         let key = TitleKey.make(name)
         try await exclusive {
             try await self.write { db in
+                if let id = try String.fetchOne(
+                    db, sql: "SELECT id FROM attachment WHERE note_id = ? AND name_key = ?", arguments: [noteID, key]),
+                    try NoteGraph.hasSidecar(db, id: id)
+                {
+                    return
+                }
                 try db.execute(
                     sql: """
                         DELETE FROM attachment WHERE note_id = ? AND name_key = ?

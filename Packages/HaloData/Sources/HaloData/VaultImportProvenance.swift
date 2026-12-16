@@ -5,6 +5,7 @@ import GRDB
 enum VaultImportProvenance {
     struct Decision {
         let targetNoteID: String?
+        let targetAttachmentID: String?
     }
 
     static func isClipping(_ db: Database, noteID: String) throws -> Bool {
@@ -18,12 +19,13 @@ enum VaultImportProvenance {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT utf16_start, utf16_length, target_note_id FROM source_occurrence WHERE version_id = ?
+                SELECT utf16_start, utf16_length, target_note_id, target_attachment_id FROM source_occurrence WHERE version_id = ?
                 """, arguments: [versionID])
         var decisions: [NSRange: Decision] = [:]
         for row in rows {
             let range = NSRange(location: row["utf16_start"], length: row["utf16_length"])
-            decisions[range] = Decision(targetNoteID: row["target_note_id"])
+            decisions[range] = Decision(
+                targetNoteID: row["target_note_id"], targetAttachmentID: row["target_attachment_id"])
         }
         return decisions
     }
@@ -56,8 +58,8 @@ enum VaultImportProvenance {
             try db.execute(
                 sql: """
                     INSERT INTO source_occurrence
-                        (version_id, ordinal, utf16_start, utf16_length, syntax, pending_note_id, target_note_id)
-                    SELECT ?, ordinal, utf16_start + ?, utf16_length, syntax, pending_note_id, target_note_id
+                        (version_id, ordinal, utf16_start, utf16_length, syntax, pending_note_id, target_note_id, target_attachment_id)
+                    SELECT ?, ordinal, utf16_start + ?, utf16_length, syntax, pending_note_id, target_note_id, target_attachment_id
                     FROM source_occurrence WHERE version_id = ?
                     """, arguments: [newVersionID, offset, versionID])
             return
@@ -65,7 +67,7 @@ enum VaultImportProvenance {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT ordinal, utf16_start, utf16_length, syntax, pending_note_id, target_note_id
+                SELECT ordinal, utf16_start, utf16_length, syntax, pending_note_id, target_note_id, target_attachment_id
                 FROM source_occurrence WHERE version_id = ?
                 """, arguments: [versionID])
         guard !rows.isEmpty, !newBody.isEmpty else { return }
@@ -86,13 +88,14 @@ enum VaultImportProvenance {
             let ordinal: Int = row["ordinal"]
             let syntax: String = row["syntax"]
             let pending: String? = row["pending_note_id"]
+            let attachment: String? = row["target_attachment_id"]
             let target: String? = row["target_note_id"]
             try db.execute(
                 sql: """
                     INSERT INTO source_occurrence
-                        (version_id, ordinal, utf16_start, utf16_length, syntax, pending_note_id, target_note_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """, arguments: [newVersionID, ordinal, newStart, length, syntax, pending, target])
+                        (version_id, ordinal, utf16_start, utf16_length, syntax, pending_note_id, target_note_id, target_attachment_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, arguments: [newVersionID, ordinal, newStart, length, syntax, pending, target, attachment])
         }
     }
 }

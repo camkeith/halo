@@ -58,39 +58,12 @@ extension LocalStore {
     ) async throws {
         guard asset.isValidName else { throw StoreError.invalidPath }
         guard bytes.count <= Self.vaultSourceAssetByteLimit else { throw StoreError.attachmentTooLarge }
-        let stage = Self.newID() + Self.vaultAssetStageSuffix
-        let directory = try await exclusive {
-            try Task.checkCancellation()
-            guard self.pool != nil else { throw StoreError.notOpen }
-            try await self.requireNotesWriteAccess()
-            let fd = Darwin.open(self.stagingURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard fd >= 0 else { throw StoreError.fileSystem }
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            let staged = openat(
-                fd, stage, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_EXLOCK | O_NONBLOCK, 0o600)
-            guard staged >= 0 else { throw StoreError.fileSystem }
-            self.vaultAssetStages.insert(stage)
-            return (handle, FileHandle(fileDescriptor: staged, closeOnDealloc: true))
-        }
-        defer {
-            // A close may already have removed the name. The open FD never recreates it.
-            if vaultAssetStages.remove(stage) != nil { _ = unlinkat(directory.0.fileDescriptor, stage, 0) }
-        }
-
-        let protection = Self.canApplyClassA
-        let work = Task.detached(priority: .utility) {
-            try Self.stageVaultAsset(
-                bytes, id: asset.fileID, output: directory.1, completeProtection: protection)
-        }
-        let prepared = try await withTaskCancellationHandler {
-            try await work.value
-        } onCancel: {
-            work.cancel()
-        }
+        let prepared = try await prepareVaultFile(bytes, id: asset.fileID)
+        defer { discardVaultStage(prepared.stage, directory: prepared.directory) }
         try await didStage()
         try await exclusive {
             try Task.checkCancellation()
-            guard self.vaultAssetStages.contains(stage) else { throw StoreError.notOpen }
+            guard self.vaultAssetStages.contains(prepared.stage) else { throw StoreError.notOpen }
             try await self.requireNotesWriteAccess()
             let alreadyCommitted = try await self.read { db in
                 try Self.checkVaultAssetOwner(db, asset: asset, count: bytes.count, digest: prepared.digest)
@@ -104,11 +77,7 @@ extension LocalStore {
                 try AskAttachmentCleanup.writeBatch(
                     parent: lease, completeProtection: Self.canApplyClassAOnDirectory, beforeSync: { _ in }
                 ) { destination in
-                    guard
-                        renameatx_np(
-                            directory.0.fileDescriptor, stage, destination, asset.fileID, UInt32(RENAME_EXCL)
-                        ) == 0
-                    else { throw StoreError.fileSystem }
+                    try prepared.publish(id: asset.fileID, to: destination)
                 }
                 try await self.writeNote { db in
                     guard
@@ -133,6 +102,57 @@ extension LocalStore {
                 try? await self.sweepAttachmentFiles()
                 throw error
             }
+        }
+    }
+
+    struct PreparedVaultFile: Sendable {
+        let stage: String
+        let directory: FileHandle
+        let lock: FileHandle
+        let key: Data
+        let digest: String
+
+        func publish(id: String, to destination: Int32) throws {
+            guard renameatx_np(directory.fileDescriptor, stage, destination, id, UInt32(RENAME_EXCL)) == 0
+            else { throw StoreError.fileSystem }
+        }
+    }
+
+    func discardVaultStage(_ stage: String, directory: FileHandle) {
+        if vaultAssetStages.remove(stage) != nil { _ = unlinkat(directory.fileDescriptor, stage, 0) }
+    }
+
+    func prepareVaultFile(_ bytes: Data, id: String) async throws -> PreparedVaultFile {
+        let stage = Self.newID() + Self.vaultAssetStageSuffix
+        let directory = try await exclusive {
+            try Task.checkCancellation()
+            guard self.pool != nil else { throw StoreError.notOpen }
+            try await self.requireNotesWriteAccess()
+            let fd = Darwin.open(self.stagingURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw StoreError.fileSystem }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            let staged = openat(
+                fd, stage, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_EXLOCK | O_NONBLOCK, 0o600)
+            guard staged >= 0 else { throw StoreError.fileSystem }
+            self.vaultAssetStages.insert(stage)
+            return (handle, FileHandle(fileDescriptor: staged, closeOnDealloc: true))
+        }
+        do {
+            let protection = Self.canApplyClassA
+            let work = Task.detached(priority: .utility) {
+                try Self.stageVaultAsset(
+                    bytes, id: id, output: directory.1, completeProtection: protection)
+            }
+            let prepared = try await withTaskCancellationHandler {
+                try await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            return PreparedVaultFile(
+                stage: stage, directory: directory.0, lock: directory.1, key: prepared.key, digest: prepared.digest)
+        } catch {
+            discardVaultStage(stage, directory: directory.0)
+            throw error
         }
     }
 

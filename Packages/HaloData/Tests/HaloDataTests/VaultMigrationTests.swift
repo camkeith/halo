@@ -56,7 +56,8 @@ import Testing
                     try db.execute(sql: "INSERT INTO source_item VALUES ('s',?,'entry',1)", arguments: [note])
                     try db.execute(sql: "INSERT INTO source_version VALUES (?,?,X'01')", arguments: [version, note])
                     try db.execute(
-                        sql: "INSERT INTO source_occurrence VALUES (?,0,0,9,'wiki','future',NULL)", arguments: [version]
+                        sql: "INSERT INTO source_occurrence VALUES (?,0,0,9,'wiki','future',NULL,NULL)",
+                        arguments: [version]
                     )
                     try db.execute(
                         sql: "INSERT INTO source_asset VALUES ('a','s','asset','inbox/a.base','base',1,'sha',X'02')")

@@ -159,8 +159,14 @@ enum NoteGraph {
             let range = NSRange(location: link.start, length: link.end - link.start)
             if let decision = imported[range] {
                 // A reviewed unresolved link never falls back to a title, alias, ghost or attachment name.
-                guard let target = decision.targetNoteID else { continue }
-                destination = noteKey(target)
+                if let id = decision.targetAttachmentID {
+                    destination = attachmentKey(id)
+                    try ensureNode(db, key: destination, kind: "attachment", noteID: nil, label: nil, at: instant)
+                } else if let target = decision.targetNoteID {
+                    destination = noteKey(target)
+                } else {
+                    continue
+                }
             } else if let known = resolved[cacheKey] {
                 destination = known
             } else {
@@ -403,8 +409,19 @@ enum NoteGraph {
                   )
                 """,
             arguments: [noteID])
-        for id in ids { try deleteAttachmentRow(db, id: id) }
-        return ids.count
+        var deleted = 0
+        for id in ids where try !hasSidecar(db, id: id) {
+            try deleteAttachmentRow(db, id: id)
+            deleted += 1
+        }
+        return deleted
+    }
+
+    static func hasSidecar(_ db: Database, id: String) throws -> Bool {
+        guard try db.tableExists("source_attachment") else { return false }
+        return try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM source_attachment WHERE attachment_id = ? AND sidecar = 1)",
+            arguments: [id]) == true
     }
 
     static func referencedAttachments(_ db: Database, noteID: String) throws -> Set<String> {
@@ -417,19 +434,28 @@ enum NoteGraph {
     }
 
     static func rehomeAttachments(_ db: Database, noteID: String, excluding doomed: Set<String>) throws {
-        let rows = try Row.fetchAll(
+        var rows = try Row.fetchAll(
             db,
             sql: """
                 SELECT a.id, n.id AS survivor FROM attachment a
                 JOIN edge e ON e.dst_key = 'attachment:' || a.id
                 JOIN graph_node g ON g.key = e.src_key JOIN note n ON n.id = g.note_id
-                WHERE a.note_id = ? AND e.type = 'EMBEDS'
+                WHERE a.note_id = ?
                   AND (e.expired_at IS NULL OR EXISTS (
                     SELECT 1 FROM edge_evidence ev JOIN note_version v ON v.id = ev.episode_id
                     WHERE ev.edge_id = e.id AND ev.episode_kind = 'note_version' AND v.note_id = n.id
                   ))
                 ORDER BY a.id, n.id
                 """, arguments: [noteID])
+        if try db.tableExists("source_attachment") {
+            rows += try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT a.id, s.note_id AS survivor FROM attachment a
+                    JOIN source_attachment s ON s.attachment_id = a.id
+                    WHERE a.note_id = ? AND s.sidecar = 1 ORDER BY a.id, s.note_id
+                    """, arguments: [noteID])
+        }
         var transferred = Set<String>()
         for row in rows {
             let id: String = row["id"]
@@ -449,7 +475,7 @@ enum NoteGraph {
                         AND (expired_at IS NULL OR EXISTS (SELECT 1 FROM edge_evidence WHERE edge_id = edge.id))
                     )
                     """, arguments: [id, attachmentKey(id)])
-            if unused == true { try deleteAttachmentRow(db, id: id) }
+            if unused == true, try !hasSidecar(db, id: id) { try deleteAttachmentRow(db, id: id) }
         }
     }
 

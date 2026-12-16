@@ -15,6 +15,15 @@ CREATE TABLE source_item (
   PRIMARY KEY (source_id, entry_id)
 );
 
+-- Sidecars from adjacent Apple Notes folders have no link evidence.
+CREATE TABLE source_attachment (
+  note_id TEXT NOT NULL REFERENCES source_item(note_id) ON DELETE CASCADE,
+  attachment_id TEXT NOT NULL REFERENCES attachment(id) ON DELETE CASCADE,
+  sidecar INTEGER NOT NULL CHECK (sidecar IN (0, 1)),
+  PRIMARY KEY (note_id, attachment_id)
+);
+CREATE INDEX source_attachment_file ON source_attachment(attachment_id, sidecar);
+
 -- Bind provenance to the exact version of the imported note.
 CREATE UNIQUE INDEX note_version_owner ON note_version(note_id, id);
 CREATE TABLE source_version (
@@ -33,6 +42,8 @@ CREATE TABLE source_occurrence (
   syntax TEXT NOT NULL,
   pending_note_id TEXT,
   target_note_id TEXT REFERENCES note(id) ON DELETE SET NULL,
+  target_attachment_id TEXT REFERENCES attachment(id) ON DELETE SET NULL,
+  CHECK (target_attachment_id IS NULL OR (pending_note_id IS NULL AND target_note_id IS NULL)),
   CHECK (pending_note_id IS NULL OR target_note_id IS NULL),
   PRIMARY KEY (version_id, ordinal)
 );
