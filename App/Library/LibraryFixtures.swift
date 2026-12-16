@@ -23,7 +23,8 @@
         static let registry = LibrarySectionRegistry(
             shipped: [.home, .notes, .meetings, .dictations, .folders, .tags, .trash])
 
-        /// What users get in this build: Home, Meetings and Dictations (Ask needs a library, which fixtures have not).
+        /// What users get in this build: Home, Calendar, Meetings and Dictations (Ask needs a library, which fixtures
+        /// have not).
         static let shipping = LibraryOwnerViews.liveRegistry
 
         static let folders = [
@@ -93,13 +94,13 @@
         /// its screens are the `dictations-*` entries, drawn through `LibraryOwnerViews.fixed`.
         @MainActor static func state(
             registry: LibrarySectionRegistry = registry, destination: LibraryDestination = .section(.home),
-            mode: LibraryViewMode = .timeline, period: CalendarGrid.Period = .month
+            mode: LibraryViewMode = .timeline
         ) -> LibraryWindowState {
             var state = LibraryWindowState(
                 registry: registry, snapshot: snapshot,
                 trash: registry.keepsTrash
                     ? trash.filter { registry.visibleKinds.contains($0.kind) } : [],
-                destination: destination, modes: [destination.section: mode], calendarPeriod: period,
+                destination: destination, modes: [destination.section: mode],
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,
                 fixedNow: now, ownedSections: LibraryOwnerViews.sections)
@@ -132,10 +133,9 @@
 
         /// What users get in this build, on `destination` in `mode`.
         @MainActor static func shipped(
-            _ destination: LibraryDestination = .section(.home), mode: LibraryViewMode = .timeline,
-            period: CalendarGrid.Period = .month
+            _ destination: LibraryDestination = .section(.home), mode: LibraryViewMode = .timeline
         ) -> LibraryWindowState {
-            state(registry: shipping, destination: destination, mode: mode, period: period)
+            state(registry: shipping, destination: destination, mode: mode)
         }
 
         /// The shipping build with a library that loaded with no items.
@@ -400,15 +400,6 @@
             return state
         }
 
-        /// Calendar, Week, on the week that spans two months (29 November to 5 December 2026 in `en_US`, whose weeks
-        /// start on Sunday): the longest header title.
-        @MainActor static var calendarWeekSpan: LibraryWindowState {
-            var state = shipped(mode: .calendar, period: .week)
-            state.lens.range = calendar.dateInterval(of: .weekOfYear, for: now)
-            state.railSeenThrough = snapshot.dictations.map(\.createdAt).max()
-            return state
-        }
-
         /// `base` at 14:18 with these items, already seen through the newest one.
         @MainActor private static func railState(
             _ base: LibraryWindowState, dictations: [HaloUI.LibraryItem], notes: [HaloUI.LibraryItem] = [],
@@ -507,15 +498,14 @@
             ),
         ]
 
-        // MARK: Sheets, the Custom popover and alerts as their own windows (D15)
-
+        /// The shipping Lens opens its range picker on the fixture's clock and dictations.
         @MainActor static var customRange: NSWindow {
-            panel(
-                CustomRangePopover(
-                    initial: CustomRange(from: local(day: -5, hour: 12, minute: 0), to: now), calendar: calendar
-                ) { _ in },
-                title: "Custom range")
+            var state = shipped()
+            state.isRangePickerOpen = true
+            return window(state)
         }
+
+        // MARK: Sheets and alerts as their own windows (D15)
 
         @MainActor static var moveToFolderSheet: NSWindow {
             panel(MoveToFolderSheet(folders: folders, noteCount: 2) { _ in }, title: "Move to a Folder")

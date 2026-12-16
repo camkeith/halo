@@ -55,6 +55,9 @@ public enum PaletteCommand: Hashable, Sendable {
     case previousPeriod
     case nextPeriod
     case today
+    /// Calendar's Day, Week, Month and Year, by index 1 to 4 (D20).
+    case calendarView(Int)
+    case goToDate
     /// Scrolls the Timeline rail back to the now line (improve-timeline D9). Not "Today", which is a Lens range.
     case scrollToNow
     case openSettings
@@ -76,6 +79,8 @@ public enum PaletteCommand: Hashable, Sendable {
         case .previousPeriod: "Previous Period"
         case .nextPeriod: "Next Period"
         case .today: "Today"
+        case .calendarView(let index): ["Day", "Week", "Month", "Year"][min(max(index, 1), 4) - 1]
+        case .goToDate: "Go to Date…"
         case .scrollToNow: "Scroll to Now"
         case .openSettings: "Open Settings"
         case .diagnostics: "Halo Diagnostics"
@@ -97,11 +102,15 @@ public enum PaletteCommand: Hashable, Sendable {
         case .searchLibrary: LibraryShortcuts.searchLibrary.display
         case .openSettings: LibraryShortcuts.settings.display
         case .copyLastTranscript: context.copyLastTranscriptHint
+        case .previousPeriod: LibraryShortcuts.previousPeriod.display
+        case .nextPeriod: LibraryShortcuts.nextPeriod.display
+        case .today: "T"
+        case .calendarView(let index): LibraryShortcuts.calendarView(index: index).display
+        case .goToDate: LibraryShortcuts.goToDate.display
         case .recordMeeting, .stopRecording: context.recordMeetingHint
         case .newChat: LibraryShortcuts.newAskChat.display
         case .quickAsk: context.quickAskHint
-        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .scrollToNow, .diagnostics, .stopAllReplies:
-            nil
+        case .showTrash, .newFolder, .scrollToNow, .diagnostics, .stopAllReplies: nil
         }
     }
 
@@ -117,8 +126,8 @@ public enum PaletteCommand: Hashable, Sendable {
         }
         if registry.shipped.contains(.trash) { commands.append(.showTrash) }
         if registry.shipped.contains(.folders) { commands.append(.newFolder) }
-        if context.mode == .calendar && modes.contains(.calendar) {
-            commands += [.previousPeriod, .nextPeriod, .today]
+        if context.section == .calendar {
+            commands += [.previousPeriod, .nextPeriod, .today] + (1...4).map(PaletteCommand.calendarView) + [.goToDate]
         }
         if context.canScrollToNow { commands.append(.scrollToNow) }
         commands += [.openSettings, .diagnostics]

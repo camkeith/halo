@@ -348,8 +348,8 @@ On 10,000 items, a cold rail build at the default page SHALL take under 12 ms at
 
 ### Requirement: Rail snapshots
 
-The window snapshot registry SHALL render, in light and dark, the rail at now, scrolled into the past with the pinned day header, with a gap marker, with a single item, on today with no items yet, while listening, with mixed kinds, with a selected row, on a past range, and the Calendar header on a week that spans two months. The existing empty-library entry SHALL re-render unchanged.
+The window snapshot registry SHALL render, in light and dark, the rail at now, scrolled into the past with the pinned day header, with a gap marker, with a single item, on today with no items yet, while listening, with mixed kinds, with a selected row and on a past range. The existing empty-library entry SHALL re-render unchanged.
 
 #### Scenario: Snapshots registered
 - **WHEN** `make snapshots` runs
-- **THEN** `build/snapshots/` holds light and dark PNGs for every `library-rail-*` entry, for `library-calendar-week-span` and for `library-shipping-home-empty`
+- **THEN** `build/snapshots/` holds light and dark PNGs for every `library-rail-*` entry and for `library-shipping-home-empty`

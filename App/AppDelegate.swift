@@ -110,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    private var calendarSection: CalendarSection?
     /// The notes preferences (add-notes-editor D16, D17, D19).
     private lazy var notesSettings = NotesSettings(defaults: .standard, history: historySettings)
     /// Holds background notes work while a dictation runs (D22).
@@ -483,6 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         historySettingsModel.store = store
         startMeetings(store, root: StoreLocation.defaultRoot())
         await dictations?.attach(store)
+        await calendarSection?.model.reloadHaloItems()
         startNotes(store)
         await startAsk(store)
     }
@@ -1122,6 +1124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let registry: LibrarySectionRegistry =
             asksEnabled && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
+        model.observeCalendar()
         model.host = LibraryWindowModel.Host(
             postOutcome: { [weak self] in self?.postLibraryOutcome($0) },
             openSettings: { [weak self] tab in
@@ -1476,6 +1479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openBrowser: { NSWorkspace.shared.open($0) },
                 apps: .live,
                 lowPower: LowPowerState(),
+                calendar: makeCalendarSection(),
                 meetings: SettingsWindowController.MeetingsSources(
                     settings: meetingSettings, retention: meetingRetention,
                     calendarAccess: { CalendarAccess.current() },
@@ -2065,7 +2069,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func makeMainWindowController() -> MainWindowController {
         MainWindowController(
-            model: libraryModel, dictations: dictations, ask: askSession, notes: { [weak self] in self?.noteViews })
+            model: libraryModel, dictations: dictations, calendar: makeCalendarSection(), ask: askSession,
+            notes: { [weak self] in self?.noteViews },
+            savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
     }
 
     /// Every new status, whoever read it, reaches the notch here; the status menu follows through `observeDictation`.
@@ -2104,6 +2110,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         show(controller)
         NSApp.activate()
         Task { await libraryModel.reload() }
+    }
+
+    /// The Calendar section (add-calendar-views D2): EventKit behind the store, Halo's calendar settings, the
+    /// library window's clock, the default router (unrouted actions hidden) and the system date picker. Made with the
+    /// main window or Settings, so a launch into onboarding never touches EventKit.
+    private func makeCalendarSection() -> CalendarSection {
+        if let calendarSection { return calendarSection }
+        let section = Self.makeCalendarSection(
+            library: libraryModel, service: CalendarService(store: CalendarStore(backend: EventKitBackend())),
+            settingsStore: CalendarSettingsStore(defaults: .standard),
+            clock: LibraryCalendarClock(library: libraryModel),
+            baseCalendar: .autoupdatingCurrent, localStore: localStore, history: history,
+            dictationState: { [weak self] in self?.dictation?.controller.state ?? .idle })
+        calendarSection = section
+        return section
+    }
+
+    static func makeCalendarSection(
+        library: LibraryWindowModel, service: CalendarService, settingsStore: CalendarSettingsStore,
+        clock: any CalendarClock, baseCalendar: Calendar, localStore: LocalStore?, history: DictationHistory?,
+        dictationState: @escaping @MainActor () -> HaloPlatform.DictationState = { .idle },
+        popover: NSPopover = NSPopover()
+    ) -> CalendarSection {
+        let settings = settingsStore.load()
+        let calendar = settings.calendar(base: baseCalendar)
+        let dictationSource = localStore.map { DictationCalendarSource(store: $0, history: history) }
+        let dictationText: CalendarDictationTextReader?
+        if let localStore {
+            dictationText = { id in
+                let texts = try await localStore.dictationTexts(ids: [id])
+                return texts[id]
+            }
+        } else {
+            dictationText = nil
+        }
+        let model = CalendarModel(
+            service: service,
+            period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
+            haloSources: dictationSource.map { [$0] } ?? [])
+        let section = CalendarSection(
+            model: model, settingsStore: settingsStore, clock: clock,
+            router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),
+            datePicker: SharedCalendarDatePickerProvider(calendar: calendar, now: clock.now),
+            calendar: baseCalendar, dictationState: dictationState,
+            popover: popover, dictationText: dictationText)
+        library.host.calendarCommand = { [weak section] command in section?.perform(command) }
+        section.onSubtitle = { [weak library] subtitle in library?.state.ownerSubtitles[.calendar] = subtitle }
+        section.onSearchSubtitle = { [weak library] subtitle in
+            library?.state.ownerSearchSubtitles[.calendar] = subtitle
+        }
+        section.showNotice = { [weak library] notice in library?.state.notice = notice }
+        section.commandTIsFree = CalendarChordTip.commandTIsFree(registry: library.state.registry)
+        return section
     }
 
     // MARK: Library menu commands (add-library-views D14)
@@ -2163,6 +2222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func libraryBack(_ sender: Any?) {
+        guard mainWindowController?.hasKeyCalendarPopover != true else { return }
         performLibrary(.back)
     }
 
@@ -2250,6 +2310,9 @@ extension AppDelegate: NSMenuItemValidation {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
         if menuItem.action == #selector(stopAllAskReplies(_:)) { return canStopAllAskReplies }
+        if menuItem.action == #selector(libraryBack(_:)), mainWindowController?.hasKeyCalendarPopover == true {
+            return false
+        }
         switch menuItem.action {
         case #selector(newNote(_:)), #selector(openTodayNote(_:)), #selector(newNoteFromTemplate(_:)),
             #selector(showNoteTemplates(_:)):

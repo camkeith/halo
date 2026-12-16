@@ -1,11 +1,16 @@
 import Foundation
+import HaloCore
 
 /// The window's one Lens (design.md D5, report 15 "Reading a day"): a range, tags and the query. Its range and
 /// tags filter Timeline, List, Calendar and search results in every section the same way. Kinds stay per section
 /// (`KindSelection`).
 public struct Lens: Equatable, Sendable {
-    /// nil is All time. The end is exclusive.
-    public var range: DateInterval?
+    /// A fixed range with an exclusive end. Writing it replaces any relative preset.
+    public var range: DateInterval? {
+        didSet { rangePreset = nil }
+    }
+    /// Resolved by the library window against its current day.
+    public var rangePreset: DateRangePreset?
     /// Tag paths; a note matches a path when it has that tag or a descendant. Every path must match.
     public var tagPaths: Set<String>
     /// The toolbar search field's text.
@@ -20,7 +25,7 @@ public struct Lens: Equatable, Sendable {
     public static let allTime = Lens()
 
     /// The Lens bar shows Clear only when the Lens is not All time with no tags.
-    public var showsClear: Bool { range != nil || !tagPaths.isEmpty }
+    public var showsClear: Bool { range != nil || rangePreset != nil || !tagPaths.isEmpty }
 
     /// Whether the range and tags admit `item`. `tagPaths` maps tag ids to paths.
     public func admits(_ item: LibraryItem, tagPaths paths: [String: String]) -> Bool {
@@ -40,59 +45,47 @@ public struct Lens: Equatable, Sendable {
 
 /// The range menu (D5).
 public enum LensRangeOption: CaseIterable, Hashable, Sendable {
-    case allTime, today, thisWeek, thisMonth, custom
+    case allTime, today, thisWeek, last7Days, thisMonth, last30Days, custom
 
     public var title: String {
         switch self {
         case .allTime: "All time"
-        case .today: "Today"
-        case .thisWeek: "This week"
-        case .thisMonth: "This month"
         case .custom: "Custom…"
+        case .today: DateRangePreset.today.title
+        case .thisWeek: DateRangePreset.thisWeek.title
+        case .last7Days: DateRangePreset.last7Days.title
+        case .thisMonth: DateRangePreset.thisMonth.title
+        case .last30Days: DateRangePreset.last30Days.title
+        }
+    }
+
+    public var preset: DateRangePreset? {
+        switch self {
+        case .allTime, .custom: nil
+        case .today: .today
+        case .thisWeek: .thisWeek
+        case .last7Days: .last7Days
+        case .thisMonth: .thisMonth
+        case .last30Days: .last30Days
         }
     }
 
     /// The preset's interval at `now`; nil for All time and Custom, which have none of their own.
     public func interval(now: Date, calendar: Calendar) -> DateInterval? {
-        switch self {
-        case .allTime, .custom: nil
-        case .today: calendar.dateInterval(of: .day, for: now)
-        case .thisWeek: calendar.dateInterval(of: .weekOfYear, for: now)
-        case .thisMonth: calendar.dateInterval(of: .month, for: now)
-        }
+        preset?.interval(now: now, calendar: calendar)
     }
 
-    /// The option a range shows as selected in the menu.
+    /// The menu names the stored preset first, even when multiple presets describe the same days.
+    public static func option(for lens: Lens, now: Date, calendar: Calendar) -> LensRangeOption {
+        if let preset = lens.rangePreset, let option = allCases.first(where: { $0.preset == preset }) {
+            return option
+        }
+        return option(for: lens.range, now: now, calendar: calendar)
+    }
+
     public static func option(for range: DateInterval?, now: Date, calendar: Calendar) -> LensRangeOption {
         guard let range else { return .allTime }
-        return [.today, .thisWeek, .thisMonth].first { $0.interval(now: now, calendar: calendar) == range } ?? .custom
-    }
-}
-
-/// The Custom… popover's two days (D5). Apply is disabled while `error` is set.
-public struct CustomRange: Equatable, Sendable {
-    public static let endBeforeStart = "The end date is before the start date."
-
-    public var from: Date
-    public var to: Date
-
-    public init(from: Date, to: Date) {
-        self.from = from
-        self.to = to
-    }
-
-    public func error(calendar: Calendar) -> String? {
-        calendar.startOfDay(for: to) < calendar.startOfDay(for: from) ? Self.endBeforeStart : nil
-    }
-
-    public func canApply(calendar: Calendar) -> Bool { error(calendar: calendar) == nil }
-
-    /// From the start of `from`'s day to the start of the day after `to`, or nil while invalid.
-    public func interval(calendar: Calendar) -> DateInterval? {
-        guard canApply(calendar: calendar) else { return nil }
-        let start = calendar.startOfDay(for: from)
-        guard let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: to)) else { return nil }
-        return DateInterval(start: start, end: end)
+        return allCases.first { $0.interval(now: now, calendar: calendar) == range } ?? .custom
     }
 }
 

@@ -1,10 +1,10 @@
-import AppKit
 import SwiftUI
 import Testing
 
 @testable import HaloUI
 
-/// QA round 1 F6 and F8: the sidebar rows' hover and the calendar's focus ring.
+/// QA round 1 F6: the sidebar rows' hover. (F8's focus ring belonged to the library's Calendar mode, which
+/// add-calendar-views replaced with the Calendar section.)
 @Suite struct LibraryHoverAndFocusTests {
     @Test func sidebarHoverFillsOnlyAnUnselectedHoveredRow() {
         #expect(SidebarHover.fillVisible(hovering: true, selected: false))
@@ -17,12 +17,5 @@ import Testing
         #expect(SidebarHover.animation(entering: false, reduceMotion: false) != nil)
         #expect(SidebarHover.animation(entering: true, reduceMotion: true) == nil)
         #expect(SidebarHover.animation(entering: false, reduceMotion: true) == nil)
-    }
-
-    @Test func calendarFocusRingShowsOnlyAfterAKeyPress() {
-        #expect(CalendarFocusRing.shows(after: .keyDown))
-        #expect(!CalendarFocusRing.shows(after: nil))
-        #expect(!CalendarFocusRing.shows(after: .leftMouseDown))
-        #expect(!CalendarFocusRing.shows(after: .leftMouseUp))
     }
 }

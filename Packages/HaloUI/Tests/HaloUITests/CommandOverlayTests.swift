@@ -62,7 +62,7 @@ import Testing
         var state = palette(.shipping)
         state.setText("dict")
         #expect(state.rows.first?.target == .command(.goTo(.dictations)))
-        #expect(state.rows.first?.hint == "⌘5")
+        #expect(state.rows.first?.hint == "⌘6")
         #expect(state.handle(.returnKey) == .run(.command(.goTo(.dictations))))
         #expect(!state.isOpen)
     }
@@ -72,18 +72,19 @@ import Testing
         let titles = state.rows.map(\.title)
         #expect(
             titles == [
-                "Go to Home", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations", "View as Timeline",
-                "View as List", "View as Calendar", "Search Library", "Record Meeting", "Show Trash", "New Folder…",
+                "Go to Home", "Go to Calendar", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations",
+                "View as Timeline", "View as List", "Search Library", "Record Meeting", "Show Trash", "New Folder…",
                 "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
             ])
         for forbidden in [
-            "View as Board", "View as Graph", "Paste Last Transcript", "Copy Last Transcript", "Stop All",
+            "View as Board", "View as Graph", "Paste Last Transcript", "Copy Last Transcript", "View as Calendar",
+            "Previous Period", "Stop All",
         ] {
             #expect(!titles.contains(forbidden))
         }
         #expect(
             state.rows.map(\.hint) == [
-                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", nil, nil, nil, "⌘,", nil, "⌥⌘N", nil,
+                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌥⌘1", "⌥⌘2", "⇧⌘F", nil, nil, nil, "⌘,", nil, "⌥⌘N", nil,
             ])
         // A build without Notes offers no note command.
         let dictationsOnly = palette(LibraryTestSupport.dictationsOnly).rows.map(\.title)
@@ -121,11 +122,18 @@ import Testing
 
     @Test func calendarCommandsOnlyInCalendar() {
         let calendar = CommandOverlayState(
-            mode: .palette, context: PaletteContext(registry: .shipping, section: .home, mode: .calendar),
+            mode: .palette, context: PaletteContext(registry: .shipping, section: .calendar, mode: .list),
             catalog: OverlayCatalog(snapshot: .empty, registry: .shipping))
-        #expect(calendar.rows.map(\.title).contains("Previous Period"))
-        #expect(calendar.rows.map(\.title).contains("Next Period"))
-        #expect(!palette(.shipping).rows.map(\.title).contains("Previous Period"))
+        let calendarTitles = ["Previous Period", "Next Period", "Today", "Day", "Week", "Month", "Year", "Go to Date…"]
+        let rows = calendar.rows.filter { calendarTitles.contains($0.title) }
+        #expect(rows.map(\.title) == calendarTitles)
+        #expect(rows.map(\.hint) == ["⌘←", "⌘→", "T", "⌃⌘1", "⌃⌘2", "⌃⌘3", "⌃⌘4", "⇧⌘T"])
+        for title in calendarTitles {
+            #expect(!palette(.shipping).rows.map(\.title).contains(title), "\(title)")
+        }
+        var window = LibraryWindowState(registry: .shipping)
+        #expect(window.run(.command(.calendarView(3))) == .calendar(.calendarView(3)))
+        #expect(window.run(.command(.goToDate)) == .calendar(.goToDate))
         let dictations = CommandOverlayState(
             mode: .palette, context: PaletteContext(registry: .shipping, section: .dictations, mode: .timeline),
             catalog: OverlayCatalog(snapshot: .empty, registry: .shipping))
@@ -168,10 +176,10 @@ import Testing
         let empty = LibraryWindowState(registry: .shipping, calendar: calendar, fixedNow: now)
         #expect(!offered(empty))
 
-        var calendarMode = state
-        calendarMode.setMode(.calendar)
-        #expect(today(calendarMode))
-        #expect(!offered(calendarMode))
+        var calendarSection = state
+        calendarSection.select(.section(.calendar))
+        #expect(today(calendarSection))
+        #expect(!offered(calendarSection))
 
         state.overlay = .palette
         #expect(state.run(.command(.scrollToNow)) == nil)

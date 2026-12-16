@@ -1,9 +1,10 @@
 import Foundation
 
-/// A sidebar destination in the library window, in the fixed brain-first order (design.md D2): the nine primary
-/// sections, then the Library group (Folders, Tags, Trash), then Sources. Only shipped sections are drawn.
+/// A sidebar destination in the library window, in the fixed brain-first order (design.md D2): the ten primary
+/// sections (Calendar after Home, add-calendar-views D2), then the Library group (Folders, Tags, Trash), then Sources. Only shipped sections are drawn.
 public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     case home
+    case calendar
     case ask
     case notes
     case meetings
@@ -24,7 +25,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
 
     public var group: Group {
         switch self {
-        case .home, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox: .primary
+        case .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox: .primary
         case .folders, .tags, .trash: .library
         case .sources: .sources
         }
@@ -33,6 +34,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     public var title: String {
         switch self {
         case .home: "Home"
+        case .calendar: "Calendar"
         case .ask: "Ask"
         case .notes: "Notes"
         case .meetings: "Meetings"
@@ -52,6 +54,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     public var systemImage: String {
         switch self {
         case .home: "house"
+        case .calendar: "calendar"
         case .ask: "bubble.left.and.text.bubble.right"
         case .notes: "note.text"
         case .meetings: "video"
@@ -75,7 +78,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
         case .notes, .folders, .tags: .note
         case .meetings: .meeting
         case .dictations: .dictation
-        case .home, .trash, .people, .graph, .actionItems, .inbox, .sources: nil
+        case .home, .calendar, .trash, .people, .graph, .actionItems, .inbox, .sources: nil
         }
     }
 }
@@ -125,10 +128,10 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home, Ask, Notes, Meetings, Dictations, Folders, Tags and Trash (add-notes-editor D18). The live
-    /// sidebar shows Trash while it holds a deleted note, meeting or chat, for 30 days (add-meeting-capture D6).
+    /// This build: Home, Calendar (add-calendar-views D2), Ask, Notes, Meetings, Dictations, Folders, Tags and Trash.
+    /// The live sidebar shows Trash while it holds a deleted note, meeting or chat, for 30 days.
     public static let shipping = LibrarySectionRegistry(
-        shipped: [.home, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
+        shipped: [.home, .calendar, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
 
     /// Item kinds whose section is shipped.
     public var visibleKinds: Set<ItemKind> {

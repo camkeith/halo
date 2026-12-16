@@ -11,31 +11,45 @@ extension EnvironmentValues {
 /// or a section root without HaloUI importing its types.
 public struct MainWindowView: View {
     @Binding private var state: LibraryWindowState
+    private let columnVisibility: Binding<NavigationSplitViewVisibility>?
     private let actions: LibraryActions
+    private let sidebarAccessory: AnyView?
+    private let sidebarFooterAccessory: AnyView?
+    private let submitSearch: () -> Void
     private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     @State private var dictationViewport = DictationTimelineViewport()
     @State private var searchPresented = false
+    @State private var localColumnVisibility: NavigationSplitViewVisibility = .automatic
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         state: Binding<LibraryWindowState>, actions: LibraryActions = .none,
+        columnVisibility: Binding<NavigationSplitViewVisibility>? = nil,
+        sidebarAccessory: AnyView? = nil, sidebarFooterAccessory: AnyView? = nil,
+        submitSearch: @escaping () -> Void = {},
         ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
     ) {
         _state = state
+        self.columnVisibility = columnVisibility
         self.actions = actions
+        self.sidebarAccessory = sidebarAccessory
+        self.sidebarFooterAccessory = sidebarFooterAccessory
+        self.submitSearch = submitSearch
         self.ownerView = ownerView
     }
 
     public var body: some View {
-        NavigationSplitView {
-            LibrarySidebar(state: $state, actions: actions)
-                .navigationSplitViewColumnWidth(
-                    min: HaloTokens.Layout.sidebarMin,
-                    ideal: HaloTokens.Layout.sidebarIdeal,
-                    max: HaloTokens.Layout.sidebarMax
-                )
+        NavigationSplitView(columnVisibility: columnVisibility ?? $localColumnVisibility) {
+            LibrarySidebar(
+                state: $state, actions: actions, accessory: sidebarAccessory, footerAccessory: sidebarFooterAccessory
+            )
+            .navigationSplitViewColumnWidth(
+                min: HaloTokens.Layout.sidebarMin,
+                ideal: HaloTokens.Layout.sidebarIdeal,
+                max: HaloTokens.Layout.sidebarMax
+            )
         } detail: {
             NavigationStack(path: stackPath) {
                 LibraryDetailRoot(
@@ -54,6 +68,15 @@ public struct MainWindowView: View {
             .overlay(alignment: .top) {
                 overlay.animation(overlayAnimation, value: state.overlay)
             }
+            .overlay(alignment: .bottom) {
+                LibraryNoticeView(notice: state.notice, reduceMotion: reduceMotion) { action in
+                    state.notice = nil
+                    switch action {
+                    case .showCalendar, .backToCalendar: state.select(.section(.calendar))
+                    case nil: break
+                    }
+                }
+            }
             .toolbar {
                 // Record, or Stop Recording while a meeting is open, in Meetings and on its pages (DESIGN.md "Main
                 // window"); on the stack, so a pushed meeting keeps it.
@@ -68,6 +91,7 @@ public struct MainWindowView: View {
         }
         .searchable(text: searchText, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
+        .onSubmit(of: .search, submitSearch)
         .onChange(of: state.focusSearchRequest) {
             searchPresented = true
             searchFocused = true
@@ -100,7 +124,7 @@ public struct MainWindowView: View {
                 showingTimeline: state.destination == .section(.dictations) && state.mode == .timeline
                     && !state.isSearching)
         }
-        .environment(\.libraryLens, state.lens)
+        .environment(\.libraryLens, state.effectiveLens)
         // The hosting controller makes this the window's minimum size (design.md R17).
         .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
     }
@@ -115,9 +139,10 @@ public struct MainWindowView: View {
             })
     }
 
-    /// Ask routes inside its owner so its first send can dock the existing composer instead of replacing it.
+    /// Ask routes inside its owner so its first send can dock the existing composer instead of replacing it. The
+    /// library's stack writes through `libraryStackPath`, which ignores a write once Ask owns the section.
     private var stackPath: Binding<[LibraryRoute]> {
-        ownsAsk ? .constant([]) : $state.path
+        ownsAsk ? .constant([]) : $state.libraryStackPath
     }
 
     private var ownsAsk: Bool {
@@ -247,10 +272,12 @@ private struct LibraryDetailRoot: View {
     var body: some View {
         let owned = ownedRoot
         content(owned: owned)
-            // Command-F in a list focuses the toolbar search, as in Dictations (K9); an item view keeps it for
-            // Find in Note (add-notes-editor).
+            // Command-F in Calendar or a list focuses the toolbar search. The root can still receive the key
+            // while an item is pushed; leave it available for Find in Note (add-notes-editor) in that case.
             .onKeyPress(phases: .down) { press in
-                guard press.modifiers == .command, press.characters == "f" else { return .ignored }
+                guard state.path.isEmpty, press.modifiers == .command, press.characters == "f" else {
+                    return .ignored
+                }
                 state.focusSearchRequest += 1
                 return .handled
             }
@@ -301,7 +328,10 @@ private struct LibraryDetailRoot: View {
     }
 
     @ViewBuilder private func content(owned: AnyView?) -> some View {
-        if state.showsSearchResults {
+        if let owned, state.section == .calendar {
+            // Calendar draws its own period views, header and search list (add-calendar-views D2, D3).
+            owned
+        } else if state.showsSearchResults {
             // Every section searches with the library's language and results, an owned one included (D9, D18). A
             // range or tags that narrow the results stay in view, with Clear, above them.
             Group {
@@ -367,12 +397,11 @@ private struct LibraryDetailRoot: View {
                 clear(filtered.action)
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if state.mode != .calendar { LensBar(state: $state) }
+                LensBar(state: $state)
             }
         case .items:
             switch state.mode {
             case .list: LibraryTableView(state: $state, rows: state.listRows, actions: actions, canOpen: canOpen)
-            case .calendar: CalendarView(state: $state)
             default: LibraryTimelineView(state: $state, actions: actions, canOpen: canOpen)
             }
         }
