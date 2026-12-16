@@ -59,6 +59,7 @@ import Testing
         let store = try #require(startupStore)
         #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: fixture.library) }
         #expect(try await store.noteBody(id: fixture.noteID) == "Preserved note")
+        #expect(try await store.vaultRecoveryStatus() == .confirmed)
         let note = try await store.insertNote(
             title: "Startup write", body: "Written with the admitted lease", createdAt: .now)
         await store.close()
@@ -131,8 +132,12 @@ import Testing
         let source = LocalStore(root: root, keys: keys)
         try await source.open()
         let note: String
+        let recoverySecret: Data
         do {
             note = try await source.insertNote(title: "Fixture", body: "Preserved note", createdAt: .now)
+            recoverySecret = try #require(await keys.recoverySecret())
+            let key = try #require(try await source.pendingVaultRecoveryKey())
+            try await source.confirmVaultRecovery(key: key)
         } catch {
             await source.close()
             throw error
@@ -152,7 +157,7 @@ import Testing
         let relocation = try #require(try ShippingRelocationSource.open(in: support))
         _ = try ShippingStagingWorkspace.stage(from: relocation, in: workspace, key: pair.database)
         let database = try await ShippingStagingWorkspace.activate(
-            in: destination, access: access, recoverySecret: { await keys.recoverySecret() }, source: { relocation })
+            in: destination, access: access, recoverySecret: { recoverySecret }, source: { relocation })
         try manager.moveItem(at: root, to: support.appending(path: "retired-fixture-source"))
         return CommittedLibrary(
             destination: destination, library: database.deletingLastPathComponent(), noteID: note,

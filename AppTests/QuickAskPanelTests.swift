@@ -84,7 +84,7 @@ import Testing
             namespaces.append(name)
             return ownerKeys
         }
-        // A library from before Ask: v1 to v5-personalization, with a dictation in it.
+        // Reopen an owner library with a dictation that was stored before Ask was composed.
         let before = LocalStore(root: root, keys: ownerKeys)
         try await before.open()
         let quote = "We promised Dev the deck."
@@ -127,10 +127,10 @@ import Testing
         #expect(namespaces == [identifier])
         #expect(app.libraryModel.state.registry.shipped.contains(.ask))
         #expect(
-            try await store.migrationIdentifiers().suffix(8) == [
+            try await store.migrationIdentifiers().suffix(9) == [
                 "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
                 "v9-dictionary-snippet-trash", "v10-dictation-field-groups",
-                "v11-dictation-start-precision", "v12-trash",
+                "v11-dictation-start-precision", "v12-trash", "v13-notes-vault",
             ])
         #expect(try await store.dictationRawText(id: sourceID) == quote)
         let window = app.makeMainWindowController().window
