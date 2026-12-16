@@ -29,7 +29,8 @@ nonisolated enum VaultExchange {
 
     static func export(
         _ selection: VaultExportSelection, from store: LocalStore, into picked: URL,
-        protecting: [URL], at time: Date, waitForWork: @escaping Wait, waitForHistory: @escaping Wait
+        protecting: [URL], at time: Date, now: @escaping @Sendable () -> Date = { Date() },
+        waitForWork: @escaping Wait, waitForHistory: @escaping Wait
     ) async throws -> URL {
         try await waitForWork()
         let root = try VaultRoot(picked: picked, protecting: protecting)
@@ -37,6 +38,7 @@ nonisolated enum VaultExchange {
             store: store, root: root, visible: selection.folderName, kind: selection.kind)
         try await target.recover(waitForWork: waitForWork)
         let generation = try await store.vaultExportGeneration()
+        let expiresAt = selection == .everything ? try await store.vaultDictationExportExpiry(at: time) : nil
         let staging = try root.makeStaging()
         do {
             switch selection {
@@ -58,7 +60,8 @@ nonisolated enum VaultExchange {
             }.value
             throw failure
         }
-        try await target.publish(stage: staging, generation: generation, waitForWork: waitForWork)
+        try await target.publish(
+            stage: staging, generation: generation, expiresAt: expiresAt, now: now, waitForWork: waitForWork)
         return picked.appending(path: selection.folderName, directoryHint: .isDirectory)
     }
 

@@ -65,6 +65,47 @@ nonisolated final class VaultRoot: Sendable {
 
     enum ScanError: Error { case limitExceeded }
 
+    private func forEachName(in parent: Descriptor, _ visit: (String) throws -> Void) throws {
+        try Task.checkCancellation()
+        try validateAncestry(of: parent)
+        // dup would share the borrowed descriptor's directory offset across scans.
+        let fd = openat(parent.fd, ".", Self.directoryFlags)
+        guard fd >= 0 else { throw VaultPathError.io }
+        guard let stream = fdopendir(fd) else {
+            close(fd)
+            throw VaultPathError.io
+        }
+        defer { closedir(stream) }
+        while true {
+            try Task.checkCancellation()
+            errno = 0
+            guard let entry = readdir(stream) else {
+                guard errno == 0 else { throw VaultPathError.io }
+                break
+            }
+            let length = Int(entry.pointee.d_namlen)
+            let decoded = withUnsafeBytes(of: entry.pointee.d_name) {
+                String(validating: $0.prefix(length), as: UTF8.self)
+            }
+            guard let name = decoded else { throw VaultPathError.invalidPath }
+            if name == "." || name == ".." { continue }
+            try visit(name)
+        }
+    }
+
+    struct PossibleRemnants: Error {}
+
+    /// Names only. Never open or remove a possible leftover without a matching receipt.
+    func checkForStageRemnants() throws {
+        try Self.withoutMaterializing {
+            try forEachName(in: directory) { name in
+                if name.hasPrefix(".halo-vault-stage-"), Self.validChild(name) {
+                    throw PossibleRemnants()
+                }
+            }
+        }
+    }
+
     /// Metadata only. Reopen payloads through withReadableFile after planning.
     func scan(maxDepth: Int = 64, maxEntries: Int = 100_000) throws -> Inventory {
         try Self.withoutMaterializing {
@@ -73,34 +114,12 @@ nonisolated final class VaultRoot: Sendable {
             var bytes = 32 * 1024 * 1024
 
             func visit(_ parent: Descriptor, prefix: String, depth: Int) throws {
-                try Task.checkCancellation()
-                try validateAncestry(of: parent)
-                // dup would share the borrowed descriptor's directory offset across scans.
-                let fd = openat(parent.fd, ".", Self.directoryFlags)
-                guard fd >= 0 else { throw VaultPathError.io }
-                guard let stream = fdopendir(fd) else {
-                    close(fd)
-                    throw VaultPathError.io
-                }
-                defer { closedir(stream) }
                 var names: [String] = []
                 var seen = Set<String>()
                 var ambiguous = Set<String>()
-                while true {
-                    try Task.checkCancellation()
-                    errno = 0
-                    guard let entry = readdir(stream) else {
-                        guard errno == 0 else { throw VaultPathError.io }
-                        break
-                    }
-                    let length = Int(entry.pointee.d_namlen)
-                    let decoded = withUnsafeBytes(of: entry.pointee.d_name) {
-                        String(validating: $0.prefix(length), as: UTF8.self)
-                    }
-                    guard let name = decoded else { throw VaultPathError.invalidPath }
-                    if name == "." || name == ".." { continue }
+                try forEachName(in: parent) { name in
                     remaining -= 1
-                    bytes -= prefix.utf8.count + length
+                    bytes -= prefix.utf8.count + name.utf8.count
                     guard remaining >= 0, bytes >= 0 else { throw ScanError.limitExceeded }
                     names.append(name)
                     let key = VaultPathPolicy.key(name)

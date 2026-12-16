@@ -79,6 +79,11 @@ nonisolated struct VaultPublication: Sendable {
     func recover(waitForWork: Wait = {}) async throws {
         try claim()
         defer { release() }
+        try await recoverReceiptedOutput(waitForWork: waitForWork)
+        try root.checkForStageRemnants()
+    }
+
+    private func recoverReceiptedOutput(waitForWork: Wait) async throws {
         let pair = try await store.vaultExportReceipts(exportID: exportID, kind: kind)
         let current = try pair.current.map { try Inventory($0, parent: parent) }
         let output = try root.managedChild(visible)
@@ -114,7 +119,9 @@ nonisolated struct VaultPublication: Sendable {
     }
 
     func publish(
-        stage: VaultRoot.Staging, generation: VaultExportGeneration, waitForWork: @escaping Wait = {}
+        stage: VaultRoot.Staging, generation: VaultExportGeneration,
+        expiresAt: Date? = nil, now: @escaping @Sendable () -> Date = { Date() },
+        waitForWork: @escaping Wait = {}
     ) async throws {
         try claim()
         defer { release() }
@@ -155,6 +162,7 @@ nonisolated struct VaultPublication: Sendable {
                 if let old { try await verify(old, against: previous, waitForWork: waitForWork) }
                 try await waitForWork()
                 try await store.publishVaultExport(generation: token) {
+                    if let expiresAt, now() >= expiresAt { throw VaultExportError.invalidated }
                     try root.install(stage, as: visible, replacing: old)
                 }
             } catch {

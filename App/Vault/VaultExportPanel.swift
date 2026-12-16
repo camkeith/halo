@@ -83,7 +83,9 @@ import HaloData
             history = nil
         }
         alert.informativeText =
-            scope + "\n\nSpotlight, backups, and sync services can copy or index this export."
+            scope
+            + "\n\nHalo writes temporary plaintext files in this folder. An interruption can leave hidden copies. "
+            + "Spotlight, backups, and sync services can copy or index this export."
         alert.addButton(withTitle: "Choose Destination…")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
@@ -105,16 +107,25 @@ import HaloData
             return
         case .failure(let error):
             if error is CancellationError { return }
-            switch error as? VaultExportError {
-            case .invalidated:
-                alert.messageText = "Your library changed during export"
-                alert.informativeText = "Export again to write a fresh copy."
-            case .receiptConflict:
-                alert.messageText = "Halo couldn’t verify the existing export"
-                alert.informativeText = "Choose a different parent folder to create a fresh export."
-            case nil:
-                alert.messageText = "Export couldn’t finish"
-                alert.informativeText = "Choose the same location again so Halo can check on the files it wrote."
+            if error is VaultRoot.PossibleRemnants {
+                alert.messageText = "An earlier export may have left plaintext files"
+                alert.informativeText =
+                    "Halo left unverified files untouched. Show hidden files in Finder (⇧⌘.) to review entries "
+                    + "starting with .halo-vault-stage-. Choose a different folder to export."
+            } else {
+                switch error as? VaultExportError {
+                case .invalidated:
+                    alert.messageText = "Your library changed during export"
+                    alert.informativeText = "Export again to write a fresh copy."
+                case .receiptConflict:
+                    alert.messageText = "Halo couldn’t verify the existing export"
+                    alert.informativeText =
+                        "Hidden plaintext files may remain. Choose another parent folder for a fresh export."
+                case nil:
+                    alert.messageText = "Export couldn’t finish"
+                    alert.informativeText =
+                        "Hidden plaintext files may remain. Choose the same location again so Halo can check its files."
+                }
             }
         }
         alert.addButton(withTitle: "OK")

@@ -37,6 +37,46 @@ import Testing
         }
     }
 
+    @Test func repickReportsUnreceiptedStageWithoutTouchingUnknownFiles() async throws {
+        try await withVault { selected, library, store in
+            let stage = try VaultRoot(picked: selected, protecting: [library]).makeStaging()
+            let leftover = selected.appending(path: stage.name).appending(path: "unknown")
+            let bytes = Data("private".utf8)
+            try bytes.write(to: leftover)
+            await #expect(throws: VaultRoot.PossibleRemnants.self) {
+                _ = try await VaultExchange.export(
+                    .everything, from: store, into: selected, protecting: [library], at: Date(),
+                    waitForWork: {}, waitForHistory: {})
+            }
+            #expect(try Data(contentsOf: leftover) == bytes)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: selected.path) == [stage.name])
+        }
+    }
+
+    @Test func elapsedRetentionBlocksPublicationWithoutASweep() async throws {
+        try await withVault { selected, library, store in
+            let time = Date(timeIntervalSince1970: 1_800_000_000)
+            let expiry = time.addingTimeInterval(30 * 86_400)
+            for offset in [-31 * 86_400, 0, 60] {
+                _ = try await store.insertDictation(
+                    rawText: "entry", cleanedText: nil, bundleID: nil,
+                    createdAt: time.addingTimeInterval(Double(offset)))
+            }
+            #expect(try await store.vaultDictationExportExpiry(at: time) == expiry)
+            await #expect(throws: VaultExportError.invalidated) {
+                _ = try await VaultExchange.export(
+                    .everything, from: store, into: selected, protecting: [library], at: time,
+                    now: { expiry }, waitForWork: {}, waitForHistory: {})
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: selected.path).isEmpty)
+            let output = try await VaultExchange.export(
+                .everything, from: store, into: selected, protecting: [library], at: time,
+                now: { expiry.addingTimeInterval(-1) }, waitForWork: {}, waitForHistory: {})
+            let rows = try String(contentsOf: output.appending(path: "dictations.jsonl"), encoding: .utf8)
+            #expect(rows.split(separator: "\n").count == 2)
+        }
+    }
+
     @Test func exportEverythingPublishesAllSupportedTables() async throws {
         try await withVault { selected, library, store in
             let time = Date()
