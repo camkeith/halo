@@ -161,8 +161,12 @@ struct ShippingRelocationSource {
                 var info = stat()
                 guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw StoreError.fileSystem }
                 guard info.st_mode & S_IFMT == S_IFDIR else { throw StoreError.invalidPath }
+            case "halo.db-journal":
+                // WAL mode does not relocate a rollback journal. A commit can leave one behind for a
+                // moment, still carrying its header. A journal that stays hot is a write still open.
+                guard try journalSettles(name, in: directory) else { throw StoreError.invalidPath }
             default:
-                throw StoreError.invalidPath
+                guard try nameDisappears(name, in: directory) else { throw StoreError.invalidPath }
             }
         }
         guard files.contains("halo.db") else { throw StoreError.invalidPath }
@@ -183,7 +187,7 @@ struct ShippingRelocationSource {
             let folders: [String: ShippingLibraryLease.Identity]
         }
         let root = lease.library.fileDescriptor
-        let transient = Set(["Exports.tmp", "halo.db-shm"])
+        let transient = Set(["Exports.tmp", "halo.db-shm", "halo.db-journal"])
         let included = Set(snapshotInputs.keys).union(audioDirectories.keys)
         guard Set(try Self.names(in: root)).subtracting(transient) == included else { throw StoreError.invalidPath }
         _ = try Self.fileGeneration(of: "halo.db-shm", in: root)
@@ -267,6 +271,58 @@ struct ShippingRelocationSource {
         }
         guard let generation = FileGeneration(info) else { throw StoreError.invalidPath }
         return generation
+    }
+
+    /// SQLite's rollback-journal magic. A header of zeros is a journal secure-delete has already retired.
+    private static let journalMagic: [UInt8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
+
+    /// True when the journal is gone or its header is no longer the hot-journal magic.
+    private static func journalSettles(_ name: String, in directory: Int32) throws -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        while true {
+            if try !journalIsHot(name, in: directory) { return true }
+            if ContinuousClock.now >= deadline { return try !journalIsHot(name, in: directory) }
+            usleep(5_000)
+        }
+    }
+
+    private static func journalIsHot(_ name: String, in directory: Int32) throws -> Bool {
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            if errno == ENOENT { return false }
+            throw StoreError.fileSystem
+        }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { throw StoreError.invalidPath }
+        guard info.st_size >= 8 else { return false }
+        let descriptor = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return false }
+            throw StoreError.fileSystem
+        }
+        defer { _ = close(descriptor) }
+        var magic = [UInt8](repeating: 0, count: 8)
+        let count = magic.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, 8, 0) }
+        guard count == 8 else { throw StoreError.fileSystem }
+        return magic == journalMagic
+    }
+
+    /// An atomic replace can show a temporary name for a moment. A name that is still there is not the library.
+    private static func nameDisappears(_ name: String, in directory: Int32) throws -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        while ContinuousClock.now < deadline {
+            var info = stat()
+            if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+                guard errno == ENOENT else { throw StoreError.fileSystem }
+                return true
+            }
+            usleep(5_000)
+        }
+        var info = stat()
+        if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw StoreError.fileSystem }
+            return true
+        }
+        return false
     }
 
     static func names(in directory: Int32) throws -> [String] {

@@ -2285,6 +2285,21 @@ import Testing
         }
     }
 
+    @Test func aColdRollbackJournalStaysOutOfTheRelocation() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let journal = fixture.root.appending(path: "halo.db-journal")
+            try Data(count: 8).write(to: journal)
+            do {
+                let source = try relocationSource(fixture)
+                #expect(source.files.contains("halo.db"))
+                #expect(!source.files.contains("halo.db-journal"))
+                _ = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+            }
+            try Data([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]).write(to: journal)
+            #expect(throws: StoreError.invalidPath) { try relocationSource(fixture) }
+        }
+    }
+
     private func withCommittedWAL(
         _ body: (StoreFixture, Data, String, URL) throws -> Void
     ) async throws {
