@@ -29,7 +29,9 @@ All predecessor SQL resources are byte-identical to that commit. Their SHA-256 v
 | `v11-dictation-start-precision.sql` | `8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116` |
 | `v12-trash.sql` | `bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81` |
 
-The upstream `0.9.0` tags match the checked-in lockfiles for Swift Markdown (`25cb61d3482054b09ae76ca4f281b1bfe7fe5a43`) and Swift cmark (`08ddb528923cc1a6527e02b7a1aee9e516ca749a`). The package manifest, workspace pins and license files are byte-identical to the predecessor. Both acknowledgements are wired into About. The five focused HaloNotes vault suites executed 32 passing tests on this base. Reopen tests with the new migration and the device acceptance runs still need their own receipts.
+The upstream `0.9.0` tags match the checked-in lockfiles for Swift Markdown (`25cb61d3482054b09ae76ca4f281b1bfe7fe5a43`) and Swift cmark (`08ddb528923cc1a6527e02b7a1aee9e516ca749a`). The package manifest, workspace pins and license files are byte-identical to the predecessor. Both acknowledgements are wired into About. The five focused HaloNotes vault suites executed 32 passing tests on this base. Device acceptance remains pending.
+
+Migration commit `caa4fca1d` adds only `v13-notes-vault.sql` (SHA-256 `5f12040adb5317a8aaeb05feaf26baf34725910bde586bc04e2668352b17a412`) to the predecessor SQL directory. The fixed-base name-status assertion, all fourteen file hashes and pins, and the registration and former-name line comparison passed. The encrypted schema includes the O6 relative asset name and the D5 singleton envelope digest and proof. HaloData MigrationTests, OpenTests and VaultMigrationTests passed 52 tests. Both populated v12 and v13 fixtures opened twice with FTS, current version, decrypted attachment and audio, Trash and Undo intact. Missing and mismatched former editor schemas failed on both opens. Strict OpenSpec validation passed.
 
 ## Decisions
 

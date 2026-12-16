@@ -5,6 +5,21 @@ import Testing
 @testable import HaloData
 
 @Suite struct VaultMigrationTests {
+    @Test func missingFormerEditorSchemaFailsOnBothOpens() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
+        try await old.open()
+        try await old.withWrite { db in
+            try db.execute(sql: "INSERT INTO grdb_migrations VALUES ('v5-notes-editor')")
+        }
+        await old.close()
+        for _ in 0..<2 {
+            let store = fixture.store()
+            await #expect(throws: StoreError.cipherMismatch) { try await store.open() }
+        }
+    }
+
     @Test(arguments: ["v12-trash", "v13-notes-vault"])
     func populatedLibraryReopensTwice(target: String) async throws {
         let fixture = StoreFixture()
