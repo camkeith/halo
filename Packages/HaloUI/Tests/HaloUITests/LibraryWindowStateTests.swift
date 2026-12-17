@@ -555,6 +555,51 @@ import struct SwiftUI.Binding
         #expect(state.subtitle == "3 items")
     }
 
+    @MainActor @Test func graphTrashKeepsRevisionBoundSelectionAndConfirmation() throws {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let person = LibraryTrashTarget.person(revision: "r1")
+        let company = LibraryTrashTarget.company(revision: "r1")
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "same", title: "Pat", trashedAt: now, eraseAt: erase, target: person),
+            LibraryTrashItem(id: "same", title: "Oak", trashedAt: now, eraseAt: erase, target: company),
+        ]
+        let rows = state.trashRows
+        let pat = try #require(rows.first { $0.target == person })
+        let oak = try #require(rows.first { $0.target == company })
+        #expect(pat.kind == nil && pat.target.ownerRevision == "r1")
+        #expect(pat.id != oak.id)
+        #expect(pat.accessibilityLabel.hasPrefix("Pat, Person,"))
+        #expect(oak.accessibilityLabel.hasPrefix("Oak, Company,"))
+        #expect(TrashView.restoreTitle(rows) == "Put Back")
+        #expect(pat.deleteAlert == .deleteGraphIdentityNow(rowID: pat.id))
+        #expect(state.copy(for: pat.deleteAlert).title == "Delete this person now?")
+        #expect(state.copy(for: oak.deleteAlert).title == "Delete this company now?")
+        state.alert = .emptyTrash
+        #expect(state.canConfirm(.emptyTrash))
+        #expect(!state.canConfirm(pat.deleteAlert))
+        state.alert = pat.deleteAlert
+        #expect(!state.canConfirm(.emptyTrash))
+        #expect(state.canConfirm(pat.deleteAlert))
+        state.trash.append(LibraryTrashItem(id: "same", title: "Memo", trashedAt: now, eraseAt: erase))
+        #expect(Set(state.trashRows.map(\.id)) == [pat.id, oak.id, "note:same"])
+        #expect(TrashView.restoreTitle(state.trashRows) == "Restore")
+        #expect(state.subtitle == "3 items")
+        #expect(state.copy(for: .emptyTrash).title == "Erase 1 note, 1 person and 1 company now?")
+        state.selection = [pat.id]
+        state.trash[0].target = .person(revision: "r2")
+        state.trash[0].title = "Patricia"
+        #expect(state.selectedTrashIDs.isEmpty)
+        #expect(!state.canConfirm(pat.deleteAlert))
+        #expect(state.copy(for: pat.deleteAlert).title == "Delete this item now?")
+        state.trash = [
+            state.trash[0],
+            LibraryTrashItem(
+                id: "other", title: "Lee", trashedAt: now, eraseAt: erase, target: person),
+        ]
+        #expect(state.subtitle == "2 people")
+    }
+
     @Test func sameIDTrashRowsKeepTheirKindForSelectionAndCopy() {
         var state = state(.shipping)
         let erase = now.addingTimeInterval(86_400 * 30)

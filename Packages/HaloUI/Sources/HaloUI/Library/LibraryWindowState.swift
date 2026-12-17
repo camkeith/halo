@@ -90,17 +90,58 @@ public struct HomeHeader: Equatable, Sendable {
     }
 }
 
+public enum LibraryTrashTarget: Hashable, Sendable {
+    case item(ItemKind)
+    case person(revision: String)
+    case company(revision: String)
+
+    public var itemKind: ItemKind? {
+        if case .item(let kind) = self { return kind }
+        return nil
+    }
+
+    public var ownerRevision: String? {
+        switch self {
+        case .item: nil
+        case .person(let revision), .company(let revision): revision
+        }
+    }
+
+    public var usesPutBack: Bool { itemKind?.usesPutBack ?? true }
+
+    public var title: String {
+        switch self {
+        case .item(let kind): kind.title
+        case .person: "Person"
+        case .company: "Company"
+        }
+    }
+
+    public func rowID(_ id: String) -> String {
+        switch self {
+        case .item(let kind): LibraryWindowState.rowID(kind, id)
+        case .person(let revision): "graph:person:\(revision.utf8.count):\(revision):\(id)"
+        case .company(let revision): "graph:company:\(revision.utf8.count):\(revision):\(id)"
+        }
+    }
+}
+
 /// A trashed item as the Trash view lists it (mirrors `HaloData.TrashRow`).
 public struct LibraryTrashItem: Equatable, Sendable {
     public var id: String
-    public var kind: ItemKind
+    public var target: LibraryTrashTarget
+    public var kind: ItemKind? { target.itemKind }
     public var title: String
     public var trashedAt: Date
     public var eraseAt: Date
 
     public init(id: String, title: String, trashedAt: Date, eraseAt: Date, kind: ItemKind = .note) {
+        self.init(id: id, title: title, trashedAt: trashedAt, eraseAt: eraseAt, target: .item(kind))
+    }
+
+    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, target: LibraryTrashTarget) {
         self.id = id
-        self.kind = kind
+        self.target = target
         self.title = title
         self.trashedAt = trashedAt
         self.eraseAt = eraseAt
@@ -146,6 +187,7 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
     case deleteNow(id: String, kind: ItemKind = .note)
+    case deleteGraphIdentityNow(rowID: String)
     case emptyTrash
     /// Delete Immediately…: the open chat, without Trash.
     case deleteChat(id: String, title: String)
@@ -717,21 +759,49 @@ public struct LibraryWindowState: Equatable, Sendable {
             .map {
                 TrashRowState(
                     id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt, now: now,
-                    calendar: calendar, kind: $0.kind)
+                    calendar: calendar, target: $0.target)
             }
     }
 
-    /// Empty Trash erases every trashed note and chat (add-ask D58), so it is offered whenever Trash holds anything.
+    func canConfirm(_ captured: LibraryAlert) -> Bool {
+        switch captured {
+        case .deleteGraphIdentityNow(let rowID): alert == captured && graphTrashItem(rowID: rowID) != nil
+        case .emptyTrash: alert == captured && allowsEmptyTrash
+        default: true
+        }
+    }
+
+    func graphTrashItem(rowID: String) -> LibraryTrashItem? {
+        trash.first { $0.target.ownerRevision != nil && $0.target.rowID($0.id) == rowID }
+    }
+
+    /// Empty Trash is offered whenever Trash holds anything.
     public var allowsEmptyTrash: Bool { !trash.isEmpty }
 
     /// Trash counted by kind in sidebar order: "3 chats", "1 note and 2 chats", "2 chats, 1 note and 4 dictations".
     var trashCount: String {
-        let parts = ItemKind.allCases.compactMap { kind -> String? in
+        let parts = Self.trashCounts(trash)
+        guard let last = parts.last else { return "0 items" }
+        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    private static func trashCounts(_ trash: [LibraryTrashItem]) -> [String] {
+        var parts = ItemKind.allCases.compactMap { kind -> String? in
             let count = trash.filter { $0.kind == kind }.count
             return count > 0 ? kind.count(count) : nil
         }
-        guard let last = parts.last else { return "0 items" }
-        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        var people = 0
+        var companies = 0
+        for row in trash {
+            switch row.target {
+            case .item: continue
+            case .person: people += 1
+            case .company: companies += 1
+            }
+        }
+        if people > 0 { parts.append(people == 1 ? "1 person" : "\(people) people") }
+        if companies > 0 { parts.append(companies == 1 ? "1 company" : "\(companies) companies") }
+        return parts
     }
 
     func restorableTrashRows(in selection: Set<String>) -> [TrashRowState] {
@@ -779,9 +849,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         }
         guard count > 0 else { return "" }
         if case .section(.trash) = destination {
-            let kinds = Set(trash.map(\.kind))
-            if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
-            return "\(count) \(count == 1 ? "item" : "items")"
+            return Self.trashCount(trash)
         }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
@@ -837,8 +905,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// "3 notes", "1 meeting", or "4 items" when Trash holds both kinds.
     static func trashCount(_ trash: [LibraryTrashItem]) -> String {
-        let kinds = Set(trash.map(\.kind))
-        if kinds.count == 1, let kind = kinds.first { return kind.count(trash.count) }
+        let parts = trashCounts(trash)
+        if parts.count == 1, let part = parts.first { return part }
         return "\(trash.count) \(trash.count == 1 ? "item" : "items")"
     }
 
@@ -963,6 +1031,11 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
                 confirm: "Remove", isDestructive: false)
+        case .deleteGraphIdentityNow(let rowID):
+            let noun = graphTrashItem(rowID: rowID)?.target.title.lowercased() ?? "item"
+            return LibraryAlertCopy(
+                title: "Delete this \(noun) now?",
+                message: "This can't be undone.", confirm: "Delete Now", isDestructive: true)
         case .deleteNow(let id, let kind):
             let title = trash.first { $0.id == id && $0.kind == kind }?.title ?? ""
             let heading = kind == .dictation ? "Delete this dictation now?" : "Delete '\(title)' now?"

@@ -16,6 +16,7 @@ public struct MainWindowView: View {
     private let sidebarAccessory: AnyView?
     private let sidebarFooterAccessory: AnyView?
     private let submitSearch: () -> Void
+    private let trashPresentation: @MainActor (AnyView) -> AnyView
     private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     @State private var dictationViewport = DictationTimelineViewport()
@@ -29,6 +30,7 @@ public struct MainWindowView: View {
         columnVisibility: Binding<NavigationSplitViewVisibility>? = nil,
         sidebarAccessory: AnyView? = nil, sidebarFooterAccessory: AnyView? = nil,
         submitSearch: @escaping () -> Void = {},
+        trashPresentation: @escaping @MainActor (AnyView) -> AnyView = { $0 },
         ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
     ) {
         _state = state
@@ -37,6 +39,7 @@ public struct MainWindowView: View {
         self.sidebarAccessory = sidebarAccessory
         self.sidebarFooterAccessory = sidebarFooterAccessory
         self.submitSearch = submitSearch
+        self.trashPresentation = trashPresentation
         self.ownerView = ownerView
     }
 
@@ -53,7 +56,8 @@ public struct MainWindowView: View {
         } detail: {
             NavigationStack(path: stackPath) {
                 LibraryDetailRoot(
-                    state: $state, actions: actions, ownerView: ownerView, searchPresented: searchPresented,
+                    state: $state, actions: actions, trashPresentation: trashPresentation, ownerView: ownerView,
+                    searchPresented: searchPresented,
                     canOpen: canOpen
                 )
                 .environment(\.dictationTimelineViewport, dictationViewport)
@@ -247,6 +251,7 @@ public struct MainWindowView: View {
     }
 
     private func confirm(_ alert: LibraryAlert) {
+        guard state.canConfirm(alert) else { return }
         state.alert = nil
         switch alert {
         case .deleteFolder(let id):
@@ -257,12 +262,14 @@ public struct MainWindowView: View {
                 state.select(.section(.tags))
             }
             actions.deleteTag(id)
+        case .deleteGraphIdentityNow(let rowID):
+            state.selection.remove(rowID)
+            actions.deleteNow(rowID)
         case .deleteNow(let id, let kind):
             let rowID = LibraryWindowState.rowID(kind, id)
             state.selection.remove(rowID)
             actions.deleteNow(rowID)
         case .emptyTrash:
-            guard state.allowsEmptyTrash else { return }
             state.selection = []
             actions.emptyTrash()
         case .deleteChat(let id, _):
@@ -279,6 +286,7 @@ public struct MainWindowView: View {
 private struct LibraryDetailRoot: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
+    let trashPresentation: @MainActor (AnyView) -> AnyView
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
     let searchPresented: Bool
     let canOpen: (LibraryRoute) -> Bool
@@ -372,7 +380,7 @@ private struct LibraryDetailRoot: View {
         } else if let owned, state.mode == .timeline || !hasCollection {
             ownedTimeline(owned)
         } else if state.destination == .section(.trash) {
-            TrashView(state: $state, actions: actions)
+            trashPresentation(AnyView(TrashView(state: $state, actions: actions)))
         } else {
             collection
         }

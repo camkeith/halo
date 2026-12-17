@@ -60,6 +60,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes,
                     sources: sources, graphStore: graphStore, graphAdmission: graphAdmission
                 ),
+                graphTrashFence: model.state.registry.shipped.contains(.people)
+                    ? graphStore?.graphPresentationFence : nil,
                 ask: ask, homeShown: homeShown, needsRecovery: needsRecovery, enterRecovery: enterRecovery))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
@@ -711,6 +713,7 @@ private struct MainWindowHost: View {
     let actions: LibraryActions
     let calendar: CalendarSection?
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
+    let graphTrashFence: GraphPresentationFence?
     let ask: AskSession?
     let homeShown: @MainActor () -> Void
     let needsRecovery: @MainActor () -> Bool
@@ -726,7 +729,7 @@ private struct MainWindowHost: View {
         MainWindowView(
             state: $model.state, actions: actions, columnVisibility: $model.columnVisibility,
             sidebarAccessory: sidebarAccessory, sidebarFooterAccessory: sidebarFooterAccessory,
-            submitSearch: submitSearch, ownerView: ownerView
+            submitSearch: submitSearch, trashPresentation: protectedTrash, ownerView: ownerView
         )
         .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
         .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
@@ -749,6 +752,11 @@ private struct MainWindowHost: View {
                 if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
             }
         }
+    }
+
+    private func protectedTrash(_ content: AnyView) -> AnyView {
+        guard let graphTrashFence else { return content }
+        return AnyView(GraphProtectedPresentation(fence: graphTrashFence, content: { content }))
     }
 
     private func submitSearch() {

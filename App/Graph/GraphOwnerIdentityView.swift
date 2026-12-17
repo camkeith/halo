@@ -54,9 +54,15 @@ struct GraphOwnerIdentityView: View {
                         Text(identity.displayName)
                             .haloTextStyle(HaloTokens.Typography.headline)
                             .accessibilityAddTraits(.isHeader)
-                        Button("Rename…") {
-                            guard access?.isCurrent != false else { return }
-                            rename = GraphIdentityNameEdit(kind: identity.kind, existing: identity)
+                        HStack {
+                            Button("Rename…") {
+                                guard access?.isCurrent != false else { return }
+                                rename = GraphIdentityNameEdit(kind: identity.kind, existing: identity)
+                            }
+                            Button("Move to Trash") {
+                                guard access?.isCurrent != false else { return }
+                                library.moveGraphIdentityToTrash(identity)
+                            }
                         }
                         GraphOwnerTimelineView(
                             store: store, identityID: identity.id,

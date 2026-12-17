@@ -10,6 +10,62 @@ import Testing
     @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct GraphTransientWithdrawalTests {
         enum Panel: Sendable { case rename, dates }
 
+        @Test(.timeLimit(.minutes(1))) func peopleTrashWithdrawsNamesAndConfirmationBeforeErasure() async throws {
+            let fixture = try await LibraryTestStore()
+            defer { fixture.remove() }
+            let store = fixture.store
+            let at = Date()
+            let name = "Taylor Example"
+            let person = try await store.createGraphIdentity(kind: .person, displayName: name, at: at).identity
+            let edit = try await store.trashGraphIdentity(id: person.id, expectedRevision: person.revision, at: at)
+            let note = try await store.createNote(title: "Archived note", body: "", at: at)
+            _ = try await store.trashNote(id: note, at: at)
+            let registry = LibrarySectionRegistry(shipped: LibrarySectionRegistry.shipping.shipped.union([.people]))
+            let model = LibraryWindowModel(store: store, registry: registry, defaults: LibraryTestStore.defaults())
+            await model.storeOpened()
+            let controller = MainWindowController(model: model, graphStore: store)
+            model.state.select(.section(.trash))
+            let owner = controller.window
+            defer { owner.close() }
+            let identifier = "graph-trash-\(UUID())"
+            owner.setAccessibilityIdentifier(identifier)
+            NSApp.activate()
+            owner.makeKeyAndOrderFront(nil)
+            func showsName() -> Bool {
+                AXFrames.read(windowIdentifier: identifier).contains { $0.label.contains(name) }
+            }
+            try await waitUntil { showsName() }
+            let row = try #require(model.state.trashRows.first { $0.itemID == person.id })
+            model.state.selection = [row.id]
+            model.state.alert = .deleteGraphIdentityNow(rowID: row.id)
+
+            let (withdrawals, entered) = AsyncStream<Void>.makeStream()
+            let (releases, resume) = AsyncStream<Void>.makeStream()
+            await store.setGraphWithdrawalProbeForTesting {
+                entered.yield()
+                for await _ in releases {}
+            }
+            let removal = Task {
+                try await store.deleteGraphIdentityNow(id: person.id, expectedRevision: edit.identity.revision)
+            }
+            defer { resume.finish() }
+            var withdrawal = withdrawals.makeAsyncIterator()
+            try #require(await withdrawal.next() != nil)
+            #expect(store.graphPresentationFence.presentationID == nil)
+            #expect(model.state.trashRows.map(\.itemID) == [note])
+            #expect(model.state.selection.isEmpty)
+            #expect(model.state.alert == nil)
+            #expect(!showsName())
+            resume.finish()
+            try await removal.value
+            await store.setGraphWithdrawalProbeForTesting(nil)
+            try await waitUntil { model.state.trashRows.map(\.itemID) == [note] }
+            try await waitUntil {
+                AXFrames.read(windowIdentifier: identifier).contains { $0.label.contains("Archived note") }
+            }
+            #expect(!showsName())
+        }
+
         @Test(.timeLimit(.minutes(1)), arguments: [Panel.rename, .dates])
         func trashWithdrawsTransientBeforeWrite(_ panel: Panel) async throws {
             let fixture = try await LibraryTestStore()

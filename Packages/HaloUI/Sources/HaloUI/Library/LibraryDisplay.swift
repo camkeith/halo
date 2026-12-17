@@ -6,8 +6,13 @@ import HaloCore
 /// it are SF Pro.
 public struct TrashRowState: Equatable, Sendable, Identifiable {
     public let itemID: String
-    public let kind: ItemKind
-    public var id: String { LibraryWindowState.rowID(kind, itemID) }
+    public let target: LibraryTrashTarget
+    public var kind: ItemKind? { target.itemKind }
+    public var id: String { target.rowID(itemID) }
+    public var deleteAlert: LibraryAlert {
+        if let kind { return .deleteNow(id: itemID, kind: kind) }
+        return .deleteGraphIdentityNow(rowID: id)
+    }
     public let title: String
     /// The trash date alone ("12/03/2026").
     public let trashedDate: String
@@ -17,9 +22,18 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
         id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
         kind: ItemKind = .note
     ) {
+        self.init(
+            id: id, title: title, trashedAt: trashedAt, eraseAt: eraseAt, now: now,
+            calendar: calendar, target: .item(kind))
+    }
+
+    public init(
+        id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
+        target: LibraryTrashTarget
+    ) {
         itemID = id
-        self.kind = kind
-        self.title = title.isEmpty && kind == .dictation ? DictationsCopy.audioOnly : title
+        self.target = target
+        self.title = title.isEmpty && target.itemKind == .dictation ? DictationsCopy.audioOnly : title
         trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
         let remaining = eraseAt.timeIntervalSince(now)
         if remaining < 24 * 3600 {
@@ -34,7 +48,7 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     public var trashedText: String { "Trashed " + trashedDate }
 
     public var accessibilityLabel: String {
-        "\(title), \(kind.title), \(trashedText), \(erasedText)"
+        "\(title), \(target.title), \(trashedText), \(erasedText)"
     }
 }
 

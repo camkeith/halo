@@ -63,6 +63,10 @@ import Testing
         await #expect(throws: StoreError.conflict) {
             try await store.deleteGraphIdentityNow(id: id, expectedRevision: trash.identity.revision)
         }
+        await #expect(throws: StoreError.conflict) {
+            try await store.emptyTrash(confirmingGraphIdentities: [id: trash.identity.revision])
+        }
+        #expect(try await store.trashedGraphIdentities().first?.identity == retrash.identity)
         let original = await store.graphPresentationFence.presentationID
         try await store.deleteGraphIdentityNow(id: id, expectedRevision: retrash.identity.revision)
         let finished = await store.graphPresentationFence.presentationID

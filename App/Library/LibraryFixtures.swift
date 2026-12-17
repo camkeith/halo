@@ -103,7 +103,10 @@
             var state = LibraryWindowState(
                 registry: registry, snapshot: snapshot,
                 trash: registry.keepsTrash
-                    ? trash.filter { registry.visibleKinds.contains($0.kind) || $0.kind.isTrashOnly } : [],
+                    ? trash.filter {
+                        if let kind = $0.kind { return registry.visibleKinds.contains(kind) || kind.isTrashOnly }
+                        return registry.shipped.contains(.people)
+                    } : [],
                 destination: destination, modes: [destination.section: mode],
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,

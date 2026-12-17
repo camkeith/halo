@@ -782,14 +782,26 @@ public actor LocalStore {
     /// undoable. A dictation's audio is crypto-shredded with it. A cleanup failure after the chat purge commits
     /// defers the chats' files to the sweep, as for Delete Immediately; with non-chat items in Trash a
     /// failed truncate still throws. Returns the purged chat ids, so windows can let go of them. `onChatsPurged` gets
-    /// them as soon as that purge commits, before anything after it can throw.
+    /// them as soon as that purge commits, before anything after it can throw. A supplied graph revision map limits
+    /// the owner erasure to the rows reviewed in the window, including an empty map when it showed none.
     @discardableResult
-    public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
+    public func emptyTrash(
+        confirmingGraphIdentities graphRevisions: [String: String]? = nil,
+        onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil
+    ) async throws -> [String] {
         let handlers = derivedHandlers
         return try await exclusiveWithGraphWithdrawal {
             try await self.reconcileDictationJournals()
             let (ids, identities) = try await self.write { db in
-                let identities = try GraphIdentityJournal.purgeTrash(db)
+                let identities: Int
+                if let graphRevisions {
+                    for (id, revision) in graphRevisions {
+                        try GraphIdentityJournal.erase(db, nodeKey: id, expected: revision)
+                    }
+                    identities = graphRevisions.count
+                } else {
+                    identities = try GraphIdentityJournal.purgeTrash(db)
+                }
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
                 try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
                 return (ids, identities)

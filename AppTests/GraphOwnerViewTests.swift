@@ -9,6 +9,60 @@ import Testing
 @testable import HaloData
 
 @Suite @MainActor struct GraphOwnerViewTests {
+    @Test(.timeLimit(.minutes(1))) func peopleTrashSupportsPutBackAndRejectsAnOldDelete() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let model = LibraryWindowModel(
+            store: store, registry: .init(shipped: LibrarySectionRegistry.shipping.shipped.union([.people])),
+            defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model, graphStore: store)
+        defer { controller.window.close() }
+        await model.storeOpened()
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "River", at: Date()).identity
+        let company = try await store.createGraphIdentity(kind: .company, displayName: "River", at: Date()).identity
+
+        model.state.open(.graphIdentity(person.id))
+        model.moveGraphIdentityToTrash(person)
+        try await waitUntil { model.state.path.isEmpty && model.state.trashRows.contains { $0.itemID == person.id } }
+        let first = try #require(model.state.trashRows.first { $0.itemID == person.id })
+        #expect(first.target.ownerRevision != nil)
+        #expect(first.target.usesPutBack)
+        #expect(model.state.trashNotice?.text == "Moved to Trash")
+        #expect(try await store.ownerGraphIdentity(id: person.id) == nil)
+
+        let note = try await store.createNote(title: "Old plan", body: "", at: Date())
+        _ = try await store.trashNote(id: note, at: Date())
+        let standard = LibraryWindowModel(store: store, defaults: LibraryTestStore.defaults())
+        await standard.storeOpened()
+        #expect(standard.state.trashRows.map(\.itemID) == [note])
+        standard.emptyTrash()
+        try await waitUntil { standard.state.trashRows.isEmpty }
+        #expect(try await store.trashedGraphIdentities().first?.identity.revision == first.target.ownerRevision)
+        await model.reload()
+        try await waitUntil { model.state.trashRows.contains { $0.id == first.id } }
+
+        model.makeActions().restore([first.id])
+        try await waitUntil { !model.state.trashRows.contains { $0.itemID == person.id } }
+        let restored = try #require(try await store.ownerGraphIdentity(id: person.id))
+        model.state.open(.graphIdentity(person.id))
+        model.moveGraphIdentityToTrash(restored)
+        try await waitUntil {
+            model.state.trashRows.contains { $0.itemID == person.id && $0.id != first.id }
+        }
+        let current = try #require(model.state.trashRows.first { $0.itemID == person.id })
+        model.makeActions().deleteNow(first.id)
+        #expect(try await store.trashedGraphIdentities().first?.identity.revision == current.target.ownerRevision)
+
+        model.makeActions().deleteNow(current.id)
+        try await waitUntil {
+            store.graphPresentationFence.presentationID != nil
+                && !model.state.trashRows.contains { $0.itemID == person.id }
+        }
+        #expect(try await store.trashedGraphIdentities().isEmpty)
+        #expect(try await store.ownerGraphIdentity(id: company.id) == company)
+    }
+
     @Test(.timeLimit(.minutes(1))) func peopleOwnsTheIdentityRouteAndUndoTracksTheOriginalID() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }

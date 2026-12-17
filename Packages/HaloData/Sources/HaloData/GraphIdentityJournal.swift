@@ -16,6 +16,7 @@ public struct GraphOwnerIdentity: Equatable, Sendable {
 public struct TrashedGraphIdentity: Equatable, Sendable {
     public let identity: GraphOwnerIdentity
     public let trashedAt: Date
+    public var eraseAt: Date { trashedAt.addingTimeInterval(StoreTime.retentionSeconds) }
 }
 
 public struct GraphIdentityEdit: Equatable, Sendable {

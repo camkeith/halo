@@ -106,6 +106,7 @@ final class LibraryWindowModel {
     @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private var storeIsOpen = false
     @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var graphTrashObservation: UUID?
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var requestedSearchRange: DateInterval?
@@ -159,11 +160,22 @@ final class LibraryWindowModel {
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
             searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, clock: currentDate())
+        if let store, registry.keepsTrash, registry.shipped.contains(.people) {
+            graphTrashObservation = store.graphPresentationFence.observe { [weak self] presentation in
+                guard let self else { return }
+                if presentation == nil {
+                    withdrawGraphTrash()
+                } else if storeIsOpen {
+                    Task { [weak self] in await self?.reload() }
+                }
+            }
+        }
         observeClockAndMotion()
         if calendarMoved && registry.shipped.contains(.calendar) { state.notice = .calendarMoved }
     }
 
     isolated deinit {
+        if let graphTrashObservation { store?.graphPresentationFence.removeObserver(graphTrashObservation) }
         minuteTask?.cancel()
         for (center, token) in observers { center.removeObserver(token) }
         for task in copiedTasks.values { task.cancel() }
@@ -284,6 +296,7 @@ final class LibraryWindowModel {
     /// The App could not open the store: the unavailable state, never the empty copy. `outOfSpace` names a nearly
     /// full disk as the cause (QA RES-3).
     func storeOpenFailed(outOfSpace: Bool = false) {
+        if graphTrashObservation != nil { withdrawGraphTrash() }
         state.outOfSpace = outOfSpace
         state.load = .unavailable
     }
@@ -316,6 +329,7 @@ final class LibraryWindowModel {
         let generation = loadGeneration
         let registry = state.registry
         let kinds = registry.visibleKinds
+        let graphPresentation = store.graphPresentationFence.presentationID
         do {
             func rows(_ kind: ItemKind) async throws -> [HaloUI.LibraryItem] {
                 guard kinds.contains(kind), let scope = Self.scope(kind) else { return [] }
@@ -356,8 +370,14 @@ final class LibraryWindowModel {
                     return LibraryTrashItem(
                         id: row.id, title: row.title, trashedAt: row.trashedAt, eraseAt: row.eraseAt, kind: kind)
                 }
+                if registry.shipped.contains(.people), let graphPresentation {
+                    trash += try await readGraphTrash(from: store, presentation: graphPresentation)
+                }
             }
             guard generation == loadGeneration else { return }
+            if graphPresentation != store.graphPresentationFence.presentationID {
+                trash.removeAll { $0.target.ownerRevision != nil }
+            }
             storeIsOpen = true
             let arrived = RailArrivals.detect(previous: loadedDictationIDs, current: dictations)
             loadedDictationIDs = Set(dictations.map(\.id))
@@ -378,6 +398,40 @@ final class LibraryWindowModel {
             return
         }
         if state.isSearching { runSearch() }
+    }
+
+    private func readGraphTrash(from store: LocalStore, presentation: UUID) async throws -> [LibraryTrashItem] {
+        for _ in 0..<2 {
+            guard store.graphPresentationFence.presentationID == presentation else { return [] }
+            do {
+                return try await store.trashedGraphIdentities().map { row in
+                    let identity = row.identity
+                    let target: LibraryTrashTarget =
+                        identity.kind == .person
+                        ? .person(revision: identity.revision) : .company(revision: identity.revision)
+                    return LibraryTrashItem(
+                        id: identity.id, title: identity.displayName, trashedAt: row.trashedAt, eraseAt: row.eraseAt,
+                        target: target)
+                }
+            } catch StoreError.conflict {
+                continue
+            }
+        }
+        return []
+    }
+
+    private func withdrawGraphTrash() {
+        loadGeneration += 1
+        var next = state
+        let withdrawn = next.trash.filter { $0.target.ownerRevision != nil }
+        next.trash.removeAll { $0.target.ownerRevision != nil }
+        next.selection.subtract(withdrawn.map { $0.target.rowID($0.id) })
+        if case .deleteGraphIdentityNow = next.alert {
+            next.alert = nil
+        } else if next.alert == .emptyTrash {
+            next.alert = nil
+        }
+        if !withdrawn.isEmpty || next.alert != state.alert { state = next }
     }
 
     /// Marks live arrivals so their rows draw in (D8), and unmarks them once the motion is over.
@@ -842,6 +896,20 @@ final class LibraryWindowModel {
         Task { await reload() }
     }
 
+    func moveGraphIdentityToTrash(_ identity: GraphOwnerIdentity) {
+        let route = LibraryRoute.graphIdentity(identity.id)
+        guard state.registry.shipped.contains(.people), state.path.last == route else { return }
+        let didTrash: @MainActor () -> Void = { [weak self] in
+            guard let self, state.path.last == route else { return }
+            state.path.removeLast()
+        }
+        write("Move to Trash", onSuccess: didTrash, notice: []) { store, now in
+            let edit = try await store.trashGraphIdentity(
+                id: identity.id, expectedRevision: identity.revision, at: now)
+            return [edit.changeSetID]
+        }
+    }
+
     /// Delete Immediately after its confirmation (add-trash-everywhere D5): erased now, not undoable.
     func deleteImmediately(_ rowIDs: [String]) {
         var notes: [String] = []
@@ -880,19 +948,26 @@ final class LibraryWindowModel {
             do {
                 for row in rows {
                     let set: String
-                    switch row.kind {
-                    case .meeting: set = try await store.restoreMeeting(id: row.itemID, at: now)
-                    case .note: set = try await store.restoreNote(id: row.itemID, at: now)
-                    case .dictation:
-                        guard let restored = try await store.restoreDictations(ids: [row.itemID], at: now) else {
-                            continue
+                    switch row.target {
+                    case .person(let revision), .company(let revision):
+                        set = try await store.restoreGraphIdentity(
+                            id: row.itemID, expectedRevision: revision, at: now
+                        ).changeSetID
+                    case .item(let kind):
+                        switch kind {
+                        case .meeting: set = try await store.restoreMeeting(id: row.itemID, at: now)
+                        case .note: set = try await store.restoreNote(id: row.itemID, at: now)
+                        case .dictation:
+                            guard let restored = try await store.restoreDictations(ids: [row.itemID], at: now) else {
+                                continue
+                            }
+                            set = restored.changeSetID
+                        case .word, .spelling, .suggestion, .snippet:
+                            guard let trashKind = Self.trashKind(kind) else { continue }
+                            set = try await store.restorePersonalization(id: row.itemID, kind: trashKind, at: now)
+                        // A chat is put back alone through `restoreTrashRows`.
+                        case .chat: continue
                         }
-                        set = restored.changeSetID
-                    case .word, .spelling, .suggestion, .snippet:
-                        guard let trashKind = Self.trashKind(row.kind) else { continue }
-                        set = try await store.restorePersonalization(id: row.itemID, kind: trashKind, at: now)
-                    // A chat is put back alone through `restoreTrashRows`.
-                    case .chat: continue
                     }
                     sets.append(set)
                     state.selection.remove(row.id)
@@ -901,13 +976,15 @@ final class LibraryWindowModel {
                 host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
             if !sets.isEmpty {
-                let name = rows.allSatisfy(\.kind.usesPutBack) ? "Put Back" : "Restore"
+                let name = rows.allSatisfy(\.target.usesPutBack) ? "Put Back" : "Restore"
                 registerUndo(name: name) { [sets] in sets }
             }
             // Trash cancelled a restored meeting's final pass.
-            if rows.contains(where: { $0.kind == .meeting }) { await meetingPages?.coordinator?.queueWaitingPasses() }
-            if rows.contains(where: \.kind.isTrashOnly) { host.personalizationChanged() }
-            if rows.contains(where: { $0.kind == .dictation }) { host.dictationsChanged() }
+            if rows.contains(where: { $0.target.itemKind == .meeting }) {
+                await meetingPages?.coordinator?.queueWaitingPasses()
+            }
+            if rows.contains(where: { $0.target.itemKind?.isTrashOnly == true }) { host.personalizationChanged() }
+            if rows.contains(where: { $0.target.itemKind == .dictation }) { host.dictationsChanged() }
             await reload()
         }
     }
@@ -990,10 +1067,14 @@ final class LibraryWindowModel {
     /// close and leave Quick Ask and the toasts, as Keep chats' do, even when a check after their purge fails.
     func emptyTrash() {
         guard state.allowsEmptyTrash, let store else { return }
+        let graphRevisions = Dictionary(
+            uniqueKeysWithValues: state.trash.compactMap { row in
+                row.target.ownerRevision.map { (row.id, $0) }
+            })
         Task {
             let erased = ErasedChats()
             do {
-                try await store.emptyTrash { erased.ids = $0 }
+                try await store.emptyTrash(confirmingGraphIdentities: graphRevisions) { erased.ids = $0 }
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 host.postOutcome(.changeNotMade(Self.refusal(error)))
@@ -1014,19 +1095,19 @@ final class LibraryWindowModel {
 
     private func restoreTrashRows(_ rowIDs: [String]) {
         let rows = state.trashRows.filter { rowIDs.contains($0.id) }
-        if let row = rows.first, rows.count == 1, row.kind == .chat {
+        if let row = rows.first, rows.count == 1, row.target.itemKind == .chat {
             let didRestore: @MainActor () -> Void = { [weak self] in self?.state.selection.remove(row.id) }
             write("Put Back Chat", onSuccess: didRestore) { store, now in
                 [try await store.restoreConversation(id: row.itemID, at: now)]
             }
-        } else if !rows.contains(where: { $0.kind == .chat }) {
+        } else if !rows.contains(where: { $0.target.itemKind == .chat }) {
             restore(rows.map(\.id))
         }
     }
 
     private func deleteTrashRow(_ rowID: String) {
         guard let row = state.trashRows.first(where: { $0.id == rowID }) else { return }
-        if row.kind == .chat {
+        if row.target.itemKind == .chat {
             deleteChatImmediately(row.itemID, requiringTrash: true)
             return
         }
@@ -1034,10 +1115,14 @@ final class LibraryWindowModel {
         guard let store else { return }
         Task {
             do {
-                guard let kind = Self.trashKind(row.kind) else { return }
-                if try await store.deleteTrashedItem(id: row.itemID, kind: kind) {
+                if let revision = row.target.ownerRevision {
+                    try await store.deleteGraphIdentityNow(id: row.itemID, expectedRevision: revision)
                     state.selection.remove(rowID)
-                    if row.kind.isTrashOnly { host.personalizationChanged() }
+                } else if let itemKind = row.target.itemKind, let kind = Self.trashKind(itemKind),
+                    try await store.deleteTrashedItem(id: row.itemID, kind: kind)
+                {
+                    state.selection.remove(rowID)
+                    if itemKind.isTrashOnly { host.personalizationChanged() }
                 }
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
@@ -1071,8 +1156,9 @@ final class LibraryWindowModel {
     /// Runs one store write, registers its Undo under `name` (nil: not undoable), then reloads. The write returns the
     /// change sets it recorded, in order. Its sheet or confirmation has already closed, so a refusal the window could
     /// not predict (a name taken since, a folder child's name) is reported by the toast owner.
+    /// An empty notice kind list uses the single-item wording for a record outside the library collections.
     private func write(
-        _ name: String?, onSuccess: @escaping @MainActor () -> Void = {}, notice kinds: [ItemKind] = [],
+        _ name: String?, onSuccess: @escaping @MainActor () -> Void = {}, notice kinds: [ItemKind]? = nil,
         touchesDictations: Bool = false, verifyNotesAccess: Bool = false,
         _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
     ) {
@@ -1088,7 +1174,7 @@ final class LibraryWindowModel {
                 let sets = try await operation(store, Date())
                 if let name, !sets.isEmpty {
                     let token = registerUndo(name: name) { sets }
-                    if !kinds.isEmpty { showNotice(kinds, sets: sets, token: token) }
+                    if let kinds { showNotice(kinds, sets: sets, token: token) }
                 }
                 if touchesDictations { host.dictationsChanged() }
                 onSuccess()

@@ -212,7 +212,7 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
 
     /// Some shipped kind can be in Trash: notes, chats and dictations through Move to Trash, meetings through
     /// Delete Meeting (add-meeting-capture D6, add-trash-everywhere D2). The window loads Trash only then.
-    public var keepsTrash: Bool { showsMoveToTrash || shipped.contains(.meetings) }
+    public var keepsTrash: Bool { showsMoveToTrash || shipped.contains(.meetings) || shipped.contains(.people) }
 
     /// The collection context menu's Delete Immediately for notes and dictations (add-trash-everywhere D5).
     public var showsTrashActions: Bool {
