@@ -158,6 +158,8 @@ import Testing
             window.close()
         }
         window.center()
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        window.orderFrontRegardless()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         try await waitUntil { window.isKeyWindow && window.occlusionState.contains(.visible) }
