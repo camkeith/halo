@@ -2398,7 +2398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return MainWindowController(
             model: libraryModel, dictations: dictations, calendar: makeCalendarSection(), ask: askSession,
-            notes: { [weak self] in self?.noteViews }, sources: sources,
+            notes: { [weak self] in self?.noteViews }, sources: sources, graphStore: localStore,
             homeShown: { [weak self] in self?.offerRecoveryOnHome() },
             needsRecovery: { [weak self] in self?.needsLibraryRecovery == true },
             enterRecovery: { [weak self] in Task { await self?.verifyVaultRecovery() } },

@@ -5,6 +5,7 @@ import HaloCore
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
+    case graphIdentity(String)
     case askCitation(replyID: String, number: Int)
 }
 
@@ -13,6 +14,7 @@ public enum LibraryRoute: Hashable, Sendable {
 public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
+    case graphIdentity(String)
     case askCitation(replyID: String, number: Int)
 }
 
@@ -502,12 +504,17 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
-        if case .item(let kind, _) = route, ownedSections.contains(kind.section),
-            destination != .section(kind.section)
-        {
+        if case .graphIdentity = route, !ownedSections.contains(.people) { return }
+        let ownerSection: LibrarySection? =
+            switch route {
+            case .item(let kind, _): kind.section
+            case .graphIdentity: .people
+            case .askChatList, .askCitation: nil
+            }
+        if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {
             // The rail position the view recorded before opening survives the section change (D2).
             let top = timelineTopID
-            select(.section(kind.section))
+            select(.section(ownerSection))
             timelineTopID = top
         }
         path.append(route)

@@ -1,3 +1,4 @@
+import HaloData
 import HaloUI
 import SwiftUI
 
@@ -21,7 +22,7 @@ enum LibraryOwnerViews {
         library: LibraryWindowModel, dictations: DictationsModel?, calendar: CalendarSection? = nil,
         ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
-        sources: (@MainActor () -> AnyView?)? = nil
+        sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in
@@ -41,6 +42,12 @@ enum LibraryOwnerViews {
                                 .id(segment)
                         }
                     })
+            case .section(.people):
+                guard let graphStore, let library else { return nil }
+                return AnyView(GraphOwnerDirectoryRoot(store: graphStore, library: library))
+            case .graphIdentity(let id):
+                guard let graphStore, let library else { return nil }
+                return AnyView(GraphOwnerIdentityView(id: id, store: graphStore, library: library).id(id))
             case .section(.sources):
                 return sources?()
             case .section(.ask):

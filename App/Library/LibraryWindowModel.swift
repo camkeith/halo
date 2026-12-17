@@ -1184,6 +1184,10 @@ final class LibraryWindowModel {
         var kept = false
     }
 
+    func registerGraphIdentityUndo(changeSetID: String, name: String) {
+        registerUndo(name: name) { [changeSetID] }
+    }
+
     /// The registration's own target, so a Redo that would do nothing can be removed alone.
     private final class UndoToken {}
 
