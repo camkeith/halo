@@ -60,12 +60,20 @@ actor DictationHistory {
         case settled(UUID, DictationOutcome, UUID?)
         case untranscribed(UUID)
         case discarded(UUID)
+        case committedTranscript(UUID, TranscriptCheck)
+        case publication(UUID, @Sendable () async throws -> Bool, UUID)
         case barrier(CheckedContinuation<Void, Never>)
+    }
+
+    private struct TranscriptCheck: Sendable {
+        let requiringOutcome: Bool
+        let reply: AsyncStream<Bool>.Continuation
     }
 
     private struct Session {
         var windows: Windows
         var appendFailed = false
+        var transcriptChecks: [TranscriptCheck] = []
     }
 
     private let events: AsyncStream<Event>.Continuation
@@ -91,6 +99,9 @@ actor DictationHistory {
 
     deinit {
         events.finish()
+        for session in sessions.values {
+            for check in session.transcriptChecks { check.reply.finish() }
+        }
         for subscriber in subscribers.values { subscriber.finish() }
     }
 
@@ -116,6 +127,10 @@ actor DictationHistory {
 
     /// The open library, or nil when it is closed or locked. Sessions that began without a store stay dropped.
     func attach(_ store: (any DictationHistoryStore)?) {
+        for id in Array(sessions.keys) {
+            for check in sessions[id]?.transcriptChecks ?? [] { check.reply.finish() }
+            sessions[id]?.transcriptChecks.removeAll()
+        }
         self.store = store
         attachment = UUID()
         attached.withLock { $0 = store != nil }
@@ -126,13 +141,20 @@ actor DictationHistory {
         await withCheckedContinuation { events.yield(.barrier($0)) }
     }
 
-    /// Confirm the settled session has a completed transcript, not just a recording journal.
-    func hasCommittedTranscript(session: UUID) async -> Bool {
-        await flush()
-        guard !Task.isCancelled, let store,
-            let record = try? await store.historyDictation(id: Self.key(session), verifyingRetryAudio: false)
-        else { return false }
-        return record.state == .done
+    /// Check the exact retained transcript after the terminal events already in the queue.
+    nonisolated func hasCommittedTranscript(session: UUID) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        for await committed in requestCommittedTranscript(session: session) {
+            return committed && !Task.isCancelled
+        }
+        return false
+    }
+
+    /// Call before settlement to require proof of that event's exact stored outcome.
+    nonisolated func requestCommittedTranscript(session: UUID, requiringOutcome: Bool = false) -> AsyncStream<Bool> {
+        let (responses, reply) = AsyncStream.makeStream(of: Bool.self, bufferingPolicy: .bufferingNewest(1))
+        events.yield(.committedTranscript(session, TranscriptCheck(requiringOutcome: requiringOutcome, reply: reply)))
+        return responses
     }
 
     /// Only the exact failed session's committed, readable audio earns a Retry notice.
@@ -198,6 +220,18 @@ actor DictationHistory {
         switch event {
         case .barrier(let continuation):
             continuation.resume()
+        case .committedTranscript(let id, let check):
+            if let session = sessions[id] {
+                if session.windows.keep {
+                    sessions[id]?.transcriptChecks.append(check)
+                } else {
+                    check.reply.finish()
+                }
+            } else {
+                await confirmTranscript(id, for: [check], attachment: attachment)
+            }
+        case .publication(let id, let job, let current):
+            publish(id, job: job, attachment: current)
         case .began(let start, let windows):
             await begin(start, windows: windows)
         case .audio(let id, let samples):
@@ -208,7 +242,9 @@ actor DictationHistory {
             await settle(id, outcome: outcome, fieldGroupID: group)
         case .untranscribed(let id):
             // Don't keep still allows a failed transcription its 24-hour recovery window.
-            guard sessions.removeValue(forKey: id) != nil, let store else { return }
+            guard let session = sessions.removeValue(forKey: id) else { return }
+            for check in session.transcriptChecks { check.reply.finish() }
+            guard let store else { return }
             let current = attachment
             let job = await store.historyPublication(id: Self.key(id))
             if await run("history journal failed", { try await store.markUntranscribed(id: id) }) {
@@ -289,6 +325,20 @@ actor DictationHistory {
         }
     }
 
+    private func confirmTranscript(
+        _ id: UUID, for checks: [TranscriptCheck], attachment current: UUID, settledOutcome: DictationOutcomeCode? = nil
+    ) async {
+        guard !checks.isEmpty else { return }
+        let source = attachment == current ? store : nil
+        let record = try? await source?.historyDictation(id: Self.key(id), verifyingRetryAudio: false)
+        let committed = attachment == current && record?.state == .done
+        let outcomeCommitted = settledOutcome.map { record?.outcome == $0 } ?? false
+        for check in checks {
+            check.reply.yield(committed && (!check.requiringOutcome || outcomeCommitted))
+            check.reply.finish()
+        }
+    }
+
     private func settle(_ id: UUID, outcome: DictationOutcome, fieldGroupID: UUID?) async {
         guard let session = sessions[id] else { return }
         guard session.windows.keep else {
@@ -301,17 +351,30 @@ actor DictationHistory {
             return
         }
         sessions[id] = nil
-        guard let store else { return }
+        guard let store else {
+            for check in session.transcriptChecks { check.reply.finish() }
+            return
+        }
         let code = Self.outcomeCode(outcome)
         let current = attachment
         let job = await store.historyPublication(id: Self.key(id))
-        _ = await run(
+        let outcomeWritten = await run(
             "history journal failed", { try await store.setDictationOutcome(id: id, code, fieldGroupID: fieldGroupID) })
-        publish(id, job: job, attachment: current)
+        await confirmTranscript(
+            id, for: session.transcriptChecks, attachment: current, settledOutcome: outcomeWritten ? code : nil)
+        if let job {
+            // A confirmation already requested for this session should read the committed
+            // journal before the background claim competes for it.
+            events.yield(.publication(id, job, current))
+        } else {
+            publish(id, job: nil, attachment: current)
+        }
     }
 
     private func discard(_ id: UUID, reason: String) async {
-        guard sessions.removeValue(forKey: id) != nil, let store else { return }
+        guard let session = sessions.removeValue(forKey: id) else { return }
+        for check in session.transcriptChecks { check.reply.finish() }
+        guard let store else { return }
         if await run("history journal failed", { try await store.discardDictation(id: id) }) {
             HaloLog.app.notice("history discard reason=\(reason, privacy: .public)")
             post(.removed(id: Self.key(id)))

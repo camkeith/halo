@@ -16,6 +16,7 @@ import Testing
         let store: LocalStore
         let failAppend: Bool
         let failFinish: StoreError?
+        let failOutcome: Bool
         let gate: Gate?
         let afterMarkUntranscribed: @Sendable (UUID) async throws -> Void
         let calls = Mutex<[String]>([])
@@ -23,12 +24,14 @@ import Testing
         let texts = Mutex<[DictationTextFields]>([])
 
         init(
-            _ store: LocalStore, failAppend: Bool = false, failFinish: StoreError? = nil, gate: Gate? = nil,
+            _ store: LocalStore, failAppend: Bool = false, failFinish: StoreError? = nil, failOutcome: Bool = false,
+            gate: Gate? = nil,
             afterMarkUntranscribed: @escaping @Sendable (UUID) async throws -> Void = { _ in }
         ) {
             self.store = store
             self.failAppend = failAppend
             self.failFinish = failFinish
+            self.failOutcome = failOutcome
             self.gate = gate
             self.afterMarkUntranscribed = afterMarkUntranscribed
         }
@@ -69,11 +72,16 @@ import Testing
         }
 
         func historyDictation(id: String, verifyingRetryAudio: Bool) async throws -> DictationRecord? {
-            try await store.historyDictation(id: id, verifyingRetryAudio: verifyingRetryAudio)
+            await enter("historyRead")
+            return try await store.historyDictation(id: id, verifyingRetryAudio: verifyingRetryAudio)
         }
 
         func historyPublication(id: String) async -> (@Sendable () async throws -> Bool)? {
-            await store.historyPublication(id: id)
+            guard let job = await store.historyPublication(id: id) else { return nil }
+            return { [self] in
+                await enter("publication")
+                return try await job()
+            }
         }
 
         func discardDictation(id: UUID) async throws {
@@ -83,6 +91,7 @@ import Testing
 
         func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID?) async throws {
             await enter("outcome")
+            if failOutcome { throw StoreError.fileSystem }
             try await store.setDictationOutcome(id: id, outcome, fieldGroupID: fieldGroupID)
         }
     }
@@ -150,6 +159,40 @@ import Testing
             #expect(await events.next() == .changed(id: Self.key(retry)))
             await history.post(.reloaded)
             #expect(await events.next() == .reloaded)
+        }
+
+        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        func earlyTranscriptCheckWaitsForSettlementAndPrecedesPublication(failOutcome: Bool) async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            try await fixture.store.enableIndependentJournalForTesting()
+            let store = StoreDouble(fixture.store, failOutcome: failOutcome)
+            let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
+            await history.attach(store)
+            var events = await history.changes().makeAsyncIterator()
+            let id = UUID()
+            let sink = history.sink
+            sink.began(Self.start(id))
+            sink.audio(id, historySamples(16_000))
+            sink.transcribed(id, DictationHistoryText(transcript: historyTranscript("verified before publication")))
+            var proof = history.requestCommittedTranscript(session: id, requiringOutcome: true).makeAsyncIterator()
+            var retained = history.requestCommittedTranscript(session: id).makeAsyncIterator()
+            await history.flush()
+            #expect(store.calls.withLock { $0 } == ["begin", "append", "finish"])
+
+            sink.settled(id, .inserted(.verified))
+            #expect(await proof.next() == !failOutcome)
+            #expect(await retained.next() == true)
+            guard !failOutcome else {
+                let row = try #require(
+                    try await fixture.store.historyDictation(id: Self.key(id), verifyingRetryAudio: false))
+                #expect(row.state == .done && row.outcome == nil)
+                return
+            }
+            #expect(await events.next() == .changed(id: Self.key(id)))
+            #expect(
+                store.calls.withLock { $0 } == ["begin", "append", "finish", "outcome", "historyRead", "publication"])
+            #expect(try await fixture.store.dictation(id: Self.key(id))?.outcome == .inserted)
         }
 
         @Test(.timeLimit(.minutes(1))) func independentFailureKeepsOneDayOfRecoveryWithHistoryOff() async throws {

@@ -160,9 +160,15 @@
             await history.attach(load.store)
             var sink = history.sink
             let transcribed = sink.transcribed
+            var transcriptCheck: (session: UUID, responses: AsyncStream<Bool>)?
             sink.transcribed = { [weak self] session, text in
                 self?.vaultMeter?.cleanup(session: session, milliseconds: text.cleanupMilliseconds)
                 transcribed(session, text)
+                // Insertion can signal before or after settlement queues. Register the exact
+                // session here so the journal read precedes the background publication claim.
+                transcriptCheck = (
+                    session, history.requestCommittedTranscript(session: session, requiringOutcome: true)
+                )
             }
             let controller = makeController(defaults: defaults, history: sink)
             target.show()
@@ -196,7 +202,10 @@
                 let settled = ContinuousClock.now
                 let gapEnd = settled + .milliseconds(plan.gapMilliseconds)
                 // Drain the measured journal before cancellation and fixture cleanup can contend with it.
-                let committed = await history.hasCommittedTranscript(session: pulse.session)
+                var proof =
+                    transcriptCheck?.session == pulse.session ? transcriptCheck?.responses.makeAsyncIterator() : nil
+                transcriptCheck = nil
+                let committed = await proof?.next(isolation: #isolation) == true
                 await load.store.observeVaultJournal(nil)
                 if trial.underLoad { try await load.stop() }
                 let codes = DictationController.codes(pulse.outcome)

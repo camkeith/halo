@@ -92,7 +92,7 @@ extension LocalStore {
 
     /// A nil job means the ordinary store already committed on its primary writer. Capture
     /// this journal's identity so a delayed task cannot publish across a close and reopen.
-    public func historyPublication(id: String) -> (@Sendable () async throws -> Bool)? {
+    public func historyPublication(id: String) async -> (@Sendable () async throws -> Bool)? {
         guard let journal = dictationJournalDatabase else { return nil }
         return { try await self.publishDictation(id: id, expected: journal) }
     }
