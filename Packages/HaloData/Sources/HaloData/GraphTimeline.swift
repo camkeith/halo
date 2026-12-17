@@ -24,10 +24,12 @@ extension LocalStore {
                 "graph_membership", "graph_dependency", "entity", "graph_identity_revision",
                 "change_field", "change_set", "note", "note_version", "note_version_section", "section_blob",
                 "attachment", "source_item", "source_version", "source_occurrence",
+                "note_tag", "tag", "folder",
                 "meeting", "transcript_segment", "transcript_block", "transcript_block_part",
             ] {
                 try db.registerAccess(to: Table<Row>(table))
             }
+            try db.registerAccess(to: Table<Row>("recording").select(Column("subject_kind"), Column("subject_id")))
             return UUID()
         }
     }
