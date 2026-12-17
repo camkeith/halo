@@ -98,4 +98,35 @@ import Testing
         await second.close()
         await first.close()
     }
+
+    @Test func forgettingASourceKeepsItsStagedAssetFromPublishing() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let asset = VaultSourceAsset(
+            id: UUID(), sourceID: "source", entryID: "canvas", originalRelativeName: "Board.canvas", kind: .canvas)
+        let payload = Data("{\"nodes\":[],\"edges\":[]}".utf8)
+        try await store.beginVaultImport(sourceID: asset.sourceID, at: Date())
+        try await store.importVaultSourceAsset(asset, bytes: payload)
+        try await store.finishVaultImport(sourceID: asset.sourceID)
+        let token = try await store.vaultExportGeneration()
+        let staged = fixture.support.appending(path: "staged-canvas")
+        let visible = fixture.support.appending(path: "published-canvas")
+        let bytes = try #require(try await store.vaultSourceAssetBytes(id: asset.id))
+        try bytes.write(to: staged)
+
+        let preview = try #require(try await store.vaultForgetPreview(sourceID: asset.sourceID))
+        try #require(
+            try await store.forgetVaultSource(confirming: preview) == .forgotten(noteIDs: [], cleanupPending: false))
+        await #expect(throws: VaultExportError.invalidated) {
+            try await store.publishVaultExport(generation: token) {
+                try FileManager.default.moveItem(at: staged, to: visible)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: visible.path))
+        #expect(try Data(contentsOf: staged) == payload)
+        #expect(try await store.vaultSourceAssetBytes(id: asset.id) == nil)
+        await store.close()
+    }
 }
