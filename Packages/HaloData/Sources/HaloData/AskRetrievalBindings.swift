@@ -36,20 +36,43 @@ extension LocalStore {
         let bound = try await read { db in try AskRetrievalBindings.citation(db, replyID: replyID, number: number) }
         return session == vaultExportSession ? bound : nil
     }
+
+    /// A web approval may be revoked after prompt packing. Keep all admitted dependencies when retrying locally.
+    public func resetAskIndexedQuotes(replyID: String) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try AskStore.requireMeetingInputs(replyID, db)
+                try db.execute(
+                    sql: """
+                        DELETE FROM ask_source WHERE reply_id=? AND number IN (
+                          SELECT number FROM ask_retrieval_citation WHERE reply_id=?
+                        ) AND EXISTS (SELECT 1 FROM ask_reply WHERE id=? AND state IN ('waiting','writing'))
+                        """, arguments: [replyID, replyID, replyID])
+                try AskRetrievalBindings.pruneUncited(db, replyID: replyID)
+            }
+        }
+    }
 }
 
 enum AskRetrievalBindings {
+    static func register(_ db: Database, replyID: String, sources: [AskSourceRecord], session: UUID) throws {
+        for source in sources {
+            guard let token = source.indexedCitation else { continue }
+            guard source.number > 0, token.belongs(to: session), let passage = try token.resolve(in: db),
+                passage.sourceID == source.itemID, passage.kind.rawValue == source.kind, passage.text == source.excerpt
+            else { throw StoreError.conflict }
+            try register(db, replyID: replyID, number: source.number, passage: passage)
+        }
+    }
+
     static func register(_ db: Database, replyID: String, number: Int, passage: RetrievalPassage) throws {
         let chunkID = passage.citation.indexedID
         let offsets = String(decoding: try JSONEncoder().encode(passage.anchors.map(\.indexOffset)), as: UTF8.self)
         let folders = try passage.citation.selectedFolders.map {
             String(decoding: try JSONEncoder().encode($0.sorted()), as: UTF8.self)
         }
-        let range = passage.kind == .note && passage.anchors.count == 1 ? passage.anchors.first?.sourceRange : nil
-        let source = AskSourceRecord(
-            number: number, kind: passage.kind.rawValue, itemID: passage.sourceID,
-            spanStart: range?.lowerBound, spanEnd: range?.upperBound, excerpt: passage.text,
-            title: passage.title, itemDate: passage.validFrom, meetingGeneration: passage.meetingGeneration)
+        var source = passage.askSource(number: number)
+        source.indexedCitation = nil
         if let existing = try Row.fetchOne(
             db,
             sql: "SELECT * FROM ask_retrieval_citation WHERE reply_id=? AND number=?", arguments: [replyID, number])
@@ -106,7 +129,10 @@ enum AskRetrievalBindings {
         let bound = try Int.fetchSet(
             db, sql: "SELECT number FROM ask_retrieval_citation WHERE reply_id=?", arguments: [replyID])
         return try sources.map { proposed in
-            guard bound.contains(proposed.number) else { return try AskStore.checkedSource(db, proposed) }
+            guard bound.contains(proposed.number) else {
+                guard proposed.indexedCitation == nil else { throw StoreError.conflict }
+                return try AskStore.checkedSource(db, proposed)
+            }
             guard let verified = try citation(db, replyID: replyID, number: proposed.number)?.source,
                 verified.itemID == proposed.itemID, verified.kind == proposed.kind
             else { throw StoreError.conflict }

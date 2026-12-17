@@ -136,11 +136,13 @@ public struct AskSourceRecord: Equatable, Sendable {
     public var itemDate: Date?
     /// Present for new meeting excerpts. Older excerpts were recorded before the first redaction.
     public var meetingGeneration: Int?
+    /// The in-memory capability for an indexed excerpt. Saved replies resolve citations by reply and number.
+    public var indexedCitation: RetrievalPassage.Citation?
 
     public init(
         number: Int, kind: String, itemID: String, spanStart: Int? = nil, spanEnd: Int? = nil, excerpt: String? = nil,
         excerptRemoved: Bool = false, title: String? = nil, itemDate: Date? = nil,
-        meetingGeneration: Int? = nil
+        meetingGeneration: Int? = nil, indexedCitation: RetrievalPassage.Citation? = nil
     ) {
         self.number = number
         self.kind = kind
@@ -152,6 +154,7 @@ public struct AskSourceRecord: Equatable, Sendable {
         self.title = title
         self.itemDate = itemDate
         self.meetingGeneration = meetingGeneration
+        self.indexedCitation = indexedCitation
     }
 }
 

@@ -2,14 +2,14 @@ import Foundation
 import GRDB
 import HaloCore
 
-struct RetrievalLexicalQuery: Equatable, Sendable {
-    enum Notes: Equatable, Sendable {
+public struct RetrievalLexicalQuery: Equatable, Sendable {
+    public enum Notes: Equatable, Sendable {
         case none
         case all
         case folders(Set<String>)
     }
 
-    enum History: Equatable, Sendable {
+    public enum History: Equatable, Sendable {
         case current
         case includeEarlier
         case asOf(Date)
@@ -19,9 +19,16 @@ struct RetrievalLexicalQuery: Equatable, Sendable {
     let notes: Notes
     let meetings: Bool
     var history: History = .current
+
+    public init(query: AskQuery, notes: Notes, meetings: Bool, history: History = .current) {
+        self.query = query
+        self.notes = notes
+        self.meetings = meetings
+        self.history = history
+    }
 }
 
-struct RetrievalLexicalCursor: Sendable {
+public struct RetrievalLexicalCursor: Sendable {
     fileprivate let session: UUID
     fileprivate let query: RetrievalLexicalQuery
     fileprivate let score: Double
@@ -29,14 +36,15 @@ struct RetrievalLexicalCursor: Sendable {
     fileprivate let id: Int64
 }
 
-struct RetrievalPassage: Sendable {
-    struct Citation: Equatable, Sendable {
+public struct RetrievalPassage: Sendable {
+    public struct Citation: Equatable, Sendable {
         fileprivate let session: UUID
         fileprivate let query: RetrievalLexicalQuery
         fileprivate let id: Int64
         fileprivate let sourceID: String
         fileprivate let revision: String
         fileprivate let liveRevision: Int
+        fileprivate var excerptRange: Range<Int>? = nil
 
         var indexedID: Int64 { id }
 
@@ -53,7 +61,9 @@ struct RetrievalPassage: Sendable {
                 row["revision"] as String == revision,
                 row["live_revision"] as Int == liveRevision
             else { return nil }
-            return try plan.passage(in: db, row: row, session: session)
+            let full = try plan.passage(in: db, row: row, session: session)
+            guard let excerptRange else { return full }
+            return full?.excerpt(in: excerptRange)
         }
     }
 
@@ -71,26 +81,86 @@ struct RetrievalPassage: Sendable {
     }
 
     let citation: Citation
-    let kind: SearchScope
-    let sourceID: String
+    public let kind: SearchScope
+    public let sourceID: String
     let version: String
     let meetingGeneration: Int?
-    let title: String?
-    let validFrom: Date
+    public let title: String?
+    public let validFrom: Date
     let validUntil: Date?
-    let text: String
-    let taint: TaintLabel
+    public let text: String
+    public let taint: TaintLabel
     let anchors: [Anchor]
+
+    public var observedAt: Date {
+        switch anchors.first?.time {
+        case .point(let date): date
+        case .interval(let start, _): start
+        case nil: validFrom
+        }
+    }
+
+    public func excerpt(in range: Range<Int>) -> RetrievalPassage? {
+        guard citation.excerptRange == nil, !range.isEmpty, range.lowerBound >= 0,
+            range.upperBound <= text.utf16.count, let indices = Range(NSRange(range), in: text)
+        else { return nil }
+        let selected = anchors.compactMap { anchor -> Anchor? in
+            let lower = max(range.lowerBound, anchor.passageRange.lowerBound)
+            let upper = min(range.upperBound, anchor.passageRange.upperBound)
+            guard lower < upper else { return nil }
+            let start = anchor.sourceRange.lowerBound + lower - anchor.passageRange.lowerBound
+            return Anchor(
+                location: anchor.location, time: anchor.time, indexOffset: anchor.indexOffset,
+                sourceRange: start..<(start + upper - lower),
+                passageRange: (lower - range.lowerBound)..<(upper - range.lowerBound))
+        }
+        guard !selected.isEmpty else { return nil }
+        var token = citation
+        token.excerptRange = range
+        return RetrievalPassage(
+            citation: token, kind: kind, sourceID: sourceID, version: version, meetingGeneration: meetingGeneration,
+            title: title, validFrom: validFrom, validUntil: validUntil, text: String(text[indices]), taint: taint,
+            anchors: selected)
+    }
+
+    public func askSource(number: Int) -> AskSourceRecord {
+        let range = kind == .note && anchors.count == 1 ? anchors.first?.sourceRange : nil
+        return AskSourceRecord(
+            number: number, kind: kind.rawValue, itemID: sourceID,
+            spanStart: range?.lowerBound, spanEnd: range?.upperBound, excerpt: text, title: title,
+            itemDate: StoreTime.date(from: StoreTime.string(from: observedAt)),
+            meetingGeneration: meetingGeneration, indexedCitation: citation)
+    }
 }
 
-struct RetrievalLexicalPage: Sendable {
-    let passages: [RetrievalPassage]
+public struct RetrievalLexicalPage: Sendable {
+    public let passages: [RetrievalPassage]
     /// The last candidate scanned, even if a partially visible transcript window was dropped.
-    let next: RetrievalLexicalCursor?
+    public let next: RetrievalLexicalCursor?
 }
 
 extension LocalStore {
-    func retrievalLexicalPage(
+    /// Sources whose current text can be searched by span time. Ask uses legacy search during backfill.
+    public func completeRetrievalSources(kind: SearchScope, ids: [String]) async throws -> Set<String> {
+        guard kind == .note || kind == .meeting, !ids.isEmpty else { return [] }
+        let ids = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+        return try await read { db in
+            try String.fetchSet(
+                db,
+                sql: """
+                    SELECT DISTINCT c.source_id FROM json_each(?) AS wanted
+                    JOIN retrieval_chunk c ON c.source_id=wanted.value AND c.kind=? AND c.valid_until IS NULL
+                    LEFT JOIN note n ON n.id=c.note_id
+                    LEFT JOIN meeting m ON m.id=c.meeting_id
+                    WHERE (n.current_version_id=c.revision OR CAST(m.retrieval_revision AS TEXT)=c.revision)
+                      AND NOT EXISTS (
+                        SELECT 1 FROM retrieval_projection p WHERE p.kind=c.kind AND p.source_id=c.source_id
+                      )
+                    """, arguments: [ids, kind.rawValue])
+        }
+    }
+
+    public func retrievalLexicalPage(
         _ query: RetrievalLexicalQuery, after: RetrievalLexicalCursor? = nil, limit: Int = 16
     ) async throws -> RetrievalLexicalPage {
         let session = vaultExportSession

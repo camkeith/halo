@@ -70,7 +70,17 @@ nonisolated struct AskRetriever: Sendable {
                 cursor = page.last
             }
         }
-        let hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
+        let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
+        items.formUnion(indexed)
+        var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
+            .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
+        if query.range != nil {
+            for kind: SearchScope in [.note, .meeting] {
+                let covered = try await store.completeRetrievalSources(
+                    kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
+                hits.removeAll { $0.kind == kind && covered.contains($0.id) }
+            }
+        }
         try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
         result.evidence.passages = result.passages.count
         result.evidence.items = items.count
@@ -128,6 +138,49 @@ nonisolated struct AskRetriever: Sendable {
     private struct Item: Hashable {
         let kind: SearchScope
         let id: String
+    }
+
+    private func appendIndexed(
+        _ query: AskQuery, scope: AskScope, time: AskTimeFormat, now: Date, to result: inout Result
+    ) async throws -> Set<Item> {
+        let notes: RetrievalLexicalQuery.Notes
+        if scope.kinds.contains(.notes) {
+            notes = .all
+        } else if scope.shipped.contains(.notes) && !scope.items.isEmpty {
+            notes = .folders(Set(scope.items.map(\.id)))
+        } else {
+            notes = .none
+        }
+        let meetings = scope.kinds.contains(.meetings)
+        guard notes != .none || meetings, result.passages.count < passageLimit else { return [] }
+        let request = RetrievalLexicalQuery(query: query, notes: notes, meetings: meetings)
+        var cursor: RetrievalLexicalCursor?
+        var count: [Item: Int] = [:]
+        var tokens = tier == .gigabytes48 ? 1_500 : 1_000
+        for _ in 0..<2 {
+            let page = try await store.retrievalLexicalPage(request, after: cursor, limit: Self.searchLimit)
+            for passage in page.passages where result.passages.count < passageLimit {
+                let item = Item(kind: passage.kind, id: passage.sourceID)
+                guard count[item, default: 0] < 2 else { continue }
+                let matches = AskPassages.matches(in: passage.text, terms: query.terms)
+                let windows = AskPassages.windows(text: passage.text, matches: matches.isEmpty ? [0..<0] : matches)
+                guard let window = windows.first, let excerpt = passage.excerpt(in: window.range) else { continue }
+                let label = excerpt.kind == .meeting ? "Meeting" : (excerpt.title ?? "Note")
+                let provenance =
+                    excerpt.taint == .firstParty ? "" : " · \(excerpt.taint.rawValue) evidence"
+                let prompt = AskPrompt.Passage(
+                    source: "\(label) · \(time.time(excerpt.observedAt, now: now))\(provenance)", text: excerpt.text)
+                let cost = AskPrompt.tokens(prompt.source) + AskPrompt.tokens(prompt.text)
+                guard cost <= tokens else { continue }
+                tokens -= cost
+                count[item, default: 0] += 1
+                result.passages.append(prompt)
+                result.sources.append(excerpt.askSource(number: result.passages.count))
+            }
+            guard result.passages.count < passageLimit, let next = page.next else { break }
+            cursor = next
+        }
+        return Set(count.keys)
     }
 
     private func append(

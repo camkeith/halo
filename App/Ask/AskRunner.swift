@@ -905,6 +905,11 @@ actor AskRunner: AskQuitWork {
             cancelWebSearch(in: chatID, versionID: version.id)
             runs[chatID]?.finalizing = false
             runs[chatID]?.guardedWebFinish = false
+            do {
+                try await self.store.resetAskIndexedQuotes(replyID: replyID)
+            } catch {
+                return false
+            }
             return await answer(
                 chatID: chatID, run: run, thread: thread, version: version, replyID: replyID, requestID: UUID())
         }

@@ -240,13 +240,15 @@ extension LocalStore {
         }
     }
 
-    /// Bind prompt inputs before inference, while the examined generations and prior replies can still be checked.
+    /// Bind meeting and indexed prompt inputs before inference, while the source revisions can still be checked.
     public func registerAskMeetingInputs(
         replyID: String, sources: [AskSourceRecord], previousReplies: [AskReply]
     ) async throws {
         let meetings = sources.filter { $0.kind == "meeting" }
-        guard !meetings.isEmpty || !previousReplies.isEmpty else { return }
+        guard !meetings.isEmpty || !previousReplies.isEmpty || sources.contains(where: { $0.indexedCitation != nil })
+        else { return }
         try await exclusive {
+            let session = self.vaultExportSession
             try await self.write { db in
                 try AskStore.requireMeetingInputs(replyID, db)
                 guard
@@ -256,6 +258,7 @@ extension LocalStore {
                             SELECT EXISTS(SELECT 1 FROM ask_reply WHERE id = ? AND state IN ('waiting', 'writing'))
                             """, arguments: [replyID]) == true
                 else { throw StoreError.invalidChat }
+                try AskRetrievalBindings.register(db, replyID: replyID, sources: sources, session: session)
                 for source in meetings {
                     guard try !AskStore.checkedSource(db, source).excerptRemoved else { throw StoreError.conflict }
                     try db.execute(
@@ -312,6 +315,7 @@ extension LocalStore {
         let storedFailure = failure == failureCode ? memoryRefusal?.storedFailure ?? failure : failure
         let stamp = StoreTime.string(from: time)
         try await exclusive {
+            let session = self.vaultExportSession
             let writeReply: @Sendable (Database) throws -> Void = { db in
                 try AskStore.requireMeetingInputs(id, db)
                 guard
@@ -325,7 +329,14 @@ extension LocalStore {
                             """,
                         arguments: [id])
                 else { throw StoreError.invalidChat }
-                let committedSources = try AskRetrievalBindings.checkedSources(db, replyID: id, sources: sources)
+                let proposed: [AskSourceRecord]
+                if state == .searchOnly {
+                    proposed = try sources.map { try AskStore.checkedSource(db, $0) }
+                    try AskRetrievalBindings.register(db, replyID: id, sources: proposed, session: session)
+                } else {
+                    proposed = sources
+                }
+                let committedSources = try AskRetrievalBindings.checkedSources(db, replyID: id, sources: proposed)
                 try db.execute(
                     sql: """
                         UPDATE ask_reply
@@ -1176,6 +1187,15 @@ enum AskStore {
     }
 
     static func checkedSource(_ db: Database, _ source: AskSourceRecord) throws -> AskSourceRecord {
+        if let token = source.indexedCitation {
+            if !source.excerptRemoved, let passage = try token.resolve(in: db),
+                passage.sourceID == source.itemID, passage.kind.rawValue == source.kind, passage.text == source.excerpt
+            {
+                return source
+            }
+            return AskSourceRecord(
+                number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
+        }
         let query: String
         let expected: Int
         switch source.kind {
