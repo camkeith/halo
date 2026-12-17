@@ -165,7 +165,7 @@ struct GraphSectionRoot: View {
             } else {
                 HSplitView {
                     GraphBrowser(
-                        result: result, admission: admission, calendar: library.state.calendar,
+                        result: result, model: model, admission: admission, calendar: library.state.calendar,
                         preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
                         showsCanvas: $settings.showsCanvas,
                         selectedID: $selectedID
@@ -207,7 +207,7 @@ final class GraphSectionModel {
         let includeMeetings: Bool
         let ownerIdentities: Bool
         let calendar: Calendar
-        let time: GraphTimeFilter
+        var time: GraphTimeFilter
     }
 
     struct Content {
@@ -237,7 +237,18 @@ final class GraphSectionModel {
 
     func phase(for request: Request) -> Phase { request == self.request ? phase : .loading }
 
+    @ObservationIgnored private var settled: GraphCanvasScene.Strata?
+    @ObservationIgnored private(set) var previous: GraphCanvasScene.Strata?
+
+    func remember(_ scene: GraphCanvasScene) {
+        guard case .ready(let current) = phase, current.presentationID == scene.presentationID else { return }
+        settled = scene.strata
+        previous = nil
+    }
+
     func clear() {
+        settled = nil
+        previous = nil
         observation = UUID()
         request = nil
         phase = .loading
@@ -245,6 +256,13 @@ final class GraphSectionModel {
 
     func observe(_ request: Request) async {
         guard !Task.isCancelled else { return }
+        var candidate: (GraphEvidenceScope, VaultExportGeneration, GraphCanvasScene.Strata)?
+        if var prior = self.request, prior.time != request.time, case .ready(let current) = phase, let settled {
+            prior.time = request.time
+            if prior == request {
+                candidate = (current.scope, current.snapshot.generation, settled)
+            }
+        }
         clear()
         self.request = request
         let id = observation
@@ -252,13 +270,23 @@ final class GraphSectionModel {
             let updates = try await reader.snapshotUpdates()
             for try await _ in updates {
                 guard observation == id, !Task.isCancelled else { return }
+                settled = nil
+                previous = nil
                 phase = .loading
                 let result = await load(request)
                 guard observation == id, !Task.isCancelled else { return }
+                if let (scope, generation, layout) = candidate, case .ready(let content) = result,
+                    content.scope == scope, content.snapshot.generation == generation, !content.nodes.isEmpty
+                {
+                    previous = layout
+                }
+                candidate = nil
                 phase = result
             }
         } catch {
             guard observation == id, !Task.isCancelled else { return }
+            clear()
+            self.request = request
             phase = .failed
         }
     }

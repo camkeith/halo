@@ -57,4 +57,140 @@ import Testing
         #expect(earlier.preview(emptyDraft).nodes == [false, false])
         #expect(earlier.preview(emptyDraft).edges == [false])
     }
+
+    @Test func timeCommitSettlesOnlyChangedBandsAndTheirNeighbors() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let later = start.addingTimeInterval(40 * 86400)
+        _ = try await store.createNote(title: "Alpha", body: "Outline", at: start)
+        _ = try await store.createNote(title: "Neighbor", body: "[[Alpha]]", at: start)
+        let other = try await store.createNote(title: "Other", body: "Outline", at: start)
+        _ = try await store.createNote(title: "Stable", body: "[[Other]]", at: start)
+        _ = try await store.createNote(title: "New", body: "[[Alpha]]", at: later)
+        let model = GraphSectionModel(store: store, reader: GraphStore(store: store))
+        let first = GraphSectionModel.Request(
+            query: "", tagPaths: [], includeNotes: true, includeMeetings: false, ownerIdentities: false,
+            calendar: .current, time: .asOf(start.addingTimeInterval(1)))
+        func content(_ request: GraphSectionModel.Request) -> GraphSectionModel.Content? {
+            guard case .ready(let result) = model.phase(for: request) else { return nil }
+            return result
+        }
+        let initial = Task { await model.observe(first) }
+        defer { initial.cancel() }
+        try await waitUntil { content(first) != nil }
+        let before = try #require(content(first))
+        let old = try await GraphCanvasScene.build(
+            snapshot: before.snapshot, calendar: first.calendar, presentationID: before.presentationID)
+        model.remember(old)
+        initial.cancel()
+
+        var next = first
+        next.time = .asOf(later.addingTimeInterval(1))
+        let committed = Task { await model.observe(next) }
+        defer { committed.cancel() }
+        try await waitUntil { content(next) != nil }
+        let after = try #require(content(next))
+        let previous = try #require(model.previous)
+        let scene = try await GraphCanvasScene.build(
+            snapshot: after.snapshot, calendar: next.calendar, presentationID: after.presentationID, previous: previous)
+        let original = Dictionary(uniqueKeysWithValues: zip(old.nodes.map(\.title), old.positions))
+        let points = Dictionary(uniqueKeysWithValues: zip(scene.nodes.map(\.title), scene.positions))
+        #expect(points.count == 5)
+        #expect(points["Stable"] == original["Stable"])
+        #expect(points["Other"] == original["Other"])
+        #expect(points["Alpha"]?.y == GraphLayout.bandSpacing)
+        #expect(points["New"]?.y == GraphLayout.bandSpacing)
+        #expect(points["Neighbor"]?.x != original["Neighbor"]?.x)
+        model.remember(scene)
+        committed.cancel()
+        await committed.value
+
+        // The same source IDs and time-only request change must still respect a new store generation.
+        try await store.commitNote(
+            id: other, title: "Other", body: "Revised outline", author: .owner, at: later.addingTimeInterval(2))
+        #expect(content(next)?.presentationID == after.presentationID)
+        var revised = next
+        revised.time = .asOf(later.addingTimeInterval(3))
+        let updated = Task { await model.observe(revised) }
+        defer { updated.cancel() }
+        try await waitUntil { content(revised) != nil }
+        let current = try #require(content(revised))
+        #expect(current.scope == after.scope)
+        #expect(Set(current.nodes.map(\.id)) == Set(after.nodes.map(\.id)))
+        #expect(current.snapshot.generation != after.snapshot.generation)
+        #expect(model.previous == nil)
+
+        model.clear()
+        model.remember(scene)
+        #expect(model.previous == nil)
+        #expect(content(revised) == nil)
+    }
+
+    @Test func sameMonthRemovalMovesOnlySurvivingLinkEndpoints() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let edit = start.addingTimeInterval(60)
+        let a = try await store.createNote(title: "Alpha", body: "Outline", at: start)
+        let b = try await store.createNote(title: "Bravo", body: "[[Alpha]]", at: start)
+        let c = try await store.createNote(title: "Charlie", body: "[[Bravo]] [[Alpha]]", at: start)
+        let d = try await store.createNote(title: "Delta", body: "[[Bravo]]", at: start)
+        let e = try await store.createNote(title: "Echo", body: "[[Delta]]", at: start)
+        try await store.commitNote(id: c, title: "Charlie", body: "[[Bravo]]", author: .owner, at: edit)
+        try await store.commitNote(id: e, title: "Echo", body: "Outline", author: .owner, at: edit)
+        let scope = GraphEvidenceScope(notes: .only([a, b, c, d, e]), meetings: .only([]))
+        let graph = GraphStore(store: store)
+        let before = try await graph.load(scope: scope, time: .asOf(edit.addingTimeInterval(-1)))
+        let after = try await graph.load(scope: scope, time: .asOf(edit.addingTimeInterval(1)))
+        let old = try await GraphCanvasScene.build(snapshot: before, calendar: .current, presentationID: UUID())
+        let scene = try await GraphCanvasScene.build(
+            snapshot: after, calendar: .current, presentationID: UUID(), previous: old.strata)
+        let original = Dictionary(uniqueKeysWithValues: zip(old.nodes.map(\.title), old.positions))
+        let points = Dictionary(uniqueKeysWithValues: zip(scene.nodes.map(\.title), scene.positions))
+        #expect(original.count == 5)
+        #expect(points.count == 4)
+        #expect(points["Echo"] == nil)
+        #expect(points["Bravo"] == original["Bravo"])
+        for title in ["Alpha", "Charlie", "Delta"] {
+            #expect(points[title]?.y == original[title]?.y)
+            #expect(points[title]?.x != original[title]?.x)
+        }
+    }
+
+    @Test func removingAnEntireEarlierMonthCompactsRowsAndDropsOldPoints() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let later = start.addingTimeInterval(40 * 86400)
+        let a = try await store.createNote(title: "Alpha", body: "Outline", at: start)
+        let b = try await store.createNote(title: "Bravo", body: "[[Alpha]]", at: start)
+        let c = try await store.createNote(title: "Charlie", body: "Outline", at: later)
+        let d = try await store.createNote(title: "Delta", body: "[[Charlie]]", at: later)
+        try await store.commitNote(
+            id: b, title: "Bravo", body: "Outline", author: .owner, at: later.addingTimeInterval(60))
+        let scope = GraphEvidenceScope(notes: .only([a, b, c, d]), meetings: .only([]))
+        let graph = GraphStore(store: store)
+        let before = try await graph.load(scope: scope, time: .asOf(later.addingTimeInterval(1)))
+        let after = try await graph.load(scope: scope, time: .asOf(later.addingTimeInterval(61)))
+        let old = try await GraphCanvasScene.build(snapshot: before, calendar: .current, presentationID: UUID())
+        let scene = try await GraphCanvasScene.build(
+            snapshot: after, calendar: .current, presentationID: UUID(), previous: old.strata)
+        let previous = try #require(old.strata)
+        let current = try #require(scene.strata)
+        #expect(previous.points.count == 4)
+        #expect(Set(current.points.keys) == Set(after.nodes.map(\.id)))
+        #expect(current.points.count == 2)
+        for (id, point) in current.points {
+            #expect(previous.points[id]?.y == GraphLayout.bandSpacing)
+            #expect(point.y == 0)
+            #expect(point.x == previous.points[id]?.x)
+        }
+    }
 }

@@ -821,6 +821,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
 
 struct GraphBrowser: View {
     let result: GraphSectionModel.Content
+    let model: GraphSectionModel
     let admission: GraphCanvasAdmission?
     let calendar: Calendar
     let preview: GraphTimeFilter?
@@ -883,10 +884,12 @@ struct GraphBrowser: View {
             do {
                 try await admission.wait()
                 let scene = try await GraphCanvasScene.build(
-                    snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID)
+                    snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
+                    previous: model.previous)
                 try await admission.wait()
                 let prepared = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)
                 guard !Task.isCancelled, isCurrent() else { return }
+                model.remember(scene)
                 renderer = prepared
             } catch {
                 if !Task.isCancelled && isCurrent() { fallback() }
