@@ -422,6 +422,12 @@ final class LibraryWindowModel {
 
     /// Shows Dictations, opening `id`'s detail when given: the status item, the bar's Open and the island's
     /// (add-dictation-history D4, D10).
+    func openIndexedCitation(kind: ItemKind, replyID: String, number: Int) {
+        guard kind == .note || kind == .meeting else { return }
+        state.select(.section(kind.section))
+        state.open(.askCitation(replyID: replyID, number: number))
+    }
+
     func showDictations(selecting id: String?) {
         if state.destination == .section(.dictations) { host.dictationsShown() }
         state.select(.section(.dictations))

@@ -525,6 +525,34 @@ import Testing
         #expect(count < 200, "built \(count) of 3,000 rows")
     }
 
+    @Test func meetingCitationScrollsToTheOriginalTranscriptRow() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meeting(store)
+        let drafts = (0..<240).map { index in
+            MeetingSegmentDraft(startMs: index * 100, endMs: index * 100 + 50, text: "Transcript row \(index)")
+        }
+        try await store.replaceSegments(meetingID: id, track: .me, with: drafts, engine: "test", ms: 1)
+        let target = try #require(try await store.meetingSegments(id: id).last?.id)
+        let page = MeetingPageModel(id: id, context: context(store))
+        let built = Mutex(Set<String>())
+        page.rowAppeared = { id in built.withLock { _ = $0.insert(id) } }
+        await page.refresh()
+        let state = try #require(page.state)
+        try #require(state.items.contains { $0.id == "row:" + target })
+        let window = NSWindow(
+            contentViewController: NSHostingController(
+                rootView: MeetingItemColumn(state: state, actions: page.actions, citedSegmentID: target)))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 900, height: 420))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        #expect(await eventually { built.withLock { $0.contains(target) } })
+        let scroll = try #require(Self.meetingScrollView(in: window.contentView))
+        #expect(scroll.contentView.bounds.minY > 200)
+    }
+
     /// Opening a meeting reads it: the title is not put into editing with its text selected (task 11.2). Pages open
     /// one after another in both appearances, as the snapshot run opens them.
     @Test func openingAPageLeavesTheTitleAlone() async throws {

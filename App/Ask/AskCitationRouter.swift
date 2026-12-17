@@ -12,26 +12,56 @@ import HaloUI
     private let session: AskSession
     private weak var dictations: DictationsModel?
     private let openDictation: (String) -> Void
+    private let openIndexed: ((ItemKind, String, Int) -> Void)?
 
     init(
         session: AskSession, dictations: DictationsModel?, presenter: AskCitationPresenter = AskCitationPresenter(),
+        openIndexed: ((ItemKind, String, Int) -> Void)? = nil,
         openDictation: @escaping (String) -> Void
     ) {
         self.session = session
         self.dictations = dictations
         self.presenter = presenter
         self.openDictation = openDictation
+        self.openIndexed = openIndexed
     }
 
     func show(
-        _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, isCurrent: @escaping @MainActor () -> Bool
+        _ record: AskSourceRecord, source: AskSourceInput, replyID: String?, anchor: NSView,
+        isCurrent: @escaping @MainActor () -> Bool
     ) {
-        guard record.kind == ItemKind.dictation.rawValue, isCurrent() else { return }
+        guard let kind = ItemKind(rawValue: record.kind), isCurrent(), kind != .chat else { return }
         lookup?.cancel()
         if record.excerptRemoved {
             presenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
             return
         }
+        if kind == .note || kind == .meeting {
+            guard let replyID, openIndexed != nil else { return }
+            lookup = Task { [weak self, weak anchor] in
+                guard let self, let bound = try? await session.indexedCitation(replyID: replyID, number: record.number),
+                    bound.source.itemID == record.itemID, bound.source.kind == record.kind,
+                    let quote = bound.source.excerpt, let anchor, !Task.isCancelled, isCurrent(),
+                    anchor.window != nil, anchor.accessibilityLabel() == source.label
+                else { return }
+                presenter.show(
+                    .available(source: source, words: .init(cited: quote), recordingDuration: nil),
+                    at: anchor, play: {},
+                    openInHalo: { [weak self] in
+                        Task {
+                            guard let self, isCurrent(),
+                                let fresh = try? await self.session.indexedCitation(
+                                    replyID: replyID, number: record.number),
+                                fresh.source.itemID == record.itemID, fresh.source.kind == record.kind,
+                                isCurrent()
+                            else { return }
+                            self.openIndexed?(kind, replyID, record.number)
+                        }
+                    })
+            }
+            return
+        }
+        guard kind == .dictation else { return }
         lookup = Task { [weak self, weak anchor] in
             // The lookup holds the session only while it runs; the popover's actions below hold it weakly.
             guard let session = self?.session else { return }

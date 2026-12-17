@@ -5,6 +5,7 @@ import HaloCore
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
+    case askCitation(replyID: String, number: Int)
 }
 
 /// What the App may supply a view for (D3): an item, or a section's collection root. HaloUI never imports another
@@ -12,6 +13,7 @@ public enum LibraryRoute: Hashable, Sendable {
 public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
+    case askCitation(replyID: String, number: Int)
 }
 
 /// A sidebar row: a section, one folder, or one tag path.

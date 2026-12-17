@@ -115,9 +115,9 @@ struct AskOwnerView: View {
                                             await session.attachEditFiles(editID, in: window)
                                         }
                                     },
-                                    showCitation: { record, source, anchor, isReplyCurrent in
+                                    showCitation: { record, source, replyID, anchor, isReplyCurrent in
                                         showCitation(
-                                            record, source: source, anchor: anchor, chat: id,
+                                            record, source: source, replyID: replyID, anchor: anchor, chat: id,
                                             isReplyCurrent: isReplyCurrent)
                                     }) + queuedRows(in: id, transcript: transcript, appearance: appearance)
                             } ?? [],
@@ -303,7 +303,7 @@ struct AskOwnerView: View {
     }
 
     private func showCitation(
-        _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String,
+        _ record: AskSourceRecord, source: AskSourceInput, replyID: String?, anchor: NSView, chat: String,
         isReplyCurrent: @escaping @MainActor () -> Bool
     ) {
         guard chatID == chat else { return }
@@ -315,11 +315,16 @@ struct AskOwnerView: View {
         }
         let router =
             citationRouter
-            ?? AskCitationRouter(session: session, dictations: dictations) { [weak library] id in
-                library?.showDictations(selecting: id)
-            }
+            ?? AskCitationRouter(
+                session: session, dictations: dictations,
+                openIndexed: { [weak library] kind, replyID, number in
+                    library?.openIndexedCitation(kind: kind, replyID: replyID, number: number)
+                },
+                openDictation: { [weak library] id in
+                    library?.showDictations(selecting: id)
+                })
         citationRouter = router
-        router.show(record, source: source, anchor: anchor, isCurrent: isCurrent)
+        router.show(record, source: source, replyID: replyID, anchor: anchor, isCurrent: isCurrent)
     }
 
     private func closePreviews() {

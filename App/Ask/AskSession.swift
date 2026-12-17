@@ -232,7 +232,7 @@ import Observation
         return result
     }
 
-    private func currentReply(_ version: AskVersion, in chatID: String, revealing versionID: String?) -> AskVersion? {
+    func currentReply(_ version: AskVersion, in chatID: String, revealing versionID: String?) -> AskVersion? {
         guard transcript(in: chatID, revealing: versionID) != nil, let current = visibleVersion(version.id),
             current.reply?.id == version.reply?.id
         else { return nil }
@@ -282,6 +282,14 @@ import Observation
 
     func dictationSource(_ id: String) async throws -> DictationRecord? {
         try await store.dictation(id: id)
+    }
+
+    func indexedCitation(replyID: String, number: Int) async throws -> AskBoundRetrievalCitation? {
+        try await store.askRetrievalCitation(replyID: replyID, number: number)
+    }
+
+    func citedLocation(replyID: String, number: Int) async throws -> AsyncThrowingStream<AskCitedLocation?, Error> {
+        try await store.observeAskCitedLocation(replyID: replyID, number: number)
     }
 
     private func modelForNextReply() -> AskRunner.Model? {

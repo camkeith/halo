@@ -55,6 +55,7 @@ public struct MeetingView: View {
 
     private let state: MeetingViewState
     private let actions: MeetingViewActions
+    private let citedSegmentID: String?
     @State private var dialog: MeetingViewDialog?
     @State private var atEnd = true
     @State private var width: CGFloat = 0
@@ -63,15 +64,36 @@ public struct MeetingView: View {
     /// its text selected; the arrow and page keys scroll the transcript.
     @FocusState private var transcriptFocused: Bool
 
-    public init(state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil) {
+    public init(
+        state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil,
+        citedSegmentID: String? = nil
+    ) {
         self.state = state
         self.actions = actions
+        self.citedSegmentID = citedSegmentID
         _dialog = State(initialValue: dialog)
     }
 
     private var collapsed: Bool { width > 0 && width < HaloTokens.Layout.transcriptCollapseBelow }
+    private var citedRowID: String? {
+        guard let citedSegmentID else { return nil }
+        let id = "row:" + citedSegmentID
+        return state.items.contains { $0.id == id } ? id : nil
+    }
 
     public var body: some View {
+        ScrollViewReader { proxy in
+            page
+                .task(id: citedRowID) {
+                    guard let citedRowID else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(citedRowID, anchor: .center)
+                }
+        }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xl2) {
                 MeetingHeader(state: state, actions: actions)
@@ -173,6 +195,7 @@ public struct MeetingView: View {
                     switch item {
                     case .row(let row):
                         MeetingRowView(row: row, collapsed: collapsed)
+                            .id(item.id)
                             .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
                         MeetingGapView(gap: gap, collapsed: collapsed)

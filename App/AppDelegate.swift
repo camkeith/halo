@@ -931,6 +931,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.libraryModel.showDictations(selecting: id)
             self?.showMainWindow()
         }
+        quickAsk?.openIndexedCitation = { [weak self] kind, replyID, number in
+            self?.libraryModel.openIndexedCitation(kind: kind, replyID: replyID, number: number)
+            self?.showMainWindow()
+        }
         quickAskShortcut?.apply()
         askSession?.quickAskShortcut = quickAskShortcut
         applyLibraryInputs()

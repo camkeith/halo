@@ -1,10 +1,16 @@
 import Foundation
 import GRDB
 
-struct AskBoundRetrievalCitation: Sendable {
-    let source: AskSourceRecord
+public struct AskBoundRetrievalCitation: Sendable {
+    public let source: AskSourceRecord
     let version: String
     let spanOffsets: [Int]
+    let chunkID: Int64
+}
+
+public enum AskCitedLocation: Equatable, Sendable {
+    case note(title: String?, date: Date, text: String, range: Range<Int>)
+    case meeting(id: String, segmentID: String)
 }
 
 extension LocalStore {
@@ -31,10 +37,17 @@ extension LocalStore {
     }
 
     /// Resolve a number only in the reply that owns it, rechecking source eligibility on each open.
-    func askRetrievalCitation(replyID: String, number: Int) async throws -> AskBoundRetrievalCitation? {
+    public func askRetrievalCitation(replyID: String, number: Int) async throws -> AskBoundRetrievalCitation? {
         let session = vaultExportSession
         let bound = try await read { db in try AskRetrievalBindings.citation(db, replyID: replyID, number: number) }
         return session == vaultExportSession ? bound : nil
+    }
+
+    /// The destination follows this binding while visible. Revocation clears the displayed source.
+    public func observeAskCitedLocation(replyID: String, number: Int)
+        throws -> AsyncThrowingStream<AskCitedLocation?, Error>
+    {
+        try observeLibrary { db in try AskRetrievalBindings.location(db, replyID: replyID, number: number) }
     }
 
     /// A web approval may be revoked after prompt packing. Keep all admitted dependencies when retrying locally.
@@ -96,7 +109,7 @@ enum AskRetrievalBindings {
             let row = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT s.*, c.revision AS retrieval_version, b.span_offsets
+                    SELECT s.*, c.id AS retrieval_chunk_id, c.revision AS retrieval_version, b.span_offsets
                     FROM ask_retrieval_citation b
                     JOIN ask_source s ON s.reply_id=b.reply_id AND s.number=b.number
                     JOIN retrieval_chunk c ON c.id=b.chunk_id
@@ -121,7 +134,40 @@ enum AskRetrievalBindings {
         let offsets: String = row["span_offsets"]
         return AskBoundRetrievalCitation(
             source: AskStore.source(row), version: row["retrieval_version"],
-            spanOffsets: try JSONDecoder().decode([Int].self, from: Data(offsets.utf8)))
+            spanOffsets: try JSONDecoder().decode([Int].self, from: Data(offsets.utf8)),
+            chunkID: row["retrieval_chunk_id"])
+    }
+
+    fileprivate static func location(_ db: Database, replyID: String, number: Int) throws -> AskCitedLocation? {
+        guard let bound = try citation(db, replyID: replyID, number: number) else { return nil }
+        switch bound.source.kind {
+        case "note":
+            guard let lower = bound.source.spanStart, let upper = bound.source.spanEnd, lower >= 0, lower < upper,
+                let stamp = try String.fetchOne(
+                    db, sql: "SELECT created_at FROM note_version WHERE id=? AND note_id=?",
+                    arguments: [bound.version, bound.source.itemID]),
+                let date = StoreTime.date(from: stamp)
+            else { return nil }
+            let text = try SectionManifest.body(db, versionID: bound.version)
+            let range = lower..<upper
+            guard upper <= text.utf16.count, let indices = Range(NSRange(range), in: text),
+                String(text[indices]) == bound.source.excerpt
+            else { return nil }
+            return .note(title: bound.source.title, date: date, text: text, range: range)
+        case "meeting":
+            guard let offset = bound.spanOffsets.first,
+                let segment = try String.fetchOne(
+                    db,
+                    sql: """
+                        SELECT segment.id FROM retrieval_span span
+                        JOIN transcript_block_part part ON part.block_id=span.block_id AND part.ordinal=0
+                        JOIN transcript_segment segment ON segment.id=part.segment_id
+                        WHERE span.chunk_id=? AND span.window_start=? AND segment.meeting_id=? AND segment.pass='final'
+                        """, arguments: [bound.chunkID, offset, bound.source.itemID])
+            else { return nil }
+            return .meeting(id: bound.source.itemID, segmentID: segment)
+        default: return nil
+        }
     }
 
     static func checkedSources(_ db: Database, replyID: String, sources: [AskSourceRecord]) throws -> [AskSourceRecord]

@@ -174,6 +174,8 @@ public struct MainWindowView: View {
             } else {
                 Ground()
             }
+        case .askCitation(let replyID, let number):
+            if let owned = ownerView(.askCitation(replyID: replyID, number: number)) { owned } else { Ground() }
         case .askChatList:
             // The Ask owner draws this route inside its own stack.
             Ground()

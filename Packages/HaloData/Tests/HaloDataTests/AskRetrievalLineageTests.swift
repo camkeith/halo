@@ -135,10 +135,15 @@ import Testing
             let reopened = fixture.store()
             try await reopened.open()
             #expect(try await reopened.askRetrievalCitation(replyID: replyID, number: 1)?.source == bound.source)
+            let segment = try #require(
+                try await reopened.meetingSegments(id: meeting).first { $0.text == "kept segment" })
+            var locations = try await reopened.observeAskCitedLocation(replyID: replyID, number: 1).makeAsyncIterator()
+            #expect(try await locations.next() == .some(.meeting(id: meeting, segmentID: segment.id)))
             try await reopened.replaceSegments(
                 meetingID: meeting, track: .others, with: [.init(startMs: 100, endMs: 200, text: "new transcript")],
                 engine: "test", ms: 1)
             #expect(try await reopened.askRetrievalCitation(replyID: replyID, number: 1) == nil)
+            #expect(try await locations.next() == .some(nil))
             #expect(try await reopened.conversation(id: chat)?.selectedPath().first?.reply?.text == "")
             await reopened.close()
         }

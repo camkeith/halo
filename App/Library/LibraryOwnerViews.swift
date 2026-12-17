@@ -32,6 +32,15 @@ enum LibraryOwnerViews {
         }
         return { [weak library] ref in
             switch ref {
+            case .askCitation(let replyID, let number):
+                guard let ask, let library else { return nil }
+                return AnyView(
+                    AskCitedSourceRoot(session: ask, replyID: replyID, number: number) { id, segment in
+                        if let context = library.meetingPages {
+                            MeetingItemRoot(id: id, context: context, library: library, citedSegmentID: segment)
+                                .id(segment)
+                        }
+                    })
             case .section(.sources):
                 return sources?()
             case .section(.ask):
@@ -207,18 +216,21 @@ struct DictationDetailColumn: View {
 /// puts renames on the window's undo stack, and leaves the stack when the meeting moves to Trash.
 private struct MeetingItemRoot: View {
     let library: LibraryWindowModel
+    let citedSegmentID: String?
     @State private var model: MeetingPageModel
     @Environment(\.undoManager) private var undoManager
 
-    init(id: String, context: MeetingPageContext, library: LibraryWindowModel) {
+    init(id: String, context: MeetingPageContext, library: LibraryWindowModel, citedSegmentID: String? = nil) {
         self.library = library
+        self.citedSegmentID = citedSegmentID
         _model = State(initialValue: MeetingPageModel(id: id, context: context))
     }
 
     var body: some View {
         Group {
             if let state = model.state {
-                MeetingItemColumn(state: state, actions: model.actions, playback: model.playback)
+                MeetingItemColumn(
+                    state: state, actions: model.actions, playback: model.playback, citedSegmentID: citedSegmentID)
             } else {
                 // Before the first read: the page's ground in its own scroll view, so the column never shows a band.
                 ScrollView { Color.clear }
@@ -244,9 +256,10 @@ struct MeetingItemColumn: View {
     let state: MeetingViewState
     let actions: MeetingViewActions
     var playback: MeetingPlaybackController? = nil
+    var citedSegmentID: String? = nil
 
     var body: some View {
-        MeetingView(state: state, actions: actions)
+        MeetingView(state: state, actions: actions, citedSegmentID: citedSegmentID)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let playback, playback.meetingID != nil {
                     MeetingReplayBar(playback: playback)
