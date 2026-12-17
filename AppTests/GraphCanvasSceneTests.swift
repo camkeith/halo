@@ -44,6 +44,15 @@ import Testing
         #expect(strata.positions.allSatisfy { $0.y == 0 })
         #expect(Set(web.positions.map(\.y)).count == 2)
         #expect(web.positions.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+
+        let first = try #require(web.nodes.first)
+        let pin = SIMD2<Double>(-23, 37)
+        let pinned = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: .current, presentationID: id, layout: .web, webPins: [first.id: pin])
+        #expect(pinned.positions.first == pin)
+        let stillStrata = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: .current, presentationID: id, webPins: [first.id: pin])
+        #expect(stillStrata.positions == strata.positions)
     }
 
     @Test func occupiedMonthsUseScopedProofStartsInTheViewingZone() async throws {
@@ -121,6 +130,13 @@ import Testing
         defer { initial.cancel() }
         try await waitUntil { content(first) != nil }
         let before = try #require(content(first))
+        let pinTarget = try #require(before.nodes.first?.id)
+        let pin = SIMD2<Double>(8, 4)
+        #expect(model.commitWebPin(node: pinTarget, position: pin, presentationID: before.presentationID))
+        #expect(
+            !model.commitWebPin(node: pinTarget, position: SIMD2(.infinity, 0), presentationID: before.presentationID))
+        #expect(!model.commitWebPin(node: "unscoped", position: pin, presentationID: before.presentationID))
+        #expect(model.webPins == [pinTarget: pin])
         let old = try await GraphCanvasScene.build(
             snapshot: before.snapshot, calendar: first.calendar, presentationID: before.presentationID)
         model.remember(old)
@@ -132,6 +148,8 @@ import Testing
         defer { committed.cancel() }
         try await waitUntil { content(next) != nil }
         let after = try #require(content(next))
+        #expect(model.webPins.isEmpty)
+        #expect(!model.commitWebPin(node: pinTarget, position: pin, presentationID: before.presentationID))
         let previous = try #require(model.previous)
         let scene = try await GraphCanvasScene.build(
             snapshot: after.snapshot, calendar: next.calendar, presentationID: after.presentationID, previous: previous)

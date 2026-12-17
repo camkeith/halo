@@ -17,6 +17,11 @@ import Testing
         let viewport = GraphCanvasViewport(points: points, size: size, camera: zoomed, ranked: [1, 2, 0])
         #expect(abs(viewport.point(at: 0).x - anchor.x) < 0.001)
         #expect(viewport.visibleRanks == [2, 0])
+        let moved = GraphCanvasViewport(
+            points: points, size: size, camera: zoomed, overrides: [0: SIMD2(-0.9, 0)])
+        #expect(moved.point(at: 2) == viewport.point(at: 2))
+        #expect(abs(moved.point(at: 0).x - anchor.x - 0.1 * viewport.pointsPerUnit) < 0.001)
+        #expect(moved.hit(at: moved.point(at: 0)) == 0)
         #expect(viewport.hit(at: viewport.point(at: 1)) == nil)
         #expect(zoomed.scaled(by: 100, at: anchor, in: size).zoom == 8)
         #expect(zoomed.scaled(by: 0.01, at: anchor, in: size).zoom == 0.5)
@@ -39,6 +44,11 @@ import Testing
         .timeLimit(.minutes(1))
     )
     func rendersScopedEvidenceOnlyAfterDictationReleasesAndRetiresItsSurface() async throws {
+        try await exerciseCanvas(web: false)
+        try await exerciseCanvas(web: true)
+    }
+
+    private func exerciseCanvas(web: Bool) async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -48,7 +58,8 @@ import Testing
         let source = try await store.createNote(title: "Journal", body: "[[Plan]]", at: time)
         let scope = GraphEvidenceScope(notes: .only([target, source]), meetings: .only([]))
         let snapshot = try await GraphStore(store: store).load(scope: scope, time: .asOf(time))
-        let scene = try await GraphCanvasScene.build(snapshot: snapshot, calendar: .current, presentationID: UUID())
+        let scene = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: .current, presentationID: UUID(), layout: web ? .web : .strata)
         try #require(scene.edges.count == 1)
 
         let renderer = try await GraphCanvasRenderer(scene: scene, snapshot: snapshot)
@@ -58,9 +69,16 @@ import Testing
         gate.keyDown(session)
         let resources = GuardResources()
         var chosen: String?
+        var current = true
+        var pins: [(String, SIMD2<Double>)] = []
+        let pin: (String, SIMD2<Double>) -> Bool = { node, point in
+            pins.append((node, point))
+            return true
+        }
         let view = GraphCanvasView(
             renderer: renderer, admission: GraphCanvasAdmission(gate: gate, resources: resources),
-            isCurrent: { true }, select: { chosen = $0 }, failed: { Issue.record("The Graph canvas failed to draw") })
+            isCurrent: { current }, select: { chosen = $0 },
+            failed: { Issue.record("The Graph canvas failed to draw") }, commitWebPin: web ? pin : nil)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 380), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
@@ -155,13 +173,41 @@ import Testing
         try await waitUntil { view.viewport?.camera.zoom == 1.5625 }
         #expect(button.accessibilityFrame().contains(center))
         let shifted = CGPoint(x: point.x + (point.x < view.bounds.midX ? 10 : -10), y: point.y + 4)
+        let beforeDrag = try #require(view.viewport)
         chosen = nil
         view.mouseDown(with: try mouse(.leftMouseDown, point))
         view.mouseDragged(with: try mouse(.leftMouseDragged, shifted))
+        if web {
+            try await waitUntil {
+                guard let draft = view.viewport?.point(at: renderer.ranked[0]) else { return false }
+                return hypot(draft.x - shifted.x, draft.y - shifted.y) < 0.001
+            }
+        }
+        #expect(pins.isEmpty)
         view.mouseUp(with: try mouse(.leftMouseUp, shifted))
         try await waitUntil {
             guard let hitMap = view.viewport else { return false }
             return abs(hitMap.point(at: renderer.ranked[0]).x - shifted.x) < 0.001
+        }
+        if web {
+            try #require(pins.count == 1)
+            let index = renderer.ranked[0]
+            #expect(pins[0].0 == scene.nodes[index].id)
+            let delta = SIMD2<Double>(shifted.x - point.x, shifted.y - point.y)
+            let expected = scene.positions[index] + delta / beforeDrag.pointsPerUnit
+            #expect(abs(pins[0].1.x - expected.x) < 0.0001)
+            #expect(abs(pins[0].1.y - expected.y) < 0.0001)
+            #expect(view.viewport?.camera == beforeDrag.camera)
+            let other = renderer.ranked[1]
+            #expect(view.viewport?.point(at: other) == beforeDrag.point(at: other))
+            view.mouseDown(with: try mouse(.leftMouseDown, shifted))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, point))
+            current = false
+            view.mouseUp(with: try mouse(.leftMouseUp, point))
+            current = true
+            #expect(pins.count == 1)
+        } else {
+            #expect(view.viewport?.camera != beforeDrag.camera)
         }
         #expect(chosen == nil)
         #expect(view.viewport?.hit(at: shifted) == renderer.ranked[0])
@@ -175,7 +221,13 @@ import Testing
         let settledFrames = view.submittedFrames
         try await Task.sleep(for: .milliseconds(150))
         #expect(view.submittedFrames == settledFrames)
+        let start = try #require(view.viewport?.point(at: renderer.ranked[0]))
+        let end = CGPoint(x: start.x + 5, y: start.y)
+        view.mouseDown(with: try mouse(.leftMouseDown, start))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, end))
         view.update(selectedID: chosen, preview: .asOf(time))
+        view.mouseUp(with: try mouse(.leftMouseUp, end))
+        #expect(pins.count == (web ? 1 : 0))
         try await waitUntil { view.viewport != nil }
         #expect(view.presentedLabels == 0)
         #expect(!view.acceptsFirstResponder)

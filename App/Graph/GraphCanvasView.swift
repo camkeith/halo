@@ -52,6 +52,7 @@ nonisolated struct GraphCamera: Sendable, Equatable {
 }
 
 nonisolated struct GraphCanvasViewport: Sendable {
+    let pointsPerUnit: Double
     private let centers: [CGPoint]
     let size: CGSize
     let camera: GraphCamera
@@ -71,10 +72,14 @@ nonisolated struct GraphCanvasViewport: Sendable {
         var measurement: Measurement?
     #endif
 
-    init(points: [SIMD2<Double>], size: CGSize, camera: GraphCamera = GraphCamera(), ranked: [Int] = []) {
+    init(
+        points: [SIMD2<Double>], size: CGSize, camera: GraphCamera = GraphCamera(), ranked: [Int] = [],
+        overrides: [Int: SIMD2<Double>] = [:]
+    ) {
         self.camera = camera
         self.size = size
         guard var low = points.first else {
+            pointsPerUnit = 0
             centers = []
             visibleRanks = []
             return
@@ -86,8 +91,9 @@ nonisolated struct GraphCanvasViewport: Sendable {
         }
         let center = (high + low) / 2
         let scale = max(0, min((size.width - 32) / max(1, high.x - low.x), (size.height - 32) / max(1, high.y - low.y)))
-        let positions = points.map {
-            let p = ($0 - center) * scale
+        pointsPerUnit = scale * camera.zoom
+        let positions = points.enumerated().map { index, point in
+            let p = ((overrides[index] ?? point) - center) * scale
             return CGPoint(
                 x: size.width * (0.5 + camera.offset.x) + p.x * camera.zoom,
                 y: size.height * (0.5 + camera.offset.y) + p.y * camera.zoom)
@@ -226,7 +232,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     @concurrent fileprivate func encode(
         source: GraphDrawableSource, size: CGSize, selectedID: String?, preview: GraphTimeFilter?,
-        scale: CGFloat, camera: GraphCamera, focus: Int?, hover: Int?, previous: GraphLabelAtlas?,
+        overrides: [Int: SIMD2<Double>], scale: CGFloat, camera: GraphCamera, focus: Int?, hover: Int?,
+        previous: GraphLabelAtlas?,
         appearance: NSAppearance.Name,
         contrast: Bool, presented: @escaping @Sendable (GraphCanvasViewport, GraphLabelAtlas?, Int) -> Void
     ) async throws -> Frame {
@@ -245,7 +252,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         #if DEBUG
             let filterMS = (CACurrentMediaTime() - filterStart) * 1_000
         #endif
-        let viewport = GraphCanvasViewport(points: scene.positions, size: size, camera: camera, ranked: ranked)
+        let viewport = GraphCanvasViewport(
+            points: scene.positions, size: size, camera: camera, ranked: ranked, overrides: overrides)
         var selected = UInt32.max
         let nodes = try scene.nodes.enumerated().map { index, node in
             if index.isMultiple(of: 512) { try Task.checkCancellation() }
@@ -346,6 +354,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var inFlight = false
     private var dirty = true
     private var camera = GraphCamera()
+    fileprivate var commitWebPin: ((String, SIMD2<Double>) -> Bool)?
+    private var pins: [Int: SIMD2<Double>] = [:]
+    private var dragNode: Int?
+    private var tentative: SIMD2<Double>?
     private var dragStart: CGPoint?
     private var dragCamera = GraphCamera()
     private var dragging = false
@@ -365,8 +377,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     init(
         renderer: GraphCanvasRenderer, admission: GraphCanvasAdmission, isCurrent: @escaping () -> Bool,
-        select: @escaping (String) -> Void, failed: @escaping () -> Void
+        select: @escaping (String) -> Void, failed: @escaping () -> Void,
+        commitWebPin: ((String, SIMD2<Double>) -> Bool)? = nil
     ) {
+        self.commitWebPin = commitWebPin
         self.renderer = renderer
         self.admission = admission
         self.isCurrent = isCurrent
@@ -405,7 +419,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         atlas = nil
         presentedLabels = 0
         camera = GraphCamera()
-        dragStart = nil
+        clearDrag()
+        pins.removeAll()
         elements.removeAll()
         surface?.isHidden = true
         surface?.removeFromSuperlayer()
@@ -415,6 +430,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
+        clearDrag()
         NotificationCenter.default.removeObserver(
             self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
         pending?.cancel()
@@ -435,6 +451,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     override func viewDidHide() {
         super.viewDidHide()
+        clearDrag()
         pending?.cancel()
         cancelPresentationRetry()
     }
@@ -447,6 +464,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     override func layout() {
         super.layout()
         if surface?.frame != bounds {
+            clearDrag()
             viewport = nil
             invalidateFrame()
         }
@@ -497,6 +515,11 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             event.modifierFlags.intersection([.command, .control, .option]).isEmpty
         else {
             super.keyDown(with: event)
+            return
+        }
+        if event.keyCode == 53, dragStart != nil {
+            clearDrag()
+            invalidateFrame()
             return
         }
         let key = event.characters
@@ -607,6 +630,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     // only the next requested transform, so a continuous gesture cannot starve presentation.
     private func moveCamera(_ next: GraphCamera) {
         guard interactive, next != camera else { return }
+        if dragNode != nil {
+            clearDrag()
+            invalidateFrame()
+        }
         camera = next
         hover = nil
         retriesLeft = 4
@@ -615,12 +642,32 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         schedule()
     }
 
-    override func mouseDown(with event: NSEvent) {
-        guard interactive else { return }
-        window?.makeFirstResponder(self)
-        dragStart = convert(event.locationInWindow, from: nil)
-        dragCamera = camera
+    private func clearDrag() {
+        dragStart = nil
+        dragNode = nil
+        tentative = nil
         dragging = false
+    }
+
+    private func position(_ index: Int, at point: CGPoint) -> SIMD2<Double>? {
+        guard let dragStart, let viewport, viewport.camera == dragCamera, camera == dragCamera,
+            viewport.pointsPerUnit > 0, bounds.contains(point), admission.allowed
+        else { return nil }
+        let delta = SIMD2<Double>(point.x - dragStart.x, point.y - dragStart.y)
+        let result = (pins[index] ?? renderer.scene.positions[index]) + delta / viewport.pointsPerUnit
+        return GraphLayout.isValidPosition(result) ? result : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard interactive, commitWebPin == nil || viewport?.camera == camera else { return }
+        let needsRedraw = tentative != nil
+        clearDrag()
+        if needsRedraw { invalidateFrame() }
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        dragStart = point
+        dragNode = commitWebPin == nil ? nil : viewport?.hit(at: point)
+        dragCamera = camera
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -629,11 +676,29 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let delta = CGPoint(x: point.x - dragStart.x, y: point.y - dragStart.y)
         guard dragging || hypot(delta.x, delta.y) >= 3 else { return }
         dragging = true
-        moveCamera(dragCamera.moved(by: delta, in: bounds.size))
+        if let dragNode {
+            tentative = position(dragNode, at: point)
+            if !admission.allowed { clearDrag() }
+            dirty = true
+            schedule()
+        } else {
+            moveCamera(dragCamera.moved(by: delta, in: bounds.size))
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { dragStart = nil }
+        defer { clearDrag() }
+        if dragging, let index = dragNode {
+            let point = convert(event.locationInWindow, from: nil)
+            if interactive, let result = position(index, at: point),
+                commitWebPin?(renderer.scene.nodes[index].id, result) == true
+            {
+                pins[index] = result
+            }
+            tentative = nil
+            invalidateFrame()
+            return
+        }
         guard interactive, let dragStart, !dragging, let viewport,
             let index = viewport.hit(at: dragStart),
             viewport.hit(at: convert(event.locationInWindow, from: nil)) == index
@@ -665,7 +730,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         guard selectedID != self.selectedID || preview != self.preview else { return }
         if preview != self.preview {
             camera = viewport?.camera ?? camera
-            dragStart = nil
+            clearDrag()
             viewport = nil
             hover = nil
             atlas = nil
@@ -716,9 +781,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 CATransaction.commit()
                 let appearance = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
                 let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                var overrides = pins
+                if let dragNode, let tentative { overrides[dragNode] = tentative }
                 let frame = try await renderer.encode(
                     source: GraphDrawableSource(layer: surface), size: size, selectedID: selectedID, preview: preview,
-                    scale: scale, camera: camera, focus: focusedIndex, hover: hover, previous: atlas,
+                    overrides: overrides, scale: scale, camera: camera, focus: focusedIndex, hover: hover,
+                    previous: atlas,
                     appearance: appearance, contrast: contrast
                 ) { [weak self] hitMap, labels, count in
                     Task { @MainActor [weak self] in
@@ -807,12 +875,16 @@ struct GraphCanvasSurface: NSViewRepresentable {
     @Binding var selectedID: String?
     let failed: () -> Void
 
+    var commitWebPin: ((String, SIMD2<Double>) -> Bool)? = nil
+
     func makeNSView(context: Context) -> GraphCanvasView {
         GraphCanvasView(
-            renderer: renderer, admission: admission, isCurrent: isCurrent, select: { selectedID = $0 }, failed: failed)
+            renderer: renderer, admission: admission, isCurrent: isCurrent, select: { selectedID = $0 }, failed: failed,
+            commitWebPin: commitWebPin)
     }
 
     func updateNSView(_ view: GraphCanvasView, context: Context) {
+        view.commitWebPin = commitWebPin
         view.update(selectedID: selectedID, preview: preview)
     }
 
@@ -833,13 +905,18 @@ struct GraphBrowser: View {
     @State private var guarded = false
     @State private var unavailable = false
 
+    private func commitPin(_ node: String, _ position: SIMD2<Double>) -> Bool {
+        guard layout == .web, isCurrent(), preview == nil else { return false }
+        return model.commitWebPin(node: node, position: position, presentationID: result.presentationID)
+    }
+
     var body: some View {
         Group {
             if showsCanvas, let renderer, let admission {
                 ZStack(alignment: .topLeading) {
                     GraphCanvasSurface(
                         renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
-                        selectedID: $selectedID, failed: fallback
+                        selectedID: $selectedID, failed: fallback, commitWebPin: layout == .web ? commitPin : nil
                     )
                     .accessibilityHidden(preview != nil)
                     if let preview {
@@ -886,7 +963,7 @@ struct GraphBrowser: View {
                 try await admission.wait()
                 let scene = try await GraphCanvasScene.build(
                     snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                    layout: layout, previous: layout == .strata ? model.previous : nil)
+                    layout: layout, previous: layout == .strata ? model.previous : nil, webPins: model.webPins)
                 try await admission.wait()
                 let prepared = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)
                 guard !Task.isCancelled, isCurrent() else { return }

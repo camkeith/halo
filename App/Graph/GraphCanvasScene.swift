@@ -32,7 +32,7 @@ nonisolated struct GraphCanvasScene: Sendable {
 
     @concurrent static func build(
         snapshot: GraphSnapshot, calendar: Calendar, presentationID: UUID, layout: Layout = .strata,
-        previous: Strata? = nil
+        previous: Strata? = nil, webPins: [String: SIMD2<Double>] = [:]
     ) async throws -> Self {
         try Task.checkCancellation()
         let links = try snapshot.edges.enumerated().map { index, edge in
@@ -46,7 +46,7 @@ nonisolated struct GraphCanvasScene: Sendable {
             strata = nil
             let nodes = try snapshot.nodes.enumerated().map { index, node in
                 if index.isMultiple(of: 256) { try Task.checkCancellation() }
-                return GraphLayout.Node(id: node.id)
+                return GraphLayout.Node(id: node.id, webPin: webPins[node.id])
             }
             solved = try await GraphLayout.solve(nodes: nodes, links: links, mode: .web)
         case .strata:

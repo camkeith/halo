@@ -45,6 +45,12 @@ public enum GraphLayout {
 
     public static let bandSpacing = 48.0
 
+    public static func isValidPosition(_ point: SIMD2<Double>) -> Bool {
+        validCoordinate(point.x) && validCoordinate(point.y)
+    }
+
+    private static func validCoordinate(_ value: Double) -> Bool { abs(value) <= 1e9 }
+
     public static func bands(nodes: [Node], end: Date, calendar: Calendar) -> [String: Band] {
         nodes.reduce(into: [:]) { result, node in
             let latest = node.activity.lazy.filter { $0 <= end }.max()
@@ -148,14 +154,14 @@ public enum GraphLayout {
         let moves: Bool
 
         init(node: Node, mode: Mode, undatedRow: Double, warm: SIMD2<Double>?, seed: UInt64, plan: SettlePlan?) {
-            let initial = warm.flatMap { Self.valid($0.x) && Self.valid($0.y) ? $0 : nil }
+            let initial = warm.flatMap { GraphLayout.isValidPosition($0) ? $0 : nil }
             let seeded = Self.seeded(node.id, seed: seed)
             var start = initial ?? seeded
             let pinned: Bool
             switch mode {
             case .web:
                 rowY = nil
-                if let pin = node.webPin, Self.valid(pin.x), Self.valid(pin.y) {
+                if let pin = node.webPin, GraphLayout.isValidPosition(pin) {
                     start = pin
                     pinned = true
                 } else {
@@ -165,7 +171,7 @@ public enum GraphLayout {
                 let y = (rows[node.id].map(Double.init) ?? undatedRow) * bandSpacing
                 rowY = y
                 start.y = y
-                if let x = node.strataPinX, Self.valid(x) {
+                if let x = node.strataPinX, GraphLayout.validCoordinate(x) {
                     start.x = x
                     pinned = true
                 } else {
@@ -176,8 +182,6 @@ public enum GraphLayout {
             anchor = initial
             moves = !pinned && (plan?.activeIDs.contains(node.id) ?? true)
         }
-
-        private static func valid(_ value: Double) -> Bool { abs(value) <= 1e9 }
 
         private static func seeded(_ id: String, seed: UInt64) -> SIMD2<Double> {
             var hash = 14_695_981_039_346_656_037 ^ seed

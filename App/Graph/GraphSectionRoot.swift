@@ -258,6 +258,15 @@ final class GraphSectionModel {
 
     @ObservationIgnored private var settled: GraphCanvasScene.Strata?
     @ObservationIgnored private(set) var previous: GraphCanvasScene.Strata?
+    @ObservationIgnored private(set) var webPins: [String: SIMD2<Double>] = [:]
+
+    func commitWebPin(node: String, position: SIMD2<Double>, presentationID: UUID) -> Bool {
+        guard GraphLayout.isValidPosition(position), case .ready(let current) = phase,
+            current.presentationID == presentationID, current.nodes.contains(where: { $0.id == node })
+        else { return false }
+        webPins[node] = position
+        return true
+    }
 
     func remember(_ scene: GraphCanvasScene) {
         guard case .ready(let current) = phase, current.presentationID == scene.presentationID else { return }
@@ -268,6 +277,7 @@ final class GraphSectionModel {
     func clear() {
         settled = nil
         previous = nil
+        webPins.removeAll()
         observation = UUID()
         request = nil
         phase = .loading
@@ -291,6 +301,7 @@ final class GraphSectionModel {
                 guard observation == id, !Task.isCancelled else { return }
                 settled = nil
                 previous = nil
+                webPins.removeAll()
                 phase = .loading
                 let result = await load(request)
                 guard observation == id, !Task.isCancelled else { return }
