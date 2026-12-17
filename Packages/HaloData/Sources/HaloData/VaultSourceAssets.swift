@@ -58,7 +58,8 @@ extension LocalStore {
 
     func importVaultSourceAsset(
         _ asset: VaultSourceAsset, bytes: Data, waitForWork: @Sendable () async throws -> Void = {},
-        didStage: @Sendable () async throws -> Void
+        didStage: @Sendable () async throws -> Void,
+        beforeSync: @Sendable (Int32) throws -> Void = { _ in }
     ) async throws {
         guard asset.isValidName else { throw StoreError.invalidPath }
         guard bytes.count <= Self.vaultImportAssetByteLimit else { throw StoreError.attachmentTooLarge }
@@ -69,20 +70,36 @@ extension LocalStore {
         try await exclusive {
             try Task.checkCancellation()
             guard self.vaultAssetStages.contains(prepared.stage) else { throw StoreError.notOpen }
+            #if DEBUG
+                self.vaultPublicationPhase = "preflight"
+                defer { self.vaultPublicationPhase = nil }
+            #endif
             let alreadyCommitted = try await self.readForNotesWrite { db in
                 try Self.checkVaultAssetOwner(db, asset: asset, count: bytes.count, digest: prepared.digest)
             }
             if alreadyCommitted { return }
 
             do {
+                #if DEBUG
+                    self.vaultPublicationPhase = "fileLease"
+                #endif
                 let lease = try await self.attachmentPublicationLease()
                 defer { try? lease.close() }
                 try self.ensureAttachmentsDirectory()
-                try AskAttachmentCleanup.writeBatch(
-                    parent: lease, completeProtection: Self.canApplyClassAOnDirectory, beforeSync: { _ in }
-                ) { destination in
-                    try prepared.publish(id: asset.fileID, to: destination)
+                #if DEBUG
+                    self.vaultPublicationPhase = "fileSync"
+                #endif
+                try await self.syncVaultPublication {
+                    try AskAttachmentCleanup.writeBatch(
+                        parent: lease, completeProtection: Self.canApplyClassAOnDirectory, beforeSync: beforeSync
+                    ) { destination in
+                        try prepared.publish(id: asset.fileID, to: destination)
+                    }
                 }
+                try Task.checkCancellation()
+                #if DEBUG
+                    self.vaultPublicationPhase = "databaseWrite"
+                #endif
                 try await self.writeNote { db in
                     guard
                         try !Self.checkVaultAssetOwner(
@@ -102,8 +119,11 @@ extension LocalStore {
                         ])
                 }
             } catch {
+                #if DEBUG
+                    self.vaultPublicationPhase = "cleanup"
+                #endif
                 // A retry can reuse the reviewed ID once the unreferenced publication has been collected.
-                try? await self.sweepAttachmentFiles()
+                await self.sweepFailedVaultPublication()
                 throw error
             }
         }

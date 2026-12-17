@@ -230,22 +230,37 @@ extension LocalStore {
             guard files.allSatisfy({ self.vaultAssetStages.contains($0.prepared.stage) }) else {
                 throw StoreError.notOpen
             }
+            #if DEBUG
+                self.vaultPublicationPhase = "preflight"
+                defer { self.vaultPublicationPhase = nil }
+            #endif
             let needed = try await self.readForNotesWrite { db in try note.missingFiles(db, files: files) }
             guard let missing = needed else { return }
             do {
+                #if DEBUG
+                    self.vaultPublicationPhase = "fileLease"
+                #endif
                 let lease = missing.isEmpty ? nil : try await self.attachmentPublicationLease()
                 defer { try? lease?.close() }
                 if let lease {
                     try self.ensureAttachmentsDirectory()
-                    try AskAttachmentCleanup.writeBatch(
-                        parent: lease, completeProtection: Self.canApplyClassAOnDirectory, beforeSync: { _ in }
-                    ) { directory in
-                        for file in files where missing.contains(file.id) {
-                            try file.prepared.publish(id: file.id, to: directory)
+                    #if DEBUG
+                        self.vaultPublicationPhase = "fileSync"
+                    #endif
+                    try await self.syncVaultPublication {
+                        try AskAttachmentCleanup.writeBatch(
+                            parent: lease, completeProtection: Self.canApplyClassAOnDirectory, beforeSync: { _ in }
+                        ) { directory in
+                            for file in files where missing.contains(file.id) {
+                                try file.prepared.publish(id: file.id, to: directory)
+                            }
                         }
                     }
                 }
                 try Task.checkCancellation()
+                #if DEBUG
+                    self.vaultPublicationPhase = "databaseWrite"
+                #endif
                 try await self.writeNote { [preparedLinks] db in
                     guard try note.missingFiles(db, files: files) == missing,
                         try note.pendingLinkVersions(db) == versions
@@ -267,7 +282,10 @@ extension LocalStore {
                     }
                 }
             } catch {
-                if !missing.isEmpty { try? await self.sweepAttachmentFiles() }
+                #if DEBUG
+                    self.vaultPublicationPhase = "cleanup"
+                #endif
+                if !missing.isEmpty { await self.sweepFailedVaultPublication() }
                 throw error
             }
         }

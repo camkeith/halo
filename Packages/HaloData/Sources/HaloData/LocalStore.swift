@@ -227,13 +227,17 @@ public actor LocalStore {
     var noteIndexer: (any NoteIndexing)?
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationOwner: StaticString?
+    private var vaultFileSyncInFlight = false
+    private var vaultSyncJournalInFlight = false
+    private var vaultSyncJournalDrained: CheckedContinuation<Void, Never>?
     #if DEBUG
         public enum VaultJournalWait: Sendable {
-            case storeGate(StaticString)
+            case storeGate(StaticString, vaultPhase: StaticString?, runningWrite: Bool)
             case databaseBusy
         }
 
         private var vaultJournalProbe: (@Sendable (StaticString, VaultJournalWait?) -> Void)?
+        var vaultPublicationPhase: StaticString?
     #endif
     private var operationWaiters: [(StaticString, CheckedContinuation<Void, Never>)] = []
     private(set) var openedLog: String?
@@ -2372,23 +2376,66 @@ public actor LocalStore {
         }
     #endif
 
+    /// Called under `exclusive` for directory publication only. Retain the store and root leases so
+    /// close, Forget and sweeps remain fenced, while the serialized dictation journal may use SQLite.
+    func syncVaultPublication(_ flush: @Sendable () throws -> Void) async throws {
+        precondition(operationOwner != nil && !vaultFileSyncInFlight && !vaultSyncJournalInFlight)
+        vaultFileSyncInFlight = true
+        let result = await Self.performVaultPublicationSync(flush)
+        vaultFileSyncInFlight = false
+        if vaultSyncJournalInFlight {
+            await withCheckedContinuation { vaultSyncJournalDrained = $0 }
+        }
+        try result.get()
+    }
+
+    /// Cleanup can need both a reader and a checkpoint, so it must finish even when the import was cancelled.
+    func sweepFailedVaultPublication() async {
+        let cleanup = Task { try? await sweepAttachmentFiles() }
+        _ = await cleanup.value
+    }
+
+    @concurrent private nonisolated static func performVaultPublicationSync(
+        _ flush: @Sendable () throws -> Void
+    ) async -> Result<Void, any Error> {
+        Result(catching: flush)
+    }
+
     func journalExclusive<Value: Sendable>(
         _ stage: StaticString, _ body: () async throws -> Value
     ) async throws -> Value {
+        let canRunDuringSync = vaultFileSyncInFlight && !vaultSyncJournalInFlight
+        if canRunDuringSync { vaultSyncJournalInFlight = true }
+        defer {
+            if canRunDuringSync {
+                vaultSyncJournalInFlight = false
+                vaultSyncJournalDrained?.resume()
+                vaultSyncJournalDrained = nil
+            }
+        }
         #if DEBUG
             let probe = vaultJournalProbe
-            probe?(stage, operationOwner.map(VaultJournalWait.storeGate))
-            do {
-                return try await exclusive(stage, body)
-            } catch let error as DatabaseError
-                where error.resultCode == .SQLITE_BUSY || error.resultCode == .SQLITE_LOCKED
-            {
-                probe?(stage, .databaseBusy)
-                throw error
-            }
-        #else
-            return try await exclusive(stage, body)
+            probe?(
+                stage,
+                canRunDuringSync
+                    ? nil
+                    : operationOwner.map {
+                        .storeGate($0, vaultPhase: vaultPublicationPhase, runningWrite: isInWriteTransaction)
+                    })
         #endif
+        do {
+            if canRunDuringSync { return try await body() }
+            return try await exclusive(stage, body)
+        } catch {
+            #if DEBUG
+                if let database = error as? DatabaseError,
+                    database.resultCode == .SQLITE_BUSY || database.resultCode == .SQLITE_LOCKED
+                {
+                    probe?(stage, .databaseBusy)
+                }
+            #endif
+            throw error
+        }
     }
 
     private func acquire(_ owner: StaticString) async {
