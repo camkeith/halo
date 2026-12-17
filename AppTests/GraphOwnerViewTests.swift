@@ -9,6 +9,23 @@ import Testing
 @testable import HaloData
 
 @Suite @MainActor struct GraphOwnerViewTests {
+    @Test func workplaceUsesTheDisplayedMinuteWhenTimeIsEnabledWithoutEditing() throws {
+        let iso = Date.ISO8601FormatStyle()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        // Use the second occurrence of 1:07 AM when the clock falls back.
+        let clock = try iso.parse("2026-11-01T09:07:42Z")
+        let minute = try iso.parse("2026-11-01T09:07:00Z")
+        let midnight = try iso.parse("2026-11-01T07:00:00Z")
+        let bound = try #require(GraphRelationshipBound(displayedDate: clock, includesTime: true, calendar: calendar))
+        #expect(bound.instant == minute)
+        #expect(bound.precision == .instant)
+        #expect(bound.zone == calendar.timeZone.identifier)
+        let day = try #require(GraphRelationshipBound(displayedDate: clock, includesTime: false, calendar: calendar))
+        #expect(day.instant == midnight)
+        #expect(day.precision == .day)
+    }
+
     @Test(.timeLimit(.minutes(1))) func peopleTrashSupportsPutBackAndRejectsAnOldDelete() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }

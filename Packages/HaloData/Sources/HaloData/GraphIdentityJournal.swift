@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-public struct GraphOwnerIdentity: Equatable, Sendable {
+public struct GraphOwnerIdentity: Equatable, Identifiable, Sendable {
     public enum Kind: String, Sendable {
         case person
         case company = "organization"

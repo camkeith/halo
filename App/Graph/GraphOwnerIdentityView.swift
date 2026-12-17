@@ -44,6 +44,7 @@ struct GraphOwnerIdentityView: View {
     @State private var record = Record.loading
     @State private var retry = 0
     @State private var rename: GraphIdentityNameEdit?
+    @State private var workplacePerson: GraphOwnerIdentity?
 
     var body: some View {
         Group {
@@ -58,6 +59,12 @@ struct GraphOwnerIdentityView: View {
                             Button("Rename…") {
                                 guard access?.isCurrent != false else { return }
                                 rename = GraphIdentityNameEdit(kind: identity.kind, existing: identity)
+                            }
+                            if identity.kind == .person {
+                                Button("Add Workplace…") {
+                                    guard access?.isCurrent != false else { return }
+                                    workplacePerson = identity
+                                }
                             }
                             Button("Move to Trash") {
                                 guard access?.isCurrent != false else { return }
@@ -93,6 +100,10 @@ struct GraphOwnerIdentityView: View {
             GraphIdentityNameSheet(edit: edit, store: store, library: library) { _ in }
                 .background(GraphProtectedTransient())
         }
+        .sheet(item: $workplacePerson) { person in
+            GraphWorkplaceSheet(person: person, store: store, library: library)
+                .background(GraphProtectedTransient())
+        }
     }
 
     private func observeIdentity() async {
@@ -103,13 +114,135 @@ struct GraphOwnerIdentityView: View {
             for try await item in try await store.observeOwnerGraphIdentity(id: id) {
                 guard !Task.isCancelled, access?.isCurrent != false else { return }
                 record = item.map(Record.available) ?? .missing
-                if item == nil { rename = nil }
+                if item == nil {
+                    rename = nil
+                    workplacePerson = nil
+                }
             }
         } catch {
             guard !Task.isCancelled, access?.isCurrent != false else { return }
             record = .failed
             rename = nil
+            workplacePerson = nil
         }
+    }
+}
+
+@MainActor
+private struct GraphWorkplaceSheet: View {
+    let person: GraphOwnerIdentity
+    let store: LocalStore
+    let library: LibraryWindowModel
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.graphPresentationAccess) private var access
+    @State private var directory = GraphOwnerDirectoryModel()
+    @State private var companyID: String?
+    @State private var starts = Date()
+    @State private var includesTime = false
+    @State private var retry = 0
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        @Bindable var directory = directory
+        let calendar = library.state.calendar
+        let company = directory.entries.first { $0.id == companyID }
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+            Text("Add Workplace")
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .accessibilityAddTraits(.isHeader)
+            TextField("Search Companies", text: $directory.query)
+                .textFieldStyle(.roundedBorder)
+            if directory.failed {
+                Text("Halo couldn’t load the companies.")
+                Button("Try Again") { retry += 1 }
+            } else if directory.loading && directory.entries.isEmpty {
+                ProgressView("Loading companies…")
+            } else if directory.entries.isEmpty {
+                Text(
+                    directory.query.isEmpty
+                        ? "Create a company in People to add a workplace." : "No matching companies.")
+            } else {
+                List(directory.entries, id: \.id, selection: $companyID) { company in
+                    Text(company.displayName).tag(company.id)
+                }
+                .accessibilityLabel("Companies")
+                .frame(height: 150)
+                if directory.hasMore {
+                    Button("Load More") { directory.loadMore() }
+                        .disabled(directory.loading)
+                }
+            }
+            DateField(
+                "Starts", selection: $starts, mode: includesTime ? .dateAndTime : .date,
+                timeZone: calendar.timeZone, preference: .recent, registersUndo: false
+            )
+            .id(includesTime)
+            Toggle("Include time", isOn: $includesTime)
+            if let error { Text(error).foregroundStyle(HaloTokens.Color.error.color) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Add") {
+                    guard let company, access?.isCurrent != false else { return }
+                    guard
+                        let start = GraphRelationshipBound(
+                            displayedDate: starts, includesTime: includesTime, calendar: calendar
+                        )
+                    else {
+                        error = "Choose a valid start date."
+                        return
+                    }
+                    saving = true
+                    Task { await add(company, start: start) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(company == nil)
+            }
+        }
+        .disabled(saving)
+        .padding(HaloTokens.Spacing.xl2)
+        .frame(width: 400)
+        .task(id: retry) {
+            directory.kind = .company
+            await directory.observe(store)
+        }
+        .task(id: directory.request) { [request = directory.request] in
+            await directory.load(request, from: store)
+        }
+        .onChange(of: directory.query) {
+            companyID = nil
+            error = nil
+        }
+        .onChange(of: companyID) { error = nil }
+        .onChange(of: starts) { error = nil }
+    }
+
+    private func add(_ company: GraphOwnerIdentity, start: GraphRelationshipBound) async {
+        defer { saving = false }
+        guard access?.isCurrent != false else { return }
+        do {
+            let edit = try await store.createWorksAt(person: person, company: company, start: start, at: Date())
+            library.registerGraphIdentityUndo(changeSetID: edit.changeSetID, name: "Add Workplace")
+            if access?.isCurrent != false { dismiss() }
+        } catch StoreError.conflict {
+            error = "That workplace overlaps an existing one, or a record changed. Check the dates and try again."
+        } catch StoreError.invalidQuery {
+            error = "Choose a valid start date."
+        } catch {
+            self.error = "Halo couldn’t add the workplace. Try again."
+        }
+    }
+}
+
+extension GraphRelationshipBound {
+    init?(displayedDate: Date, includesTime: Bool, calendar: Calendar) {
+        guard let interval = calendar.dateInterval(of: includesTime ? .minute : .day, for: displayedDate) else {
+            return nil
+        }
+        self.init(
+            instant: interval.start, zone: calendar.timeZone.identifier, precision: includesTime ? .instant : .day)
     }
 }
 
