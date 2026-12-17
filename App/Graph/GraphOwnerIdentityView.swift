@@ -17,7 +17,7 @@ struct GraphOwnerDirectoryRoot: View {
             library.state.open(.graphIdentity(identity.id))
         } create: { kind in
             guard access?.isCurrent != false else { return }
-            newIdentity = GraphIdentityNameEdit(kind: kind, existing: nil)
+            newIdentity = GraphIdentityNameEdit(action: .create(kind))
         }
         .sheet(item: $newIdentity) { edit in
             GraphIdentityNameSheet(edit: edit, store: store, library: library) { identity in
@@ -66,7 +66,7 @@ struct GraphOwnerIdentityView: View {
                         HStack {
                             Button("Rename…") {
                                 guard access?.isCurrent != false else { return }
-                                rename = GraphIdentityNameEdit(kind: identity.kind, existing: identity)
+                                rename = GraphIdentityNameEdit(action: .rename(identity))
                             }
                             if identity.kind == .person {
                                 Button("Add Workplace…") {
@@ -79,6 +79,8 @@ struct GraphOwnerIdentityView: View {
                                 library.moveGraphIdentityToTrash(identity)
                             }
                         }
+                        GraphOwnerAliases(owner: identity, store: store, library: library)
+                            .id(identity.revision)
                         GraphOwnerTimelineView(
                             store: store, identityID: identity.id,
                             time: relationshipTime, onDateChange: { settings.relationshipDates = (id, $0) },
@@ -367,17 +369,114 @@ extension GraphRelationshipBound {
     }
 }
 
+@MainActor
+private struct GraphOwnerAliases: View {
+    let owner: GraphOwnerIdentity
+    let store: LocalStore
+    let library: LibraryWindowModel
+
+    @Environment(\.graphPresentationAccess) private var access
+    @State private var aliases = [GraphOwnerAlias]()
+    @State private var edit: GraphIdentityNameEdit?
+    @State private var failed = false
+    @State private var retry = 0
+    @State private var removing = false
+
+    private var current: Bool {
+        access?.isCurrent != false && library.state.path.last == .graphIdentity(owner.id)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+            HStack {
+                Text("Current aliases").accessibilityAddTraits(.isHeader)
+                Button("Add Alias…") {
+                    guard current else { return }
+                    edit = GraphIdentityNameEdit(action: .addAlias(owner))
+                }
+            }
+            ForEach(aliases) { alias in
+                HStack {
+                    Text(alias.spelling)
+                    Button("Remove") {
+                        guard current, !removing else { return }
+                        removing = true
+                        Task { await remove(alias) }
+                    }
+                    .accessibilityLabel("Remove alias \(alias.spelling)")
+                    .disabled(removing)
+                }
+            }
+            if failed {
+                Text("Couldn’t load aliases.")
+                Button("Try Again") { if current { retry += 1 } }
+            }
+        }
+        .sheet(item: $edit) { draft in
+            GraphIdentityNameSheet(edit: draft, store: store, library: library) { _ in }
+                .background(GraphProtectedTransient())
+        }
+        .task(id: retry) { await observe() }
+    }
+
+    private func observe() async {
+        failed = false
+        do {
+            for try await _ in try await store.observeGraphTimelineChanges() {
+                guard !Task.isCancelled, access?.isCurrent != false else { return }
+                let rows = try await readAliases()
+                guard !Task.isCancelled, current else { return }
+                aliases = rows
+            }
+        } catch {
+            guard !Task.isCancelled, access?.isCurrent != false else { return }
+            aliases = []
+            failed = true
+        }
+    }
+
+    private func readAliases() async throws -> [GraphOwnerAlias] {
+        let scope = GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true)
+        for attempt in 0..<3 {
+            try Task.checkCancellation()
+            guard current else { throw CancellationError() }
+            do {
+                return try await store.graphAliases(for: [owner.id], scope: scope, time: .during(nil))
+            } catch StoreError.conflict where attempt < 2 {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+        }
+        throw StoreError.conflict
+    }
+
+    private func remove(_ alias: GraphOwnerAlias) async {
+        defer { removing = false }
+        guard current else { return }
+        do {
+            let receipt = try await store.removeGraphAlias(alias, from: owner, at: Date())
+            library.registerGraphIdentityUndo(changeSetID: receipt, name: "Remove Alias")
+        } catch {
+            library.host.postOutcome(.changeNotMade(LibraryWindowModel.refusal(error)))
+        }
+    }
+}
+
 private struct GraphIdentityNameEdit: Identifiable {
+    enum Action {
+        case create(GraphOwnerIdentity.Kind)
+        case rename(GraphOwnerIdentity)
+        case addAlias(GraphOwnerIdentity)
+    }
+
     let id = UUID()
-    let kind: GraphOwnerIdentity.Kind
-    let existing: GraphOwnerIdentity?
+    let action: Action
 
     var title: String {
-        switch (kind, existing == nil) {
-        case (.person, true): "New Person"
-        case (.company, true): "New Company"
-        case (.person, false): "Rename Person"
-        case (.company, false): "Rename Company"
+        switch action {
+        case .create(.person): "New Person"
+        case .create(.company): "New Company"
+        case .rename(let owner): owner.kind == .person ? "Rename Person" : "Rename Company"
+        case .addAlias: "Add Alias"
         }
     }
 }
@@ -396,6 +495,12 @@ private struct GraphIdentityNameSheet: View {
     @State private var error: String?
     @State private var saving = false
 
+    private var current: Bool {
+        guard access?.isCurrent != false else { return false }
+        guard case .addAlias(let owner) = edit.action else { return true }
+        return library.state.path.last == .graphIdentity(owner.id)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             Text(edit.title)
@@ -410,7 +515,7 @@ private struct GraphIdentityNameSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .disabled(saving)
                 Button("Save") {
-                    guard access?.isCurrent != false else { return }
+                    guard current else { return }
                     saving = true
                     Task { await save() }
                 }
@@ -421,24 +526,30 @@ private struct GraphIdentityNameSheet: View {
         .padding(HaloTokens.Spacing.xl2)
         .frame(width: 400)
         .task {
-            name = edit.existing?.displayName ?? ""
+            if case .rename(let owner) = edit.action { name = owner.displayName }
             focused = true
         }
     }
 
     private func save() async {
         defer { saving = false }
-        guard access?.isCurrent != false else { return }
+        guard current else { return }
         do {
             let result: GraphIdentityEdit?
-            if let existing = edit.existing {
+            switch edit.action {
+            case .addAlias(let owner):
+                let alias = try await store.confirmGraphAlias(name, for: owner, at: Date())
+                library.registerGraphIdentityUndo(changeSetID: alias.revision, name: edit.title)
+                if current { dismiss() }
+                return
+            case .rename(let owner):
                 result = try await store.renameGraphIdentity(
-                    id: existing.id, expectedRevision: existing.revision, to: name, at: Date())
-            } else {
-                result = try await store.createGraphIdentity(kind: edit.kind, displayName: name, at: Date())
+                    id: owner.id, expectedRevision: owner.revision, to: name, at: Date())
+            case .create(let kind):
+                result = try await store.createGraphIdentity(kind: kind, displayName: name, at: Date())
             }
             if let result { library.registerGraphIdentityUndo(changeSetID: result.changeSetID, name: edit.title) }
-            guard access?.isCurrent != false else { return }
+            guard current else { return }
             dismiss()
             if let result { onSave(result.identity) }
         } catch StoreError.conflict {

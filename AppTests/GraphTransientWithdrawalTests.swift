@@ -9,7 +9,7 @@ import Testing
 
 #if DEBUG
     @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct GraphTransientWithdrawalTests {
-        enum Panel: Sendable { case rename, dates }
+        enum Panel: Sendable { case rename, alias, aliasUndo, dates }
 
         @Test(.timeLimit(.minutes(1)), arguments: [GraphWorkplaceAction.end, .remove])
         func workplaceSheetCommitsTheSelectedAction(_ action: GraphWorkplaceAction) async throws {
@@ -143,8 +143,8 @@ import Testing
             #expect(!showsName())
         }
 
-        @Test(.timeLimit(.minutes(1)), arguments: [Panel.rename, .dates])
-        func trashWithdrawsTransientBeforeWrite(_ panel: Panel) async throws {
+        @Test(.timeLimit(.minutes(1)), arguments: [Panel.rename, .alias, .aliasUndo, .dates])
+        func ownerTransientActionsAndWithdrawal(_ panel: Panel) async throws {
             let fixture = try await LibraryTestStore()
             defer { fixture.remove() }
             let store = fixture.store
@@ -159,8 +159,8 @@ import Testing
             library.state.lens.range = nil
             await library.storeOpened()
             let controller = MainWindowController(model: library, graphStore: store)
-            library.state.select(.section(panel == .rename ? .people : .graph))
-            if panel == .rename { library.state.open(.graphIdentity(identity.id)) }
+            library.state.select(.section(panel != .dates ? .people : .graph))
+            if panel != .dates { library.state.open(.graphIdentity(identity.id)) }
             let owner = controller.window
             defer { owner.close() }
             let identifier = "graph-owner-\(UUID())"
@@ -197,7 +197,8 @@ import Testing
                 try #require(AXUIElementPerformAction(button, kAXPressAction as CFString) == .success)
             }
 
-            try await press(panel == .rename ? "Rename…" : "Graph dates")
+            let addingAlias = panel == .alias || panel == .aliasUndo
+            try await press(addingAlias ? "Add Alias…" : (panel == .rename ? "Rename…" : "Graph dates"))
             func transient() -> NSWindow? {
                 NSApp.windows.first { window in
                     guard window !== owner, window.isVisible, let view = window.contentView else { return false }
@@ -207,9 +208,11 @@ import Testing
             try await waitUntil { transient() != nil }
             let child = try #require(transient())
             child.setAccessibilityIdentifier(childID)
-            if panel == .rename {
+            if panel != .dates {
                 try #require(child.sheetParent === owner)
-                try await waitUntil { (child.firstResponder as? NSTextView)?.string == "Taylor" }
+                try await waitUntil {
+                    (child.firstResponder as? NSTextView)?.string == (addingAlias ? "" : "Taylor")
+                }
                 let field = try #require(child.firstResponder as? NSTextView)
                 field.selectAll(nil)
                 field.insertText("Morgan", replacementRange: field.selectedRange())
@@ -223,9 +226,32 @@ import Testing
                 let nodes = AXFrames.read(windowIdentifier: childID) + AXFrames.read(windowIdentifier: identifier)
                 try #require(!nodes.contains { $0.label == "From" || $0.label == "Until" })
             }
-            let action = try await node(panel == .rename ? "Save" : "Apply")
+            let action = try await node(panel != .dates ? "Save" : "Apply")
             try #require(enabled(action))
             try #require(child.isVisible)
+            if panel == .aliasUndo {
+                try await press("Save")
+                try await waitUntil { !child.isVisible }
+                try await press("Remove alias Morgan")
+                let undo = try #require(owner.undoManager)
+                try await waitUntil { undo.undoActionName == "Remove Alias" }
+                undo.undo()
+                _ = try await node("Remove alias Morgan")
+                try await waitUntil { undo.undoActionName == "Add Alias" }
+                undo.undo()
+                try await waitUntil {
+                    let nodes = AXFrames.read(windowIdentifier: identifier)
+                    return nodes.contains { $0.label == "Add Alias…" }
+                        && !nodes.contains { $0.label == "Remove alias Morgan" }
+                        && undo.redoActionName == "Add Alias"
+                }
+                let rows = try await store.graphAliases(
+                    for: [identity.id],
+                    scope: GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true),
+                    time: .during(nil))
+                #expect(rows.isEmpty)
+                return
+            }
             let (withdrawals, entered) = AsyncStream<Void>.makeStream()
             let (releases, resume) = AsyncStream<Void>.makeStream()
             await store.setGraphWithdrawalProbeForTesting {
@@ -249,6 +275,11 @@ import Testing
             let updates = try await store.observeOwnerGraphIdentity(id: identity.id)
             var observer = updates.makeAsyncIterator()
             #expect(try await observer.next() == .some(identity))
+            let aliases = try await store.graphAliases(
+                for: [identity.id],
+                scope: GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true),
+                time: .during(nil))
+            #expect(aliases.isEmpty)
             #expect(library.state.lens.range == (panel == .dates ? initial : nil))
             #expect(owner.isVisible)
         }
