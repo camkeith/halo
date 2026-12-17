@@ -10,10 +10,13 @@ final class DictationJournalDatabase: Sendable {
     static let filename = "dictation-journal.db"
     private let writer: Mutex<DatabaseQueue?>
 
-    init(root: URL, databaseKey: Data, lease: ShippingLibraryLease? = nil) throws {
+    init(
+        root: URL, databaseKey: Data, lease: ShippingLibraryLease? = nil,
+        allowCreate: Bool = true, verifyingAudioKey: Data? = nil
+    ) throws {
         let key = try Self.journalKey(databaseKey)
         let path = root.appending(path: Self.filename).path
-        let identity = try Self.prepareFile(path)
+        let identity = try Self.prepareFile(path, allowCreate: allowCreate)
         var configuration = Configuration()
         configuration.busyMode = .immediateError
         configuration.prepareDatabase { db in
@@ -40,8 +43,20 @@ final class DictationJournalDatabase: Sendable {
                 throw StoreError.invalidPath
             }
             try queue.write { db in
-                switch try Int.fetchOne(db, sql: "PRAGMA user_version") {
+                let version = try Int.fetchOne(db, sql: "PRAGMA user_version")
+                if let verifyingAudioKey, version == 1 || version == 2 {
+                    let wrappedKeys = try Data.fetchCursor(db, sql: "SELECT wrapped_file_key FROM recording")
+                    while let wrapped = try wrappedKeys.next() {
+                        guard var key = try? LocalStore.unwrap(wrapped, audioKey: verifyingAudioKey) else {
+                            throw StoreError.wrongKey
+                        }
+                        defer { key.resetBytes(in: key.startIndex..<key.endIndex) }
+                        guard key.count == 32 else { throw StoreError.wrongKey }
+                    }
+                }
+                switch version {
                 case 0:
+                    guard allowCreate else { throw StoreError.invalidJournal }
                     try db.execute(sql: Self.schema)
                     fallthrough
                 case 1:
@@ -89,8 +104,9 @@ final class DictationJournalDatabase: Sendable {
     }
 
     /// Inspect before opening SQLite. Closing another descriptor after SQLite takes a lock can release it.
-    private static func prepareFile(_ path: String) throws -> ShippingLibraryLease.Identity {
-        var flags = O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+    private static func prepareFile(_ path: String, allowCreate: Bool) throws -> ShippingLibraryLease.Identity {
+        var flags = O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+        if allowCreate { flags |= O_CREAT }
         var sidecar = stat()
         for suffix in ["-journal", "-wal", "-shm"] {
             if lstat(path + suffix, &sidecar) == 0 {

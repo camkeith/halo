@@ -1264,8 +1264,11 @@ public actor LocalStore {
         guard let envelope = try readRecoveryEnvelope() else { throw StoreError.wrongRecoverySecret }
         let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
         try validateRecoveryCandidate(databaseKey: opened.database, audioKey: opened.audio)
+        let journal = try existingDictationJournal(databaseKey: opened.database, audioKey: opened.audio)
         try await keys.installRecoveredKeys(database: opened.database, audio: opened.audio)
-        try await openNow()
+        try createDirectories()
+        try await openWithKeys(
+            database: opened.database, audio: opened.audio, databaseExists: true, restoredJournal: journal)
         if migrationTarget == nil {
             try await durableWrite { db in
                 try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: opened.audio)
@@ -2058,7 +2061,7 @@ public actor LocalStore {
         if databaseExists, try headerIsPlaintext() { throw StoreError.plaintextDatabase }
         let (storedDatabase, storedAudio) = try await keys.libraryKeys()
         if databaseExists, storedDatabase == nil || storedAudio == nil { throw StoreError.recoveryRequired }
-        if !databaseExists, recoveryExists { throw StoreError.recoveryRequired }
+        if !databaseExists, try recoveryExists || hasDictationJournal() { throw StoreError.recoveryRequired }
 
         let keyDB: Data
         let keyAudio: Data
@@ -2079,9 +2082,19 @@ public actor LocalStore {
             sealRecoveryWith: sealRecovery ? keys : nil)
     }
 
+    private func existingDictationJournal(databaseKey: Data, audioKey: Data) throws -> DictationJournalDatabase? {
+        guard migrationTarget == nil, try hasDictationJournal() else { return nil }
+        guard includesAsk else { throw StoreError.invalidJournal }
+        return try DictationJournalDatabase(
+            root: root, databaseKey: databaseKey, lease: relocationWriterLease,
+            allowCreate: false, verifyingAudioKey: audioKey)
+    }
+
     private func openWithKeys(
-        database keyDB: Data, audio keyAudio: Data, databaseExists: Bool, sealRecoveryWith keys: (any KeyStore)? = nil
+        database keyDB: Data, audio keyAudio: Data, databaseExists: Bool,
+        sealRecoveryWith keys: (any KeyStore)? = nil, restoredJournal: DictationJournalDatabase? = nil
     ) async throws {
+        let existingJournal = try restoredJournal ?? existingDictationJournal(databaseKey: keyDB, audioKey: keyAudio)
         databaseKey = keyDB
         audioKey = keyAudio
         try openPool(key: keyDB, databaseExisted: databaseExists)
@@ -2108,15 +2121,21 @@ public actor LocalStore {
         }
         #if DEBUG
             let journal =
-                independentJournalFixture
-                ? try DictationJournalDatabase(root: root, databaseKey: keyDB, lease: relocationWriterLease) : nil
-            if let journal {
-                try preparePendingAudio()
-                try await replayDictationJournal(journal)
-            }
+                try existingJournal
+                ?? (independentJournalFixture
+                    ? DictationJournalDatabase(root: root, databaseKey: keyDB, lease: relocationWriterLease) : nil)
         #else
-            let journal: DictationJournalDatabase? = nil
+            let journal = existingJournal
         #endif
+        if let journal {
+            try preparePendingAudio()
+            try await replayDictationJournal(journal)
+        } else if includesAsk {
+            let pending = try await read { db in
+                try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dictation_publication)") == true
+            }
+            guard !pending else { throw StoreError.invalidJournal }
+        }
         try await repairRecordingPaths()
         if let keys {
             var secret = try RecoverySecret.random()
@@ -2157,9 +2176,7 @@ public actor LocalStore {
         HaloLog.store.notice("\(line, privacy: .public)")
         let vault = Self.fileVaultState()
         HaloLog.store.notice("filevault=\(vault, privacy: .public)")
-        #if DEBUG
-            dictationJournalDatabase = journal
-        #endif
+        dictationJournalDatabase = journal
         lastMeetingRecoveryBatch = meetingRecoveryBatch
         HaloLog.store.notice("meeting recovered count=\(self.lastMeetingRecoveryCount, privacy: .public)")
     }

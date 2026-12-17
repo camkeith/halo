@@ -1,6 +1,6 @@
 # HaloData
 
-The encrypted library, linked only by `Halo.app`. One SQLCipher 4.20.0 database and per-recording AES-256-GCM audio under the interim Application Support root `HaloData.noindex`. The database key never crosses XPC and is never logged. The recovery-key screen is not built; that owner decision is still open. The repository guide is the root [CLAUDE.md](../../CLAUDE.md).
+The encrypted library, linked only by `Halo.app`. The main SQLCipher 4.20.0 database and per-recording AES-256-GCM audio live under the interim Application Support root `HaloData.noindex`. The database key stays in the app. Settings › Privacy can verify the recovery key or restore a copied encrypted library. The repository guide is the root [CLAUDE.md](../../CLAUDE.md).
 
 ## Manifest
 
@@ -12,6 +12,8 @@ The encrypted library, linked only by `Halo.app`. One SQLCipher 4.20.0 database 
 `StoreLocation.root(applicationSupport:bundleIdentifier:)` joins `<application support>/<bundle id>/HaloData.noindex` and creates nothing. `defaultRoot()` uses the user-domain Application Support directory and `Bundle.main.bundleIdentifier`. Debug and Release therefore differ. This is not the app-group container. Sources do not call `containerURL(forSecurityApplicationGroupIdentifier:)`.
 
 Inside the root: `halo.db` (and `-wal`, `-shm`) and `recovery.bin` at mode `0600`, eligible for backup; `Audio/`, `Staging/`, and `Exports.tmp/` excluded from backup. `Audio/` and `Staging/` and each audio file are Class A when `LocalStore.canApplyClassA` is true (a scratch file accepts `NSURLFileProtectionComplete` and reads it back). A process that cannot set the class leaves the directories unmarked, because a stuck class rejects new files. A failed set after a successful probe throws `fileSystem`.
+
+Existing independent dictation journals open from `dictation-journal.db` under the same root. The file uses SQLCipher, a key derived from the library database key, and DELETE rollback mode. Recovery validates every pending wrapped recording key before installing the recovered library keys. Replay and publication complete before audio maintenance touches the copied library. The protected `PendingDictationAudio/` folder is excluded from automatic backup alongside `Audio/`. A complete offline copy keeps both databases, the recovery envelope and the audio directories. Verified relocation refuses an unrelocated journal. Creating independent journals for ordinary libraries still awaits release qualification.
 
 ## Public types
 

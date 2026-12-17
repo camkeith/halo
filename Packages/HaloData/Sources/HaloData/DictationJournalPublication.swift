@@ -240,6 +240,26 @@ extension LocalStore {
 extension LocalStore {
     var pendingAudioURL: URL { root.appending(path: "PendingDictationAudio", directoryHint: .isDirectory) }
 
+    func hasDictationJournal() throws -> Bool {
+        func exists(_ path: String) throws -> Bool {
+            var info = stat()
+            if lstat(path, &info) == 0 { return true }
+            guard errno == ENOENT else { throw StoreError.fileSystem }
+            return false
+        }
+        let pendingAudioExists = try exists(pendingAudioURL.path)
+        if pendingAudioExists { try checkAudioDirectory(pendingAudioURL) }
+        let database = root.appending(path: DictationJournalDatabase.filename).path
+        if try exists(database) { return true }
+        for suffix in ["-journal", "-wal", "-shm"] where try exists(database + suffix) {
+            throw StoreError.invalidJournal
+        }
+        if pendingAudioExists, try !fileManager.contentsOfDirectory(atPath: pendingAudioURL.path).isEmpty {
+            throw StoreError.invalidJournal
+        }
+        return false
+    }
+
     func preparePendingAudio() throws {
         if mkdir(pendingAudioURL.path, 0o700) != 0, errno != EEXIST { throw StoreError.fileSystem }
         try checkAudioDirectory(pendingAudioURL)

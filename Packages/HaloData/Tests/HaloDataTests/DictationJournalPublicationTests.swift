@@ -206,6 +206,101 @@
             await store.close()
         }
 
+        @Test func aRecoveryKeyRestoresPendingAudioWithAnEmptyKeychain() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let secret = try #require(await fixture.keys.recoverySecret())
+            let copied = fixture.support.appending(path: "copied")
+            await store.close()
+            try FileManager.default.copyItem(at: fixture.root, to: copied)
+            let keys = MemoryKeyStore()
+            let restored = LocalStore(root: copied, keys: keys)
+            await #expect(throws: StoreError.recoveryRequired) { try await restored.open() }
+            try await restored.unlock(secret: secret)
+            #expect(try await restored.vaultRecoveryStatus() == .confirmed)
+            try await verify(restored, recording: recording)
+            await restored.close()
+            try await restored.open()
+            try await verify(restored, recording: recording)
+            await restored.close()
+            let source = fixture.root.appending(path: "PendingDictationAudio/\(recording).haloaudio")
+            #expect(FileManager.default.fileExists(atPath: source.path))
+        }
+
+        enum RecoveryFault: CaseIterable, Sendable {
+            case wrongSecret, wrongAudioKey, wrongJournalKey, plaintext, missing
+        }
+
+        @Test(arguments: RecoveryFault.allCases)
+        func unverifiedPendingCopiesLeaveTheKeychainAndAudioIntact(fault: RecoveryFault) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let databaseKey = try #require(await fixture.keys.databaseKey())
+            let secret = try #require(await fixture.keys.recoverySecret())
+            let copied = fixture.support.appending(path: "copied")
+            await store.close()
+            let files = FileManager.default
+            try files.copyItem(at: fixture.root, to: copied)
+            let journal = copied.appending(path: DictationJournalDatabase.filename)
+            let alternate = Data(repeating: 8, count: 32)
+            let expected: StoreError
+            switch fault {
+            case .wrongSecret:
+                expected = .wrongRecoverySecret
+            case .wrongAudioKey:
+                let envelope = try RecoverySecret.seal(databaseKey: databaseKey, audioKey: alternate, secret: secret)
+                try envelope.write(to: copied.appending(path: "recovery.bin"))
+                expected = .wrongKey
+            case .wrongJournalKey:
+                let impostor = fixture.support.appending(path: "impostor")
+                try files.createDirectory(at: impostor, withIntermediateDirectories: false)
+                try DictationJournalDatabase(root: impostor, databaseKey: alternate).close()
+                try files.removeItem(at: journal)
+                try files.moveItem(at: impostor.appending(path: DictationJournalDatabase.filename), to: journal)
+                expected = .wrongKey
+            case .plaintext:
+                try Data("SQLite format 3\0".utf8).write(to: journal)
+                expected = .plaintextDatabase
+            case .missing:
+                try files.removeItem(at: journal)
+                expected = .invalidJournal
+            }
+            let pending = copied.appending(path: "PendingDictationAudio/\(recording).haloaudio")
+            let audioBefore = try Data(contentsOf: pending)
+            let journalBefore = files.fileExists(atPath: journal.path) ? try Data(contentsOf: journal) : nil
+            let keys = MemoryKeyStore()
+            let restored = LocalStore(root: copied, keys: keys)
+            let supplied = fault == .wrongSecret ? Data(repeating: 9, count: secret.count) : secret
+            await #expect(throws: expected) { try await restored.unlock(secret: supplied) }
+            #expect(await keys.databaseKey() == nil)
+            #expect(await keys.audioKey() == nil)
+            #expect(try Data(contentsOf: pending) == audioBefore)
+            let journalAfter = files.fileExists(atPath: journal.path) ? try Data(contentsOf: journal) : nil
+            #expect(journalAfter == journalBefore)
+        }
+
+        @Test func relocationRefusesAnActualPendingSessionWithoutChangingIt() async throws {
+            let fixture = StoreFixture(bundleIdentifier: "io.github.camkeith.halo")
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            await store.close()
+            let journal = fixture.root.appending(path: DictationJournalDatabase.filename)
+            let pending = fixture.root.appending(path: "PendingDictationAudio/\(recording).haloaudio")
+            let sideBefore = try Data(contentsOf: journal)
+            let audioBefore = try Data(contentsOf: pending)
+            #expect(throws: StoreError.invalidPath) { try ShippingRelocationSource.open(in: fixture.support) }
+            #expect(try Data(contentsOf: journal) == sideBefore)
+            #expect(try Data(contentsOf: pending) == audioBefore)
+            try await store.open()
+            try await verify(store, recording: recording)
+            await store.close()
+        }
+
         @Test func retryAndDiscardPublishedSession() async throws {
             let fixture = StoreFixture()
             defer { fixture.remove() }
