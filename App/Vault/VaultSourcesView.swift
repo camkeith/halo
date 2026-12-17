@@ -52,8 +52,13 @@ struct VaultSourcesView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { await coordinator.refreshSources() }
-        .onChange(of: coordinator.phase) { _, next in
+        .onChange(of: coordinator.phase, initial: true) { previous, next in
             if next == .scanning { trustsText = false }
+            if next != .idle {
+                AccessibilityNotification.Announcement(status).post()
+            } else if previous == .scanning || previous == .review {
+                AccessibilityNotification.Announcement("Import review cancelled.").post()
+            }
         }
     }
 
@@ -66,13 +71,13 @@ struct VaultSourcesView: View {
         case .idle:
             EmptyView()
         case .scanning:
-            ProgressView("Reviewing the selected folder")
+            ProgressView(status)
             Button("Cancel") { coordinator.cancel() }
                 .keyboardShortcut(.cancelAction)
         case .review:
             if let preview = coordinator.preview {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
-                    Text("Review import")
+                    Text(status)
                         .haloTextStyle(HaloTokens.Typography.headline)
                         .accessibilityAddTraits(.isHeader)
                     Text("\(count(preview.notes, "note")), \(count(preview.attachments, "attachment"))")
@@ -117,22 +122,33 @@ struct VaultSourcesView: View {
                 }
             }
         case .importing:
-            ProgressView("Importing. \(imported)")
+            ProgressView(status)
             Button("Cancel") { coordinator.cancel() }
                 .keyboardShortcut(.cancelAction)
         case .completed:
-            Text("Import complete. \(imported)")
+            Text(status)
             Button("Done") { coordinator.cancel() }
         case .interrupted:
-            Text("Import stopped. \(imported)")
+            Text(status)
             HStack {
                 Button("Retry") { coordinator.retry(verifyRecovery: verifyRecovery) }
                 Button("Done") { coordinator.cancel() }
             }
-        case .changed:
-            Text("The folder changed after review. Choose it again to review the current files. \(imported)")
-        case .failed:
-            Text("Halo couldn’t review this folder. Choose a local Markdown folder or Obsidian vault.")
+        case .changed, .failed:
+            Text(status)
+        }
+    }
+
+    private var status: String {
+        switch coordinator.phase {
+        case .idle: ""
+        case .scanning: "Reviewing the selected folder"
+        case .review: "Review import"
+        case .importing: "Importing. \(imported)"
+        case .completed: "Import complete. \(imported)"
+        case .interrupted: "Import stopped. \(imported)"
+        case .changed: "The folder changed after review. Choose it again to review the current files. \(imported)"
+        case .failed: "Halo couldn’t review this folder. Choose a local Markdown folder or Obsidian vault."
         }
     }
 
