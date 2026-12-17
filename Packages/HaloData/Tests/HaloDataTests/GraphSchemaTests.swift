@@ -33,15 +33,15 @@ import Testing
                     """, arguments: [note])
         }
         await old.close()
+        let expectedMigrations = [
+            "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
+            "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication", "v29-graph-alias",
+        ]
         for pass in 0...2 {
             let store = fixture.store()
             try await store.open()
             let applied = try await store.migrationIdentifiers()
-            #expect(
-                applied.suffix(6) == [
-                    "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
-                    "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication", "v29-graph-alias",
-                ])
+            #expect(applied.suffix(expectedMigrations.count) == expectedMigrations)
             try await store.withWrite { db in
                 let link = "SELECT dst_key FROM edge JOIN edge_evidence ON edge.id=edge_id WHERE edge_evidence.id='ev'"
                 #expect(try String.fetchOne(db, sql: link) == "ghost:target")

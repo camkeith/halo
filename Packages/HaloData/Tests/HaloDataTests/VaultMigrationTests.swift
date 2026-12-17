@@ -41,18 +41,16 @@ import Testing
         let change = try await old.trashNote(id: other, at: Date())
         await old.close()
 
+        let expectedMigrations = [
+            "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes", "v20-context-retrieval",
+            "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions", "v23-knowledge-graph",
+            "v24-retrieval-projection", "v25-ask-retrieval-lineage", "v26-graph-note-work",
+            "v27-graph-meeting-work", "v28-dictation-publication", "v29-graph-alias",
+        ]
         for pass in 1...2 {
             let store = fixture.store()
             try await store.open()
-            #expect(
-                try await store.migrationIdentifiers().suffix(11) == [
-                    "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes", "v20-context-retrieval",
-                    "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions", "v23-knowledge-graph",
-                    "v24-retrieval-projection",
-                    "v25-ask-retrieval-lineage",
-                    "v26-graph-note-work",
-                    "v27-graph-meeting-work", "v28-dictation-publication", "v29-graph-alias",
-                ])
+            #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
             #expect(try await store.search(.note, query: "peregrine") == [note])
             #expect(try await store.noteVersionID(id: note) == version)
             #expect(try await store.attachmentData(name: name)?.data == bytes)

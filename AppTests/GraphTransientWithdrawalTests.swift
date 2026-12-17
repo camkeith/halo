@@ -169,11 +169,11 @@ import Testing
             NSApp.activate()
             owner.makeKeyAndOrderFront(nil)
 
-            func node(_ label: String) async throws -> AXUIElement {
+            func node(_ label: String, mustBeEnabled: Bool = false) async throws -> AXUIElement {
                 func find() -> AXUIElement? {
                     for id in [identifier, childID] {
                         if let node = AXFrames.read(windowIdentifier: id).first(where: {
-                            $0.label == label && !$0.frame.isEmpty
+                            $0.label == label && !$0.frame.isEmpty && (!mustBeEnabled || enabled($0.element))
                         }) {
                             return node.element
                         }
@@ -215,7 +215,9 @@ import Testing
                 }
                 let field = try #require(child.firstResponder as? NSTextView)
                 field.selectAll(nil)
-                field.insertText("Morgan", replacementRange: field.selectedRange())
+                for character in "Morgan" {
+                    child.sendEvent(Key.character(String(character)).event(in: child))
+                }
                 try #require(field.string == "Morgan")
             } else {
                 // Keep the open popover's All time draft stale while the shared Lens narrows.
@@ -226,7 +228,7 @@ import Testing
                 let nodes = AXFrames.read(windowIdentifier: childID) + AXFrames.read(windowIdentifier: identifier)
                 try #require(!nodes.contains { $0.label == "From" || $0.label == "Until" })
             }
-            let action = try await node(panel != .dates ? "Save" : "Apply")
+            let action = try await node(panel != .dates ? "Save" : "Apply", mustBeEnabled: true)
             try #require(enabled(action))
             try #require(child.isVisible)
             if panel == .aliasUndo {
