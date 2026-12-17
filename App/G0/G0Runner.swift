@@ -176,7 +176,7 @@
                 )
             }
             let controller = makeController(defaults: defaults, history: sink)
-            try await target.waitForInitialFocus()
+            try await target.waitForVaultStart()
             var guardTransition: (session: UUID, before: ContinuousClock.Instant, after: ContinuousClock.Instant)?
             controller.onBackgroundWorkSignal = { [weak self, gate = load.gate] signal in
                 if case .keyDown(let session, _) = signal {
