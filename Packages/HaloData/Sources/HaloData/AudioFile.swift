@@ -51,7 +51,14 @@ enum AudioFile {
         format: SampleFormat = .float32
     ) throws -> Data {
         if samples.isEmpty || samples.count > samplesPerFrame { throw StoreError.invalidAudio }
-        let plain = encode(samples, format: format)
+        return try sealFrame(
+            index: index, plain: encode(samples, format: format), recordingID: recordingID, noncePrefix: noncePrefix,
+            fileKey: fileKey, format: format)
+    }
+
+    private static func sealFrame(
+        index: UInt32, plain: Data, recordingID: UUID, noncePrefix: Data, fileKey: SymmetricKey, format: SampleFormat
+    ) throws -> Data {
         let nonceData = nonce(prefix: noncePrefix, index: index)
         let box = try AES.GCM.seal(
             plain,
@@ -321,6 +328,69 @@ enum AudioFile {
             throw StoreError.invalidAudio
         }
         return samples
+    }
+
+    /// Write a new sealed recording to an empty, unpublished file. Silence replaces only the selected samples.
+    /// The caller owns the staged file and must discard it on failure. The source is read-only.
+    static func writeRedactedMeetingAudio(
+        from input: FileHandle, sourceID: UUID, sourceKey: SymmetricKey, frameCount: Int,
+        to output: FileHandle, replacementID: UUID, replacementKey: SymmetricKey, replacementPrefix: Data,
+        silencing samples: Range<Int>
+    ) throws -> Int {
+        guard frameCount > 0, let count = UInt32(exactly: frameCount), sourceID != replacementID,
+            replacementPrefix.count == 4, samples.lowerBound >= 0, !samples.isEmpty
+        else { throw StoreError.invalidAudio }
+        let source = try parseHeader(try input.read(upToCount: headerLength) ?? Data(), context: .meeting)
+        guard source.recordingID == sourceID else { throw StoreError.invalidAudio }
+        let width = source.format.bytesPerSample
+        let maxFrameBytes = frameLength(samples: samplesPerFrame, format: source.format)
+        func open(_ data: Data, at offset: Int = 0, index: UInt32) -> (plain: Data, end: Int)? {
+            openFrame(
+                data, at: offset, index: index, recordingID: sourceID, noncePrefix: source.noncePrefix,
+                fileKey: sourceKey, format: source.format, version: source.version)
+        }
+        if source.version == 1 {
+            let firstFrames = try input.read(upToCount: 2 * maxFrameBytes) ?? Data()
+            guard var first = open(firstFrames, index: 0) else { throw StoreError.invalidAudio }
+            let firstFrameBytes = first.plain.count
+            first.plain.resetBytes(in: 0..<firstFrameBytes)
+            try checkLegacyFormat(firstFrameBytes: firstFrameBytes, format: source.format) {
+                guard var second = open(firstFrames, at: first.end, index: 1) else { return false }
+                second.plain.resetBytes(in: 0..<second.plain.count)
+                return true
+            }
+            try input.seek(toOffset: UInt64(headerLength))
+        }
+        try output.write(
+            contentsOf: header(
+                recordingID: replacementID, noncePrefix: replacementPrefix, format: source.format))
+        var silenced = 0
+        for index in 0..<count {
+            try Task.checkCancellation()
+            let frame = try input.read(upToCount: maxFrameBytes) ?? Data()
+            guard var opened = open(frame, index: index) else { throw StoreError.invalidAudio }
+            defer {
+                opened.plain.resetBytes(in: 0..<opened.plain.count)
+                scratchObserver?(opened.plain)
+            }
+            guard opened.end == frame.count, index == count - 1 || frame.count == maxFrameBytes else {
+                throw StoreError.invalidAudio
+            }
+            let start = Int(index) * samplesPerFrame
+            let covered = (start..<(start + opened.plain.count / width)).clamped(to: samples)
+            if !covered.isEmpty {
+                let bytes = ((covered.lowerBound - start) * width)..<((covered.upperBound - start) * width)
+                opened.plain.resetBytes(in: bytes)
+                silenced += covered.count
+            }
+            try output.write(
+                contentsOf: sealFrame(
+                    index: index, plain: opened.plain, recordingID: replacementID, noncePrefix: replacementPrefix,
+                    fileKey: replacementKey, format: source.format))
+        }
+        let trailing = try input.read(upToCount: 1) ?? Data()
+        guard trailing.isEmpty else { throw StoreError.invalidAudio }
+        return silenced
     }
 
     /// Checks the recording binding and one complete encrypted frame without replay or repair. Accepts every header

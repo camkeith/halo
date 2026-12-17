@@ -8,6 +8,8 @@
 - [ ] 1.2 Implement Redact and permanent deletion across derived stores before enabling the new citation resolver. Extend MeetingTrashTests and PurgeScanTests for crash recovery, audio, WAL, pinned versions, Ask and Undo. Document deletion limits.
 
   Permanent meeting deletion now records pending audio cleanup with the deletion transaction and drains it after a WAL truncate. Reopen retries before journal recovery. The receipt covers both managed locations for each recording, including an interrupted staging rename. The focused run passed 110 tests in 12 suites, including interrupted deletion, unrelated file preservation, unlink failure and retry, Ask-derived data, retention and migrations. All predecessor SQL resources are unchanged. Span Redact and its derived-data and stale-write checks remain open.
+
+  The bounded audio rewrite now writes a new authenticated recording with silence at the selected samples. It preserves the format, duration and surrounding samples, and rejects corrupt or trailing frames. The macOS run passed 43 focused audio, transcript and purge tests. Connect the replacement to the encrypted transaction, fresh key wrapping, prior-key removal and cleanup receipt before exposing Redact. Ask currently stores cited passages and evidence counts. Redact also needs provenance for all meeting passages supplied to a reply, including inherited context and branched replies, and verified handling for older replies with incomplete provenance.
 - [ ] 1.3 Route Ask and Notes through the resolver. Test old offsets, deleted sources and playback jumps on both tracks.
 
 ## 2. Summaries
