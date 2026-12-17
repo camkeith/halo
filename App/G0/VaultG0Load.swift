@@ -1,4 +1,5 @@
 #if DEBUG
+    import Darwin
     import Foundation
     import HaloCore
     import HaloData
@@ -107,7 +108,11 @@
 
         init(mode: G0VaultMode) throws {
             self.mode = mode
-            root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            guard let canonical = realpath(FileManager.default.temporaryDirectory.path, nil) else {
+                throw StoreError.fileSystem
+            }
+            defer { free(canonical) }
+            root = URL(filePath: String(cString: canonical), directoryHint: .isDirectory)
                 .appending(path: "halo-vault-g0-\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)
             library = root.appending(path: "Library", directoryHint: .isDirectory)
             source = root.appending(path: "Input", directoryHint: .isDirectory)

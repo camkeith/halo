@@ -1,6 +1,7 @@
 #if DEBUG
     import CoreGraphics
     import Foundation
+    import HaloData
     import HaloPlatform
     import Testing
 
@@ -13,6 +14,32 @@
             {"fixtures": ["/tmp/g0/3s.wav", "/tmp/g0/6s.wav", "/tmp/g0/10s.wav"], "pairs": 4, "load": "spin",
              "gapMilliseconds": 1500, "output": "/tmp/g0/g0.jsonl"}
             """
+
+        @Test func vaultImportWorkloadUsesItsRealTemporaryDirectory() async throws {
+            let load = try VaultG0Load(mode: .import)
+            do {
+                try await load.prepare()
+                try await load.start(meter: VaultG0Meter(start: .now))
+                let deadline = ContinuousClock.now + .seconds(5)
+                var imported = false
+                while ContinuousClock.now < deadline {
+                    if try await load.store.vaultImportStatuses().contains(where: {
+                        $0.complete && $0.noteCount == 8 && $0.assetCount == 1
+                    }) {
+                        imported = true
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                try await load.stop()
+                #expect(imported)
+                #expect(try await load.store.vaultImportStatuses().isEmpty)
+                await load.close()
+            } catch {
+                await load.close()
+                throw error
+            }
+        }
 
         @Test func decodesThePlan() throws {
             let plan = try G0Plan.read(Data(Self.planJSON.utf8))
