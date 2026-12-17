@@ -62,17 +62,20 @@ enum SectionManifest {
                 """,
             arguments: [versionID]
         )
-        var bytes = Data()
+        var text = ""
         for hash in hashes {
-            guard
-                let compressed = try Data.fetchOne(
-                    db, sql: "SELECT compressed FROM section_blob WHERE hash = ?", arguments: [hash])
-            else { throw StoreError.invalidJournal }
-            let piece = try decompress(compressed, hash: hash)
-            guard String(bytes: piece, encoding: .utf8) != nil else { throw StoreError.invalidJournal }
-            bytes.append(piece)
+            text.append(try pieceText(db, hash: hash))
         }
-        // Not `String(bytes:encoding:)`, which drops a leading byte order mark: a body keeps every byte.
+        return text
+    }
+
+    static func pieceText(_ db: Database, hash: String) throws -> String {
+        guard
+            let compressed = try Data.fetchOne(
+                db, sql: "SELECT compressed FROM section_blob WHERE hash = ?", arguments: [hash])
+        else { throw StoreError.invalidJournal }
+        let bytes = try decompress(compressed, hash: hash)
+        // Keep leading byte order marks, including at piece boundaries.
         guard let text = String(validating: bytes, as: UTF8.self) else { throw StoreError.invalidJournal }
         return text
     }
