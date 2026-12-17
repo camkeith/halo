@@ -93,6 +93,7 @@ This ledger describes future work, not completed runs. `release-*` targets, sele
   - Read-only evidence on real artifacts: `check_local_release`, `check_stapled_app`, the DMG signature, staple and `hdiutil verify` checks and a mounted readback of the app passed on the app and DMG that #182 signed and Apple accepted on 2026-12-14 (submission `1c8bd204-c1a0-488d-b74c-8624430f75d4`), and a wrong team was refused. The joined command has not submitted to Apple yet; that run is 6.6.
 
   - Local pre-cut QA on `e17f6137e` passed all 19 Release smoke checks. The Release app and both XPC services were signed with the same Developer ID and secure timestamps. Signature verification passed again from the read-only rehearsal image. All three bundles report 0.0.2 build 2, the mounted app fingerprint matches the staged copy, and the mounted privacy and terms match the source commit. Receipt `/private/tmp/halo-002-direct-release.QCpaTw/signing-rehearsal.json`. The unsigned rehearsal DMG and its signed app are for local QA. Apple notarization and clean-machine qualification remain open.
+  - Apple accepted authentication for the local `halo-release` Keychain profile through the read-only notary history command. The 0.0.2 submission and verification are pending on the qualified release build.
 
 ## 4. Update client and feed (P0 first)
 
