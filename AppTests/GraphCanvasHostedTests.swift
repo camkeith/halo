@@ -8,6 +8,24 @@ import Testing
 @testable import Halo
 
 @Suite @MainActor struct GraphCanvasHostedTests {
+    @Test func cameraAnchorsZoomClampsMotionAndRanksOnlyVisibleNodes() {
+        let size = CGSize(width: 400, height: 300)
+        let points: [SIMD2<Double>] = [SIMD2(-1, 0), SIMD2(1, 0), SIMD2(0, 0)]
+        let fit = GraphCanvasViewport(points: points, size: size, ranked: [0, 1, 2])
+        let anchor = fit.point(at: 0)
+        let zoomed = fit.camera.scaled(by: 2, at: anchor, in: size)
+        let viewport = GraphCanvasViewport(points: points, size: size, camera: zoomed, ranked: [1, 2, 0])
+        #expect(abs(viewport.point(at: 0).x - anchor.x) < 0.001)
+        #expect(viewport.visibleRanks == [2, 0])
+        #expect(viewport.hit(at: viewport.point(at: 1)) == nil)
+        #expect(zoomed.scaled(by: 100, at: anchor, in: size).zoom == 8)
+        #expect(zoomed.scaled(by: 0.01, at: anchor, in: size).zoom == 0.5)
+        let delta = CGPoint(x: 1_000_000, y: -1_000_000)
+        let bounded = zoomed.moved(by: delta, in: size)
+        #expect(bounded.moved(by: delta, in: size) == bounded)
+        #expect(zoomed.scaled(by: .nan, at: anchor, in: size) == zoomed)
+    }
+
     @Test func selectedAndFocusedNodesRemainWithinTheCanvasLimit() {
         let order = GraphCanvasView.exposedIndices(ranked: Array(0...201), selection: 200, focus: 201)
         #expect(order == Array(0..<198) + [200, 201])
@@ -115,15 +133,64 @@ import Testing
         let center = window.convertPoint(toScreen: view.convert(point, to: nil))
         #expect(button.accessibilityFrame().contains(center))
         #expect(view.atlas?.texture === atlas.texture)
+        func key(_ text: String) throws -> NSEvent {
+            try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: text,
+                    charactersIgnoringModifiers: text,
+                    isARepeat: false, keyCode: text == "0" ? 29 : 24))
+        }
+        func mouse(_ type: NSEvent.EventType, _ location: CGPoint) throws -> NSEvent {
+            try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: view.convert(location, to: nil), modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: 1))
+        }
+        let zoom = try key("=")
+        let reset = try key("0")
+        view.keyDown(with: zoom)
+        view.keyDown(with: zoom)
+        try await waitUntil { view.viewport?.camera.zoom == 1.5625 }
+        #expect(button.accessibilityFrame().contains(center))
+        let shifted = CGPoint(x: point.x + (point.x < view.bounds.midX ? 10 : -10), y: point.y + 4)
+        chosen = nil
+        view.mouseDown(with: try mouse(.leftMouseDown, point))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, shifted))
+        view.mouseUp(with: try mouse(.leftMouseUp, shifted))
+        try await waitUntil {
+            guard let hitMap = view.viewport else { return false }
+            return abs(hitMap.point(at: renderer.ranked[0]).x - shifted.x) < 0.001
+        }
+        #expect(chosen == nil)
+        #expect(view.viewport?.hit(at: shifted) == renderer.ranked[0])
+        let shiftedCenter = window.convertPoint(toScreen: view.convert(shifted, to: nil))
+        #expect(button.accessibilityFrame().contains(shiftedCenter))
+        view.mouseDown(with: try mouse(.leftMouseDown, shifted))
+        view.mouseUp(with: try mouse(.leftMouseUp, shifted))
+        #expect(chosen == scene.nodes[renderer.ranked[0]].id)
+        view.keyDown(with: reset)
+        try await waitUntil { view.viewport?.camera == GraphCamera() }
+        let settledFrames = view.submittedFrames
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(view.submittedFrames == settledFrames)
         view.update(selectedID: chosen, preview: .asOf(time))
         try await waitUntil { view.viewport != nil }
         #expect(view.presentedLabels == 0)
+        #expect(!view.acceptsFirstResponder)
+        #expect(view.viewport?.camera == GraphCamera())
         #expect(view.atlas == nil)
         view.update(selectedID: chosen)
         try await waitUntil { view.presentedLabels > 0 }
         let beforeGuard = view.submittedFrames
         let nextSession = UUID()
         gate.keyDown(nextSession)
+        try #require(window.makeFirstResponder(view))
+        view.keyDown(with: zoom)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(view.viewport?.camera == GraphCamera())
+        #expect(view.submittedFrames == beforeGuard)
         view.update(selectedID: chosen, preview: .asOf(time))
         #expect(view.accessibilityChildren()?.isEmpty == true)
         #expect(!button.accessibilityPerformPress())
