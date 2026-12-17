@@ -102,19 +102,9 @@ extension LocalStore {
                 return nil
             }
             if note.isCurrent { return .note(note, validUntil: nil) }
-            // A directly superseding journal entry can prove the end even when its own version was thinned.
-            // A later retained version alone would stretch older text across an unprovable gap.
-            let successors = try String.fetchAll(
-                db,
-                sql: """
-                    SELECT c.created_at FROM change_field f JOIN change_set c ON c.id = f.change_set_id
-                    WHERE f.object_kind = 'note' AND f.object_id = ? AND f.field_name = 'body'
-                      AND f.before_version_id = ? AND f.after_version_id IS NOT NULL
-                      AND f.after_version_id <> f.before_version_id
-                    LIMIT 2
-                    """, arguments: [id, versionID])
-            guard successors.count == 1, let end = successors.first, note.createdAt < end,
-                StoreTime.date(from: end) != nil
+            guard
+                let end = try NoteHistory.directSuccessor(
+                    db, noteID: id, versionID: versionID, createdAt: note.createdAt)
             else { return nil }
             return .note(note, validUntil: end)
         }

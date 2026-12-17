@@ -41,6 +41,16 @@ struct RetrievalMeetingProjection: Sendable {
                 """, arguments: [meetingID, revision, redactionGeneration]) != nil
     }
 
+    static let originalBlockJoin = """
+        LEFT JOIN transcript_block b ON b.id = s.id AND b.meeting_id = s.meeting_id
+          AND b.track = s.track AND b.start_ms = s.start_ms AND b.end_ms = s.end_ms
+          AND b.byte_start = 0 AND b.byte_count = length(CAST(s.text AS BLOB))
+          AND EXISTS (SELECT 1 FROM transcript_block_part p
+                      WHERE p.block_id = b.id AND p.ordinal = 0 AND p.segment_id = s.id)
+          AND NOT EXISTS (SELECT 1 FROM transcript_block_part p
+                          WHERE p.block_id = b.id AND p.ordinal != 0)
+        """
+
     static func read(_ db: Database, meetingID: String, mayProceed: () -> Bool = { true }) throws -> Self? {
         guard
             let meeting = try Row.fetchOne(
@@ -57,13 +67,7 @@ struct RetrievalMeetingProjection: Sendable {
             sql: """
                 SELECT s.id, s.track, s.start_ms, s.end_ms, s.text, s.taint, b.id AS block_id
                 FROM transcript_segment s
-                LEFT JOIN transcript_block b ON b.id = s.id AND b.meeting_id = s.meeting_id
-                  AND b.track = s.track AND b.start_ms = s.start_ms AND b.end_ms = s.end_ms
-                  AND b.byte_start = 0 AND b.byte_count = length(CAST(s.text AS BLOB))
-                  AND EXISTS (SELECT 1 FROM transcript_block_part p
-                              WHERE p.block_id = b.id AND p.ordinal = 0 AND p.segment_id = s.id)
-                  AND NOT EXISTS (SELECT 1 FROM transcript_block_part p
-                                  WHERE p.block_id = b.id AND p.ordinal != 0)
+                \(originalBlockJoin)
                 WHERE s.meeting_id = ? AND s.pass = 'final'
                 ORDER BY s.start_ms, s.track, s.rowid
                 """, arguments: [meetingID])

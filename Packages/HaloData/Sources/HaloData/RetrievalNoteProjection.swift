@@ -88,7 +88,7 @@ struct RetrievalNoteProjection: Sendable {
         return current["retrieval_revision"] as Int == sourceRevision
     }
 
-    private static func source(_ db: Database, noteID: String, versionID: String) throws -> Row? {
+    static func source(_ db: Database, noteID: String, versionID: String) throws -> Row? {
         try Row.fetchOne(
             db,
             sql: """

@@ -64,6 +64,25 @@ enum NoteHistory {
         )
         """
 
+    /// The direct body change can prove the end even if its successor's version was thinned.
+    /// A later surviving version cannot prove what was in effect in between.
+    static func directSuccessor(_ db: Database, noteID: String, versionID: String, createdAt: String) throws -> String?
+    {
+        let successors = try String.fetchAll(
+            db,
+            sql: """
+                SELECT c.created_at FROM change_field f JOIN change_set c ON c.id = f.change_set_id
+                WHERE f.object_kind = 'note' AND f.object_id = ? AND f.field_name = 'body'
+                  AND f.before_version_id = ? AND f.after_version_id IS NOT NULL
+                  AND f.after_version_id <> f.before_version_id
+                LIMIT 2
+                """, arguments: [noteID, versionID])
+        guard successors.count == 1, let end = successors.first, createdAt < end,
+            StoreTime.date(from: end) != nil
+        else { return nil }
+        return end
+    }
+
     static func versions(_ db: Database, noteID: String) throws -> [NoteVersionRow] {
         let rows = try Row.fetchAll(
             db,

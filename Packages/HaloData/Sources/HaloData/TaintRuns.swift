@@ -114,6 +114,17 @@ enum TaintRuns {
         _ = try labelValues(count: utf16Count, runs: try decode(json))
     }
 
+    static func maximum(_ left: TaintLabel, _ right: TaintLabel) -> TaintLabel {
+        rank(left) < rank(right) ? right : left
+    }
+
+    static func maximum(in span: Range<Int>, count: Int, runs: [TaintRun]) throws -> TaintLabel {
+        try validate(runs, count: count, allowFirstParty: false)
+        return runs.reduce(.firstParty) { result, run in
+            (run.start..<run.end).overlaps(span) ? maximum(result, run.label) : result
+        }
+    }
+
     private static func rank(_ label: TaintLabel) -> Int {
         switch label {
         case .firstParty: 0
