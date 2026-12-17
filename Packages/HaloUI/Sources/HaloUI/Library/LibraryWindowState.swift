@@ -1,10 +1,26 @@
 import Foundation
 import HaloCore
 
+/// The exact library item a local Graph is opened from.
+public enum GraphFocus: Hashable, Sendable {
+    case note(String)
+    case meeting(String)
+    case person(String)
+
+    public var origin: LibraryRoute {
+        switch self {
+        case .note(let id): .item(.note, id)
+        case .meeting(let id): .item(.meeting, id)
+        case .person(let id): .graphIdentity(id)
+        }
+    }
+}
+
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
+    case localGraph(focus: GraphFocus, time: GraphTimeFilter)
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
@@ -15,6 +31,7 @@ public enum LibraryRoute: Hashable, Sendable {
 public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
+    case localGraph(focus: GraphFocus, time: GraphTimeFilter)
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
@@ -549,11 +566,16 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .graphIdentity = route, !ownedSections.contains(.people) { return }
+        if case .localGraph(let focus, _) = route,
+            !ownedSections.contains(.graph) || path.last != focus.origin
+        {
+            return
+        }
         let ownerSection: LibrarySection? =
             switch route {
             case .item(let kind, _): kind.section
             case .graphIdentity: .people
-            case .askChatList, .askCitation, .graphCitation: nil
+            case .askChatList, .askCitation, .graphCitation, .localGraph: nil
             }
         if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {
             // The rail position the view recorded before opening survives the section change (D2).

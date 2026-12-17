@@ -152,12 +152,17 @@ enum LibrarySearch {
 
     /// Graph constrains source membership by search without applying the Lens's evidence-time range to source rows.
     static func graphSourceIDs(
-        kind: SearchScope, plan: SearchQuery.Plan, calendar: Calendar, after: String?, limit: Int
+        kind: SearchScope, plan: SearchQuery.Plan, calendar: Calendar, after: String?, limit: Int,
+        folderID: String? = nil
     ) -> Statement {
         let source = sourcePredicates(kind: kind, plan: plan, range: nil, calendar: calendar, finalMeetingsOnly: true)
         var clauses = source.clauses
         var arguments = source.arguments
         let id = "\(kind.rawValue).id"
+        if let folderID {
+            clauses.append("note.folder_id = ?")
+            arguments.append(folderID)
+        }
         if let after {
             clauses.append("\(id) > ?")
             arguments.append(after)

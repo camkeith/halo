@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import HaloUI
 import SwiftUI
 
@@ -7,10 +8,12 @@ import SwiftUI
 /// toolbar (Dictate, Source/Reading, the inspector toggle) and the inspector. The window title stays "Notes", so a
 /// note title never reaches Saved Application State (D5).
 struct NoteItemView: View {
+    private let graphInspector: ((GraphTimeFilter?) -> AnyView?)?
     @State private var host: NoteEditorHost
     @FocusState private var titleFocused: Bool
 
-    init(host: NoteEditorHost) {
+    init(host: NoteEditorHost, graphInspector: ((GraphTimeFilter?) -> AnyView?)? = nil) {
+        self.graphInspector = graphInspector
         _host = State(initialValue: host)
     }
 
@@ -41,10 +44,19 @@ struct NoteItemView: View {
                 }
             }
             .inspector(isPresented: $host.inspectorShown) {
-                NoteInspectorView(
-                    tab: $host.inspectorTab, state: host.inspector, clock: host.clock, actions: host.inspectorActions,
-                    mentionsExpanded: host.mentionsExpanded
-                )
+                VStack(spacing: 0) {
+                    NoteInspectorView(
+                        tab: $host.inspectorTab, state: host.inspector, clock: host.clock,
+                        actions: host.inspectorActions,
+                        mentionsExpanded: host.mentionsExpanded
+                    )
+                    if host.isLoaded, host.diff == nil, host.asOf?.existed != false,
+                        let panel = graphInspector?(host.asOf.map { .asOf($0.instant) })
+                    {
+                        Divider()
+                        panel.frame(height: 225)
+                    }
+                }
                 .inspectorColumnWidth(
                     min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
                     max: HaloTokens.Layout.inspectorMax)

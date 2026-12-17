@@ -23,23 +23,28 @@ struct GraphSectionRoot: View {
     let library: LibraryWindowModel
     let store: LocalStore
     let admission: GraphCanvasAdmission?
+    let focus: GraphFocus?
     @Environment(\.graphPresentationAccess) private var access
     @Bindable var settings: GraphWindowSettings
 
     @State private var model: GraphSectionModel
     @State private var selectedID: String?
+    @State private var initialTime: GraphTimeFilter?
+    @State private var depth = GraphLocalRank.Depth.one
     @State private var showingDates = false
     @State private var retry = 0
     @State private var draft: Draft?
 
     init(
         library: LibraryWindowModel, store: LocalStore, reader: GraphStore, settings: GraphWindowSettings,
-        admission: GraphCanvasAdmission? = nil
+        admission: GraphCanvasAdmission? = nil, focus: GraphFocus? = nil, time: GraphTimeFilter? = nil
     ) {
+        self.focus = focus
         self.admission = admission
         self.settings = settings
         self.library = library
         self.store = store
+        _initialTime = State(initialValue: time)
         _model = State(initialValue: GraphSectionModel(store: store, reader: reader, admission: admission))
     }
 
@@ -61,13 +66,8 @@ struct GraphSectionRoot: View {
     }
 
     private var request: GraphSectionModel.Request {
-        let state = library.state
-        let lens = state.effectiveLens
-        let time = settings.asOf.map(GraphTimeFilter.asOf) ?? .during(lens.range)
-        return GraphSectionModel.Request(
-            query: lens.query, tagPaths: lens.tagPaths, includeNotes: state.registry.shipped.contains(.notes),
-            includeMeetings: state.registry.shipped.contains(.meetings),
-            ownerIdentities: state.registry.shipped.contains(.people), calendar: state.calendar, time: time)
+        let time = initialTime ?? settings.asOf.map(GraphTimeFilter.asOf) ?? .during(library.state.effectiveLens.range)
+        return GraphSectionModel.Request(library.state, time: time, focus: focus, depth: depth)
     }
 
     var body: some View {
@@ -85,6 +85,16 @@ struct GraphSectionRoot: View {
                                 .background(GraphProtectedTransient())
                         }
                     Spacer()
+                    if focus != nil {
+                        Picker("Connection depth", selection: $depth) {
+                            Text("1").tag(GraphLocalRank.Depth.one)
+                            Text("2").tag(GraphLocalRank.Depth.two)
+                            Text("3").tag(GraphLocalRank.Depth.three)
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
+                    }
                     if admission != nil {
                         if settings.showsCanvas {
                             Picker("Graph layout", selection: $settings.layout) {
@@ -146,6 +156,7 @@ struct GraphSectionRoot: View {
     private func apply(_ time: GraphTimeFilter) {
         guard access?.isCurrent != false else { return }
         draft = nil
+        initialTime = nil
         switch time {
         case .during(let range):
             settings.asOf = nil
@@ -171,6 +182,8 @@ struct GraphSectionRoot: View {
             ProgressView("Loading Graph…").frame(maxWidth: .infinity, maxHeight: .infinity)
         case .invalidQuery(let problems):
             EmptyStateView(title: "Check your search", sentence: problems.joined(separator: " "))
+        case .focusUnavailable:
+            EmptyStateView(title: "Item unavailable in Graph", sentence: "The item is outside the current Graph scope.")
         case .failed:
             EmptyStateView(
                 title: "Couldn’t load Graph", sentence: "Try reading the connections again.", actionTitle: "Try Again",
@@ -180,13 +193,16 @@ struct GraphSectionRoot: View {
                 EmptyStateView(title: "No matching connections", sentence: "Change the Graph dates or search.")
             } else {
                 let layoutID = settings.layoutID
+                let selection = Binding(
+                    get: { result.nodes.contains { $0.id == selectedID } ? selectedID : result.focusID },
+                    set: { selectedID = $0 })
                 HSplitView {
                     GraphBrowser(
                         result: result, model: model, admission: admission, calendar: library.state.calendar,
                         layout: settings.layout,
                         preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
                         showsCanvas: $settings.showsCanvas,
-                        selectedID: $selectedID,
+                        selectedID: selection,
                         hasPreview: { draft?.presentationID == result.presentationID }
                     ) {
                         settings.layoutID == layoutID && isCurrent(result.presentationID)
@@ -195,7 +211,12 @@ struct GraphSectionRoot: View {
                     .id(result.presentationID)
                     .frame(minWidth: 200, idealWidth: 320)
                     ScrollView {
-                        if let selectedID, result.nodes.contains(where: { $0.id == selectedID }) {
+                        if let selectedID = selection.wrappedValue, result.focusID != nil {
+                            GraphLocalConnections(result: result, selectedID: selectedID) { route in
+                                if isCurrent(result.presentationID) { library.state.open(route) }
+                            }
+                            .padding(HaloTokens.Spacing.lg)
+                        } else if let selectedID = selection.wrappedValue {
                             GraphOwnerTimelineView(
                                 store: store, identityID: selectedID, scope: result.scope, time: time,
                                 usesSharedDates: true
@@ -228,6 +249,10 @@ final class GraphSectionModel {
         let ownerIdentities: Bool
         let calendar: Calendar
         var time: GraphTimeFilter
+        var folderID: String? = nil
+        var focus: GraphFocus? = nil
+        var depth: GraphLocalRank.Depth = .one
+        var exclusions: Set<String> = []
     }
 
     struct Content {
@@ -237,10 +262,12 @@ final class GraphSectionModel {
         let nodes: [GraphNodeSummary]
         let aliases: [String: [String]]
         let activity: GraphActivityTimeline
+        let focusID: String?
+        let rank: GraphLocalRank.Result?
     }
 
     enum Phase {
-        case loading, failed
+        case loading, failed, focusUnavailable
         case invalidQuery([String])
         case ready(Content)
     }
@@ -332,8 +359,24 @@ final class GraphSectionModel {
                 let sources = try await store.graphSourceScope(
                     query: request.query, tagPaths: request.tagPaths, includeNotes: request.includeNotes,
                     includeMeetings: request.includeMeetings, ownerIdentities: request.ownerIdentities,
-                    calendar: request.calendar)
-                let snapshot = try await reader.load(scope: sources.scope, time: request.time)
+                    calendar: request.calendar, folderID: request.folderID)
+                let snapshot: GraphSnapshot
+                let rank: GraphLocalRank.Result?
+                if let focus = request.focus {
+                    try await admission?.wait()
+                    let local = try await reader.localNeighborhood(
+                        focusID: focus.nodeID, depth: request.depth, excluding: request.exclusions,
+                        scope: sources.scope, time: request.time)
+                    guard try await store.vaultExportGeneration() == sources.generation else { continue }
+                    guard let local,
+                        local.snapshot.nodes.contains(where: { $0.id == focus.nodeID && $0.kind == focus.kind })
+                    else { return .focusUnavailable }
+                    snapshot = local.snapshot
+                    rank = local.ranking
+                } else {
+                    snapshot = try await reader.load(scope: sources.scope, time: request.time)
+                    rank = nil
+                }
                 guard snapshot.generation == sources.generation else { continue }
                 let nodes = await Self.sorted(snapshot.nodes)
                 var aliases = [String: [String]]()
@@ -352,7 +395,8 @@ final class GraphSectionModel {
                 guard try await store.vaultExportGeneration() == sources.generation else { continue }
                 return .ready(
                     Content(
-                        scope: sources.scope, snapshot: snapshot, nodes: nodes, aliases: aliases, activity: activity))
+                        scope: sources.scope, snapshot: snapshot, nodes: nodes, aliases: aliases, activity: activity,
+                        focusID: request.focus?.nodeID, rank: rank))
             } catch StoreError.conflict {
                 continue
             } catch GraphSourceScopeError.invalidQuery(let problems) {
@@ -373,5 +417,175 @@ final class GraphSectionModel {
             let compared = left.title.localizedStandardCompare(right.title)
             return compared == .orderedSame ? left.id < right.id : compared == .orderedAscending
         }
+    }
+}
+
+extension GraphSectionModel.Request {
+    @MainActor init(
+        _ state: LibraryWindowState, time: GraphTimeFilter, focus: GraphFocus?, depth: GraphLocalRank.Depth = .one
+    ) {
+        let lens = state.effectiveLens
+        let folderID: String?
+        if case .folder(let id) = state.destination { folderID = id } else { folderID = nil }
+        self.init(
+            query: lens.query, tagPaths: lens.tagPaths, includeNotes: state.registry.shipped.contains(.notes),
+            includeMeetings: state.registry.shipped.contains(.meetings),
+            ownerIdentities: state.registry.shipped.contains(.people), calendar: state.calendar, time: time,
+            folderID: folderID, focus: focus, depth: depth)
+    }
+}
+
+extension GraphFocus {
+    fileprivate var nodeID: String {
+        switch self {
+        case .note(let id): "note:\(id)"
+        case .meeting(let id): "meeting:\(id)"
+        case .person(let id): id
+        }
+    }
+
+    fileprivate var kind: GraphNodeSummary.Kind {
+        switch self {
+        case .note: .note
+        case .meeting: .meeting
+        case .person: .person
+        }
+    }
+}
+
+/// Note, Meeting and Person inspectors mount the same depth-one projection used by their full Graph route.
+@MainActor
+struct GraphLocalInspector: View {
+    let library: LibraryWindowModel
+    let settings: GraphWindowSettings
+    let focus: GraphFocus
+    let time: GraphTimeFilter?
+    let admission: GraphCanvasAdmission?
+    @Environment(\.graphPresentationAccess) private var access
+    @State private var model: GraphSectionModel
+    @State private var showsCanvas = true
+    @State private var selectedID: String?
+
+    init(
+        library: LibraryWindowModel, store: LocalStore, reader: GraphStore, settings: GraphWindowSettings,
+        focus: GraphFocus, time: GraphTimeFilter?, admission: GraphCanvasAdmission?
+    ) {
+        self.library = library
+        self.settings = settings
+        self.focus = focus
+        self.time = time
+        self.admission = admission
+        _model = State(initialValue: GraphSectionModel(store: store, reader: reader, admission: admission))
+    }
+
+    private var request: GraphSectionModel.Request {
+        let time = self.time ?? settings.asOf.map(GraphTimeFilter.asOf) ?? .during(library.state.effectiveLens.range)
+        return GraphSectionModel.Request(library.state, time: time, focus: focus)
+    }
+
+    var body: some View {
+        let request = self.request
+        let available = library.state.load == .ready && library.state.path.last == focus.origin
+        Group {
+            if available, case .ready(let result) = model.phase(for: request), let focusID = result.focusID {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                    Button("Show in Graph") {
+                        guard isCurrent(result.presentationID) else { return }
+                        library.state.open(.localGraph(focus: focus, time: result.snapshot.time))
+                    }
+                    .accessibilityIdentifier("graph.local.open")
+                    GraphBrowser(
+                        result: result, model: model, admission: admission, calendar: request.calendar,
+                        layout: .strata, preview: nil, showsCanvas: $showsCanvas,
+                        selectedID: Binding(
+                            get: { result.nodes.contains { $0.id == selectedID } ? selectedID : focusID },
+                            set: { selectedID = $0 }),
+                        hasPreview: { false }, isCurrent: { isCurrent(result.presentationID) }
+                    )
+                    .id(result.presentationID)
+                    .frame(minHeight: 140)
+                    GraphRankLimits(rank: result.rank)
+                }
+                .padding(HaloTokens.Spacing.sm)
+            } else if available, case .loading = model.phase(for: request) {
+                ProgressView("Loading Graph…")
+            } else if available {
+                Text("No matching connections for this item.")
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+        }
+        .task(id: available ? request : nil) {
+            if available { await model.observe(request) } else { model.clear() }
+        }
+        .onDisappear { model.clear() }
+    }
+
+    private func isCurrent(_ id: UUID) -> Bool {
+        guard access?.isCurrent == true, library.state.load == .ready, library.state.path.last == focus.origin,
+            case .ready(let content) = model.phase(for: request)
+        else { return false }
+        return content.presentationID == id
+    }
+}
+
+private struct GraphRankLimits: View {
+    let rank: GraphLocalRank.Result?
+
+    var body: some View {
+        if let rank {
+            if rank.resultsTruncated { Text("Showing up to 150 items.") }
+            if rank.edgeVisitsTruncated || rank.inspectionsTruncated {
+                Text("Graph reached its relationship scan limit.")
+            }
+        }
+    }
+}
+
+private struct GraphLocalConnections: View {
+    let result: GraphSectionModel.Content
+    let selectedID: String
+    let open: (LibraryRoute) -> Void
+
+    var body: some View {
+        let snapshot = result.snapshot
+        let slots = snapshot.nodes.firstIndex { $0.id == selectedID }.map { Set(snapshot.incidentEdges(at: $0)) } ?? []
+        let proofs = snapshot.proofs.reversed().filter { slots.contains($0.edge) }
+        LazyVStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            Text("Connections")
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .accessibilityAddTraits(.isHeader)
+            GraphRankLimits(rank: result.rank)
+            if proofs.isEmpty { Text("No matching relationships.") }
+            ForEach(proofs, id: \.id) { proof in
+                let edge = snapshot.edges[proof.edge]
+                let labels = GraphRelationshipLabels(
+                    source: snapshot.nodes[edge.source], target: snapshot.nodes[edge.target], predicate: edge.predicate,
+                    status: edge.status, evidenceKind: proof.source, time: proof.time)
+                if proof.source == .owner {
+                    relationship(labels)
+                } else {
+                    Button {
+                        open(.graphCitation(evidenceID: proof.id, scope: result.scope, time: snapshot.time))
+                    } label: {
+                        relationship(labels)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the cited source")
+                    .accessibilityIdentifier("graph.local.evidence.\(proof.id)")
+                }
+                Divider()
+            }
+        }
+    }
+
+    private func relationship(_ labels: GraphRelationshipLabels) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            Text(labels.relationship).haloTextStyle(HaloTokens.Typography.body)
+            Text(labels.validity).foregroundStyle(HaloTokens.Color.ink2.color)
+            Text(labels.provenance).foregroundStyle(HaloTokens.Color.ink2.color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }

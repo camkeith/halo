@@ -1,12 +1,131 @@
 import AppKit
+import ApplicationServices
 import HaloCore
 import HaloData
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
 
-@Suite @MainActor struct GraphLibraryRouteTests {
+@Suite(.serialized) @MainActor struct GraphLibraryRouteTests {
+    @Test func localGraphKeepsTheExactItemAndBackRestoresTheOrigin() {
+        let registry = LibrarySectionRegistry(
+            shipped: LibrarySectionRegistry.shipping.shipped.union([.graph, .people]))
+        let time = GraphTimeFilter.asOf(Date(timeIntervalSince1970: 1_800_000_000))
+        for (focus, destination): (GraphFocus, LibraryDestination) in [
+            (.note("one"), .folder("work")), (.meeting("one"), .section(.meetings)),
+            (.person("one"), .section(.people)),
+        ] {
+            let selection: Set<String> = ["selected-row"]
+            var state = LibraryWindowState(
+                registry: registry, destination: destination, path: [focus.origin], selection: selection,
+                ownedSections: [.graph, .people])
+            state.lens.query = "Planning"
+            let route = LibraryRoute.localGraph(focus: focus, time: time)
+            state.open(.localGraph(focus: .note("another"), time: time))
+            #expect(state.path == [focus.origin])
+            state.open(route)
+            #expect(state.path == [focus.origin, route])
+            #expect(state.destination == destination && state.selection == selection)
+            #expect(state.lens.query == "Planning")
+            state.back()
+            #expect(state.path == [focus.origin])
+            #expect(state.destination == destination && state.selection == selection)
+        }
+        var unavailable = LibraryWindowState(path: [.item(.note, "one")])
+        unavailable.open(.localGraph(focus: .note("one"), time: time))
+        #expect(unavailable.path == [.item(.note, "one")])
+    }
+
+    @Test func localGraphIntersectsFolderAndSearchAndWithdrawsRemovedFocus() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let folder = try await store.createFolder(name: "Plans", parentID: nil, at: start)
+        let plan = try await store.createNote(title: "Planning", body: "Status", folderID: folder, at: start)
+        let journal = try await store.createNote(
+            title: "Journal", body: "Status [[Planning]]", folderID: folder, at: start)
+        _ = try await store.createNote(title: "Other folder", body: "Status [[Planning]]", at: start)
+        let registry = LibrarySectionRegistry(shipped: LibrarySectionRegistry.shipping.shipped.union([.graph]))
+        var state = LibraryWindowState(registry: registry, destination: .folder(folder))
+        state.lens.query = "Status"
+        let time = GraphTimeFilter.asOf(start)
+        let request = GraphSectionModel.Request(state, time: time, focus: .note(plan))
+        let model = GraphSectionModel(store: store, reader: GraphStore(store: store))
+        let observation = Task { await model.observe(request) }
+        defer { observation.cancel() }
+        try await waitUntil {
+            guard case .ready = model.phase(for: request) else { return false }
+            return true
+        }
+        guard case .ready(let local) = model.phase(for: request) else { return }
+        #expect(Set(local.nodes.map(\.id)) == ["note:\(plan)", "note:\(journal)"])
+        #expect(local.snapshot.proofs.filter { $0.source == .note }.count == 1)
+        #expect(local.snapshot.time == time)
+        #expect(local.scope.meetings == .only([]))
+        #expect(local.scope.relationScopes.isEmpty)
+        _ = try await store.trashNote(id: plan, at: start.addingTimeInterval(1))
+        try await waitUntil {
+            if case .focusUnavailable = model.phase(for: request) { return true }
+            return false
+        }
+    }
+
+    @Test(.enabled(if: AXIsProcessTrusted())) func protectedMiniGraphOpensItsExactFocusAndCleansUpOnBack() async throws
+    {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let note = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        _ = try await store.createNote(title: "Journal", body: "[[Plan]]", at: start)
+        let registry = LibrarySectionRegistry(shipped: LibrarySectionRegistry.shipping.shipped.union([.graph]))
+        let library = LibraryWindowModel(store: store, registry: registry, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        let origin = LibraryRoute.item(.note, note)
+        let focus = GraphFocus.note(note)
+        let time = GraphTimeFilter.asOf(start)
+        library.state.ownedSections.insert(.graph)
+        library.state.select(.section(.notes))
+        library.state.open(origin)
+        let content = GraphProtectedPresentation(fence: store.graphPresentationFence) {
+            AnyView(
+                GraphLocalInspector(
+                    library: library, store: store, reader: GraphStore(store: store), settings: GraphWindowSettings(),
+                    focus: focus, time: time, admission: nil))
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 360), styleMask: [.titled, .resizable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: content)
+        let identifier = "graph-local-mini-\(UUID())"
+        window.setAccessibilityIdentifier(identifier)
+        defer { window.close() }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        func button() -> AXUIElement? {
+            AXFrames.read(windowIdentifier: identifier).first {
+                $0.role == "AXButton" && $0.label == "Show in Graph" && !$0.frame.isEmpty
+            }?.element
+        }
+        try await waitUntil { button() != nil }
+        let open = try #require(button())
+        try #require(AXUIElementPerformAction(open, kAXPressAction as CFString) == .success)
+        try await waitUntil { library.state.path == [origin, .localGraph(focus: focus, time: time)] }
+        let owners = LibraryOwnerViews.make(library: library, dictations: nil, graphStore: store)
+        #expect(owners(.localGraph(focus: focus, time: time)) != nil)
+        library.state.back()
+        #expect(library.state.path == [origin])
+        _ = try await store.trashNote(id: note, at: start.addingTimeInterval(1))
+        try await waitUntil { button() == nil }
+        #expect(library.state.path == [origin])
+    }
+
     @Test func graphOwnsItsRootAndCitationWithoutPeople() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }

@@ -181,7 +181,7 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             }
         }
 
-        private mutating func index(_ node: GraphNodeSummary) -> Int {
+        fileprivate mutating func index(_ node: GraphNodeSummary) -> Int {
             if let existing = nodeIndices[node.id] { return existing }
             let index = nodes.count
             nodeIndices[node.id] = index
@@ -359,9 +359,24 @@ actor GraphStore {
     ) async throws -> Neighborhood? {
         let request = revision
         let snapshot = try await load(scope: scope, time: time)
-        let result = try await Self.neighborhood(snapshot, focusID: focusID, depth: depth, excluding: excludedIDs)
+        if let result = try await Self.neighborhood(snapshot, focusID: focusID, depth: depth, excluding: excludedIDs) {
+            try await validate(snapshot, request: request)
+            return result
+        }
+        // Registered sources can be eligible before they have a retained edge.
+        let node =
+            excludedIDs.contains(focusID) ? nil : try await store.graphNode(id: focusID, scope: scope, time: time)
         try await validate(snapshot, request: request)
-        return result
+        guard let node,
+            node.kind == .note || node.kind == .meeting
+                || (node.kind == .person && scope.relationScopes.contains("owner"))
+        else { return nil }
+        var builder = GraphSnapshot.Builder()
+        _ = builder.index(node)
+        let singleton = try builder.finish(generation: snapshot.generation, time: time)
+        guard let ranking = try GraphLocalRank.rank(from: 0, depth: depth, excluding: excludedIDs, in: singleton)
+        else { return nil }
+        return Neighborhood(focusID: focusID, ranking: ranking, snapshot: singleton)
     }
 
     @concurrent private nonisolated static func neighborhood(
