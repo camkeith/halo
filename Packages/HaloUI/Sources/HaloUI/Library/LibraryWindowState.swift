@@ -6,6 +6,7 @@ public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
     case graphIdentity(String)
+    case graphCitation(evidenceID: String, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
 
@@ -15,6 +16,7 @@ public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
     case graphIdentity(String)
+    case graphCitation(evidenceID: String, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
 
@@ -509,7 +511,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             switch route {
             case .item(let kind, _): kind.section
             case .graphIdentity: .people
-            case .askChatList, .askCitation: nil
+            case .askChatList, .askCitation, .graphCitation: nil
             }
         if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {
             // The rail position the view recorded before opening survives the section change (D2).

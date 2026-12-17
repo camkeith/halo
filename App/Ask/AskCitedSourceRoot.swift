@@ -15,7 +15,10 @@ struct AskCitedSourceRoot<Meeting: View>: View {
         Group {
             switch location {
             case .note(let title, let date, let text, let range):
-                CitedNoteVersion(title: title, date: date, text: text, range: range)
+                CitedSourceText(
+                    title: title ?? "Note",
+                    subtitle: "Version from \(date.formatted(date: .abbreviated, time: .shortened))",
+                    label: "Cited note version", text: text, range: range)
             case .meeting(let id, let segment):
                 meeting(id, segment)
             case nil:
@@ -41,30 +44,5 @@ struct AskCitedSourceRoot<Meeting: View>: View {
             }
         }
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-    }
-}
-
-private struct CitedNoteVersion: View {
-    let title: String?
-    let date: Date
-    let text: String
-    let range: Range<Int>
-    @State private var editor = NoteEditorScrollView(readingStyle: ReadingStyle(), actions: .inert)
-
-    var body: some View {
-        NoteEditorView(editor: editor)
-            .navigationTitle(title ?? "Note")
-            .navigationSubtitle("Version from \(date.formatted(date: .abbreviated, time: .shortened))")
-            .task {
-                let source = editor.sourceView
-                source.isEditable = false
-                source.string = text
-                source.setAccessibilityLabel("Cited note version")
-                source.setSelectedRange(NSRange(range))
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                editor.layoutSubtreeIfNeeded()
-                editor.scroll(source, toOffset: range.lowerBound)
-            }
     }
 }

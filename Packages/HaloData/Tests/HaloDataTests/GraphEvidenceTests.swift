@@ -6,7 +6,7 @@ import Testing
 
 @testable import HaloData
 
-@Suite struct GraphEvidenceTests {
+@Suite(.timeLimit(.minutes(1))) struct GraphEvidenceTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let all = GraphEvidenceScope(notes: .all, meetings: .all)
 
@@ -18,7 +18,7 @@ import Testing
         let note = try await store.createNote(title: "Plan", body: "🚀 Rail", at: start)
         let original = try await noteVersion(store, note: note)
         let change = start.addingTimeInterval(60)
-        try await store.commitNote(id: note, title: "Plan", body: "Rail 🚀", author: .owner, at: change)
+        try await store.commitNote(id: note, title: "Revised", body: "Rail 🚀", author: .owner, at: change)
         let current = try await noteVersion(store, note: note)
         try await store.withWrite { db in
             try Self.member(db, id: "before", note: note, version: original, range: 3..<7)
@@ -31,6 +31,15 @@ import Testing
             try await store.graphEvidence(id: "before", scope: all, time: .asOf(change.addingTimeInterval(-0.001))))
         #expect(before.source == .note(id: note, version: original, range: 3..<7))
         #expect(before.time == .interval(start: start, end: change))
+        let cited = try await store.observeGraphCitedSource(
+            id: "before", scope: all, time: .asOf(change.addingTimeInterval(-0.001)))
+        var source = cited.makeAsyncIterator()
+        let value = try #require(try await source.next() ?? nil)
+        #expect(value.location == before)
+        #expect(value.title == "Plan")
+        #expect(value.date == start)
+        #expect(value.text == "🚀 Rail")
+        #expect(value.range == 3..<7)
         #expect(try await store.graphEvidence(id: "before", scope: all, time: .asOf(change)) == nil)
         #expect(
             try await store.graphEvidence(id: "before", scope: all, time: .during(.init(start: change, duration: 30)))
@@ -65,7 +74,12 @@ import Testing
         #expect(
             try await store.graphEvidence(id: "dependent", scope: selected, time: .during(nil))?.taint == .thirdParty)
 
+        let cited = try await store.observeGraphCitedSource(id: "dependent", scope: selected, time: .asOf(start))
+        var source = cited.makeAsyncIterator()
+        #expect((try await source.next() ?? nil)?.text == "Rail")
         _ = try await store.trashNote(id: supporting, at: start.addingTimeInterval(60))
+        let withdrawn = try #require(try await source.next())
+        #expect(withdrawn == nil)
         #expect(try await store.graphEvidence(id: "dependent", scope: selected, time: .asOf(start)) == nil)
         #expect(
             try await store.graphEvidence(id: "independent", scope: selected, time: .asOf(start))?.taint == .firstParty)
@@ -100,7 +114,7 @@ import Testing
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.open()
-        let meeting = try await startMeeting(store, at: start, title: "Planning")
+        let meeting = try await startMeeting(store, at: start, title: "Planning owner＠example.test")
         try await store.setMeetingState(id: meeting, .done)
         try await store.replaceSegments(
             meetingID: meeting, track: .me, with: [.init(startMs: 500, endMs: 750, text: "🚀 Rail")],
@@ -128,19 +142,39 @@ import Testing
         #expect(anchor.taint == .mixed)
         #expect(try await store.graphEvidence(id: "turn", scope: all, time: .asOf(last)) == nil)
 
-        try await store.withWrite { db in
-            try db.execute(sql: "UPDATE meeting SET started_at=NULL WHERE id=?", arguments: [meeting])
+        try await store.withWrite { [all] db in
+            try db.inSavepoint {
+                try db.execute(sql: "UPDATE meeting SET started_at=NULL WHERE id=?", arguments: [meeting])
+                try db.execute(
+                    sql: """
+                        UPDATE graph_membership SET revision=(
+                            SELECT CAST(retrieval_revision AS TEXT) FROM meeting WHERE id=?
+                        ) WHERE id='turn'
+                        """, arguments: [meeting])
+                #expect(try GraphEvidenceReader.location(db, id: "turn", scope: all, time: .during(nil)) == nil)
+                return .rollback
+            }
         }
-        #expect(try await store.graphEvidence(id: "turn", scope: all, time: .during(nil)) == nil)
-        let stamp = StoreTime.string(from: start)
-        try await store.withWrite { db in
-            try db.execute(sql: "UPDATE meeting SET started_at=? WHERE id=?", arguments: [stamp, meeting])
-        }
+
+        let cited = try await store.observeGraphCitedSource(id: "turn", scope: all, time: .during(nil))
+        var source = cited.makeAsyncIterator()
+        let value = try #require(try await source.next() ?? nil)
+        #expect(value.location == anchor)
+        #expect(value.title == nil)
+        #expect(value.date == first)
+        #expect(value.text == "🚀 Rail")
+        #expect(value.range == 3..<7)
 
         try await store.replaceSegments(
             meetingID: meeting, track: .others, with: [.init(startMs: 0, endMs: 300, text: "New")],
             engine: "test", ms: 1)
         #expect(try await store.graphEvidence(id: "turn", scope: all, time: .during(nil)) == nil)
+        let withdrawn = try #require(try await source.next())
+        #expect(withdrawn == nil)
+        await store.close()
+        await #expect(throws: StoreError.notOpen) {
+            _ = try await source.next()
+        }
     }
 
     private func noteVersion(_ store: LocalStore, note: String) async throws -> String {

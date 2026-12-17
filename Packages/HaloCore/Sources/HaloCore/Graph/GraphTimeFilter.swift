@@ -7,7 +7,7 @@ public enum GraphEvidenceTime: Equatable, Sendable {
     case interval(start: Date, end: Date?)
 }
 
-public enum GraphTimeFilter: Equatable, Sendable {
+public enum GraphTimeFilter: Hashable, Sendable {
     /// A half-open range, or All time when its bounds are nil.
     case during(DateInterval?)
     /// The exact instant of the end handle, independent of the start handle and viewing zone.

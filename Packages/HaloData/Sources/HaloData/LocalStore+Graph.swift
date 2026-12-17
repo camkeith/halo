@@ -48,7 +48,24 @@ public struct GraphEvidenceLocation: Equatable, Sendable {
     public let taint: TaintLabel
 }
 
+/// The exact source text for an explicitly opened graph citation.
+public struct GraphCitedSource: Equatable, Sendable {
+    public let location: GraphEvidenceLocation
+    public let title: String?
+    public let date: Date
+    public let text: String
+
+    /// UTF-16 offsets into text.
+    public var range: Range<Int> { location.source.range }
+}
+
 extension LocalStore {
+    public func observeGraphCitedSource(id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) throws
+        -> AsyncThrowingStream<GraphCitedSource?, Error>
+    {
+        try observeLibrary { db in try GraphEvidenceReader.citedSource(db, id: id, scope: scope, time: time) }
+    }
+
     /// Open a live or retained citation from its current lineage. The returned anchor refers to the exact
     /// retained note or final transcript block. The read does not expose copied text or addresses.
     public func graphEvidence(id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) async throws
@@ -73,10 +90,38 @@ enum GraphEvidenceReader {
         let start: Date
         let taint: TaintLabel
         let quoteHash: String
+        let text: String
     }
 
     static func location(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) throws
         -> GraphEvidenceLocation?
+    {
+        try resolveEvidence(db, id: id, scope: scope, time: time)?.location
+    }
+
+    static func citedSource(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) throws
+        -> GraphCitedSource?
+    {
+        guard let (location, anchor) = try resolveEvidence(db, id: id, scope: scope, time: time) else { return nil }
+        let title: String?
+        switch location.source {
+        case .note(let noteID, _, _):
+            let current = try String.fetchOne(db, sql: "SELECT title FROM note WHERE id=?", arguments: [noteID])
+            title = try titleAt(db, current: current, noteID: noteID, at: anchor.start)
+        case .meeting(let meetingID, _, _, _):
+            title = try String.fetchOne(db, sql: "SELECT title FROM meeting WHERE id=?", arguments: [meetingID])
+        }
+        let label = title?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let safeTitle = label.flatMap { title in
+            title.isEmpty || title.precomposedStringWithCompatibilityMapping.contains("@")
+                || title.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+                ? nil : String(title.prefix(160))
+        }
+        return GraphCitedSource(location: location, title: safeTitle, date: anchor.start, text: anchor.text)
+    }
+
+    private static func resolveEvidence(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
+        throws -> (location: GraphEvidenceLocation, anchor: Resolved)?
     {
         let hasLineage = try db.tableExists("graph_edge_lineage")
         let evidence =
@@ -120,8 +165,11 @@ enum GraphEvidenceReader {
             range == anchor.source.range, expectedHash == anchor.quoteHash,
             stated != nil || time.includes(anchor.time)
         else { return nil }
-        return GraphEvidenceLocation(
-            source: anchor.source, time: stated ?? anchor.time, taint: TaintRuns.maximum(recorded, taint))
+        return (
+            GraphEvidenceLocation(
+                source: anchor.source, time: stated ?? anchor.time, taint: TaintRuns.maximum(recorded, taint)),
+            anchor
+        )
     }
 
     static func entityTaint(_ db: Database, lineage: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
@@ -160,7 +208,7 @@ enum GraphEvidenceReader {
 
     /// Notes writes exact occurrences before v23 existed. Only its authored links use these version-only receipts.
     private static func authoredLocation(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
-        throws -> GraphEvidenceLocation?
+        throws -> (location: GraphEvidenceLocation, anchor: Resolved)?
     {
         guard
             let row = try Row.fetchOne(
@@ -205,7 +253,7 @@ enum GraphEvidenceReader {
                 else { return nil }
             }
         }
-        return GraphEvidenceLocation(source: anchor.source, time: anchor.time, taint: anchor.taint)
+        return (GraphEvidenceLocation(source: anchor.source, time: anchor.time, taint: anchor.taint), anchor)
     }
 
     private static func titleAt(_ db: Database, current: String?, noteID: String, at instant: Date) throws -> String? {
@@ -259,7 +307,7 @@ enum GraphEvidenceReader {
         let provenance = try TaintRuns.maximum(in: range, count: body.utf16.count, runs: runs)
         return Resolved(
             source: .note(id: id, version: version, range: range), time: .interval(start: start, end: end),
-            start: start, taint: TaintRuns.maximum(recorded, provenance), quoteHash: hash)
+            start: start, taint: TaintRuns.maximum(recorded, provenance), quoteHash: hash, text: body)
     }
 
     private static func meeting(
@@ -277,7 +325,7 @@ enum GraphEvidenceReader {
                     """, arguments: [id, revision, block]),
             let stamp: String = row["started_at"], let meetingStart = StoreTime.date(from: stamp),
             let provenance = TaintLabel(rawValue: row["taint"]),
-            let hash = quoteHash(row["text"], range: range)
+            let text: String = row["text"], let hash = quoteHash(text, range: range)
         else { return nil }
         let lower: Int = row["start_ms"]
         let upper: Int = row["end_ms"]
@@ -289,7 +337,7 @@ enum GraphEvidenceReader {
             : .interval(start: start, end: meetingStart.addingTimeInterval(Double(upper) / 1_000))
         return Resolved(
             source: .meeting(id: id, revision: revision, block: block, range: range), time: time, start: start,
-            taint: TaintRuns.maximum(recorded, provenance), quoteHash: hash)
+            taint: TaintRuns.maximum(recorded, provenance), quoteHash: hash, text: text)
     }
 
     private static func span(_ row: Row, start: String, end: String) -> Range<Int>? {
