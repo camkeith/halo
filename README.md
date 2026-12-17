@@ -9,7 +9,7 @@ Halo is a native macOS app for system-wide dictation, meeting capture, and a loc
 
 **Install.** [Build this revision from source](#build-from-source) to try the features below. Halo 0.0.2 is a draft and its installer is pending. When the release is published, open the Developer ID-signed and notarized `Halo-0.0.2.dmg` and drag Halo to Applications. [GitHub Releases](https://github.com/camkeith/halo/releases)
 
-**Second brain.** This source build includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. People and Company pages, dated source timelines, and exact citations are implemented behind the People feature gate. The timeline-filterable Graph and Inbox are in development. The full second-brain scope is planned for 0.0.2 and still has open acceptance checks. [Vault checklist](openspec/changes/add-notes-vault/tasks.md) · [People checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Graph checklist](openspec/changes/add-graph-view/tasks.md)
+**Second brain.** This source build includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. People and Company pages have dated source timelines and exact citations. The Graph list shows Connections with During and As of date filters and opens citations within the selected source scope. People and Graph are both disabled in the standard build. The Graph canvas, timeline brush, and Inbox are still in development. The full second brain is planned for 0.0.2 and still has open acceptance checks. [Vault checklist](openspec/changes/add-notes-vault/tasks.md) · [People checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Graph checklist](openspec/changes/add-graph-view/tasks.md)
 
 **TestFlight.** The macOS beta is on hold until a signed App Sandbox build can start dictation with a global shortcut and insert text into supported apps.
 
@@ -99,8 +99,8 @@ Halo is a native macOS app for system-wide dictation, meeting capture, and a loc
 - Speaker diarization: a label for each voice on a call, worked out on your Mac after the meeting, applied to new and stored meetings and named from the calendar's attendees. It needs a newer Xcode toolchain first.
 - Summaries from templates: TL;DR, decisions with quotes, and action items with owners and due dates, each linked back to the moment in the transcript.
 - Reminders before calendar meetings, and export to Markdown and PDF.
-- More of the library: a Board for action items, People pages, search by meaning alongside full-text search, and `person:` in search.
-- More of the second brain: a live preview that hides Markdown syntax off the cursor line, hover previews, bookmarks, Smart collections and side-by-side notes, and a knowledge graph of your notes, meetings, people and decisions over time, with a graph view you can filter by timeline.
+- More of the library: a Board for action items, Inbox, search by meaning alongside full-text search, and `person:` in search.
+- More of the second brain: a live preview that hides Markdown syntax off the cursor line, hover previews, bookmarks, Smart collections and side-by-side notes. The Graph canvas will show connections among notes, meetings, people and decisions over time, with a timeline brush to select the range.
 
 ### Local assistant (planned)
 
