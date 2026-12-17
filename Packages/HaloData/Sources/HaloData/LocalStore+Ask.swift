@@ -341,6 +341,26 @@ extension LocalStore {
 
     // MARK: Reads
 
+    /// Read the captions and their redaction generation together so a saved excerpt can be checked later.
+    public func askMeetingTranscript(id: String) async throws -> AskMeetingTranscript? {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let meeting = try Row.fetchOne(
+                        db,
+                        sql: """
+                            SELECT title, in_person, speaker_others, redaction_generation
+                            FROM meeting WHERE id = ? AND trashed_at IS NULL
+                            """, arguments: [id])
+                else { return nil }
+                return AskMeetingTranscript(
+                    title: meeting["title"], inPerson: meeting["in_person"], speakerOthers: meeting["speaker_others"],
+                    redactionGeneration: meeting["redaction_generation"],
+                    segments: try Self.storedMeetingSegments(db, id: id))
+            }
+        }
+    }
+
     /// The whole chat tree, trashed or not; nil when no chat has the id.
     public func conversation(id: String) async throws -> AskThread? {
         try await exclusive {
@@ -1086,15 +1106,19 @@ enum AskStore {
 
     static func checkedSource(_ db: Database, _ source: AskSourceRecord) throws -> AskSourceRecord {
         let query: String
+        let expected: Int
         switch source.kind {
-        case "dictation": query = "SELECT 1 FROM dictation WHERE id = ?"
-        case "note": query = "SELECT 1 FROM note WHERE id = ?"
-        case "meeting": query = "SELECT 1 FROM meeting WHERE id = ?"
-        case "chat": query = "SELECT 1 FROM ask_conversation WHERE id = ?"
+        case "dictation": (query, expected) = ("SELECT 1 FROM dictation WHERE id = ?", 1)
+        case "note": (query, expected) = ("SELECT 1 FROM note WHERE id = ?", 1)
+        case "meeting":
+            (query, expected) = ("SELECT redaction_generation FROM meeting WHERE id = ?", source.meetingGeneration ?? 0)
+        case "chat": (query, expected) = ("SELECT 1 FROM ask_conversation WHERE id = ?", 1)
         default: return source
         }
-        // Check within the terminal write transaction: a purge may have run before this source had a row.
-        if !source.excerptRemoved, try Int.fetchOne(db, sql: query, arguments: [source.itemID]) != nil { return source }
+        // A purge or redaction may have run before this source had a row.
+        if !source.excerptRemoved, try Int.fetchOne(db, sql: query, arguments: [source.itemID]) == expected {
+            return source
+        }
         return AskSourceRecord(number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
     }
 
@@ -1102,12 +1126,14 @@ enum AskStore {
         try db.execute(
             sql: """
                 INSERT INTO ask_source (
-                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date,
+                  meeting_generation
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 replyID, source.number, source.kind, source.itemID, source.spanStart, source.spanEnd, source.excerpt,
                 source.excerptRemoved ? 1 : 0, source.title, source.itemDate.map(StoreTime.string(from:)),
+                source.meetingGeneration,
             ])
     }
 
@@ -1134,8 +1160,10 @@ enum AskStore {
         try db.execute(
             sql: """
                 INSERT INTO ask_source (
-                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date)
-                SELECT ?, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date
+                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date,
+                  meeting_generation)
+                SELECT ?, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date,
+                  meeting_generation
                 FROM ask_source WHERE reply_id = ?
                 """,
             arguments: [copyID, replyID])
@@ -1312,7 +1340,8 @@ enum AskStore {
                 AskSourceRecord(
                     number: row["number"], kind: row["kind"], itemID: row["item_id"], spanStart: row["span_start"],
                     spanEnd: row["span_end"], excerpt: row["excerpt"], excerptRemoved: removed == 1,
-                    title: row["title"], itemDate: date.flatMap(StoreTime.date(from:))))
+                    title: row["title"], itemDate: date.flatMap(StoreTime.date(from:)),
+                    meetingGeneration: row["meeting_generation"]))
         }
         var details: [String: AskReplyDetails] = [:]
         for row in try Row.fetchAll(

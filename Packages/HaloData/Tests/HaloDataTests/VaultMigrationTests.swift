@@ -44,7 +44,10 @@ import Testing
         for pass in 1...2 {
             let store = fixture.store()
             try await store.open()
-            #expect(try await store.migrationIdentifiers().suffix(2) == ["v15-meeting-purge", "v16-meeting-redaction"])
+            #expect(
+                try await store.migrationIdentifiers().suffix(2) == [
+                    "v16-meeting-redaction", "v17-ask-meeting-sources",
+                ])
             #expect(try await store.search(.note, query: "peregrine") == [note])
             #expect(try await store.noteVersionID(id: note) == version)
             #expect(try await store.attachmentData(name: name)?.data == bytes)

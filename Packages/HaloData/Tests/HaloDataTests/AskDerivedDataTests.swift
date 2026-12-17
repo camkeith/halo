@@ -54,6 +54,130 @@ import Testing
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) func meetingRedactionInvalidatesSavedAndInFlightExcerptGenerations() async throws {
+        try await withAskStore { store, fixture in
+            let meeting = try await store.insertMeeting(title: "Planning", createdAt: askEpoch)
+            let secret = "redactablecuprite"
+            try await store.replaceSegments(
+                meetingID: meeting, track: .me,
+                with: [
+                    .init(startMs: 20, endMs: 40, text: secret),
+                    .init(startMs: 40, endMs: 80, text: "Later"),
+                ], engine: "test", ms: 1)
+            let before = try #require(try await store.askMeetingTranscript(id: meeting))
+            let selected = try #require(before.segments.first)
+            let old = AskSourceRecord(
+                number: 1, kind: "meeting", itemID: meeting, spanStart: 0, spanEnd: secret.count,
+                excerpt: secret, title: before.title, itemDate: askEpoch, meetingGeneration: before.redactionGeneration)
+            var legacy = old
+            legacy.number = 2
+            legacy.meetingGeneration = nil
+            let other = try await store.insertMeeting(title: "Separate", createdAt: askEpoch)
+            let kept = AskSourceRecord(number: 3, kind: "meeting", itemID: other, excerpt: "Unrelated")
+
+            func newReply(_ text: String) async throws -> (AskThread, String) {
+                let thread = AskThread.start(text: text, lookIn: askScope(), at: askEpoch)
+                let version = try #require(thread.selectedPath().first)
+                try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
+                let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+                return (thread, reply)
+            }
+            let (saved, savedReply) = try await newReply("Saved question")
+            try await store.finishReply(
+                id: savedReply, state: .done, text: "Done", modelID: nil, durationMs: 1,
+                sources: [old, legacy, kept], at: askEpoch)
+            let version = try #require(saved.selectedPath().first)
+            let branch = try await store.branchConversation(throughVersionID: version.id, at: askEpoch)
+            let branched = try #require(try await store.conversation(id: branch))
+            #expect(try await sources(store, branched).first?.meetingGeneration == before.redactionGeneration)
+            let (stale, staleReply) = try await newReply("In flight")
+            var watched = try await store.observeAskSources([old, legacy, kept]).makeAsyncIterator()
+            #expect(try await watched.next() == [old, legacy, kept])
+
+            try await store.redactMeetingSegment(meetingID: meeting, segmentID: selected.id)
+            let removed = try #require(try await watched.next())
+            #expect(removed.map(\.excerptRemoved) == [true, true, false])
+            try await store.finishReply(
+                id: staleReply, state: .done, text: "Done", modelID: nil, durationMs: 1,
+                sources: [old, legacy, kept], at: askEpoch)
+            let after = try #require(try await store.askMeetingTranscript(id: meeting))
+            #expect(
+                after.segments.map(\.text) == ["Later"] && after.redactionGeneration == before.redactionGeneration + 1)
+            let current = AskSourceRecord(
+                number: 1, kind: "meeting", itemID: meeting,
+                excerpt: "Later", meetingGeneration: after.redactionGeneration)
+            let (fresh, freshReply) = try await newReply("Fresh question")
+            try await store.finishReply(
+                id: freshReply, state: .done, text: "Done", modelID: nil, durationMs: 1,
+                sources: [current], at: askEpoch)
+
+            await store.close()
+            let reopened = fixture.store()
+            try await reopened.open()
+            for chat in [saved, branched, stale] {
+                let entries = try await sources(reopened, chat)
+                #expect(entries.map(\.excerptRemoved) == [true, true, false])
+                #expect(
+                    entries.prefix(2).allSatisfy {
+                        $0.excerpt == nil && $0.title == nil && $0.itemDate == nil && $0.spanStart == nil
+                            && $0.spanEnd == nil
+                    })
+                #expect(entries.last == kept)
+            }
+            #expect(try await sources(reopened, fresh) == [current])
+            #expect(!contains(Data(secret.utf8), in: try await decryptedPages(reopened)))
+            try await reopened.redactMeetingSegment(
+                meetingID: meeting, segmentID: try #require(after.segments.first).id)
+            #expect(try await sources(reopened, fresh).first?.excerptRemoved == true)
+            var previousGeneration = try await reopened.observeAskSources([current, kept]).makeAsyncIterator()
+            #expect(try await previousGeneration.next()?.map(\.excerptRemoved) == [true, false])
+            await reopened.close()
+        }
+    }
+
+    @Test func migrationRetiresExcerptsFromMeetingsAlreadyRedactedAtV16() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v16-meeting-redaction")
+        try await old.open()
+        let meeting = try await old.insertMeeting(title: "Planning", createdAt: askEpoch)
+        let other = try await old.insertMeeting(title: "Separate", createdAt: askEpoch)
+        let secret = "historicalcuprite"
+        try await old.replaceSegments(
+            meetingID: meeting, track: .me, with: [.init(startMs: 20, endMs: 40, text: secret)],
+            engine: "test", ms: 1)
+        let thread = try await askChat(old, text: "Saved before upgrade")
+        let version = try #require(thread.selectedPath().first)
+        let reply = try #require(version.reply)
+        try await old.withWrite { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO ask_source (reply_id, number, kind, item_id, excerpt, span_start, span_end)
+                    VALUES (?, 1, 'meeting', ?, ?, 0, 20), (?, 2, 'meeting', ?, 'Unrelated', 0, 9)
+                    """, arguments: [reply.id, meeting, secret, reply.id, other])
+        }
+        let selected = try #require(try await old.meetingSegments(id: meeting).first)
+        try await old.redactMeetingSegment(meetingID: meeting, segmentID: selected.id)
+        await old.close()
+
+        let upgraded = fixture.store()
+        try await upgraded.open()
+        let entries = try await sources(upgraded, thread)
+        #expect(entries.map(\.excerptRemoved) == [true, false])
+        #expect(entries.first?.excerpt == nil && entries.first?.spanStart == nil && entries.first?.spanEnd == nil)
+        #expect(entries.last?.excerpt == "Unrelated")
+        let branch = try await upgraded.branchConversation(throughVersionID: version.id, at: askEpoch)
+        #expect(!contains(Data(secret.utf8), in: try await decryptedPages(upgraded)))
+        await upgraded.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        let branched = try #require(try await reopened.conversation(id: branch))
+        #expect(try await sources(reopened, thread) == entries)
+        #expect(try await sources(reopened, branched) == entries)
+        await reopened.close()
+    }
+
     enum ChatPurge: CaseIterable {
         case deleteNow, emptyTrash, retention
     }

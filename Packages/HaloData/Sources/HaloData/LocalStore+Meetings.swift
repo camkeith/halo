@@ -673,26 +673,30 @@ extension LocalStore {
     public func meetingSegments(id: String) async throws -> [MeetingSegment] {
         try await exclusive {
             try await self.read { db in
-                try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT id, track, pass, start_ms, end_ms, text, taint, gated FROM transcript_segment
-                        WHERE meeting_id = ? ORDER BY start_ms, track, rowid
-                        """,
-                    arguments: [id]
-                ).map { row in
-                    let track: String = row["track"]
-                    let pass: String = row["pass"]
-                    let taint: String = row["taint"]
-                    let gated: Int = row["gated"]
-                    guard let track = MeetingTrack(rawValue: track), let pass = TranscriptPass(rawValue: pass),
-                        let taint = SegmentTaint(rawValue: taint)
-                    else { throw StoreError.invalidJournal }
-                    return MeetingSegment(
-                        id: row["id"], track: track, pass: pass, startMs: row["start_ms"], endMs: row["end_ms"],
-                        text: row["text"], taint: taint, gated: gated == 1)
-                }
+                try Self.storedMeetingSegments(db, id: id)
             }
+        }
+    }
+
+    static func storedMeetingSegments(_ db: Database, id: String) throws -> [MeetingSegment] {
+        try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, track, pass, start_ms, end_ms, text, taint, gated FROM transcript_segment
+                WHERE meeting_id = ? ORDER BY start_ms, track, rowid
+                """,
+            arguments: [id]
+        ).map { row in
+            let track: String = row["track"]
+            let pass: String = row["pass"]
+            let taint: String = row["taint"]
+            let gated: Int = row["gated"]
+            guard let track = MeetingTrack(rawValue: track), let pass = TranscriptPass(rawValue: pass),
+                let taint = SegmentTaint(rawValue: taint)
+            else { throw StoreError.invalidJournal }
+            return MeetingSegment(
+                id: row["id"], track: track, pass: pass, startMs: row["start_ms"], endMs: row["end_ms"],
+                text: row["text"], taint: taint, gated: gated == 1)
         }
     }
 

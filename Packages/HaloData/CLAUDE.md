@@ -136,3 +136,6 @@ Direct deletion, Trash item deletion, Empty Trash and retention write a shared c
 
 ### Meeting redaction generations (v16-meeting-redaction)
 The internal redaction path increments a meeting's generation and stores a half-open time interval with its replacement audio and transcript deletions. Live write batches, final transcripts and final failure updates carry the generation that produced them. The store checks that generation within the write. Current writes also discard captions that overlap a saved interval. Resume returns the generation from its state transition. Redo updates the language and state only while the meeting is stopped and outside Trash. Ask-derived content and playback invalidation still need to be wired before exposing Redact.
+
+### Ask meeting citations (v17-ask-meeting-sources)
+Ask reads the meeting title, captions and redaction generation in one snapshot. Copies of excerpts carry that generation through source checks, reply publication and branching. Redaction clears saved excerpts, dates and offsets from older generations. Upgrading a library that already redacted a meeting clears its legacy excerpts and queues a WAL truncate. Generated reply text still needs dependency tracking for uncited passages and inherited turns.

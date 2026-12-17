@@ -168,6 +168,7 @@ import Testing
             calendar: calendar)
         #expect(result.sources.map(\.itemID).contains(id))
         #expect(result.sources.map(\.kind) == ["meeting"])
+        #expect(result.sources.first?.meetingGeneration == 0)
         #expect(result.passages.first?.text.contains("Dev: We decided the pricing stays at ten dollars.") == true)
         #expect(result.passages.first?.text.contains("Me: What about pricing?") == true)
     }

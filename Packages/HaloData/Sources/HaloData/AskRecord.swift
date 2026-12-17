@@ -111,6 +111,15 @@ public struct AskEvidenceRecord: Equatable, Sendable {
     }
 }
 
+/// Meeting content and renderer metadata from the same encrypted database snapshot.
+public struct AskMeetingTranscript: Sendable {
+    public let title: String?
+    public let inPerson: Bool
+    public let speakerOthers: String?
+    public let redactionGeneration: Int
+    public let segments: [MeetingSegment]
+}
+
 /// One numbered passage a reply showed (D8). `excerpt` and `title` are copies of the source; both are cleared and
 /// `excerptRemoved` is set when the source is deleted (D14 derived data).
 public struct AskSourceRecord: Equatable, Sendable {
@@ -125,10 +134,13 @@ public struct AskSourceRecord: Equatable, Sendable {
     public var excerptRemoved: Bool
     public var title: String?
     public var itemDate: Date?
+    /// Present for new meeting excerpts. Older excerpts were recorded before the first redaction.
+    public var meetingGeneration: Int?
 
     public init(
         number: Int, kind: String, itemID: String, spanStart: Int? = nil, spanEnd: Int? = nil, excerpt: String? = nil,
-        excerptRemoved: Bool = false, title: String? = nil, itemDate: Date? = nil
+        excerptRemoved: Bool = false, title: String? = nil, itemDate: Date? = nil,
+        meetingGeneration: Int? = nil
     ) {
         self.number = number
         self.kind = kind
@@ -139,6 +151,7 @@ public struct AskSourceRecord: Equatable, Sendable {
         self.excerptRemoved = excerptRemoved
         self.title = title
         self.itemDate = itemDate
+        self.meetingGeneration = meetingGeneration
     }
 }
 
