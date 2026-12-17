@@ -2091,6 +2091,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let askMeetingWrites = try migrationSQL(name: "v19-ask-meeting-citation-writes")
         let askMeetingLineage = try migrationSQL(name: "v18-ask-meeting-lineage")
         let askMeetingSources = try migrationSQL(name: "v17-ask-meeting-sources")
         let redaction = try migrationSQL(name: "v16-meeting-redaction")
@@ -2111,6 +2112,8 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let meetingWritesDigest = SHA256.hash(data: Data(askMeetingWrites.utf8)).map { String(format: "%02x", $0) }
+            .joined()
         let lineageDigest = SHA256.hash(data: Data(askMeetingLineage.utf8)).map { String(format: "%02x", $0) }.joined()
         let askSourcesDigest = SHA256.hash(data: Data(askMeetingSources.utf8)).map { String(format: "%02x", $0) }
             .joined()
@@ -2128,6 +2131,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            meetingWritesDigest == "c12d5144a42dd6fa8dee9d51c7a75c4dd0ddeb8edbbcc7f32c31e344a7b4f074",
             lineageDigest == "07cc141ea0e054ebb233598e4992cbe4674cd85ed800800170a8fb6d53f5c2d7",
             askSourcesDigest == "a9661e060adbd52fa953482c910a32f48f6e7dfda37b082554525b5a165e045a",
             redactionDigest == "fbbaaadc3b234243d8d626e4dfbfb8688d8776fc1c2a78dd96e051fe2588f915",
@@ -2252,6 +2256,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v18-ask-meeting-lineage") { db in
                 try db.execute(sql: askMeetingLineage)
+            }
+            migrator.registerMigration("v19-ask-meeting-citation-writes") { db in
+                try db.execute(sql: askMeetingWrites)
             }
         }
         return migrator

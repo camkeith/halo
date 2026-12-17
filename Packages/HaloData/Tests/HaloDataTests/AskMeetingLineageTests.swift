@@ -76,6 +76,39 @@ import Testing
         }
     }
 
+    @Test func directCitedWritesRemainBoundAndOlderWritersCannotRestoreErasedText() async throws {
+        try await withAskStore { store, fixture in
+            let meeting = try await store.insertMeeting(title: "Planning", createdAt: askEpoch)
+            let source = AskSourceRecord(
+                number: 1, kind: "meeting", itemID: meeting, excerpt: "secret", meetingGeneration: 0)
+            let (before, first) = try await waitingReply(store, prompt: "Before erasure")
+            try await store.finishReply(
+                id: first, state: .done, text: "citedcuprite", modelID: nil, durationMs: 1,
+                sources: [source], at: askEpoch)
+            try await store.deleteMeetingNow(id: meeting)
+            let (after, late) = try await waitingReply(store, prompt: "After erasure")
+            try await store.finishReply(
+                id: late, state: .done, text: "latecuprite", modelID: nil, durationMs: 1,
+                sources: [source], at: askEpoch)
+            await #expect(throws: DatabaseError.self) {
+                try await store.withWrite { db in
+                    try db.execute(
+                        sql: "UPDATE ask_reply SET text = 'restoredcuprite' WHERE id = ?", arguments: [first])
+                }
+            }
+            await store.close()
+            let reopened = fixture.store()
+            try await reopened.open()
+            for chat in [before, after] {
+                let version = try #require(try await reopened.conversation(id: chat)?.selectedPath().first)
+                #expect(version.reply?.text == "" && version.reply?.state == .stopped)
+                let details = try await reopened.replyDetails(conversationID: chat)[version.id]
+                #expect(details?.sources.first?.excerptRemoved == true && details?.sources.first?.excerpt == nil)
+            }
+            await reopened.close()
+        }
+    }
+
     private func waitingReply(_ store: LocalStore, prompt: String) async throws -> (String, String) {
         let thread = AskThread.start(text: prompt, lookIn: askScope(), at: askEpoch)
         let version = try #require(thread.selectedPath().first)

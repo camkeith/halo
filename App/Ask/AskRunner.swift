@@ -187,6 +187,7 @@ actor AskRunner: AskQuitWork {
     private var removals: [String: RemovalPhase] = [:]
     private var recovery: Task<Int, Error>?
     private var meetingErasureWatch: Task<Void, Never>?
+    private var meetingErasureWatchID: UUID?
     private var erasedMeetingReplies: Set<String> = []
     private var stoppingAll = 0
     private var admissionEpoch = UUID()
@@ -225,12 +226,15 @@ actor AskRunner: AskQuitWork {
         let task = Task {
             let count = try await store.markInterruptedReplies(at: .now)
             let changes = try await store.observeErasedAskMeetingReplies()
+            let watchID = UUID()
+            meetingErasureWatchID = watchID
             meetingErasureWatch = Task.detached { [weak self] in
                 do {
                     for try await erased in changes { await self?.retireMeetingReplies(erased) }
                 } catch {
                     // Store close also finishes its observations.
                 }
+                await self?.meetingErasureObservationEnded(watchID)
             }
             return count
         }
@@ -1238,7 +1242,7 @@ actor AskRunner: AskQuitWork {
     }
 
     private func retireMeetingReplies(_ erased: Set<String>) {
-        erasedMeetingReplies = erased
+        erasedMeetingReplies.formUnion(erased)
         var affected: Set<String> = []
         for (chat, run) in runs where run.replyID.map(erased.contains) == true {
             runs[chat]?.preview = Preview(versionID: run.versionID)
@@ -1257,6 +1261,18 @@ actor AskRunner: AskQuitWork {
             affected.insert(chat)
         }
         for chat in affected { publishPreview(in: chat) }
+    }
+
+    private func meetingErasureObservationEnded(_ watchID: UUID) {
+        guard meetingErasureWatchID == watchID else { return }
+        meetingErasureWatchID = nil
+        meetingErasureWatch = nil
+        recovery = nil
+        let visible =
+            runs.values.compactMap(\.replyID) + unwrittenReplies.values.map(\.replyID)
+            + sessionWebReplies.values.flatMap { $0.values.map(\.replyID) }
+        retireMeetingReplies(Set(visible))
+        for (chat, run) in runs where run.replyID == nil { _ = requestStop(chatID: chat) }
     }
 
     private func watchSources(

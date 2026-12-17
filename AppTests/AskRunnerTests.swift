@@ -72,6 +72,24 @@ import Testing
         #expect(after.text == version.text && after.reply?.state == .stopped && after.reply?.text == "")
     }
 
+    @Test(.timeLimit(.minutes(1))) func closingTheStoreDropsUnsavedAnswersAndReopenRestartsTheObserver() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let runner = AskRunner(
+            store: store, service: Service(), tier: .essentials,
+            beforeSavingReply: { write in if write == .finish { throw StoreError.fileSystem } })
+        for text in ["First question", "After reopening"] {
+            let (chat, version) = try await savedQuestion(in: store, text: text)
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+            await runner.waitForReply(in: chat)
+            #expect(await runner.preview(in: chat)?.saveFailed == true)
+            await store.close()
+            try #require(try await eventually { await runner.preview(in: chat) == nil })
+            try await store.open()
+        }
+    }
+
     /// One message with the same bytes as a file Halo can't read, a text file and a pasted card (add-ask-web-search,
     /// "Same bytes with different current card metadata"): each readable card brings its own words and name.
     @Test func eachCardSendsItsOwnTextWhenItsBytesAreStoredAlready() async throws {
