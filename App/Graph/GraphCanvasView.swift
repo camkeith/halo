@@ -56,6 +56,20 @@ nonisolated struct GraphCanvasViewport: Sendable {
     let size: CGSize
     let camera: GraphCamera
     let visibleRanks: [Int]
+    #if DEBUG
+        nonisolated struct Measurement: Sendable {
+            static let enabled = ProcessInfo.processInfo.environment["HALO_GRAPH_WINDOW_PERF"] != nil
+            let scope: UUID
+            let camera: GraphCamera
+            let nodes: Int
+            let edges: Int
+            let labels: Int
+            let preview: Bool
+            let filterMS: Double
+            let presented: CFTimeInterval
+        }
+        var measurement: Measurement?
+    #endif
 
     init(points: [SIMD2<Double>], size: CGSize, camera: GraphCamera = GraphCamera(), ranked: [Int] = []) {
         self.camera = camera
@@ -221,10 +235,16 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             return SIMD4(Float((rgb >> 16) & 255) / 255, Float((rgb >> 8) & 255) / 255, Float(rgb & 255) / 255, 1)
         }
         try Task.checkCancellation()
+        #if DEBUG
+            let filterStart = CACurrentMediaTime()
+        #endif
         let mask: GraphSnapshot.Visibility? = try preview.flatMap { filter in
             guard snapshot.canPreview(filter) else { return nil }
             return try snapshot.preview(filter, checking: { try Task.checkCancellation() })
         }
+        #if DEBUG
+            let filterMS = (CACurrentMediaTime() - filterStart) * 1_000
+        #endif
         let viewport = GraphCanvasViewport(points: scene.positions, size: size, camera: camera, ranked: ranked)
         var selected = UInt32.max
         let nodes = try scene.nodes.enumerated().map { index, node in
@@ -284,7 +304,28 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         }
         encoder.endEncoding()
         drawable.addPresentedHandler { drawable in
-            if drawable.presentedTime > 0 { presented(viewport, atlas, quads.count) }
+            guard drawable.presentedTime > 0 else { return }
+            #if DEBUG
+                if GraphCanvasViewport.Measurement.enabled {
+                    var measured = viewport
+                    let visible = scene.positions.indices.count { viewport.contains($0) && mask?.nodes[$0] != false }
+                    // All edges are inside a convex viewport if every endpoint is in bounds.
+                    let edges =
+                        visible == scene.nodes.count && mask == nil
+                        ? scene.edges.count
+                        : scene.edges.indices.count {
+                            mask?.edges[$0] != false && viewport.contains(scene.edges[$0].source)
+                                && viewport.contains(scene.edges[$0].target)
+                        }
+                    measured.measurement = .init(
+                        scope: scene.presentationID, camera: viewport.camera, nodes: visible, edges: edges,
+                        labels: quads.count, preview: preview != nil, filterMS: filterMS,
+                        presented: drawable.presentedTime)
+                    presented(measured, atlas, quads.count)
+                    return
+                }
+            #endif
+            presented(viewport, atlas, quads.count)
         }
         buffer.present(drawable)
         return Frame(buffer: buffer)
@@ -557,6 +598,11 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     override func mouseExited(with event: NSEvent) { hover = nil }
 
+    #if DEBUG
+        var onMeasuredPresentation: ((GraphCanvasViewport.Measurement) -> Void)?
+        func requestMeasuredCamera(_ next: GraphCamera) { moveCamera(next) }
+    #endif
+
     // Keep the scoped revision valid while a camera frame is encoding. New input replaces
     // only the next requested transform, so a continuous gesture cannot starve presentation.
     private func moveCamera(_ next: GraphCamera) {
@@ -687,6 +733,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                             cancelPresentationRetry()
                         }
                         presentedFrames += 1
+                        #if DEBUG
+                            if let measurement = hitMap.measurement { onMeasuredPresentation?(measurement) }
+                        #endif
                     }
                 }
                 guard !Task.isCancelled, self.surface === surface, visible, isCurrent(), version == revision else {
