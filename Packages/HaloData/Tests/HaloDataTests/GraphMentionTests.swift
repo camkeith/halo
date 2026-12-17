@@ -104,6 +104,7 @@ import os
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
         let original = try await store.createGraphIdentity(kind: .person, displayName: "José Li", at: start).identity
         let note = try await store.createNote(title: "Plan", body: "😀 Jose Li", at: start)
         let snapshot = try #require(try await store.snapshotGraphNoteMentions(id: note))
