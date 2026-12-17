@@ -98,6 +98,32 @@ import Testing
         await f.store.close()
     }
 
+    @Test func rejectedAtomicSwapPreservesTheVisibleGeneration() async throws {
+        let f = try await Fixture()
+        defer { f.remove() }
+        try await f.publish("Before")
+        let unrelated = f.base.appending(path: "Unrelated")
+        try Data([42]).write(to: unrelated)
+        let stage = try f.stage("After")
+        let visiblePath = f.output.path
+        defer { _ = chflags(visiblePath, 0) }
+        let target = try VaultPublication(store: f.store, root: f.root, visible: "Vault", kind: .markdown) { step in
+            // Make the outgoing tree readable while denying the real RENAME_SWAP after receipt preparation.
+            if step == .prepared { try #require(chflags(visiblePath, UInt32(UF_IMMUTABLE)) == 0) }
+        }
+        await #expect(throws: VaultPathError.io) {
+            try await target.publish(stage: stage, generation: f.store.vaultExportGeneration())
+        }
+        try f.verify("Before")
+        #expect(try Data(contentsOf: unrelated) == Data([42]))
+        #expect(!FileManager.default.fileExists(atPath: f.base.appending(path: stage.name).path))
+        try #require(chflags(visiblePath, 0) == 0)
+        try await f.target().recover()
+        try await f.publish("Fresh")
+        try f.verify("Fresh")
+        await f.store.close()
+    }
+
     @Test(arguments: ["edit", "copy", "extra", "empty", "link"])
     func refusesModifiedOrReplacedManagedTrees(_ change: String) async throws {
         let f = try await Fixture()

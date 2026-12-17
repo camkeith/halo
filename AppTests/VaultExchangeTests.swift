@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HaloCore
 import HaloData
 import Testing
 
@@ -145,12 +146,36 @@ import Testing
         return try #require(coordinator.sources.first).sourceID
     }
 
-    @Test func exportEverythingPublishesAllSupportedTables() async throws {
+    @Test func exportEverythingPublishesOnlySupportedTablesAndPayloads() async throws {
         try await withVault { selected, library, store in
             let time = Date()
-            let id = try await store.insertDictation(
-                rawText: "hidden original", cleanedText: "displayed text", bundleID: nil, createdAt: time)
-            try await store.setCorrectedText(id: id, text: "explicit correction")
+            let id = UUID()
+            let raw = "hidden original sentinel"
+            let cleaned = "superseded cleanup sentinel"
+            let app = "source application sentinel"
+            try await store.beginDictationJournal(
+                id: id, createdAt: time, language: "en", mode: "pushToTalk", appName: app, bundleID: nil,
+                expiresAt: nil, audioExpiresAt: nil)
+            try await store.appendJournal(id: id, samples: Array(repeating: 0.25, count: 16_000))
+            try await store.finishDictationJournal(
+                id: id,
+                text: DictationTextFields(
+                    rawText: raw, cleanedText: cleaned, engine: "parakeetUltra", language: "en",
+                    audioMilliseconds: 1_000, decodeMilliseconds: 120))
+            try await store.setCorrectedText(id: id.uuidString.lowercased(), text: "explicit correction")
+            try #require(try await store.dictationAudioCount(createdBefore: time) == 1)
+            let meeting = "private meeting sentinel"
+            _ = try await store.createMeeting(
+                createdAt: time, title: meeting, sourceApp: nil, inPerson: true, language: nil,
+                calendarSeriesKey: nil, occurrenceDate: nil)
+            let ask = "private ask sentinel"
+            let message = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: ask, sentAt: time, lookIn: .init(shipped: [.dictations]))
+            _ = try await store.createConversation(firstVersion: message, attachments: [], at: time)
+            let removed = "purged note sentinel"
+            let note = try await store.createNote(title: "Remove me", body: removed, at: time)
+            try await store.deleteNoteNow(id: note)
+            let key = try #require(try await store.pendingVaultRecoveryKey())
             let output = try await VaultExchange.export(
                 .everything, from: store, into: selected, protecting: [library], at: time,
                 waitForWork: {}, waitForHistory: {})
@@ -158,11 +183,23 @@ import Testing
                 with: Data(contentsOf: output.appending(path: "export.json")))
             let object = try #require(manifest as? [String: Any])
             let tables = try #require(object["tables"] as? [[String: Any]])
-            #expect(Set(tables.compactMap { $0["file"] as? String }).count == 16)
+            let expected: Set<String> = [
+                "dictations.jsonl", "notes.jsonl", "note-versions.jsonl", "note-links.jsonl", "note-attachments.jsonl",
+                "sources.jsonl", "source-assets.jsonl", "folders.jsonl", "tags.jsonl", "note-tags.jsonl",
+                "note-aliases.jsonl", "property-types.jsonl", "note-properties.jsonl", "dictionary-entries.jsonl",
+                "dictionary-aliases.jsonl", "snippets.jsonl",
+            ]
+            #expect(Set(tables.compactMap { $0["file"] as? String }) == expected)
+            let files = try FileManager.default.contentsOfDirectory(atPath: output.path)
+            try #require(Set(files) == expected.union(["export.json"]))
+            let forbidden = [raw, cleaned, app, meeting, ask, removed]
+            for file in files {
+                let bytes = try Data(contentsOf: output.appending(path: file))
+                #expect(forbidden.allSatisfy { bytes.range(of: Data($0.utf8)) == nil }, "Private data in \(file)")
+                if bytes.range(of: Data(key.utf8)) != nil { Issue.record("Recovery data in \(file)") }
+            }
             let dictation = try String(contentsOf: output.appending(path: "dictations.jsonl"), encoding: .utf8)
             #expect(dictation.contains("explicit correction"))
-            #expect(!dictation.contains("hidden original"))
-            #expect(!FileManager.default.fileExists(atPath: output.appending(path: "History.git").path))
         }
     }
 
