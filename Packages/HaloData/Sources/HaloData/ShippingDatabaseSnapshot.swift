@@ -41,6 +41,15 @@ enum ShippingDatabaseSnapshot {
         from source: ShippingRelocationSource, in directory: URL, audioDirectories: [URL], key: Data,
         afterCopy: () throws -> Void
     ) throws -> URL {
+        if source.hasDictationJournal {
+            // Only inspect a private copy. Opening the original could recover or migrate it.
+            try source.validateSnapshotInputs()
+            let name = DictationJournalDatabase.filename
+            let journal = directory.appending(path: name)
+            try copyFile(from: source.openRootFile(name), to: journal)
+            try DictationJournalDatabase.verifyDrained(at: journal, databaseKey: key)
+            try FileManager.default.removeItem(at: journal)
+        }
         let snapshot = directory.appending(path: "halo.db")
         try copyFile(from: source.openRootFile("halo.db"), to: snapshot)
         for name in ["halo.db-wal", "recovery.bin"] where source.files.contains(name) {
@@ -152,6 +161,11 @@ enum ShippingDatabaseSnapshot {
                 try migrationPlan.migrate(reference, upTo: latest)
                 let expected = try reference.read(searchSchema)
                 guard try searchSchema(db) == expected else { throw StoreError.cipherMismatch }
+                if try db.tableExists("dictation_publication") {
+                    guard try Int.fetchOne(db, sql: "SELECT 1 FROM dictation_publication LIMIT 1") == nil else {
+                        throw StoreError.invalidJournal
+                    }
+                }
                 try verifySearchIndexes(db)
                 try verifyRecordingPaths(db)
             }
@@ -179,7 +193,8 @@ enum ShippingDatabaseSnapshot {
             db,
             sql: """
                 SELECT type, name, tbl_name, sql FROM sqlite_schema
-                WHERE (type = 'table' AND name IN ('dictation_fts', 'meeting_fts', 'note_fts', 'ask_fts'))
+                WHERE (type = 'table' AND name IN (
+                    'dictation_fts', 'meeting_fts', 'note_fts', 'ask_fts', 'dictation_publication'))
                    OR (type = 'trigger' AND tbl_name IN (
                      'dictation', 'meeting', 'note', 'ask_conversation', 'ask_version', 'ask_reply'))
                 ORDER BY type, name

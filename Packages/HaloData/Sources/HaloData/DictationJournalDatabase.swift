@@ -19,8 +19,12 @@ final class DictationJournalDatabase: Sendable {
         let identity = try Self.prepareFile(path, allowCreate: allowCreate)
         var configuration = Configuration()
         configuration.busyMode = .immediateError
-        configuration.prepareDatabase { db in
-            try lease?.retainThroughClose(of: db.sqliteConnection)
+        let requiresLease = lease != nil
+        configuration.prepareDatabase { [weak lease] db in
+            if requiresLease {
+                guard let lease else { throw StoreError.notOpen }
+                try lease.retainThroughClose(of: db.sqliteConnection)
+            }
             try LocalStore.prepareCipher(db, key: key)
             try db.execute(sql: "PRAGMA secure_delete = ON")
             try db.execute(sql: "PRAGMA temp_store = MEMORY")
@@ -93,6 +97,39 @@ final class DictationJournalDatabase: Sendable {
             try queue?.close()
             queue = nil
         }
+    }
+
+    /// Relocation may omit only an authenticated empty copy of an exact known schema.
+    /// This path never creates a journal or upgrades the copy.
+    static func verifyDrained(at file: URL, databaseKey: Data) throws {
+        let key = try journalKey(databaseKey)
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.prepareDatabase { db in
+            try LocalStore.prepareCipher(db, key: key)
+            try db.execute(sql: "PRAGMA temp_store = MEMORY")
+        }
+        let copy = try DatabaseQueue(path: file.path, configuration: configuration)
+        try copy.read { db in
+            let version = try Int.fetchOne(db, sql: "PRAGMA user_version")
+            guard version == 1 || version == 2, try String.fetchOne(db, sql: "PRAGMA journal_mode") == "delete",
+                try String.fetchAll(db, sql: "PRAGMA cipher_integrity_check").isEmpty,
+                try String.fetchAll(db, sql: "PRAGMA integrity_check") == ["ok"]
+            else { throw StoreError.invalidJournal }
+            let reference = try DatabaseQueue()
+            let definitions = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
+            let expected = try reference.write { schemaDB in
+                try schemaDB.execute(sql: Self.schema)
+                if version == 2 { try schemaDB.execute(sql: Self.recordingIdentity) }
+                return try Row.fetchAll(schemaDB, sql: definitions)
+            }
+            guard try Row.fetchAll(db, sql: definitions) == expected,
+                try Int.fetchOne(db, sql: "SELECT 1 FROM dictation LIMIT 1") == nil,
+                try Int.fetchOne(db, sql: "SELECT 1 FROM recording LIMIT 1") == nil,
+                try Int.fetchOne(db, sql: "SELECT 1 FROM dictation_replacement LIMIT 1") == nil
+            else { throw StoreError.invalidJournal }
+        }
+        try copy.close()
     }
 
     static func journalKey(_ databaseKey: Data) throws -> Data {

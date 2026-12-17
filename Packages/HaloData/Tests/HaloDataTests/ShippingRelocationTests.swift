@@ -303,6 +303,139 @@ import Testing
         }
     }
 
+    #if DEBUG
+        @Test func relocatesDrainedJournalAndReplaysCanonicalAudio() async throws {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.openJournalFixture()
+            let session = UUID()
+            let id = LocalStore.key(session)
+            let samples = sineSamples(32_000)
+            try await beginJournal(store, id: session)
+            try await appendInChunks(store, id: session, samples: samples)
+            try await store.finishDictationJournal(id: session, text: textFields("drained kestrel"))
+            try await store.setDictationOutcome(id: session, .inserted)
+            try #require(try await store.publishDictation(id: id))
+            let recording = try #require(try await store.dictation(id: id)?.recordingID)
+            let key = try #require(await fixture.keys.databaseKey())
+            await store.close()
+            let before = try sourceState(fixture.root)
+            let destination = fixture.support.appending(path: "relocation-destination")
+            let workspace = destination.appending(path: "relocation-workspace")
+            try privateDirectory(destination)
+            try privateDirectory(workspace)
+            let source = try relocationSource(fixture)
+            try #require(source.hasDictationJournal)
+            let staged = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+            try ShippingStagingWorkspace.withRecognizedReady(from: source, in: workspace, key: key) { db in
+                #expect(db == staged)
+                let names = try FileManager.default.contentsOfDirectory(atPath: db.deletingLastPathComponent().path)
+                #expect(!names.contains(DictationJournalDatabase.filename))
+                #expect(!names.contains("PendingDictationAudio"))
+            }
+            let placed = try await ShippingStagingWorkspace.placeVerified(
+                from: source, in: destination, keys: fixture.keys)
+            let relocated = LocalStore(root: placed.deletingLastPathComponent(), keys: fixture.keys)
+            for _ in 0..<2 {
+                try await relocated.open()
+                #expect(try await relocated.dictation(id: id)?.recordingID == recording)
+                #expect(try await relocated.search(.dictation, query: "kestrel") == [id])
+                #expect(try await relocated.readSamples(recordingID: recording) == samples)
+                await relocated.close()
+            }
+            #expect(try sourceState(fixture.root) == before)
+        }
+
+        enum JournalFault: CaseIterable, Sendable {
+            case textOnly, receiptOnly, wrongKey, plaintext, future, changedSchema, rollback, wal, permissions
+        }
+
+        @Test(arguments: JournalFault.allCases)
+        func refusesUnprovenJournalWithoutChangingSource(fault: JournalFault) async throws {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.openJournalFixture()
+            let key = try #require(await fixture.keys.databaseKey())
+            let side = try #require(await store.dictationJournalDatabase)
+            if fault == .textOnly {
+                let id = UUID()
+                try await beginJournal(store, id: id)
+                try await store.finishDictationJournal(id: id, text: textFields("pending without audio"))
+                try await store.setDictationOutcome(id: id, .inserted)
+            } else if fault == .receiptOnly {
+                try await store.withWrite { db in
+                    try db.execute(sql: "INSERT INTO dictation_publication VALUES ('receipt', 'recording')")
+                }
+            } else if fault == .future {
+                try await side.write { try $0.execute(sql: "PRAGMA user_version = 99") }
+            } else if fault == .changedSchema {
+                try await side.write { try $0.execute(sql: "CREATE TABLE extra (text TEXT)") }
+            }
+            await store.close()
+            let file = fixture.root.appending(path: DictationJournalDatabase.filename)
+            let manager = FileManager.default
+            switch fault {
+            case .wrongKey:
+                try manager.removeItem(at: file)
+                try DictationJournalDatabase(root: fixture.root, databaseKey: Data(repeating: 7, count: 32)).close()
+            case .plaintext: try Data("SQLite format 3\0".utf8).write(to: file)
+            case .rollback, .wal:
+                let suffix = fault == .rollback ? "-journal" : "-wal"
+                try Data([1]).write(to: URL(filePath: file.path + suffix))
+            case .permissions: try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+            default: break
+            }
+            let before = try sourceState(fixture.root)
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            #expect(throws: (any Error).self) {
+                try ShippingStagingWorkspace.stage(from: relocationSource(fixture), in: workspace, key: key)
+            }
+            #expect(try manager.contentsOfDirectory(atPath: workspace.path).isEmpty)
+            #expect(try sourceState(fixture.root) == before)
+        }
+
+        enum JournalChange: CaseIterable, Sendable { case replacement, addition, folder, sidecar }
+
+        @Test(arguments: JournalChange.allCases)
+        func refusesJournalChangesAfterProof(change: JournalChange) async throws {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.openJournalFixture()
+            let key = try #require(await fixture.keys.databaseKey())
+            await store.close()
+            let source = try relocationSource(fixture)
+            let manager = FileManager.default
+            let file = fixture.root.appending(path: DictationJournalDatabase.filename)
+            let folder = fixture.root.appending(path: "PendingDictationAudio")
+            let stage = fixture.support.appending(path: "relocation-stage")
+            var copied = false
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                    copied = true
+                    switch change {
+                    case .replacement:
+                        let saved = fixture.support.appending(path: "saved")
+                        try manager.moveItem(at: file, to: saved)
+                        try manager.copyItem(at: saved, to: file)
+                    case .addition:
+                        try Data([1]).write(to: folder.appending(path: "\(LocalStore.newID()).haloaudio"))
+                    case .folder:
+                        try manager.moveItem(at: folder, to: fixture.support.appending(path: "saved"))
+                        try privateDirectory(folder)
+                    case .sidecar:
+                        try Data([1]).write(to: URL(filePath: file.path + "-journal"))
+                    }
+                }
+            }
+            #expect(copied)
+            #expect(!manager.fileExists(atPath: stage.path))
+        }
+    #endif
+
     @Test func stagesCompletedAndInterruptedAudioAndRecoversTheStagedCopy() async throws {
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }

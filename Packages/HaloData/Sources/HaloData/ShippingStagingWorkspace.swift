@@ -20,6 +20,8 @@ struct ShippingStagingWorkspace {
         let wrapper: Identity
         let payload: Identity
         let audio: [String: Identity]
+        /// Only a pending copy may contain this temporary encrypted verification input.
+        let checkingJournal: Bool?
     }
 
     private struct ReadySeal: Codable, Equatable {
@@ -143,7 +145,8 @@ struct ShippingStagingWorkspace {
         }
         let claim = Claim(
             version: 1, source: sourceID, workspace: workspaceID, wrapper: Identity(try Self.status(wrapper)),
-            payload: Identity(try Self.status(payload)), audio: audio)
+            payload: Identity(try Self.status(payload)), audio: audio,
+            checkingJournal: source.hasDictationJournal ? true : nil)
         try Self.writeAttribute(Self.attribute, value: claim, to: wrapper)
         try checkpoint(.prepared)
         try validateRoot()
@@ -332,7 +335,11 @@ struct ShippingStagingWorkspace {
                 }
                 entries.append(Entry(parent: payload, name: name, identity: expected, isDirectory: true))
             } else {
-                guard ["halo.db", "halo.db-wal", "halo.db-shm", "halo.db-journal", "recovery.bin"].contains(name)
+                let journal =
+                    !requireAllFolders && claim.checkingJournal == true && name == DictationJournalDatabase.filename
+                guard
+                    journal
+                        || ["halo.db", "halo.db-wal", "halo.db-shm", "halo.db-journal", "recovery.bin"].contains(name)
                 else { throw StoreError.invalidPath }
                 entries.append(try regular(name, in: payload))
             }
