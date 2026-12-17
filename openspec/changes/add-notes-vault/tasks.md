@@ -89,3 +89,5 @@ These are future Apply and acceptance tasks, not evidence from proposal validati
 - [ ] 6.6 Verify integrated feature using `make lint && make build && make smoke && make test && make docs-check && openspec validate add-notes-vault --strict && git diff --check`, plus the fixed-base migration and pin checks and required non-skipped suite receipts. Attach aggregate gates and record independent review and the PR to `develop`; unrun base-chip/release checks stay pending. Archive after merge, not as pre-merge evidence.
 
   Required macOS CI and the Xcode 27.2 build, smoke and test canary passed at `31b600fbf`. The candidate then added Sources announcements, documentation and benchmark fixture fixes. Full exact-head checks and live acceptance remain tracked in [PR #239](https://github.com/camkeith/halo/pull/239).
+
+  At draft PR head `ce2b48ce5`, macOS CI passed the build, smoke, lint and full test suite. The Website workflow passed on the same commit. The live qualification in 6.4 remains open. [macOS CI](https://github.com/camkeith/halo/actions/runs/50007554718) · [Website CI](https://github.com/camkeith/halo/actions/runs/50007554726)
