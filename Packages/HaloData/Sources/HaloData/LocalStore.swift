@@ -2330,6 +2330,7 @@ public actor LocalStore {
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
         let publication = try migrationSQL(name: "v28-dictation-publication")
+        let calendarGraphGrant = try migrationSQL(name: "v30-calendar-graph-grant")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
         let graphNoteWork = try migrationSQL(name: "v26-graph-note-work")
@@ -2348,6 +2349,8 @@ public actor LocalStore {
         let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
         let publicationDigest = SHA256.hash(data: Data(publication.utf8)).map { String(format: "%02x", $0) }.joined()
+        let calendarGraphGrantDigest = SHA256.hash(data: Data(calendarGraphGrant.utf8))
+            .map { String(format: "%02x", $0) }.joined()
         let aliasHistoryDigest = SHA256.hash(data: Data(aliasHistory.utf8)).map { String(format: "%02x", $0) }.joined()
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2384,6 +2387,7 @@ public actor LocalStore {
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             publicationDigest == "bd22eaa25fb442fabfa37be9d3ee4dba81bb0f71135b429c2c154efa3bd94ead",
+            calendarGraphGrantDigest == "6866f0d335d6d80de8461b9869aac2b74fdd46f1aba6621340fb13e35475c332",
             aliasHistoryDigest == "9e8e84d97cae11dd3424044bf6ccdb8e8d5582ce0bbe4aa87a1ca9fe043a63f8",
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
@@ -2557,6 +2561,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v29-graph-alias") { db in
                 try db.execute(sql: aliasHistory)
+            }
+            migrator.registerMigration("v30-calendar-graph-grant") { db in
+                try db.execute(sql: calendarGraphGrant)
             }
         }
         return migrator

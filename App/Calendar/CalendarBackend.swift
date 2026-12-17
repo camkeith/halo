@@ -21,15 +21,6 @@ nonisolated protocol CalendarBackend: AnyObject, Sendable {
     @MainActor func observeChanges(_ onChange: @escaping @MainActor () -> Void) -> any CalendarChangeObservation
 }
 
-nonisolated struct CalendarGraphScope: Hashable, Sendable {
-    let sourceID: String
-    let calendarID: String
-
-    var isValid: Bool {
-        [sourceID, calendarID].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    }
-}
-
 /// A separate capability so the graph cannot accidentally request a full event or participant details.
 nonisolated protocol CalendarGraphBackend: CalendarBackend {
     func graphRecords(in interval: DateInterval, scope: CalendarGraphScope, check: () throws -> Void) throws

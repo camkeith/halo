@@ -29,3 +29,4 @@ f42e4bc3715c36d6a048b143c1b0ffefa538062cbe3029b33e14934a24eeceab  Packages/HaloD
 9aa27069b83522dcd093e3b4d59e0d8d899b6de6c385e39de063a20795294e67  Packages/HaloData/Sources/HaloData/Migrations/v27-graph-meeting-work.sql
 bd22eaa25fb442fabfa37be9d3ee4dba81bb0f71135b429c2c154efa3bd94ead  Packages/HaloData/Sources/HaloData/Migrations/v28-dictation-publication.sql
 9e8e84d97cae11dd3424044bf6ccdb8e8d5582ce0bbe4aa87a1ca9fe043a63f8  Packages/HaloData/Sources/HaloData/Migrations/v29-graph-alias.sql
+6866f0d335d6d80de8461b9869aac2b74fdd46f1aba6621340fb13e35475c332  Packages/HaloData/Sources/HaloData/Migrations/v30-calendar-graph-grant.sql

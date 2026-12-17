@@ -36,6 +36,7 @@ import Testing
         let expectedMigrations = [
             "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
             "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication", "v29-graph-alias",
+            "v30-calendar-graph-grant",
         ]
         for pass in 0...2 {
             let store = fixture.store()
