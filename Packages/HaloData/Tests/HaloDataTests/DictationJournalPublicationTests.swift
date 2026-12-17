@@ -24,6 +24,8 @@
             let recording = try await journal.read {
                 try #require(try String.fetchOne($0, sql: "SELECT id FROM recording"))
             }
+            let path = try await journal.read { try String.fetchOne($0, sql: "SELECT relative_path FROM recording") }
+            #expect(path == "PendingDictationAudio/\(recording).haloaudio")
             var fields = textFields("Shivon peregrine")
             fields.cleanedText = "Siobhan peregrine"
             fields.replacements = [replacement]
@@ -53,6 +55,9 @@
             try await store.withDatabase { db throws -> Void in
                 #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation_publication") == 0)
                 #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM recording") == 1)
+                #expect(
+                    try String.fetchOne(db, sql: "SELECT relative_path FROM recording")
+                        == "Audio/\(recording).haloaudio")
             }
             let journal = try #require(await store.dictationJournalDatabase)
             try await journal.read { db throws -> Void in
@@ -63,7 +68,7 @@
             }
         }
 
-        @Test func committedDeletionHidesRetainedJournalCopyAndOldJobCannotCrossReopen() async throws {
+        @Test func deletionWaitsForRetirementAndOldJobCannotCrossReopen() async throws {
             let fixture = StoreFixture()
             defer { fixture.remove() }
             let store = fixture.store()
@@ -71,13 +76,101 @@
             let job = try #require(await store.historyPublication(id: id))
             await store.observePublication { if $0 == .afterCommit { throw StoreError.diskFull } }
             await #expect(throws: StoreError.diskFull) { try await job() }
+            await #expect(throws: StoreError.diskFull) { try await store.deleteDictation(id: id) }
+            #expect(try await store.historyDictation(id: id, verifyingRetryAudio: false) != nil)
+            await store.observePublication(nil)
             try await store.deleteDictation(id: id)
             #expect(try await store.historyDictation(id: id, verifyingRetryAudio: false) == nil)
-            await store.observePublication(nil)
             await store.close()
             try await store.openJournalFixture()
             await #expect(throws: StoreError.notOpen) { try await job() }
             #expect(try await store.historyDictation(id: id, verifyingRetryAudio: false) == nil)
+            await store.close()
+        }
+
+        enum Maintenance: CaseIterable, Sendable { case discard, deleteAll, trash, audioExpiry }
+
+        @Test(arguments: Maintenance.allCases)
+        func maintenanceReconcilesAfterTheAudioRename(action: Maintenance) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let journal = try #require(await store.dictationJournalDatabase)
+            let wrapped = try await journal.read { db in
+                try #require(try Data.fetchOne(db, sql: "SELECT wrapped_file_key FROM recording"))
+            }
+            let marker = Data("Siobhan peregrine".utf8)
+            let before = try await journal.read { db in
+                try Data.fetchAll(db, sql: "SELECT data FROM sqlite_dbpage WHERE schema = 'main'")
+            }
+            #expect(contains(wrapped, in: before) && contains(marker, in: before))
+            await store.observePublication { if $0 == .afterRename { throw StoreError.diskFull } }
+            await #expect(throws: StoreError.diskFull) { try await store.publishDictation(id: id) }
+            await store.observePublication(nil)
+            #expect(try await store.readSamples(recordingID: recording) == sineSamples(32_000))
+            let live = UUID()
+            try await beginJournal(store, id: live, at: at)
+            try await appendInChunks(store, id: live, samples: sineSamples(16_000))
+            let liveID = LocalStore.key(live)
+            let livePath = try await journal.read { db in
+                try #require(
+                    try String.fetchOne(
+                        db, sql: "SELECT relative_path FROM recording WHERE subject_id = ?",
+                        arguments: [liveID]))
+            }
+            switch action {
+            case .discard: try await store.discardDictation(id: session)
+            case .deleteAll: #expect(try await store.deleteAllDictations() == [id])
+            case .trash:
+                #expect(try await store.trashAllDictations(at: at)?.count == 1)
+                #expect(try await store.trashRows().map(\.id) == [id])
+                try await store.emptyTrash()
+            case .audioExpiry:
+                try await store.applyDictationRetention(
+                    keepSeconds: nil, audioSeconds: 0, untilTranscribed: false, at: at)
+            }
+            let files = FileManager.default
+            for directory in ["PendingDictationAudio", "Audio"] {
+                #expect(
+                    !files.fileExists(atPath: fixture.root.appending(path: "\(directory)/\(recording).haloaudio").path))
+            }
+            #expect(files.fileExists(atPath: fixture.root.appending(path: livePath).path))
+            #expect(try await store.historyDictation(id: liveID, verifyingRetryAudio: false) != nil)
+            let sidePages = try await journal.read { db in
+                try Data.fetchAll(db, sql: "SELECT data FROM sqlite_dbpage WHERE schema = 'main'")
+            }
+            #expect(!contains(wrapped, in: sidePages) && !contains(marker, in: sidePages))
+            let primaryPages = try await decryptedPages(store)
+            #expect(!contains(wrapped, in: primaryPages))
+            #expect(contains(marker, in: primaryPages) == (action == .audioExpiry))
+            let wal = URL(filePath: fixture.databaseURL.path + "-wal")
+            #expect(((try? wal.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) == 0)
+            #expect(
+                !files.fileExists(
+                    atPath: fixture.root.appending(path: DictationJournalDatabase.filename + "-journal").path))
+            try await store.discardDictation(id: live)
+            await store.close()
+            try await store.openJournalFixture()
+            let retained = try await store.dictation(id: id)
+            #expect((retained != nil) == (action == .audioExpiry))
+            #expect(retained?.recordingID == nil)
+            await store.close()
+        }
+
+        @Test func emptyTrashTruncatesTheWalForATextOnlyJournal() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            _ = try await stage(store, samples: 0)
+            #expect(try await store.trashAllDictations(at: at)?.count == 1)
+            try await store.emptyTrash()
+            let wal = URL(filePath: fixture.databaseURL.path + "-wal")
+            #expect(((try? wal.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) == 0)
+            #expect(!contains(Data("Siobhan peregrine".utf8), in: try await decryptedPages(store)))
+            await store.close()
+            try await store.openJournalFixture()
+            #expect(try await store.search(.dictation, query: "peregrine").isEmpty)
             await store.close()
         }
 
@@ -157,7 +250,7 @@
                     await #expect(throws: StoreError.invalidJournal) { try await store.openJournalFixture() }
                     #expect(
                         FileManager.default.fileExists(
-                            atPath: fixture.root.appending(path: "Audio/\(recording).haloaudio").path))
+                            atPath: fixture.root.appending(path: "PendingDictationAudio/\(recording).haloaudio").path))
                 }
             }
         }
@@ -219,7 +312,7 @@
             let samples = sineSamples(tail == .unwritten ? 300 : 48_000)
             try await appendInChunks(store, id: session, samples: samples)
             await store.close()
-            let staging = fixture.root.appending(path: "Staging/\(recording).haloaudio")
+            let staging = fixture.root.appending(path: "PendingDictationAudio/\(recording).haloaudio")
             let end = AudioFile.headerLength + AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
             switch tail {
             case .unwritten: break
@@ -309,6 +402,30 @@
             await store.close()
         }
 
+        @Test func handoffRequiresOneValidCopy() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let source = fixture.root.appending(path: "PendingDictationAudio/\(recording).haloaudio")
+            let destination = fixture.root.appending(path: "Audio/\(recording).haloaudio")
+            let saved = fixture.root.appending(path: "saved")
+            let files = FileManager.default
+            try files.copyItem(at: source, to: destination)
+            await #expect(throws: StoreError.invalidJournal) { try await store.publishDictation(id: id) }
+            #expect(try Data(contentsOf: source) == Data(contentsOf: destination))
+            try files.removeItem(at: destination)
+            try files.moveItem(at: source, to: saved)
+            await #expect(throws: StoreError.invalidAudio) { try await store.publishDictation(id: id) }
+            try files.createSymbolicLink(at: destination, withDestinationURL: saved)
+            await #expect(throws: StoreError.invalidPath) { try await store.publishDictation(id: id) }
+            try files.removeItem(at: destination)
+            try files.moveItem(at: saved, to: source)
+            try await store.publishDictation(id: id)
+            try await verify(store, recording: recording)
+            await store.close()
+        }
+
         private struct Child: Codable {
             let root: URL
             let database: Data
@@ -361,6 +478,12 @@
                 try pipe.fileHandleForWriting.close()
                 child.waitUntilExit()
                 try #require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL)
+                let moved = [.afterRename, .afterPathCommit, .afterReceipt].contains(step)
+                for folder in ["PendingDictationAudio", "Audio", "Staging"] {
+                    let path = fixture.root.appending(path: "\(folder)/\(recording).haloaudio")
+                    let expected = folder == (moved ? "Audio" : "PendingDictationAudio")
+                    #expect(FileManager.default.fileExists(atPath: path.path) == expected)
+                }
                 for _ in 0..<2 {
                     try await store.openJournalFixture()
                     try await verify(store, recording: recording)

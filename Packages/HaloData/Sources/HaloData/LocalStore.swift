@@ -774,6 +774,7 @@ public actor LocalStore {
     public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
         let handlers = derivedHandlers
         return try await exclusiveWithGraphWithdrawal {
+            try await self.reconcileDictationJournals()
             let ids = try await self.write { db in
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
                 try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
@@ -790,11 +791,9 @@ public actor LocalStore {
                 }
                 return meetings
             }
-            let dictationPaths = try await self.write { db -> [String] in
-                let dictations = try String.fetchAll(
-                    db, sql: "SELECT id FROM dictation WHERE trashed_at IS NOT NULL")
-                guard !dictations.isEmpty else { return [] }
-                return try Self.deleteDictationRows(db, ids: dictations)
+            let dictations = try await self.write { db -> (paths: [String], count: Int) in
+                let ids = try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE trashed_at IS NOT NULL")
+                return (try Self.deleteDictationRows(db, ids: ids), ids.count)
             }
             var chats: [String] = []
             var paths: [String] = []
@@ -809,7 +808,7 @@ public actor LocalStore {
             let personalization = try await self.write { db in
                 try PersonalizationTrash.purgeAll(db, cutoff: nil)
             }
-            if !ids.isEmpty || !meetings.isEmpty || !dictationPaths.isEmpty || personalization > 0 {
+            if !ids.isEmpty || !meetings.isEmpty || dictations.count > 0 || personalization > 0 {
                 // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
                 // wait for the sweep.
                 do {
@@ -823,7 +822,7 @@ public actor LocalStore {
             // Like Delete Immediately, a cleanup failure after the commit is deferred, not reported as a refusal.
             await self.finishCommittedAskPurge(paths)
             if !meetings.isEmpty { try await self.finishMeetingPurgesAfterTruncate() }
-            for path in dictationPaths {
+            for path in dictations.paths {
                 try self.removeRelative(path)
             }
             // The purged notes' attachment files (add-notes-editor D12). The sweep never touches Ask's files.
@@ -864,12 +863,14 @@ public actor LocalStore {
         id: String, onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
     ) async throws {
         try await exclusive {
+            try await self.reconcileDictationJournals(ids: [id])
             try await self.deleteDictationNow(id: id, includingRecording: false, onCommit: onCommit)
         }
     }
 
     public func deleteRecording(id: String) async throws {
         try await exclusive {
+            try await self.reconcileDictationJournals(recordingID: id)
             try await self.invalidateMeetingPlayback(
                 sql: "SELECT subject_id FROM recording WHERE subject_kind = 'meeting' AND id = ?", arguments: [id])
             try await self.deleteRecordingNow(id: id)
@@ -1547,6 +1548,7 @@ public actor LocalStore {
     /// Erases trashed dictations (one, or all with nil) with their audio: one transaction, a full WAL truncate, then
     /// the files. Returns how many it erased; with none it writes nothing.
     func eraseTrashedDictationsNow(only id: String?) async throws -> Int {
+        try await reconcileDictationJournals(ids: id.map { [$0] })
         let filter = id == nil ? "" : " AND id = ?"
         let arguments: StatementArguments = id.map { [$0] } ?? []
         let (paths, count) = try await write { db -> ([String], Int) in
@@ -1900,10 +1902,17 @@ public actor LocalStore {
         let row: (path: String, wrapped: Data, subject: String)?
         if let journal { row = try await journal.read(lookup) } else { row = try await read(lookup) }
         guard let row else { throw StoreError.invalidAudio }
+        var path = row.path
+        if journal == nil, row.subject == SubjectKind.dictation.rawValue,
+            path == "PendingDictationAudio/\(recordingID).haloaudio", !recordingFileExists(path)
+        {
+            // The published row can outlive the durable rename before its path update commits.
+            path = "Audio/\(recordingID).haloaudio"
+        }
         var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
         defer { fileKey.resetBytes(in: 0..<fileKey.count) }
         return try body(
-            try fileURL(row.path), SymmetricKey(data: fileKey),
+            try fileURL(path), SymmetricKey(data: fileKey),
             row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation)
     }
 
@@ -1926,8 +1935,9 @@ public actor LocalStore {
     /// Trash is erased when its own window ends or 30 days after it was trashed (add-trash-everywhere D4). A
     /// dictation recording now, a journaling meeting and their journals are never touched; a stale `recording`
     /// dictation row expires like any other (#176).
-    func retainNow(at instant: Date) async throws {
+    func retainNow(at instant: Date, reconciled: Bool = false) async throws {
         guard pool != nil else { throw StoreError.notOpen }
+        if !reconciled { try await reconcileDictationJournals(includeStale: true) }
         let stamp = StoreTime.string(from: instant)
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let purgesGraphSources = try await read { db in
@@ -2031,6 +2041,7 @@ public actor LocalStore {
         for path in paths {
             try removeRelative(path)
         }
+        if let journal = dictationJournalDatabase { try await sweepRecordingFiles(journal: journal) }
         try await sweepAttachmentFiles()
         try removePurgedAskAttachments(askPaths)
         if askDeleteCleanupPending {
@@ -2099,7 +2110,12 @@ public actor LocalStore {
             let journal =
                 independentJournalFixture
                 ? try DictationJournalDatabase(root: root, databaseKey: keyDB, lease: relocationWriterLease) : nil
-            if let journal { try await replayDictationJournal(journal) }
+            if let journal {
+                try preparePendingAudio()
+                try await replayDictationJournal(journal)
+            }
+        #else
+            let journal: DictationJournalDatabase? = nil
         #endif
         try await repairRecordingPaths()
         if let keys {
@@ -2121,8 +2137,7 @@ public actor LocalStore {
         try await requireFullTruncate()
         // Unlink only after the truncate. A committed delete whose checkpoint did not finish
         // can still hold a wrapped file key in a freed page or the WAL.
-        try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
-        try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
+        try await sweepRecordingFiles(journal: journal)
         try await sweepAttachmentFiles()
         if includesAsk { try await sweepAttachments() }
         let version = try await read { db in
@@ -2632,6 +2647,7 @@ public actor LocalStore {
                     !self.fileManager.fileExists(atPath: path),
                     try await self.read({ db in try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation") }) == 0
                 else { throw StoreError.invalidJournal }
+                try self.preparePendingAudio()
                 self.dictationJournalDatabase = try DictationJournalDatabase(
                     root: self.root, databaseKey: key, lease: self.relocationWriterLease)
                 self.independentJournalFixture = true
@@ -2898,16 +2914,40 @@ public actor LocalStore {
         }
     }
 
-    /// Unlinks files no recording names. A file named after a known recording is kept wherever it lies, so a
-    /// recovery that moved a file but failed to commit its new path keeps it for the next launch's repair.
-    private func deleteUnreferenced(directory: URL, prefix: String) async throws {
-        let (paths, ids) = try await read { db in
+    /// Called under primary admission, after the full checkpoint. Inventory files first: a
+    /// new recording staged after this point can never be considered an orphan. A begin that
+    /// has staged its header but not committed its row must finish before the journal read.
+    private func sweepRecordingFiles(journal: DictationJournalDatabase?) async throws {
+        let staging = try fileManager.contentsOfDirectory(at: stagingURL, includingPropertiesForKeys: nil)
+        let audio = try fileManager.contentsOfDirectory(at: audioURL, includingPropertiesForKeys: nil)
+        let pending =
+            journal == nil
+            ? [] : try fileManager.contentsOfDirectory(at: pendingAudioURL, includingPropertiesForKeys: nil)
+        @Sendable func references(_ db: Database) throws -> (Set<String>, Set<String>) {
             (
                 try String.fetchSet(db, sql: "SELECT relative_path FROM recording"),
                 try String.fetchSet(db, sql: "SELECT id FROM recording")
             )
         }
-        let children = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        var (paths, ids) = try await read(references)
+        if let journal {
+            let side: (Set<String>, Set<String>)
+            if dictationJournalDatabase === journal {
+                side = try await journalExclusive("audioInventory") { try await journal.read(references) }
+            } else {
+                // Startup has not admitted journal sessions.
+                side = try await journal.read(references)
+            }
+            paths.formUnion(side.0)
+            ids.formUnion(side.1)
+        }
+        try deleteUnreferenced(staging, prefix: "Staging", paths: paths, ids: ids)
+        try deleteUnreferenced(audio, prefix: "Audio", paths: paths, ids: ids)
+        try deleteUnreferenced(pending, prefix: "PendingDictationAudio", paths: paths, ids: ids)
+    }
+
+    /// Protect both locations when a move landed before the path update.
+    private func deleteUnreferenced(_ children: [URL], prefix: String, paths: Set<String>, ids: Set<String>) throws {
         for child in children {
             let relative = "\(prefix)/\(child.lastPathComponent)"
             let name = child.lastPathComponent
@@ -2923,7 +2963,11 @@ public actor LocalStore {
                         continue
                     }
                 }
-                try fileManager.removeItem(at: child)
+                do {
+                    try fileManager.removeItem(at: child)
+                } catch CocoaError.fileNoSuchFile {
+                    // A concurrent finish or discard moved or unlinked this candidate.
+                }
             }
         }
     }
