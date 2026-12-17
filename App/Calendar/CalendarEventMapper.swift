@@ -37,6 +37,44 @@ nonisolated enum CalendarEventMapper {
             isFloatingOrAllDay: fields.isAllDay || fields.timeZone == nil, fetchZone: fetchZone)
     }
 
+    /// The graph groups occurrences by a provider item in one account and calendar. An external identifier
+    /// alone cannot prove continuity after a provider changes its local item identifier.
+    struct GraphIdentity: Hashable, Sendable {
+        struct EventID: Hashable, Sendable {
+            let sourceID: String
+            let calendarID: String
+            let itemID: String
+        }
+
+        let event: EventID
+        let instance: OccurrenceKey.Instance
+
+        /// Resolve a link only when one record in the provider's scoped result proves this identity.
+        func uniqueMatch(in records: [EventKitEventFields], calendar: CalendarInfo) -> EventKitEventFields? {
+            var match: EventKitEventFields?
+            for record in records where CalendarEventMapper.graphIdentity(record, calendar: calendar) == self {
+                guard match == nil else { return nil }
+                match = record
+            }
+            return match
+        }
+    }
+
+    /// Keep the original instant even for floating events. The grid's wall-clock and start fallbacks are lossy.
+    static func graphIdentity(_ fields: EventKitEventFields, calendar: CalendarInfo) -> GraphIdentity? {
+        guard calendar.id == fields.calendarID,
+            [calendar.sourceID, calendar.id, fields.itemID].allSatisfy({
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            })
+        else { return nil }
+        let event = GraphIdentity.EventID(sourceID: calendar.sourceID, calendarID: calendar.id, itemID: fields.itemID)
+        guard fields.hasRecurrenceRules || fields.isDetached else {
+            return GraphIdentity(event: event, instance: .single)
+        }
+        guard let original = fields.occurrenceDate else { return nil }
+        return GraphIdentity(event: event, instance: .occurrence(original))
+    }
+
     /// One occurrence. A light read skips the participant summary and notes. The notes are used only to find the
     /// call link and are not kept (review E8).
     static func occurrence(
