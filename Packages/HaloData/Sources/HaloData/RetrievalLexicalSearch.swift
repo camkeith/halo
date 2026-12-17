@@ -37,6 +37,24 @@ struct RetrievalPassage: Sendable {
         fileprivate let sourceID: String
         fileprivate let revision: String
         fileprivate let liveRevision: Int
+
+        var indexedID: Int64 { id }
+
+        var selectedFolders: Set<String>? {
+            if case .folders(let folders) = query.notes { return folders }
+            return nil
+        }
+
+        func belongs(to session: UUID) -> Bool { self.session == session }
+
+        func resolve(in db: Database) throws -> RetrievalPassage? {
+            guard let plan = try RetrievalLexicalPlan(query), let row = try plan.rows(in: db, id: id, limit: 1).first,
+                row["source_id"] as String == sourceID,
+                row["revision"] as String == revision,
+                row["live_revision"] as Int == liveRevision
+            else { return nil }
+            return try plan.passage(in: db, row: row, session: session)
+        }
     }
 
     struct Anchor: Sendable {
@@ -47,6 +65,7 @@ struct RetrievalPassage: Sendable {
 
         let location: Location
         let time: GraphEvidenceTime
+        let indexOffset: Int
         let sourceRange: Range<Int>
         let passageRange: Range<Int>
     }
@@ -55,6 +74,7 @@ struct RetrievalPassage: Sendable {
     let kind: SearchScope
     let sourceID: String
     let version: String
+    let meetingGeneration: Int?
     let title: String?
     let validFrom: Date
     let validUntil: Date?
@@ -101,17 +121,8 @@ extension LocalStore {
 
     /// Recheck the same scope, visibility and span against the live source before showing or using a quote.
     func revalidateRetrievalCitation(_ citation: RetrievalPassage.Citation) async throws -> RetrievalPassage? {
-        guard citation.session == vaultExportSession, let plan = try RetrievalLexicalPlan(citation.query) else {
-            return nil
-        }
-        let result = try await read { db -> RetrievalPassage? in
-            guard let row = try plan.rows(in: db, id: citation.id, limit: 1).first,
-                row["source_id"] as String == citation.sourceID,
-                row["revision"] as String == citation.revision,
-                row["live_revision"] as Int == citation.liveRevision
-            else { return nil }
-            return try plan.passage(in: db, row: row, session: citation.session)
-        }
+        guard citation.belongs(to: vaultExportSession) else { return nil }
+        let result = try await read { db in try citation.resolve(in: db) }
         try Task.checkCancellation()
         return citation.session == vaultExportSession ? result : nil
     }
@@ -283,7 +294,7 @@ private struct RetrievalLexicalPlan: Sendable {
             text += body.substring(with: NSRange(location: startInBody, length: length))
             anchors.append(
                 .init(
-                    location: try Self.location(span), time: time,
+                    location: try Self.location(span), time: time, indexOffset: startInBody,
                     sourceRange: startInSource..<(startInSource + length),
                     passageRange: outputEnd..<(outputEnd + length)))
             outputEnd += length
@@ -303,7 +314,8 @@ private struct RetrievalLexicalPlan: Sendable {
             citation: .init(
                 session: session, query: query, id: id, sourceID: sourceID, revision: revision,
                 liveRevision: row["live_revision"]),
-            kind: kind, sourceID: sourceID, version: revision, title: row["title"],
+            kind: kind, sourceID: sourceID, version: revision,
+            meetingGeneration: kind == .meeting ? (row["generation"] as Int) : nil, title: row["title"],
             validFrom: validFrom, validUntil: validUntil,
             text: text, taint: taint, anchors: anchors)
     }

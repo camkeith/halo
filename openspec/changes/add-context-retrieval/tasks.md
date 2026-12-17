@@ -37,7 +37,8 @@
 ## 4. Connect user surfaces
 
 - [ ] 4.1 Connect Ask, Quick Ask and read-only `search_memory` to paged, budgeted results. Extend AskRetriever and citation-opening tests for current-chat exclusion, selected folders, attachment limits, exact spans, preserved maximum taint across mixed passages and summaries, version labels, removed sources and rejection of citation IDs outside the turn.
-  - The store returns exact UTF-16 source ranges and provenance. Ephemeral citations recheck the original scope, library session, live revision and retained time bounds. Persisted turn ownership, eviction of stored and in-flight reply text, and consumer wiring remain open.
+  - The store returns exact UTF-16 source ranges and provenance. Ephemeral citations recheck the original scope, library session, live revision and retained time bounds. The v25 migration binds indexed inputs and numbered citations to their reply, including clipped spans and original folder scope. Branches and follow-up prompts retain input dependencies. Erasure clears stored reply text and affected excerpts and uses the existing live erasure observation. The 111-test run exercised reply ownership, registration races, folder moves, history removal, Vault Forget and retranscription. App admission, live preview verification for the indexed path, and citation navigation to the exact retained source remain open.
+  - The hosted Ask runner and citation opening regression run passed all 35 tests with no skips. This verifies existing app behavior against v25. The indexed path is exercised by the package suites.
 - [ ] 4.2 Add Related notes and earlier-version controls. Verify loading, empty, cancellation and unavailable states, source navigation, keyboard order, VoiceOver and light/dark window captures. Update product, design, privacy and bundled documentation and run `make docs-check` and legal-copy checks.
 
 ## 5. Acceptance

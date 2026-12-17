@@ -63,6 +63,7 @@ import Testing
                 "v20-context-retrieval", "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
                 "v23-knowledge-graph",
                 "v24-retrieval-projection",
+                "v25-ask-retrieval-lineage",
             ]
             #expect(try await store.migrationIdentifiers() == previous + appended)
             #expect(try await store.noteVersionID(id: note) == version)

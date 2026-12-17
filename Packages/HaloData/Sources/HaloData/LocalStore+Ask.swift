@@ -4,7 +4,7 @@ import GRDB
 import HaloCore
 import Synchronization
 
-/// A meeting used by this Ask reply was redacted or erased.
+/// An admitted input to this Ask reply was invalidated. The name preserves the original meeting error API.
 public enum AskMeetingInputError: Error, Equatable {
     case erased
 }
@@ -272,6 +272,7 @@ extension LocalStore {
                                 """, arguments: [previous.id, previous.text, previous.state.rawValue]) == true
                     else { throw StoreError.conflict }
                     try AskStore.copyMeetingInputs(db, from: previous.id, to: replyID)
+                    try AskRetrievalBindings.copyInputs(db, from: previous.id, to: replyID)
                 }
             }
         }
@@ -324,6 +325,7 @@ extension LocalStore {
                             """,
                         arguments: [id])
                 else { throw StoreError.invalidChat }
+                let committedSources = try AskRetrievalBindings.checkedSources(db, replyID: id, sources: sources)
                 try db.execute(
                     sql: """
                         UPDATE ask_reply
@@ -339,9 +341,10 @@ extension LocalStore {
                 )
                 guard db.changesCount == 1 else { throw StoreError.invalidChat }
                 try db.execute(sql: "DELETE FROM ask_source WHERE reply_id = ?", arguments: [id])
-                for source in sources {
-                    try AskStore.insertSource(db, replyID: id, AskStore.checkedSource(db, source))
+                for source in committedSources {
+                    try AskStore.insertSource(db, replyID: id, source)
                 }
+                try AskRetrievalBindings.pruneUncited(db, replyID: id)
                 try db.execute(
                     sql: """
                         UPDATE ask_conversation SET updated_at = max(updated_at, ?),
@@ -1205,6 +1208,15 @@ enum AskStore {
             ])
     }
 
+    static func source(_ row: Row) -> AskSourceRecord {
+        let date: String? = row["item_date"]
+        return AskSourceRecord(
+            number: row["number"], kind: row["kind"], itemID: row["item_id"], spanStart: row["span_start"],
+            spanEnd: row["span_end"], excerpt: row["excerpt"], excerptRemoved: (row["excerpt_removed"] as Int) == 1,
+            title: row["title"], itemDate: date.flatMap(StoreTime.date(from:)),
+            meetingGeneration: row["meeting_generation"])
+    }
+
     /// Copies a reply and its sources with a new id. The branch has no run, so an active reply is copied as stopped.
     static func copyReply(_ db: Database, fromVersionID: String, toVersionID: String, branchedAt: String) throws {
         guard
@@ -1237,6 +1249,8 @@ enum AskStore {
                 """,
             arguments: [copyID, replyID])
         try copyMeetingInputs(db, from: replyID, to: copyID)
+        try AskRetrievalBindings.copyInputs(db, from: replyID, to: copyID)
+        try AskRetrievalBindings.copyCitations(db, from: replyID, to: copyID)
     }
 
     /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references
@@ -1395,7 +1409,8 @@ enum AskStore {
         for row in try Row.fetchAll(
             db,
             sql: """
-                SELECT ask_source.* FROM ask_source
+                SELECT ask_source.*, b.number AS retrieval_number FROM ask_source
+                LEFT JOIN ask_retrieval_citation b ON b.reply_id = ask_source.reply_id AND b.number = ask_source.number
                 JOIN ask_reply ON ask_reply.id = ask_source.reply_id
                 JOIN ask_version ON ask_version.id = ask_reply.version_id
                 JOIN ask_turn ON ask_turn.id = ask_version.turn_id
@@ -1404,14 +1419,15 @@ enum AskStore {
                 """,
             arguments: [conversationID])
         {
-            let removed: Int = row["excerpt_removed"]
-            let date: String? = row["item_date"]
-            sources[row["reply_id"], default: []].append(
-                AskSourceRecord(
-                    number: row["number"], kind: row["kind"], itemID: row["item_id"], spanStart: row["span_start"],
-                    spanEnd: row["span_end"], excerpt: row["excerpt"], excerptRemoved: removed == 1,
-                    title: row["title"], itemDate: date.flatMap(StoreTime.date(from:)),
-                    meetingGeneration: row["meeting_generation"]))
+            let replyID: String = row["reply_id"]
+            var source = Self.source(row)
+            if let number: Int = row["retrieval_number"],
+                try AskRetrievalBindings.citation(db, replyID: replyID, number: number) == nil
+            {
+                source = AskSourceRecord(
+                    number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
+            }
+            sources[replyID, default: []].append(source)
         }
         var details: [String: AskReplyDetails] = [:]
         for row in try Row.fetchAll(

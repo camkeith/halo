@@ -2183,6 +2183,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let askRetrievalLineage = try migrationSQL(name: "v25-ask-retrieval-lineage")
         let retrievalProjection = try migrationSQL(name: "v24-retrieval-projection")
         let graph = try migrationSQL(name: "v23-knowledge-graph")
         let noteRevisions = try migrationSQL(name: "v22-note-retrieval-revisions")
@@ -2209,6 +2210,8 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let askRetrievalDigest = SHA256.hash(data: Data(askRetrievalLineage.utf8))
+            .map { String(format: "%02x", $0) }.joined()
         let projectionDigest = SHA256.hash(data: Data(retrievalProjection.utf8))
             .map { String(format: "%02x", $0) }.joined()
         let graphDigest = SHA256.hash(data: Data(graph.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2236,6 +2239,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            askRetrievalDigest == "dd616e5367f63cb651b27184c1aec481634990d23148c939b789db6fcda5bcca",
             projectionDigest == "fe6e38d63808caeb73649fa982c90a0c61a123b3c7d3195ff88eb98a7b448c7b",
             graphDigest == "41d111508957d74e884b2205ce670eb2b561c2dc2a352d6c5825724c8652e1a1",
             noteRevisionsDigest == "9f18514c2cad3f7618b4136638e73b83236b1d367e24022f303b8b8d94625ef6",
@@ -2384,6 +2388,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v24-retrieval-projection") { db in
                 try db.execute(sql: retrievalProjection)
+            }
+            migrator.registerMigration("v25-ask-retrieval-lineage") { db in
+                try db.execute(sql: askRetrievalLineage)
             }
         }
         return migrator

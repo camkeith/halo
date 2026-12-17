@@ -37,7 +37,8 @@ import Testing
             let store = fixture.store()
             try await store.open()
             let applied = try await store.migrationIdentifiers()
-            #expect(applied.suffix(2) == ["v23-knowledge-graph", "v24-retrieval-projection"])
+            #expect(
+                applied.suffix(3) == ["v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage"])
             try await store.withWrite { db in
                 let link = "SELECT dst_key FROM edge JOIN edge_evidence ON edge.id=edge_id WHERE edge_evidence.id='ev'"
                 #expect(try String.fetchOne(db, sql: link) == "ghost:target")
