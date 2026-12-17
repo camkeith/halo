@@ -512,13 +512,15 @@ enum ChangeJournal {
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
                 isChatTombstone: state == .tombstone && isChatSet)
         }
-        if objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
+        let relationship = objects?.contains { $0.kind == GraphRelationshipJournal.objectKind } == true
+        if relationship || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
             guard
                 let stamp = graphCreatedAt
                     ?? StoreTime.date(from: createdAt).map({
                         StoreTime.retrievalStamp(from: $0)
                     })
             else { throw StoreError.invalidJournal }
+            if relationship { return try GraphRelationshipJournal.undo(db, set: changeSetID, stamp: stamp) }
             return try GraphIdentityJournal.undo(db, set: changeSetID, stamp: stamp)
         }
         if try MeetingJournal.isMeetingSet(db, changeSetID: changeSetID) {
@@ -1461,6 +1463,8 @@ public enum ChangeMessage {
         case "restored-chat": "Put Back Chat"
         case "renamed-chat": "Rename Chat"
         case "branched-chat": "Branch into New Chat"
+        case "graph.relationship.create": "Add Workplace"
+        case "graph.relationship.end": "End Workplace"
         case "graph.identity.create": "Add Person or Company"
         case "graph.identity.rename": "Rename Person or Company"
         case "graph.identity.trash": "Move Person or Company to Trash"
@@ -1559,6 +1563,9 @@ public enum ChangeMessage {
         case "renamed-chat": "Renamed a chat"
         case "branched-chat": "Branched a chat into a new chat"
         case "undone-chat": "Undid a chat change"
+        case "graph.relationship.create": "Added a workplace"
+        case "graph.relationship.end": "Ended a workplace"
+        case "graph.relationship.undo": "Undid a workplace change"
         case "graph.identity.create": "Added a person or company"
         case "graph.identity.rename": "Renamed a person or company"
         case "graph.identity.trash": "Moved a person or company to Trash"

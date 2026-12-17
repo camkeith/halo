@@ -198,16 +198,36 @@ enum GraphLifecycle {
                 DELETE FROM edge WHERE id IN (SELECT value FROM json_each(?))
                     OR (id IN (SELECT value FROM json_each(?))
                         AND NOT EXISTS (SELECT 1 FROM edge_evidence ev WHERE ev.edge_id=edge.id))
-                    RETURNING layer,change_set_id
+                    RETURNING id,layer,change_set_id
                 """, arguments: [endpoints, edges])
         changeIDs.formUnion(
             removedEdges.compactMap { ($0["layer"] as String) == "E" ? $0["change_set_id"] as String? : nil })
+        let relationships = removedEdges.compactMap { ($0["layer"] as String) == "E" ? $0["id"] as String? : nil }
+        if !relationships.isEmpty {
+            let ids = try json(relationships)
+            changeIDs.formUnion(
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT change_set_id FROM change_field
+                        WHERE object_kind=? AND object_id IN (SELECT value FROM json_each(?))
+                        """, arguments: [GraphRelationshipJournal.objectKind, ids]))
+        }
         try tombstone(db, ids: changeIDs)
 
         try db.execute(sql: "DELETE FROM entity WHERE id IN (SELECT value FROM json_each(?))", arguments: [entityIDs])
         try db.execute(
             sql: "DELETE FROM graph_node WHERE key IN (SELECT value FROM json_each(?))", arguments: [entityNodes])
         try pruneLineages(db, ids: lineages)
+        if !relationships.isEmpty {
+            try db.execute(
+                sql: """
+                        DELETE FROM graph_membership WHERE kind='owner' AND scope='owner'
+                          AND occurrence=source_id AND source_id IN (SELECT value FROM json_each(?))
+                          AND NOT EXISTS (SELECT 1 FROM graph_lineage WHERE primary_member=graph_membership.id)
+                          AND NOT EXISTS (SELECT 1 FROM graph_dependency WHERE member_id=graph_membership.id)
+                    """, arguments: [try json(relationships)])
+        }
         try db.execute(
             sql: "DELETE FROM graph_membership WHERE id IN (SELECT value FROM json_each(?))", arguments: [memberIDs])
         return !members.isEmpty

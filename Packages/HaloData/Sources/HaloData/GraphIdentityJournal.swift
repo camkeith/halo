@@ -252,6 +252,17 @@ enum GraphIdentityJournal {
         try GraphLifecycle.removeOwner(db, id: owner.id, member: owner.member)
     }
 
+    static func endpointMember(
+        _ db: Database, key: String, kind: GraphOwnerIdentity.Kind, expected: GraphOwnerIdentity? = nil,
+        stamp: String? = nil
+    ) throws -> String? {
+        guard let owner = try owner(db, key: key), owner.kind == kind, owner.state.visible,
+            expected == nil || expected == owner.identity(owner.state),
+            stamp.map({ $0 >= owner.stamp }) != false
+        else { return nil }
+        return owner.member
+    }
+
     static func visibleOwner(_ db: Database, nodeKey: String, asOf instant: Date?) throws -> GraphOwnerIdentity? {
         guard let owner = try owner(db, key: nodeKey), owner.state.visible else { return nil }
         guard let instant else { return owner.identity(owner.state) }
