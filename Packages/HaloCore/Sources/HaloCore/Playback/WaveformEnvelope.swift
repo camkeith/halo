@@ -38,7 +38,6 @@ public struct WaveformEnvelope: Sendable, Equatable {
             pendingCount = 0
         }
         let whole = (samples.count - offset) / Self.samplesPerPeak
-        peaks.reserveCapacity(peaks.count + whole + 1)
         for _ in 0..<whole {
             peaks.append(Self.maximumMagnitude(base + offset, count: Self.samplesPerPeak))
             offset += Self.samplesPerPeak
