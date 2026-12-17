@@ -154,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
         private var graphRendererSpikeWindow: NSWindow?
         private var isGraphRendererSpike = false
+        private var isG0Run = false
     #endif
 
     init(
@@ -218,7 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
                 if SelfTestProbe.runIfRequested() { return }
                 // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
-                if G0Runner.runIfRequested() { return }
+                if G0Runner.runIfRequested() {
+                    isG0Run = true
+                    return
+                }
                 // Debug Meeting audio probe: runs the tap self-probe, writes its verdict to JSON and exits (add-meeting-capture D3).
                 if TapProbeLaunch.runIfRequested() { return }
             #endif
@@ -1566,6 +1570,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         #if DEBUG
+            // The G0 runner owns its only editor. Reopening Halo must never create a competing library window.
+            if isG0Run { return false }
             if isGraphRendererSpike {
                 graphRendererSpikeWindow?.makeKeyAndOrderFront(nil)
                 return true

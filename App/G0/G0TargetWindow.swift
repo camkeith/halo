@@ -55,6 +55,16 @@
             window.makeFirstResponder(textView)
         }
 
+        func trialRefusal() -> G0TargetRefusal? {
+            let result = refusal(frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            if result != nil {
+                let keyWindow = NSApp.keyWindow
+                let key = keyWindow.map { $0 === window ? "target" : "other" } ?? "none"
+                print("g0 target focus key=\(key) visible=\(window.isVisible) miniaturized=\(window.isMiniaturized)")
+            }
+            return result
+        }
+
         /// Why this window cannot take a dictation now, or nil when Halo is the frontmost app, this window is its key
         /// window and the text view has focus (#174). `frontmostPID` is the frontmost app's process id.
         func refusal(frontmostPID: pid_t?) -> G0TargetRefusal? {

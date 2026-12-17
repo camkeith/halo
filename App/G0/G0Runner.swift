@@ -115,7 +115,7 @@
                 try await Self.hold(
                     keys, for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate)
                 ) {
-                    target.refusal(frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                    target.trialRefusal()
                 }
                 let settled = try await Self.nextSettled(&signals)
                 await condition.stop()
@@ -214,7 +214,7 @@
                 try await Self.hold(
                     keys, for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate)
                 ) {
-                    target.refusal(frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                    target.trialRefusal()
                 }
                 let pulse = try await Self.nextVaultPulse(&signals)
                 let settled = ContinuousClock.now
