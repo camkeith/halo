@@ -7,13 +7,19 @@
     import Synchronization
 
     nonisolated final class VaultG0Meter: Sendable {
+        struct WriterWait: Sendable {
+            let stage: StaticString
+            let cause: LocalStore.VaultJournalWait
+            let timeMs: Double
+        }
+
         private struct State {
             var steps: [G0Line.VaultStep] = []
             var counters: [(VaultWorkCounter, Int, Double)] = []
             var exchanges: [Double] = []
             var cleanupMs: [UUID: Int] = [:]
             var writerChecks = 0
-            var writerWaits = 0
+            var writerWaits: [WriterWait] = []
         }
 
         private let start: ContinuousClock.Instant
@@ -39,11 +45,16 @@
             }
         }
 
-        func writer(waited: Bool) {
+        func writer(stage: StaticString, wait: LocalStore.VaultJournalWait?) {
+            let event = wait.map { WriterWait(stage: stage, cause: $0, timeMs: milliseconds(at: .now)) }
             state.withLock { state in
                 state.writerChecks += 1
-                if waited { state.writerWaits += 1 }
+                if let event { state.writerWaits.append(event) }
             }
+        }
+
+        func writerWaits() -> [WriterWait] {
+            state.withLock { $0.writerWaits }
         }
 
         func cleanup(session: UUID, milliseconds: Int?) {
@@ -67,7 +78,7 @@
                     mode: mode.rawValue, fixture: plan.fixtureIDs?[trial.fixture] ?? "",
                     fixtureSHA256: plan.fixtureSHA256?[trial.fixture] ?? "", outcome: outcome,
                     endToInsertMs: insertionMs, cleanupMs: state.cleanupMs[session],
-                    writerChecks: state.writerChecks, writerWaits: state.writerWaits,
+                    writerChecks: state.writerChecks, writerWaits: state.writerWaits.count,
                     keyDownMs: keyDown, settledMs: settled,
                     steps: state.steps.sorted { $0.startMs < $1.startMs }, work: work,
                     exchangeMs: state.exchanges)
