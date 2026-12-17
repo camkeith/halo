@@ -251,7 +251,12 @@ public actor LocalStore {
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationInFlight = false
     #if DEBUG
-        private var vaultJournalProbe: (@Sendable (_ waited: Bool) -> Void)?
+        public enum VaultJournalWait: String, Sendable {
+            case storeGate
+            case databaseBusy
+        }
+
+        private var vaultJournalProbe: (@Sendable (StaticString, VaultJournalWait?) -> Void)?
     #endif
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
@@ -2478,21 +2483,25 @@ public actor LocalStore {
 
     #if DEBUG
         /// Only the synthetic G0 store installs a probe. It observes the real journal admissions.
-        public func observeVaultJournal(_ operation: (@Sendable (Bool) -> Void)?) {
+        public func observeVaultJournal(
+            _ operation: (@Sendable (StaticString, VaultJournalWait?) -> Void)?
+        ) {
             vaultJournalProbe = operation
         }
     #endif
 
-    func journalExclusive<Value: Sendable>(_ body: () async throws -> Value) async throws -> Value {
+    func journalExclusive<Value: Sendable>(
+        _ stage: StaticString, _ body: () async throws -> Value
+    ) async throws -> Value {
         #if DEBUG
             let probe = vaultJournalProbe
-            probe?(operationInFlight)
+            probe?(stage, operationInFlight ? .storeGate : nil)
             do {
                 return try await exclusive(body)
             } catch let error as DatabaseError
                 where error.resultCode == .SQLITE_BUSY || error.resultCode == .SQLITE_LOCKED
             {
-                probe?(true)
+                probe?(stage, .databaseBusy)
                 throw error
             }
         #else

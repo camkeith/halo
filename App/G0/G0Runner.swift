@@ -182,7 +182,9 @@
                 let fixture = fixtures[trial.fixture]
                 let meter = VaultG0Meter(start: start)
                 vaultMeter = meter
-                await load.store.observeVaultJournal { meter.writer(waited: $0) }
+                await load.store.observeVaultJournal { stage, wait in
+                    meter.writer(stage: stage, wait: wait)
+                }
                 target.reset()
                 capture.samples = fixture.samples
                 if trial.underLoad { try await load.start(meter: meter) }
@@ -207,6 +209,13 @@
                     outcome: outcome, insertionMs: pulse.insertionMs)
                 try output.write(contentsOf: Data(G0Line.encode(result).utf8))
                 try output.synchronize()
+                for wait in meter.writerWaits() {
+                    let summary = "g0 vault writer wait pair=\(trial.pair) condition=\(result.condition)"
+                    let cause = "stage=\(wait.stage) cause=\(wait.cause.rawValue)"
+                    let timing = "fromKeyDownMs=\(Int((wait.timeMs - result.keyDownMs).rounded()))"
+                    let end = "fromSettledMs=\(Int((wait.timeMs - result.settledMs).rounded()))"
+                    try FileHandle.standardOutput.write(contentsOf: Data("\(summary) \(cause) \(timing) \(end)\n".utf8))
+                }
                 try await load.store.discardDictation(id: pulse.session)
                 try await ContinuousClock().sleep(until: gapEnd)
             }
