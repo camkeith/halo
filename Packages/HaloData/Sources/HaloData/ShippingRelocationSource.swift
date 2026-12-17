@@ -242,6 +242,12 @@ struct ShippingRelocationSource {
     /// Includes optional inputs that were absent at inventory. Legacy writer quiescence remains required.
     func validateSnapshotInputs() throws {
         try refuseHotJournal()
+        let journal = DictationJournalDatabase.filename
+        guard
+            try Self.names(in: lease.library.fileDescriptor).allSatisfy({
+                $0 != "PendingDictationAudio" && $0 != journal && !$0.hasPrefix(journal + "-")
+            })
+        else { throw StoreError.invalidPath }
         for name in ["halo.db", "halo.db-wal", "recovery.bin"] {
             let current = try Self.fileGeneration(of: name, in: lease.library.fileDescriptor)
             guard current == snapshotInputs[name] else { throw StoreError.invalidPath }

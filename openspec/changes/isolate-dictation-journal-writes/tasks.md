@@ -18,7 +18,11 @@
 
 - [ ] 2.4 Integrate recovery-key restoration and the verified relocation boundary. Test an older library, wrong key and plaintext rejection, a pending session with only the recovery secret, and relocation with a pending journal. Verify no relocation or downgrade silently sweeps pending audio. Update D15 and the store documentation when the implementation lands.
 
+  The pre-publication build at `e57faee03` passed two compatibility probes. It swept ordinary unreferenced files and kept an unreferenced protected sibling. It read authenticated audio at the protected path and repaired the canonical path after a simulated completed rename. In the composed fixture, relocation refused a newly arrived journal database, rollback file or pending-audio directory after inventory with no staged copy and unchanged source. The two existing replacement and interrupted-audio relocation checks also passed. Restoring with only the recovery secret and relocation of an actual pending session remain open.
+
 ## 3. Qualify the composed candidate
 
 - [ ] 3.1 Run the focused storage and hosted History suites, `make g0-check`, `make docs-check`, and strict OpenSpec validation. Review capture handoff, file lifecycle, stale receipt and failure injection evidence before scheduling the long live runs.
+  Candidate `59c7362d6` passed all 99 signed hosted tests across `DictationHistoryTests`, `DictationsModelTests` and `VaultExchangeTests`. `make g0-check`, `make docs-check` and strict OpenSpec validation passed. Rerun the affected focused and signed tests after recovery and ordinary activation are integrated.
+
 - [ ] 3.2 Re-run `add-notes-vault` §6.4 on the signed composed candidate. Run all five 200-pair live workloads with their existing verifier, separate receipts, positive work and actual overlap. Require zero Vault-induced journal waits and preserve the original latency, retention and publication checks. Record the live result in the Vault checklist.

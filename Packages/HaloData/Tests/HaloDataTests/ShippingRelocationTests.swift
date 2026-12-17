@@ -284,6 +284,25 @@ import Testing
         }
     }
 
+    @Test(arguments: ["dictation-journal.db", "dictation-journal.db-journal", "PendingDictationAudio"])
+    func refusesPendingDictationInputsAddedAfterInventory(name: String) async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let source = try relocationSource(fixture)
+            let newInput = fixture.root.appending(path: name)
+            if name == "PendingDictationAudio" {
+                try FileManager.default.createDirectory(at: newInput, withIntermediateDirectories: false)
+            } else {
+                try Data([0x41]).write(to: newInput)
+            }
+            let before = try sourceState(fixture.root)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+            }
+            #expect(!FileManager.default.fileExists(atPath: stage.path))
+            #expect(try sourceState(fixture.root) == before)
+        }
+    }
+
     @Test func stagesCompletedAndInterruptedAudioAndRecoversTheStagedCopy() async throws {
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
