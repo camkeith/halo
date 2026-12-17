@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 
 @testable import HaloData
@@ -137,6 +138,44 @@ import Testing
         }
     }
 
+    @Test func importPreparationLetsTheJournalWriteAndRejectsAChangedLinkVersion() async throws {
+        try await withIndexedStore { store, indexer in
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            let origin = entry(
+                "origin", body: "[[Target]]",
+                occurrences: [.init(targetRange: NSRange(location: 2, length: 6), targetNoteID: "target")])
+            try await store.importVaultNote(origin, at: time)
+            let target = entry("target", title: "Target")
+            let pause = PausedVaultNoteIndex(indexer: indexer, body: origin.body)
+            await store.setNoteIndexer(pause)
+            let importing = Task {
+                defer { pause.started.continuation.finish() }
+                try await store.importVaultNote(target, at: time)
+            }
+            defer { pause.resume.signal() }
+            var events = pause.started.stream.makeAsyncIterator()
+            try #require(await events.next() != nil)
+
+            let dictation = UUID()
+            try await store.beginDictationJournal(
+                id: dictation, createdAt: time, language: nil, mode: nil, appName: nil,
+                bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+            #expect(!pause.timedOut.withLock { $0 })
+            _ = try await store.commitNote(
+                id: origin.noteID, title: origin.title, body: "Updated",
+                author: .owner, at: time.addingTimeInterval(1))
+
+            pause.resume.signal()
+            await #expect(throws: StoreError.conflict) { try await importing.value }
+            #expect(try await store.noteVersionID(id: target.noteID) == nil)
+            await store.setNoteIndexer(indexer)
+            try await store.importVaultNote(target, at: time)
+            #expect(try await store.backlinks(noteID: target.noteID).isEmpty)
+            try await store.discardDictation(id: dictation)
+        }
+    }
+
     @Test func aDifferentSourceCannotSatisfyThePendingID() async throws {
         try await withIndexedStore { store, _ in
             try await store.beginVaultImport(sourceID: "batch", at: Date())
@@ -251,5 +290,28 @@ import Testing
         #expect(try await store.backlinks(noteID: ambient).map(\.sourceNoteID) == [native])
         #expect(!indexer.calls.contains { $0.insideWrite })
         await store.close()
+    }
+}
+
+private final class PausedVaultNoteIndex: NoteIndexing {
+    let started = AsyncStream<Void>.makeStream()
+    let resume = DispatchSemaphore(value: 0)
+    let timedOut = Mutex(false)
+    let indexer: FakeNoteIndexer
+    let body: String
+
+    init(indexer: FakeNoteIndexer, body: String) {
+        self.indexer = indexer
+        self.body = body
+    }
+
+    func index(title: String, body: String) -> NoteIndexInput {
+        if body == self.body {
+            started.continuation.yield()
+            if resume.wait(timeout: .now() + 5) == .timedOut {
+                timedOut.withLock { $0 = true }
+            }
+        }
+        return indexer.index(title: title, body: body)
     }
 }

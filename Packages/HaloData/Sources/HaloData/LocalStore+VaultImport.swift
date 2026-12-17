@@ -202,32 +202,32 @@ extension LocalStore {
         }
         let files = staged
         try await waitForWork()
+        guard let indexer = noteIndexer else { throw StoreError.invalidJournal }
+        let session = vaultExportSession
+        try await requireNotesWriteAccess()
+        let versions = try await read { db in try note.pendingLinkVersions(db) }
+        let input = try await Self.indexVaultNote(title: note.title, body: note.body, using: indexer)
+        let decisions = try note.bind(input.links)
+        var preparedLinks: [(id: String, version: String, links: [IndexedLink])] = []
+        for (id, version) in versions.sorted(by: { $0.key < $1.key }) {
+            try await waitForWork()
+            let reference = try await read { db -> (title: String, body: String)? in
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT title, body FROM note WHERE id = ? AND current_version_id = ?",
+                    arguments: [id, version])
+                guard let row else { return nil }
+                let title: String? = row["title"]
+                return (title ?? "", row["body"])
+            }
+            guard let reference else { throw StoreError.conflict }
+            let parsed = try await Self.indexVaultNote(title: reference.title, body: reference.body, using: indexer)
+            preparedLinks.append((id, version, parsed.links))
+        }
+        let stamp = StoreTime.string(from: time)
+        try await waitForWork()
         try await exclusive {
-            guard let indexer = self.noteIndexer else { throw StoreError.invalidJournal }
+            guard self.vaultExportSession == session else { throw StoreError.notOpen }
             try await self.requireNotesWriteAccess()
-            try Task.checkCancellation()
-            let waiting = try await self.read { db -> [(String, String)] in
-                try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT DISTINCT v.note_id AS id, o.version_id FROM source_occurrence o
-                        JOIN source_version v ON v.version_id = o.version_id
-                        WHERE o.pending_note_id = ? AND EXISTS (
-                            SELECT 1 FROM note n JOIN source_item i ON i.note_id = n.id
-                            WHERE n.id = v.note_id AND n.current_version_id = o.version_id AND i.source_id = ?
-                        )
-                        """, arguments: [note.noteID, note.sourceID]
-                ).map { ($0["id"], $0["version_id"]) }
-            }
-            let input = indexer.index(title: note.title, body: note.body)
-            let decisions = try note.bind(input.links)
-            var inputs: [(String, String, [IndexedLink])] = []
-            for (id, version) in waiting {
-                try Task.checkCancellation()
-                guard let current = try await self.currentIndexInput(noteID: id) else { throw StoreError.conflict }
-                inputs.append((id, version, current.links))
-            }
-            let stamp = StoreTime.string(from: time)
             try Task.checkCancellation()
             guard files.allSatisfy({ self.vaultAssetStages.contains($0.prepared.stage) }) else {
                 throw StoreError.notOpen
@@ -247,8 +247,10 @@ extension LocalStore {
                     }
                 }
                 try Task.checkCancellation()
-                try await self.writeNote { [inputs] db in
-                    guard try note.missingFiles(db, files: files) == missing else { throw StoreError.conflict }
+                try await self.writeNote { [preparedLinks] db in
+                    guard try note.missingFiles(db, files: files) == missing,
+                        try note.pendingLinkVersions(db) == versions
+                    else { throw StoreError.conflict }
                     try note.insert(
                         db, input: input, decisions: decisions, files: files, missing: missing, stamp: stamp)
                     try db.execute(
@@ -259,13 +261,10 @@ extension LocalStore {
                                 WHERE v.version_id = source_occurrence.version_id AND i.source_id = ?
                             )
                             """, arguments: [note.noteID, note.noteID, note.sourceID])
-                    for (id, version, links) in inputs {
-                        guard
-                            try String.fetchOne(
-                                db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [id]) == version
-                        else { throw StoreError.conflict }
+                    for prepared in preparedLinks {
                         try NoteGraph.writeEdges(
-                            db, noteID: id, links: links, versionID: version, instant: stamp, author: "system")
+                            db, noteID: prepared.id, links: prepared.links, versionID: prepared.version,
+                            instant: stamp, author: "system")
                     }
                 }
             } catch {
@@ -273,6 +272,13 @@ extension LocalStore {
                 throw error
             }
         }
+    }
+
+    @concurrent private nonisolated static func indexVaultNote(
+        title: String, body: String, using indexer: any NoteIndexing
+    ) async throws -> NoteIndexInput {
+        try Task.checkCancellation()
+        return indexer.index(title: title, body: body)
     }
 }
 
@@ -317,6 +323,21 @@ private struct VaultImportFile: Sendable {
 }
 
 extension VaultImportNote {
+    fileprivate func pendingLinkVersions(_ db: Database) throws -> [String: String] {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT DISTINCT n.id, o.version_id
+                FROM source_occurrence o
+                JOIN source_version v ON v.version_id = o.version_id
+                JOIN note n ON n.id = v.note_id AND n.current_version_id = o.version_id
+                JOIN source_item i ON i.note_id = n.id
+                WHERE o.pending_note_id = ? AND i.source_id = ?
+                """,
+            arguments: [noteID, sourceID])
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0["id"], $0["version_id"]) })
+    }
+
     /// nil is an exact retry. Check once before publication and again under the SQL writer.
     fileprivate func missingFiles(_ db: Database, files: [VaultImportFile]) throws -> Set<String>? {
         guard
