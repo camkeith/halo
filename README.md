@@ -7,11 +7,11 @@ Halo is a native macOS app for system-wide dictation, meeting capture, and a loc
 1. **Dictation everywhere.** Hold a key, speak, and release it to insert clean text into the app you are using. Transcription and cleanup run on your Mac.
 2. **Meetings and notes.** Capture calls locally without a meeting bot, read the transcripts, organize your notes, and ask questions about your library with a local assistant.
 
-**Release status.** Halo 0.0.2 is in development and its GitHub release is a draft. People pages and a timeline-filterable graph are still being built for 0.0.2. TestFlight is on hold until system-wide dictation works in the macOS App Sandbox.
+**Release status.** Halo 0.0.2 is a draft on GitHub. The signed and notarized installer is pending. People pages and the timeline-filterable graph are part of the 0.0.2 scope and are still in development. TestFlight remains on hold until system-wide dictation works in the macOS App Sandbox.
 
 **Install.** To try the features described here, [build this branch from source](#build-from-source). Once 0.0.2 is published, download the Developer ID-signed, notarized `Halo-0.0.2.dmg` from GitHub Releases, open it, and drag Halo to Applications. [GitHub Releases](https://github.com/camkeith/halo/releases)
 
-> **Source preview.** This branch includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. It also includes system-wide dictation with on-device cleanup, encrypted dictation history, and local meeting capture with live captions, final transcripts, and audio replay. Meeting summaries and speaker diarization are in development. [Vault acceptance checklist](openspec/changes/add-notes-vault/tasks.md) · [People and Graph checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Product roadmap](docs/research/00-synthesis.md)
+> **Source preview.** This branch includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. It also includes system-wide dictation with on-device cleanup, encrypted dictation history, and local meeting capture with live captions, final transcripts, and audio replay. Meeting summaries and speaker diarization are in development. [Vault acceptance checklist](openspec/changes/add-notes-vault/tasks.md) · [People checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Graph view checklist](openspec/changes/add-graph-view/tasks.md) · [Product roadmap](docs/research/00-synthesis.md)
 
 ## What’s in this source build
 
