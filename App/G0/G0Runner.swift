@@ -214,9 +214,12 @@
                     let summary = "g0 vault writer wait pair=\(trial.pair) condition=\(result.condition)"
                     let cause: String
                     switch wait.cause {
-                    case .storeGate(let owner, let phase, let writing):
+                    case .storeGate(let owner, let phase, let writing, _, let admission):
                         let phaseName = phase.map { String(describing: $0) } ?? "none"
-                        cause = "storeGate holder=\(owner) phase=\(phaseName) runningWrite=\(writing)"
+                        let admissionMs = SpinShared.milliseconds(admission)
+                        cause =
+                            "storeGate holder=\(owner) phase=\(phaseName) runningWrite=\(writing)"
+                            + " admissionMs=\(admissionMs)"
                     case .databaseBusy: cause = "databaseBusy"
                     }
                     let detail = "stage=\(wait.stage) cause=\(cause)"

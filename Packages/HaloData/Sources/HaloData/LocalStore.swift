@@ -232,7 +232,9 @@ public actor LocalStore {
     private var vaultSyncJournalDrained: CheckedContinuation<Void, Never>?
     #if DEBUG
         public enum VaultJournalWait: Sendable {
-            case storeGate(StaticString, vaultPhase: StaticString?, runningWrite: Bool)
+            case storeGate(
+                StaticString, vaultPhase: StaticString?, runningWrite: Bool,
+                queuedAt: ContinuousClock.Instant, admission: Duration)
             case databaseBusy
         }
 
@@ -2415,17 +2417,35 @@ public actor LocalStore {
         }
         #if DEBUG
             let probe = vaultJournalProbe
-            probe?(
-                stage,
-                canRunDuringSync
-                    ? nil
-                    : operationOwner.map {
-                        .storeGate($0, vaultPhase: vaultPublicationPhase, runningWrite: isInWriteTransaction)
-                    })
+            let collision:
+                (
+                    owner: StaticString, phase: StaticString?, writing: Bool, queuedAt: ContinuousClock.Instant
+                )?
+            if probe != nil, !canRunDuringSync, let owner = operationOwner {
+                collision = (owner, vaultPublicationPhase, isInWriteTransaction, .now)
+            } else {
+                collision = nil
+            }
         #endif
         do {
-            if canRunDuringSync { return try await body() }
-            return try await exclusive(stage, body)
+            if canRunDuringSync {
+                #if DEBUG
+                    probe?(stage, nil)
+                #endif
+                return try await body()
+            }
+            return try await exclusive(stage) {
+                #if DEBUG
+                    probe?(
+                        stage,
+                        collision.map {
+                            .storeGate(
+                                $0.owner, vaultPhase: $0.phase, runningWrite: $0.writing, queuedAt: $0.queuedAt,
+                                admission: $0.queuedAt.duration(to: .now))
+                        })
+                #endif
+                return try await body()
+            }
         } catch {
             #if DEBUG
                 if let database = error as? DatabaseError,
