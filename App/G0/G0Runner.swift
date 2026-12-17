@@ -138,7 +138,9 @@
             return try plan.fixtures.enumerated().map { index, path in
                 let samples = try SpeechDebugTrigger.readSamples(path: path)
                 if plan.vaultMode != nil, let expected = plan.fixtureSHA256 {
-                    guard try Self.digest(path) == expected[index], samples.count == [48_000, 104_000][index] else {
+                    guard try Self.digest(path) == expected[index], samples.count == [48_000, 104_000][index],
+                        samples.contains(where: { $0 != 0 })
+                    else {
                         throw Failure.fixtureMismatch
                     }
                 }
@@ -196,10 +198,8 @@
                 let committed = await history.hasCommittedTranscript(session: pulse.session)
                 await load.store.observeVaultJournal(nil)
                 let codes = DictationController.codes(pulse.outcome)
-                let outcome =
-                    committed
-                    ? (codes.reason == "none" ? codes.outcome : "\(codes.outcome):\(codes.reason)")
-                    : "journal-not-committed"
+                let insertion = codes.reason == "none" ? codes.outcome : "\(codes.outcome):\(codes.reason)"
+                let outcome = committed ? insertion : "journal-not-committed:\(insertion)"
                 let result = meter.trial(
                     plan: plan, mode: mode, trial: trial, session: pulse.session,
                     keyDown: meter.milliseconds(at: pulse.keyDown), settled: meter.milliseconds(at: settled),

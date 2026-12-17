@@ -88,6 +88,14 @@
 
     /// The benchmark calls the normal import and export entry points over a single synthetic encrypted library.
     @MainActor final class VaultG0Load {
+        private enum Failure: Error {
+            case reviewDidNotStart
+            case reviewDidNotPrepare(VaultImportCoordinator.Phase)
+            case importDidNotStart(notes: Int, opaqueAssets: Int)
+            case importDidNotComplete(VaultImportCoordinator.Phase)
+            case forgetConflict
+        }
+
         let store: LocalStore
         let gate = NotesWorkGate()
         private let mode: G0VaultMode
@@ -171,7 +179,7 @@
             for source in sources where mode == .import {
                 if let preview = try await store.vaultForgetPreview(sourceID: source.sourceID) {
                     guard case .forgotten = try await store.forgetVaultSource(confirming: preview) else {
-                        throw StoreError.conflict
+                        throw Failure.forgetConflict
                     }
                 }
             }
@@ -192,16 +200,21 @@
             while !Task.isCancelled {
                 try await gate.waitForVaultWork()
                 guard let prepare = coordinator.prepare(picked: source, protecting: [library]) else {
-                    throw StoreError.conflict
+                    throw Failure.reviewDidNotStart
                 }
                 await wait(for: prepare)
                 try Task.checkCancellation()
+                guard coordinator.phase == .review, let preview = coordinator.preview else {
+                    throw Failure.reviewDidNotPrepare(coordinator.phase)
+                }
                 guard let apply = coordinator.start(trustingText: false, verifyRecovery: { true }) else {
-                    throw StoreError.conflict
+                    throw Failure.importDidNotStart(notes: preview.notes, opaqueAssets: preview.opaqueAssets)
                 }
                 await wait(for: apply)
                 try Task.checkCancellation()
-                guard coordinator.phase == .completed else { throw StoreError.conflict }
+                guard coordinator.phase == .completed else {
+                    throw Failure.importDidNotComplete(coordinator.phase)
+                }
             }
         }
 
