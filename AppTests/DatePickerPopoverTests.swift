@@ -199,7 +199,7 @@ import Testing
         let message = DatePickerState.unreadableDate
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == message } }
 
-        try await rig.press(.character("s"))
+        try await rig.type("s")
         #expect(rig.editedText == "tomorrow blues")
         #expect(!rig.pickerItems.contains { $0.label == message })
 
@@ -824,7 +824,7 @@ import Testing
         try await rig.clickItem(DatePickerIdentifier.typedLine)
         try await rig.waitForTypedLine()
         for character in "blue moonx" {
-            try await rig.press(.character(String(character)))
+            try await rig.type(String(character))
             #expect(rig.pickerWindow?.frame == frame)
         }
         try await requirePickerCondition {
@@ -1726,7 +1726,13 @@ private enum PickerKeyRoute: String {
     }
 
     func type(_ text: String) async throws {
-        for character in text { try await press(.character(String(character))) }
+        // The host may still be NSApp.keyWindow while its visible child owns the field editor.
+        let picker = try #require(pickerWindow)
+        let editor = try #require(picker.firstResponder as? NSTextView)
+        for character in text {
+            try #require(pickerWindow === picker && picker.firstResponder === editor, "\(focusEvidence)")
+            try await pressFocusKey(.character(String(character)), owner: picker, route: .ownedWindow)
+        }
     }
 
     /// Make the draft visibly different from the fields' initial Friday at 3 PM before testing a close path.
