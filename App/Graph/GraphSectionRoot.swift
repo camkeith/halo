@@ -3,11 +3,13 @@ import HaloData
 import HaloUI
 import SwiftUI
 
-/// The library's accessible Graph list and its Connections panel.
+/// The canvas and accessible Graph list share one selection and Connections panel.
 @MainActor
 struct GraphSectionRoot: View {
     let library: LibraryWindowModel
     let store: LocalStore
+    let admission: GraphCanvasAdmission?
+    @State private var showsCanvas = true
 
     @State private var model: GraphSectionModel
     @State private var selectedID: String?
@@ -15,7 +17,8 @@ struct GraphSectionRoot: View {
     @State private var showingDates = false
     @State private var retry = 0
 
-    init(library: LibraryWindowModel, store: LocalStore, reader: GraphStore) {
+    init(library: LibraryWindowModel, store: LocalStore, reader: GraphStore, admission: GraphCanvasAdmission? = nil) {
+        self.admission = admission
         self.library = library
         self.store = store
         _model = State(initialValue: GraphSectionModel(store: store, reader: reader))
@@ -33,15 +36,20 @@ struct GraphSectionRoot: View {
         let time: GraphTimeFilter
     }
 
-    var body: some View {
+    private var request: GraphSectionModel.Request {
         let state = library.state
         let lens = state.effectiveLens
         let time = asOf.map(GraphTimeFilter.asOf) ?? .during(lens.range)
-        let request = GraphSectionModel.Request(
+        return GraphSectionModel.Request(
             query: lens.query, tagPaths: lens.tagPaths, includeNotes: state.registry.shipped.contains(.notes),
             includeMeetings: state.registry.shipped.contains(.meetings),
             ownerIdentities: state.registry.shipped.contains(.people), calendar: state.calendar, time: time)
-        let available = state.load == .ready
+    }
+
+    var body: some View {
+        let request = self.request
+        let time = request.time
+        let available = library.state.load == .ready
         VStack(alignment: .leading, spacing: 0) {
             if available {
                 HStack {
@@ -52,6 +60,15 @@ struct GraphSectionRoot: View {
                             GraphTimelineDateFilter(time: time, apply: apply)
                         }
                     Spacer()
+                    if admission != nil {
+                        Picker("Graph view", selection: $showsCanvas) {
+                            Text("Canvas").tag(true)
+                            Text("List").tag(false)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
                 }
                 .padding(.horizontal, HaloTokens.Spacing.lg)
                 .padding(.vertical, HaloTokens.Spacing.sm)
@@ -95,15 +112,17 @@ struct GraphSectionRoot: View {
                 EmptyStateView(title: "No matching connections", sentence: "Change the Graph dates or search.")
             } else {
                 HSplitView {
-                    List(result.nodes, id: \.id, selection: $selectedID) { node in
-                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                            Text(node.title).haloTextStyle(HaloTokens.Typography.body)
-                            Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
-                        }
-                        .tag(node.id)
+                    GraphBrowser(
+                        result: result, admission: admission, calendar: library.state.calendar,
+                        showsCanvas: $showsCanvas,
+                        selectedID: $selectedID
+                    ) {
+                        guard library.state.load == .ready, case .ready(let current) = model.phase(for: request)
+                        else { return false }
+                        return current.presentationID == result.presentationID
                     }
-                    .accessibilityLabel("Graph as list")
-                    .frame(minWidth: 200, idealWidth: 260)
+                    .id(result.presentationID)
+                    .frame(minWidth: 200, idealWidth: 320)
                     ScrollView {
                         if let selectedID, result.nodes.contains(where: { $0.id == selectedID }) {
                             GraphOwnerTimelineView(
@@ -139,7 +158,9 @@ final class GraphSectionModel {
     }
 
     struct Content {
+        let presentationID = UUID()
         let scope: GraphEvidenceScope
+        let snapshot: GraphSnapshot
         let nodes: [GraphNodeSummary]
     }
 
@@ -200,7 +221,7 @@ final class GraphSectionModel {
                 let nodes = await Self.sorted(snapshot.nodes)
                 try Task.checkCancellation()
                 guard try await store.vaultExportGeneration() == sources.generation else { continue }
-                return .ready(Content(scope: sources.scope, nodes: nodes))
+                return .ready(Content(scope: sources.scope, snapshot: snapshot, nodes: nodes))
             } catch StoreError.conflict {
                 continue
             } catch GraphSourceScopeError.invalidQuery(let problems) {

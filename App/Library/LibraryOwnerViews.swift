@@ -22,7 +22,8 @@ enum LibraryOwnerViews {
         library: LibraryWindowModel, dictations: DictationsModel?, calendar: CalendarSection? = nil,
         ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
-        sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil
+        sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
+        graphAdmission: GraphCanvasAdmission? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let graph = library.state.ownedSections.contains(.graph) ? graphStore.map(GraphStore.init(store:)) : nil
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
@@ -45,7 +46,8 @@ enum LibraryOwnerViews {
                     })
             case .section(.graph):
                 guard let graphStore, let graph, let library else { return nil }
-                return AnyView(GraphSectionRoot(library: library, store: graphStore, reader: graph))
+                return AnyView(
+                    GraphSectionRoot(library: library, store: graphStore, reader: graph, admission: graphAdmission))
             case .section(.people):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return AnyView(GraphOwnerDirectoryRoot(store: graphStore, library: library))

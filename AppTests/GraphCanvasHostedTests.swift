@@ -1,0 +1,88 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloModels
+import Testing
+
+@testable import Halo
+
+@Suite @MainActor struct GraphCanvasHostedTests {
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["HALO_GRAPH_GPU_TESTS"] == "1"),
+        .timeLimit(.minutes(1))
+    )
+    func rendersScopedEvidenceOnlyAfterDictationReleasesAndRetiresItsSurface() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        let target = try await store.createNote(title: "Plan", body: "Outline", at: time)
+        let source = try await store.createNote(title: "Journal", body: "[[Plan]]", at: time)
+        let scope = GraphEvidenceScope(notes: .only([target, source]), meetings: .only([]))
+        let snapshot = try await GraphStore(store: store).load(scope: scope, time: .asOf(time))
+        let scene = try await GraphCanvasScene.build(snapshot: snapshot, calendar: .current, presentationID: UUID())
+        try #require(scene.edges.count == 1)
+
+        let renderer = try await GraphCanvasRenderer(scene: scene)
+        let clock = TestClock()
+        let gate = NotesWorkGate(clock: clock)
+        let session = UUID()
+        gate.keyDown(session)
+        let resources = GuardResources()
+        let view = GraphCanvasView(
+            renderer: renderer, admission: GraphCanvasAdmission(gate: gate, resources: resources),
+            isCurrent: { true }, select: { _ in }, failed: { Issue.record("The Graph canvas failed to draw") })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 380), styleMask: [.titled, .resizable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer {
+            view.retire()
+            window.close()
+        }
+        window.center()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        try await waitUntil { window.isKeyWindow && window.occlusionState.contains(.visible) }
+        let surface = try #require(view.surface)
+        #expect(surface.superlayer === view.layer)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(view.submittedFrames == 0)
+
+        gate.settled(session)
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { view.submittedFrames > 0 }
+        try #require(view.submittedFrames > 0)
+        try await waitUntil(timeout: .seconds(10)) { view.presentedFrames > 0 && view.viewport != nil }
+        #expect(surface.superlayer === view.layer)
+        if let viewport = view.viewport {
+            #expect(viewport.hit(at: viewport.point(at: 0)) == 0)
+        }
+        let idleSubmissions = view.submittedFrames
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(view.submittedFrames == idleSubmissions)
+
+        let nextSession = UUID()
+        gate.keyDown(nextSession)
+        view.update(selectedID: scene.nodes[0].id)
+        view.retire()
+        #expect(view.surface == nil)
+        #expect(surface.superlayer == nil)
+        #expect(view.viewport == nil)
+        gate.settled(nextSession)
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { !gate.isHeld }
+        #expect(view.submittedFrames == idleSubmissions)
+    }
+
+    private final class GuardResources: LanguageModelInstalls {
+        var readiness: [ModelSpec.ID: ModelReadiness] { [:] }
+        var isGuardHeld: Bool { false }
+        func register(_ specs: [ModelSpec]) {}
+        func guardChanges() -> AsyncStream<Bool> { AsyncStream { _ in } }
+    }
+}

@@ -34,6 +34,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
+        graphAdmission: GraphCanvasAdmission? = nil,
         homeShown: @escaping @MainActor () -> Void = {},
         needsRecovery: @escaping @MainActor () -> Bool = { false },
         enterRecovery: @escaping @MainActor () -> Void = {},
@@ -57,7 +58,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
                     library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes,
-                    sources: sources, graphStore: graphStore
+                    sources: sources, graphStore: graphStore, graphAdmission: graphAdmission
                 ),
                 ask: ask, homeShown: homeShown, needsRecovery: needsRecovery, enterRecovery: enterRecovery))
         // After the content and size are set, so a saved frame replaces the centered default one.

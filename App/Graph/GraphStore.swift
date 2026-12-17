@@ -18,7 +18,7 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         let time: GraphEvidenceTime
         let taint: TaintLabel
 
-        fileprivate var start: Date {
+        var start: Date {
             switch time {
             case .point(let start), .interval(let start, _): start
             }
