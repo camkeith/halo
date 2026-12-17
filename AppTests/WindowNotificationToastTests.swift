@@ -461,6 +461,7 @@ import Testing
         let keyWindow = KeyWindow()
         keyWindow.current = library
         let router = AppNotificationToasts(keyWindow: { keyWindow.current })
+        defer { withExtendedLifetime(router) {} }
         var announcements: [String] = []
         let center = NoticeCenter(
             .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
