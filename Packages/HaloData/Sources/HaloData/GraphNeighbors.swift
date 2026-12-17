@@ -170,6 +170,7 @@ enum GraphNeighborReader {
         var result: [GraphNeighbor] = []
         var remaining = proofLimit
         var position = cursor
+        let mentionNames = GraphMentionValidation.ReadNames()
         for (index, edge) in candidates.enumerated() {
             try Task.checkCancellation()
             if index == edgeLimit || remaining == 0 || result.count == limit { return (result, position) }
@@ -199,7 +200,7 @@ enum GraphNeighborReader {
                 try Task.checkCancellation()
                 guard
                     let evidence = try GraphEvidenceReader.location(
-                        db, id: evidenceID, scope: query.scope, time: query.time)
+                        db, id: evidenceID, scope: query.scope, time: query.time, mentionNames: mentionNames)
                 else { continue }
                 let source = root.id == sourceID ? root : other
                 let target = root.id == targetID ? root : other

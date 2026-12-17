@@ -141,7 +141,23 @@ extension GraphNoteMentionSnapshot {
 }
 
 enum GraphMentionValidation {
-    static func people(_ db: Database, mayProceed: () -> Bool) throws -> [GraphOwnerIdentity] {
+    /// Reuse the roster for the proofs in one read at the same committed time.
+    final class ReadNames {
+        private var destinations: [String: String]?
+
+        func matches(_ db: Database, name: String, destination: String, time: GraphTimeFilter) throws -> Bool {
+            if destinations == nil {
+                let instant: Date? = if case .asOf(let date) = time { date } else { nil }
+                let people = try GraphMentionValidation.people(db, asOf: instant) { !Task.isCancelled }
+                destinations = Dictionary(
+                    uniqueKeysWithValues: people.map { (GraphResolver.nameKey($0.displayName), $0.id) })
+            }
+            return destinations?[GraphResolver.nameKey(name)] == destination
+        }
+    }
+
+    static func people(_ db: Database, asOf instant: Date? = nil, mayProceed: () -> Bool) throws -> [GraphOwnerIdentity]
+    {
         let keys = try String.fetchCursor(
             db,
             sql: """
@@ -154,7 +170,7 @@ enum GraphMentionValidation {
         var counts: [String: Int] = [:]
         while let key = try keys.next() {
             guard mayProceed() else { throw CancellationError() }
-            guard let person = try GraphIdentityJournal.visibleOwner(db, nodeKey: key, asOf: nil) else { continue }
+            guard let person = try GraphIdentityJournal.visibleOwner(db, nodeKey: key, asOf: instant) else { continue }
             let name = GraphResolver.nameKey(person.displayName)
             guard name.contains(" ") else { continue }
             counts[name, default: 0] += 1

@@ -58,6 +58,7 @@ extension GraphViewProjectionPage {
                 """, arguments: [after ?? "", scanLimit + 1])
         var rows: [GraphNeighbor] = []
         var scanned = after
+        let mentionNames = GraphMentionValidation.ReadNames()
         for (index, candidate) in candidates.enumerated() {
             try Task.checkCancellation()
             if index == scanLimit || rows.count == limit { return (rows, scanned) }
@@ -69,7 +70,8 @@ extension GraphViewProjectionPage {
                 let layer = GraphNeighbor.Layer(rawValue: candidate["layer"]),
                 let predicate = GraphNeighbor.Predicate(stored: candidate["type"]),
                 let status = GraphNeighbor.Status(rawValue: candidate["status"]),
-                let evidence = try GraphEvidenceReader.location(db, id: evidenceID, scope: scope, time: time),
+                let evidence = try GraphEvidenceReader.location(
+                    db, id: evidenceID, scope: scope, time: time, mentionNames: mentionNames),
                 let source = try GraphNeighborReader.node(db, id: sourceID, scope: scope, time: time),
                 let target = try GraphNeighborReader.node(db, id: targetID, scope: scope, time: time)
             else { continue }

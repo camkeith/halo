@@ -98,4 +98,34 @@ import os
             try await store.publishGraphNoteMentions(current, matches: [match])
         }
     }
+
+    @Test func publishedMentionRequiresAUniqueNameAtTheRequestedTime() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let original = try await store.createGraphIdentity(kind: .person, displayName: "José Li", at: start).identity
+        let note = try await store.createNote(title: "Plan", body: "😀 Jose Li", at: start)
+        let snapshot = try #require(try await store.snapshotGraphNoteMentions(id: note))
+        try await store.publishGraphNoteMentions(snapshot, matches: [.init(personID: original.id, range: 3..<10)])
+        let current: GraphTimeFilter = .during(nil)
+        let prior: GraphTimeFilter = .asOf(start.addingTimeInterval(1))
+        let query = GraphNeighborQuery(nodeID: original.id, scope: scope, time: current, includeMentions: true)
+        let oldEvidence = try #require(try await store.graphTimeline(query).rows.first?.evidenceID)
+
+        let duplicate = try await store.createGraphIdentity(
+            kind: .person, displayName: "JOSE  LI", at: start.addingTimeInterval(2)
+        ).identity
+        #expect(try await store.graphTimeline(query).rows.isEmpty)
+        #expect(try await store.graphEvidence(id: oldEvidence, scope: scope, time: current) == nil)
+        #expect(try await store.graphEvidence(id: oldEvidence, scope: scope, time: prior) != nil)
+
+        _ = try await store.renameGraphIdentity(
+            id: original.id, expectedRevision: original.revision, to: "Morgan Li", at: start.addingTimeInterval(3))
+        let newSnapshot = try #require(try await store.snapshotGraphNoteMentions(id: note))
+        try await store.publishGraphNoteMentions(newSnapshot, matches: [.init(personID: duplicate.id, range: 3..<10)])
+        let latest = try await store.graphViewProjection(scope: scope, time: current).rows
+        #expect(latest.map(\.target.id) == [duplicate.id])
+        #expect(try await store.graphViewProjection(scope: scope, time: prior).rows.map(\.target.id) == [original.id])
+    }
 }

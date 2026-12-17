@@ -79,16 +79,17 @@ enum GraphEvidenceReader {
         let text: String
     }
 
-    static func location(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) throws
-        -> GraphEvidenceLocation?
-    {
-        try resolveEvidence(db, id: id, scope: scope, time: time)?.location
+    static func location(
+        _ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter,
+        mentionNames: GraphMentionValidation.ReadNames = .init()
+    ) throws -> GraphEvidenceLocation? {
+        try resolveEvidence(db, id: id, scope: scope, time: time, mentionNames: mentionNames)?.location
     }
 
     static func citedSource(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) throws
         -> GraphCitedSource?
     {
-        guard let (location, anchor) = try resolveEvidence(db, id: id, scope: scope, time: time),
+        guard let (location, anchor) = try resolveEvidence(db, id: id, scope: scope, time: time, mentionNames: .init()),
             let anchor, let range = location.source.range
         else { return nil }
         let title: String?
@@ -110,9 +111,10 @@ enum GraphEvidenceReader {
             location: location, title: safeTitle, date: anchor.start, text: anchor.text, range: range)
     }
 
-    private static func resolveEvidence(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
-        throws -> (location: GraphEvidenceLocation, anchor: Resolved?)?
-    {
+    private static func resolveEvidence(
+        _ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter,
+        mentionNames: GraphMentionValidation.ReadNames
+    ) throws -> (location: GraphEvidenceLocation, anchor: Resolved?)? {
         let hasLineage = try db.tableExists("graph_edge_lineage")
         let evidence =
             try hasLineage
@@ -120,8 +122,17 @@ enum GraphEvidenceReader {
                 db,
                 sql: """
                     SELECT ev.span_start, ev.span_end, ev.taint, ev.quote_hash, e.layer, e.status, e.scope_key,
-                           ev.episode_kind, e.id AS edge_id,
-                           e.valid_from,e.valid_to,e.recorded_at,link.lineage_id,lineage.primary_member
+                           ev.episode_kind, e.id AS edge_id,e.dst_key,
+                           e.valid_from,e.valid_to,e.recorded_at,link.lineage_id,lineage.primary_member,
+                           CASE WHEN e.layer='B' AND e.type='MENTIONS' AND e.author='system'
+                               AND ev.episode_kind IN ('note','meeting') THEN EXISTS (
+                               SELECT 1 FROM mention t JOIN entity p ON p.id=t.entity_id
+                               JOIN graph_lineage owning ON owning.id=p.lineage_id
+                               JOIN graph_dependency d ON d.lineage_id=lineage.id AND d.member_id=owning.primary_member
+                               JOIN graph_membership m ON m.id=d.member_id
+                               WHERE t.lineage_id=lineage.id AND t.member_id=lineage.primary_member AND t.resolved=1
+                                 AND p.node_key=e.dst_key AND m.kind='owner' AND m.scope='owner'
+                           ) END AS mention_target_valid
                     FROM edge_evidence ev JOIN edge e ON e.id=ev.edge_id
                     JOIN graph_edge_lineage link ON link.evidence_id=ev.id
                     JOIN graph_lineage lineage ON lineage.id=link.lineage_id
@@ -177,6 +188,12 @@ enum GraphEvidenceReader {
             range == anchor.source.range, expectedHash == anchor.quoteHash,
             stated != nil || time.includes(anchor.time)
         else { return nil }
+        if let targetValid: Bool = evidence["mention_target_valid"] {
+            guard targetValid, let destination: String = evidence["dst_key"],
+                let indices = Range(NSRange(range), in: anchor.text),
+                try mentionNames.matches(db, name: String(anchor.text[indices]), destination: destination, time: time)
+            else { return nil }
+        }
         return (
             GraphEvidenceLocation(
                 source: anchor.source, time: stated ?? anchor.time, observedAt: anchor.start,

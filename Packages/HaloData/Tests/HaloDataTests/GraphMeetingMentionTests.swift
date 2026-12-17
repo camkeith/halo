@@ -95,4 +95,37 @@ import Testing
         let proof = try #require(try await store.graphEvidence(id: evidence, scope: scope, time: .during(nil)))
         #expect(proof.taint == .mixed)
     }
+
+    @Test func publishedMeetingMentionFollowsRenameAndUndo() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let owner = try await store.createGraphIdentity(kind: .person, displayName: "José Li", at: start).identity
+        let meeting = try await startMeeting(store, at: start, title: "Plan")
+        try await store.setMeetingState(id: meeting, .done)
+        try await store.replaceSegments(
+            meetingID: meeting, track: .me, with: [.init(startMs: 0, endMs: 750, text: "Jose Li")],
+            engine: "test", ms: 1)
+        let snapshot = try #require(try await store.snapshotGraphMeetingMentions(id: meeting))
+        try await store.publishGraphMeetingMentions(snapshot, matches: [.init(personID: owner.id, range: 0..<7)])
+        let scope = GraphEvidenceScope(notes: .all, meetings: .all, ownerIdentities: true)
+        let query = GraphNeighborQuery(nodeID: owner.id, scope: scope, time: .during(nil), includeMentions: true)
+        let proof = try #require(try await store.graphTimeline(query).rows.first?.evidenceID)
+
+        let equivalent = try #require(
+            try await store.renameGraphIdentity(
+                id: owner.id, expectedRevision: owner.revision, to: "JOSE  LI", at: start.addingTimeInterval(2)))
+        #expect(try await store.graphEvidence(id: proof, scope: scope, time: .during(nil)) != nil)
+        let renamed = try #require(
+            try await store.renameGraphIdentity(
+                id: owner.id, expectedRevision: equivalent.identity.revision, to: "Sam Li",
+                at: start.addingTimeInterval(3)))
+        #expect(try await store.graphEvidence(id: proof, scope: scope, time: .during(nil)) == nil)
+        let withinBlock: GraphTimeFilter = .asOf(start.addingTimeInterval(0.5))
+        #expect(try await store.graphEvidence(id: proof, scope: scope, time: withinBlock) != nil)
+        _ = try await store.undoChangeSet(id: renamed.changeSetID, at: start.addingTimeInterval(4))
+        #expect(try await store.graphEvidence(id: proof, scope: scope, time: .during(nil)) != nil)
+    }
 }

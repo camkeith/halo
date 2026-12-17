@@ -102,6 +102,7 @@ extension GraphTimelinePage {
             ])
         var rows: [GraphNeighbor] = []
         var next = cursor
+        let mentionNames = GraphMentionValidation.ReadNames()
         for (index, row) in candidates.enumerated() {
             try Task.checkCancellation()
             if index == bound || rows.count == limit { return Self(rows: rows, next: next) }
@@ -114,7 +115,8 @@ extension GraphTimelinePage {
                 let predicate = GraphNeighbor.Predicate(stored: row["type"]),
                 let status = GraphNeighbor.Status(rawValue: row["status"]),
                 let other = try GraphNeighborReader.node(db, id: otherID, scope: query.scope, time: query.time),
-                let evidence = try GraphEvidenceReader.location(db, id: proof, scope: query.scope, time: query.time)
+                let evidence = try GraphEvidenceReader.location(
+                    db, id: proof, scope: query.scope, time: query.time, mentionNames: mentionNames)
             else { continue }
             rows.append(
                 GraphNeighbor(
