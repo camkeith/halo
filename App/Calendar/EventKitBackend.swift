@@ -6,7 +6,7 @@ import HaloCore
 /// calendar's one `EKEventStore` and only copies EventKit fields into plain values; `CalendarEventMapper` derives the
 /// rest. `CalendarStore` is its only caller and calls it only on its `halo.calendar` queue, which is what makes the
 /// unchecked `Sendable` sound: no EventKit object is touched from two threads.
-nonisolated final class EventKitBackend: CalendarBackend, @unchecked Sendable {
+nonisolated final class EventKitBackend: CalendarGraphBackend, @unchecked Sendable {
     private let store = EKEventStore()
 
     func authorizationStatus() -> CalendarAccessState {
@@ -41,6 +41,21 @@ nonisolated final class EventKitBackend: CalendarBackend, @unchecked Sendable {
         }
         let predicate = store.predicateForEvents(withStart: interval.start, end: interval.end, calendars: calendars)
         return store.events(matching: predicate).map(EventKitRecord.init)
+    }
+
+    func graphRecords(in interval: DateInterval, scope: CalendarGraphScope, check: () throws -> Void) throws
+        -> [any CalendarGraphRecord]
+    {
+        let calendars = store.calendars(for: .event).filter {
+            $0.calendarIdentifier == scope.calendarID && $0.source?.sourceIdentifier == scope.sourceID
+        }
+        guard calendars.count == 1 else { throw CalendarFetchFailed() }
+        try check()
+        let predicate = store.predicateForEvents(withStart: interval.start, end: interval.end, calendars: calendars)
+        try check()
+        let events = store.events(matching: predicate)
+        guard events.count <= CalendarStore.graphRecordLimit else { throw CalendarGraphPageTooLarge() }
+        return events.map(EventKitGraphRecord.init)
     }
 
     func event(withIdentifier itemID: String) -> (any CalendarEventRecord)? {
@@ -118,6 +133,34 @@ nonisolated final class EventKitBackend: CalendarBackend, @unchecked Sendable {
         return CalendarRGBA(
             red: Double(resolved.redComponent), green: Double(resolved.greenComponent),
             blue: Double(resolved.blueComponent), alpha: Double(resolved.alphaComponent))
+    }
+}
+
+/// Graph records expose no Calendar detail or bulk field accessor.
+nonisolated private final class EventKitGraphRecord: CalendarGraphRecord {
+    private let event: EKEvent
+
+    init(_ event: EKEvent) {
+        self.event = event
+    }
+
+    func graphIdentity(in scope: CalendarGraphScope) -> CalendarEventMapper.GraphIdentity? {
+        guard event.calendar?.calendarIdentifier == scope.calendarID,
+            event.calendar?.source?.sourceIdentifier == scope.sourceID
+        else { return nil }
+        return CalendarEventMapper.graphIdentity(
+            scope: scope, itemID: event.calendarItemIdentifier, repeating: event.hasRecurrenceRules || event.isDetached,
+            original: event.occurrenceDate)
+    }
+
+    func graphInvitation(for identity: CalendarEventMapper.GraphIdentity) -> CalendarGraphInvitation? {
+        guard event.status != .canceled, event.hasAttendees, let attendees = event.attendees,
+            !attendees.contains(where: { $0.isCurrentUser && $0.participantStatus == .declined }),
+            let start = event.startDate, let end = event.endDate
+        else { return nil }
+        return CalendarEventMapper.graphInvitation(
+            identity: identity, title: event.title ?? "", start: start, end: end, timeZone: event.timeZone,
+            names: attendees.compactMap { $0.isCurrentUser ? nil : $0.name })
     }
 }
 

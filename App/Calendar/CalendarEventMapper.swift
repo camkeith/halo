@@ -62,17 +62,33 @@ nonisolated enum CalendarEventMapper {
 
     /// Keep the original instant even for floating events. The grid's wall-clock and start fallbacks are lossy.
     static func graphIdentity(_ fields: EventKitEventFields, calendar: CalendarInfo) -> GraphIdentity? {
-        guard calendar.id == fields.calendarID,
-            [calendar.sourceID, calendar.id, fields.itemID].allSatisfy({
-                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            })
-        else { return nil }
-        let event = GraphIdentity.EventID(sourceID: calendar.sourceID, calendarID: calendar.id, itemID: fields.itemID)
-        guard fields.hasRecurrenceRules || fields.isDetached else {
-            return GraphIdentity(event: event, instance: .single)
-        }
-        guard let original = fields.occurrenceDate else { return nil }
+        guard calendar.id == fields.calendarID else { return nil }
+        return graphIdentity(
+            scope: CalendarGraphScope(sourceID: calendar.sourceID, calendarID: calendar.id),
+            itemID: fields.itemID, repeating: fields.hasRecurrenceRules || fields.isDetached,
+            original: fields.occurrenceDate)
+    }
+
+    static func graphIdentity(scope: CalendarGraphScope, itemID: String, repeating: Bool, original: Date?)
+        -> GraphIdentity?
+    {
+        guard scope.isValid, !itemID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let event = GraphIdentity.EventID(sourceID: scope.sourceID, calendarID: scope.calendarID, itemID: itemID)
+        guard repeating else { return GraphIdentity(event: event, instance: .single) }
+        guard let original else { return nil }
         return GraphIdentity(event: event, instance: .occurrence(original))
+    }
+
+    static func graphInvitation(
+        identity: GraphIdentity, title: String, start: Date, end: Date, timeZone: TimeZone?, names: [String]
+    ) -> CalendarGraphInvitation? {
+        // EventKit can supply the address as the display name.
+        let names = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.contains("@") }
+        guard !names.isEmpty, end >= start else { return nil }
+        return CalendarGraphInvitation(
+            identity: identity, title: title, interval: DateInterval(start: start, end: end),
+            timeZone: timeZone, inviteeNames: names)
     }
 
     /// One occurrence. A light read skips the participant summary and notes. The notes are used only to find the

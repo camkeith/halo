@@ -21,6 +21,35 @@ nonisolated protocol CalendarBackend: AnyObject, Sendable {
     @MainActor func observeChanges(_ onChange: @escaping @MainActor () -> Void) -> any CalendarChangeObservation
 }
 
+nonisolated struct CalendarGraphScope: Hashable, Sendable {
+    let sourceID: String
+    let calendarID: String
+
+    var isValid: Bool {
+        [sourceID, calendarID].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+}
+
+/// A separate capability so the graph cannot accidentally request a full event or participant details.
+nonisolated protocol CalendarGraphBackend: CalendarBackend {
+    func graphRecords(in interval: DateInterval, scope: CalendarGraphScope, check: () throws -> Void) throws
+        -> [any CalendarGraphRecord]
+}
+
+nonisolated protocol CalendarGraphRecord: AnyObject {
+    func graphIdentity(in scope: CalendarGraphScope) -> CalendarEventMapper.GraphIdentity?
+    func graphInvitation(for identity: CalendarEventMapper.GraphIdentity) -> CalendarGraphInvitation?
+}
+
+/// Mixed-source evidence of an invitation only. No participant addresses or replies leave the backend.
+nonisolated struct CalendarGraphInvitation: Sendable {
+    let identity: CalendarEventMapper.GraphIdentity
+    let title: String
+    let interval: DateInterval
+    let timeZone: TimeZone?
+    let inviteeNames: [String]
+}
+
 /// One fetched event behind the store. Not `Sendable`, so the compiler keeps it inside `CalendarStore` (E7).
 nonisolated protocol CalendarEventRecord: AnyObject {
     /// The fields every read copies; cheap to read.
