@@ -1630,7 +1630,8 @@ private enum PickerKeyRoute: String {
     /// Delivered to the window directly. A posted click is dropped while the test host is not frontmost,
     /// which leaves the time field unfocused and Apply unpressed.
     func clickItem(_ id: String? = nil, label: String? = nil) async throws {
-        let picker = try #require(pickerWindow, "no picker")
+        let picker = try #require(
+            pickerWindow, "No picker before click. Recent focus events:\n\(TestHostFocus.focusTrace)")
         let point: NSPoint
         if !AXIsProcessTrusted(), let content = pickerContent, let id, let field = textField(id, in: content) {
             point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
@@ -1747,7 +1748,7 @@ private enum PickerKeyRoute: String {
         let editor = try #require(pickerWindow?.firstResponder as? NSTextView)
         editor.selectAll(nil)
         try await type(text)
-        #expect(editedText == text)
+        #expect(editedText == text, "Recent focus events:\n\(TestHostFocus.focusTrace)")
     }
 
     // MARK: Nested
@@ -1793,7 +1794,7 @@ private enum PickerKeyRoute: String {
     }
     let satisfied = condition()
     guard !satisfied else { return }
-    let failure = "Timed out waiting for \(expectation())"
+    let failure = "Timed out waiting for \(expectation())\nRecent focus events:\n\(TestHostFocus.focusTrace)"
     try #require(satisfied, "\(failure)", sourceLocation: sourceLocation)
 }
 
