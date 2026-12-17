@@ -148,3 +148,6 @@ Every saved meeting citation binds its reply to the cited generation inside the 
 
 ### Context retrieval (v20-context-retrieval)
 The Ask-enabled migration adds empty tables for dated chunks, source spans, current vectors, and pending work. Full-text entries use FTS5 secure deletion in the same SQLCipher database. The migration runs in one transaction and leaves existing notes, meetings, and Ask replies in place. Source lifecycle hooks and backfill must be wired before the app stores passages or serves results. To roll back behavior, disable the retrieval worker and readers. To downgrade the database schema, restore an encrypted backup taken before the upgrade.
+
+### Retrieval source revisions (v21 and v22)
+Meeting revisions change with finalized text, eligibility and redaction. Note revisions change with body versions, visibility and direct scope membership. The source row and its retrieval changes commit together. Superseded note text stays available as lexical history only while its version survives. Thinning and Forget remove derived text and queued work along with its source. Producers and readers must revalidate the source revision in their transaction before publishing results.

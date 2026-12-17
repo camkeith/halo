@@ -1066,6 +1066,7 @@ public actor LocalStore {
     public func thinHistory(at instant: Date, capBytes: Int? = nil) async throws -> StorageReport {
         try await exclusive {
             let report = try await self.thinNow(at: instant, capBytes: capBytes)
+            try await self.requireFullTruncate()
             try await self.sweepAttachmentFiles()
             return report
         }
@@ -2182,6 +2183,8 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let noteRevisions = try migrationSQL(name: "v22-note-retrieval-revisions")
+        let meetingRevisions = try migrationSQL(name: "v21-meeting-retrieval-revisions")
         let retrieval = try migrationSQL(name: "v20-context-retrieval")
         let askMeetingWrites = try migrationSQL(name: "v19-ask-meeting-citation-writes")
         let askMeetingLineage = try migrationSQL(name: "v18-ask-meeting-lineage")
@@ -2204,6 +2207,10 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let noteRevisionsDigest = SHA256.hash(data: Data(noteRevisions.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let meetingRevisionsDigest = SHA256.hash(data: Data(meetingRevisions.utf8))
+            .map { String(format: "%02x", $0) }.joined()
         let retrievalDigest = SHA256.hash(data: Data(retrieval.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingWritesDigest = SHA256.hash(data: Data(askMeetingWrites.utf8)).map { String(format: "%02x", $0) }
             .joined()
@@ -2224,6 +2231,8 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            noteRevisionsDigest == "9f18514c2cad3f7618b4136638e73b83236b1d367e24022f303b8b8d94625ef6",
+            meetingRevisionsDigest == "d488d561ed28b7c8012fc1a6599782d09a53f37d3a4dfb9e9f6f7905d8a83961",
             retrievalDigest == "07ba3a86ec318bd32300dc0b87084ec940d1c4598462e94678d3495d357ff385",
             meetingWritesDigest == "c12d5144a42dd6fa8dee9d51c7a75c4dd0ddeb8edbbcc7f32c31e344a7b4f074",
             lineageDigest == "07cc141ea0e054ebb233598e4992cbe4674cd85ed800800170a8fb6d53f5c2d7",
@@ -2356,6 +2365,12 @@ public actor LocalStore {
             }
             migrator.registerMigration("v20-context-retrieval") { db in
                 try db.execute(sql: retrieval)
+            }
+            migrator.registerMigration("v21-meeting-retrieval-revisions") { db in
+                try db.execute(sql: meetingRevisions)
+            }
+            migrator.registerMigration("v22-note-retrieval-revisions") { db in
+                try db.execute(sql: noteRevisions)
             }
         }
         return migrator

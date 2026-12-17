@@ -19,6 +19,7 @@
 - [ ] 2.4 Build section and turn-window chunking, retained intervals and lexical-only closed chunks. Verify unchanged text, repeat edits, late sections, heading moves, missing history, speaker boundaries, Unicode ranges and imported provenance through reopen.
   - The note and finalized-transcript projections are implemented. Their tests cover exact source ranges, first-written timestamps, point and interval anchors, bounded text windows, and strongest source provenance. The meeting suite passed 20 tests including replacement and Redact. Persistent validity intervals, bounded backfill and replay against the encrypted retrieval index remain open.
 - [ ] 2.5 Wire source generation checks, purge registration and cache eviction. Race delayed workers and paged reads against Trash/restore, purge, Forget, Redact, retention, thinning and history removal. Scan every affected table, FTS, caches and citations after checkpoint and reopen.
+  - The v21 and v22 migrations fence note and meeting revisions and erase affected derived data and work. The 97-test run covers editing, history thinning plus WAL truncation, Vault Forget, retranscription, Redact, Trash and restore. Audio-only retention preserves meeting passages. Production publishing, in-memory eviction, and turn-bound citation erasure remain open.
 
 ## 3. Embed and retrieve locally
 

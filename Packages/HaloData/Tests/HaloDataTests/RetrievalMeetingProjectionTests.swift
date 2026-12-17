@@ -83,6 +83,11 @@ import Testing
         try await store.setMeetingState(id: id, .done)
         let original = try #require(try await projection(store, id))
         #expect(original.windows.map(\.text) == ["café time"])
+        try await seedIndex(store, original)
+        try await store.replaceSegments(
+            meetingID: id, track: .me, with: [.init(startMs: 0, endMs: 800, text: "café time")], engine: "test", ms: 2)
+        #expect(try await store.withDatabase { db in try original.isCurrent(db) })
+        #expect(try await indexedKinds(store) == ["meeting", "note", "passage"])
         let old = try #require(original.windows.first?.parts.first?.blockID)
         try await store.replaceSegments(
             meetingID: id, track: .me,
@@ -90,6 +95,9 @@ import Testing
             engine: "test", ms: 1)
         let split = try #require(try await projection(store, id))
         #expect(split.redactionGeneration == original.redactionGeneration)
+        #expect(split.revision == original.revision + 1)
+        #expect(try await indexedKinds(store) == ["note"])
+        try await seedIndex(store, split)
         let ids = split.windows.flatMap(\.parts).map(\.blockID)
         #expect(ids.count == 2)
         #expect(!ids.contains(old))
@@ -99,8 +107,14 @@ import Testing
         let redacted = try #require(try await projection(store, id))
         #expect(redacted.redactionGeneration == original.redactionGeneration + 1)
         #expect(redacted.windows.map(\.text) == ["café"])
+        #expect(try await indexedKinds(store) == ["note"])
+        try await seedIndex(store, redacted)
         _ = try await store.trashMeeting(id: id, at: Date())
         #expect(try await projection(store, id) == nil)
+        #expect(try await indexedKinds(store) == ["note"])
+        _ = try await store.restoreMeeting(id: id, at: Date())
+        #expect(try await projection(store, id) != nil)
+        #expect(try await store.withDatabase { db in try !redacted.isCurrent(db) })
     }
 
     @Test func brokenCurrentBlockCannotProducePartialEvidence() async throws {
@@ -123,5 +137,34 @@ import Testing
 private func projection(_ store: LocalStore, _ id: String) async throws -> RetrievalMeetingProjection? {
     try await store.withDatabase { db in
         try RetrievalMeetingProjection.read(db, meetingID: id)
+    }
+}
+
+private func seedIndex(_ store: LocalStore, _ source: RetrievalMeetingProjection) async throws {
+    try await store.withWrite { db in
+        try db.execute(
+            sql: """
+                INSERT INTO retrieval_chunk
+                  (kind, source_id, revision, generation, ordinal, meeting_id, body, taint, observed_at, valid_from)
+                VALUES ('meeting', ?, ?, ?, 0, ?, 'passage', 'mixed', 't', 't')
+                """,
+            arguments: [source.meetingID, String(source.revision), source.redactionGeneration, source.meetingID])
+        for kind in ["meeting", "note"] {
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO retrieval_work VALUES (?, ?, 'r', 0, 'project', 't')",
+                arguments: [kind, source.meetingID])
+        }
+    }
+}
+
+private func indexedKinds(_ store: LocalStore) async throws -> [String] {
+    try await store.withDatabase { db in
+        try String.fetchAll(
+            db,
+            sql: """
+                SELECT kind FROM retrieval_work
+                UNION ALL SELECT 'passage' FROM retrieval_fts WHERE retrieval_fts MATCH 'passage'
+                ORDER BY 1
+                """)
     }
 }

@@ -20,20 +20,13 @@ struct RetrievalNoteProjection: Sendable {
 
     let noteID: String
     let versionID: String
+    let sourceRevision: Int
     let createdAt: String
     let isCurrent: Bool
     let pieces: [Piece]
 
     static func read(_ db: Database, noteID: String, versionID: String) throws -> Self? {
-        guard
-            let version = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT v.created_at, n.current_version_id
-                    FROM note_version v JOIN note n ON n.id = v.note_id
-                    WHERE v.id = ? AND n.id = ? AND n.trashed_at IS NULL AND n.is_template = 0
-                    """, arguments: [versionID, noteID])
-        else { return nil }
+        guard let version = try source(db, noteID: noteID, versionID: versionID) else { return nil }
         let current: String? = version["current_version_id"]
         let runs = try TaintRuns.load(db, versionID: versionID).sorted { $0.start < $1.start }
         var previousEnd = 0
@@ -80,7 +73,26 @@ struct RetrievalNoteProjection: Sendable {
         }
         guard previousEnd <= offset else { throw StoreError.invalidJournal }
         return Self(
-            noteID: noteID, versionID: versionID, createdAt: version["created_at"], isCurrent: current == versionID,
+            noteID: noteID, versionID: versionID, sourceRevision: version["retrieval_revision"],
+            createdAt: version["created_at"], isCurrent: current == versionID,
             pieces: pieces)
+    }
+
+    /// Recheck the exact retained source inside the writer or reader's transaction before using a projection.
+    func matchesSource(_ db: Database) throws -> Bool {
+        guard let current = try Self.source(db, noteID: noteID, versionID: versionID) else { return false }
+        return current["retrieval_revision"] as Int == sourceRevision
+    }
+
+    private static func source(_ db: Database, noteID: String, versionID: String) throws -> Row? {
+        try Row.fetchOne(
+            db,
+            sql: """
+                SELECT note_version.created_at, n.current_version_id, n.retrieval_revision
+                FROM note_version JOIN note n ON n.id = note_version.note_id
+                WHERE note_version.id = ? AND n.id = ? AND n.trashed_at IS NULL AND n.is_template = 0
+                  AND (n.current_version_id = note_version.id OR \(NoteHistory.visibleVersionSQL))
+                """,
+            arguments: [versionID, noteID])
     }
 }

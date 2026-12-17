@@ -294,7 +294,8 @@ extension LocalStore {
         let stamp = StoreTime.string(from: now)
         try await exclusive {
             try Task.checkCancellation()
-            let due = try await self.durableWrite { db -> Bool in
+            let (due, erased) = try await self.durableWrite { db -> (Bool, Bool) in
+                let indexed = try Self.hasMeetingChunks(db, id)
                 try Self.checkMeetingRedaction(db, meeting: id, generation: redactionGeneration)
                 try db.execute(
                     sql: """
@@ -312,8 +313,10 @@ extension LocalStore {
                         db, meetingID: id, track: track, drafts: drafts, engine: transcript.engine.rawValue,
                         ms: transcript.decodeMilliseconds, redactionGeneration: redactionGeneration)
                 }
-                return try Self.audioDue(db, meetingID: id, at: stamp)
+                let erased = try indexed && !Self.hasMeetingChunks(db, id)
+                return (try Self.audioDue(db, meetingID: id, at: stamp), erased)
             }
+            if erased { try await self.requireFullTruncate() }
             if due {
                 do {
                     try await self.retainNow(at: now)
@@ -333,13 +336,22 @@ extension LocalStore {
         redactionGeneration: Int = 0
     ) async throws {
         try await exclusive {
-            try await self.write { db in
+            let erased = try await self.write { db in
+                let indexed = try Self.hasMeetingChunks(db, meetingID)
                 try Self.checkMeetingRedaction(db, meeting: meetingID, generation: redactionGeneration)
                 try Self.replaceTrackSegments(
                     db, meetingID: meetingID, track: track, drafts: segments, engine: engine, ms: ms,
                     redactionGeneration: redactionGeneration)
+                return try indexed && !Self.hasMeetingChunks(db, meetingID)
             }
+            if erased { try await self.requireFullTruncate() }
         }
+    }
+
+    private static func hasMeetingChunks(_ db: Database, _ id: String) throws -> Bool {
+        guard try db.tableExists("retrieval_chunk") else { return false }
+        return try Int.fetchOne(
+            db, sql: "SELECT 1 FROM retrieval_chunk WHERE meeting_id = ? LIMIT 1", arguments: [id]) != nil
     }
 
     private static func replaceTrackSegments(
@@ -375,6 +387,11 @@ extension LocalStore {
                     && (row["text"] as String).utf8.elementsEqual(segment.text.utf8)
             }
         if !unchanged {
+            if try db.columns(in: "meeting").contains(where: { $0.name == "retrieval_revision" }) {
+                try db.execute(
+                    sql: "UPDATE meeting SET retrieval_revision = retrieval_revision + 1 WHERE id = ?",
+                    arguments: [meetingID])
+            }
             let blocks = try TranscriptBlocks.snapshot(db, meeting: meetingID, track: track)
             try db.execute(
                 sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",

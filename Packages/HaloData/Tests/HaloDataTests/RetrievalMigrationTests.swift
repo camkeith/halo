@@ -59,7 +59,8 @@ import Testing
         for pass in 0...2 {
             let store = fixture.store()
             try await store.open()
-            #expect(try await store.migrationIdentifiers() == previous + ["v20-context-retrieval"])
+            let appended = ["v20-context-retrieval", "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions"]
+            #expect(try await store.migrationIdentifiers() == previous + appended)
             #expect(try await store.noteVersionID(id: note) == version)
             try await store.withWrite { db in
                 if pass == 0 {

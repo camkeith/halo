@@ -27,6 +27,7 @@ import Testing
         "v10-dictation-field-groups", "v11-dictation-start-precision", "v12-trash", "v13-notes-vault",
         "v14-meeting-notes", "v15-meeting-purge", "v16-meeting-redaction", "v17-ask-meeting-sources",
         "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes", "v20-context-retrieval",
+        "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -390,6 +391,7 @@ import Testing
             "v9-dictionary-snippet-trash", "v12-trash", "v13-notes-vault", "v14-meeting-notes", "v15-meeting-purge",
             "v16-meeting-redaction", "v17-ask-meeting-sources",
             "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes", "v20-context-retrieval",
+            "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
         ]
         for name in applied {
             let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)
@@ -597,7 +599,7 @@ import Testing
         let applied = try await store.migrationIdentifiers()
         #expect(applied == identifiers)
         #expect(applied.contains("v8-speech-timing"))
-        #expect(applied.last == "v20-context-retrieval")
+        #expect(applied.last == "v22-note-retrieval-revisions")
         let columns = timingColumns
         let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
             let row = try #require(

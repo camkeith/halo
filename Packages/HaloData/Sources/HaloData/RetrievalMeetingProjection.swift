@@ -28,15 +28,25 @@ struct RetrievalMeetingProjection: Sendable {
 
     let meetingID: String
     let startedAt: Date
+    let revision: Int
     let redactionGeneration: Int
     let windows: [Window]
+
+    func isCurrent(_ db: Database) throws -> Bool {
+        try Int.fetchOne(
+            db,
+            sql: """
+                SELECT 1 FROM meeting WHERE id = ? AND state = 'done' AND trashed_at IS NULL
+                  AND retrieval_revision = ? AND redaction_generation = ?
+                """, arguments: [meetingID, revision, redactionGeneration]) != nil
+    }
 
     static func read(_ db: Database, meetingID: String) throws -> Self? {
         guard
             let meeting = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT started_at, redaction_generation FROM meeting
+                    SELECT started_at, retrieval_revision, redaction_generation FROM meeting
                     WHERE id = ? AND state = 'done' AND trashed_at IS NULL
                     """, arguments: [meetingID]),
             let stamp: String = meeting["started_at"], let startedAt = StoreTime.date(from: stamp)
@@ -92,7 +102,8 @@ struct RetrievalMeetingProjection: Sendable {
             }
         }
         return Self(
-            meetingID: meetingID, startedAt: startedAt, redactionGeneration: meeting["redaction_generation"],
+            meetingID: meetingID, startedAt: startedAt, revision: meeting["retrieval_revision"],
+            redactionGeneration: meeting["redaction_generation"],
             windows: windows)
     }
 
