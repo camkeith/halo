@@ -955,30 +955,62 @@ public actor LocalStore {
     /// memory. Throws `invalidAudio` for a recording with no finished frames or a `first` past its last frame.
     public func readFrames(recordingID: String, first: Int, count: Int) async throws -> [Float] {
         try await exclusive {
-            guard let audioKey = self.audioKey else { throw StoreError.notOpen }
-            let row = try await self.read { db -> (path: String, wrapped: Data, subject: String, frames: Int)? in
+            let samples = try await readFrameBufferNow(recordingID: recordingID, first: first, count: count)
+            defer { samples.zero() }
+            return samples.withSamples(in: 0..<samples.count) { Array($0) } ?? []
+        }
+    }
+
+    /// Read a playback chunk from a visible, stopped meeting. The caller owns at most ten seconds of decrypted
+    /// samples per call and zeroes them after the audio engine has released the buffer.
+    public func readMeetingPlaybackFrames(
+        meetingID: String, recordingID: String, redactionGeneration: Int, first: Int, count: Int
+    ) async throws -> DecryptedSamples {
+        guard (1...10).contains(count) else { throw StoreError.invalidAudio }
+        return try await exclusive {
+            try await readFrameBufferNow(
+                recordingID: recordingID, first: first, count: count,
+                meeting: (meetingID, redactionGeneration))
+        }
+    }
+
+    private func readFrameBufferNow(
+        recordingID: String, first: Int, count: Int, meeting: (id: String, generation: Int)? = nil
+    ) async throws -> DecryptedSamples {
+        guard let audioKey else { throw StoreError.notOpen }
+        let row = try await read { db -> (path: String, wrapped: Data, subject: String, frames: Int) in
+            if let meeting {
+                try Self.checkMeetingRedaction(db, meeting: meeting.id, generation: meeting.generation)
                 guard
-                    let fetched = try Row.fetchOne(
+                    try Bool.fetchOne(
                         db,
                         sql: """
-                            SELECT relative_path, wrapped_file_key, subject_kind, frame_count FROM recording
-                            WHERE id = ?
-                            """,
-                        arguments: [recordingID])
-                else { return nil }
-                return (
-                    fetched["relative_path"], fetched["wrapped_file_key"], fetched["subject_kind"],
-                    fetched["frame_count"]
-                )
+                            SELECT EXISTS(SELECT 1 FROM meeting WHERE id = ? AND trashed_at IS NULL
+                                AND state IN ('done', 'interrupted', 'failed'))
+                            """, arguments: [meeting.id]) == true
+                else { throw StoreError.invalidAudio }
             }
-            guard let row, row.frames > 0 else { throw StoreError.invalidAudio }
-            var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
-            defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            return try AudioFile.readFrames(
-                from: try self.fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
-                context: row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation, first: first,
-                count: count, total: row.frames)
+            guard
+                let fetched = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT relative_path, wrapped_file_key, subject_kind, subject_id, frame_count FROM recording WHERE id = ?
+                        """, arguments: [recordingID])
+            else { throw StoreError.invalidAudio }
+            let subject: String = fetched["subject_kind"]
+            if let meeting {
+                guard subject == SubjectKind.meeting.rawValue, (fetched["subject_id"] as String) == meeting.id else {
+                    throw StoreError.invalidAudio
+                }
+            }
+            return (fetched["relative_path"], fetched["wrapped_file_key"], subject, fetched["frame_count"])
         }
+        var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
+        defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+        return try AudioFile.readFrameBuffer(
+            from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
+            context: row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation, first: first,
+            count: count, total: row.frames)
     }
     public func runRetention(at instant: Date) async throws {
         try await exclusive {

@@ -287,11 +287,12 @@ enum AudioFile {
     /// a long recording can be streamed a few seconds at a time. Every frame before the last holds a full second, so
     /// frame `k` starts `k` full frames after the header. Throws `invalidAudio`, as `readSamples` does, when a frame
     /// fails, a frame before the last is short, or the last frame does not end the file.
-    static func readFrames(
+    static func readFrameBuffer(
         from url: URL, fileKey: SymmetricKey, context: ReadContext, first: Int, count: Int, total: Int
-    ) throws -> [Float] {
-        let end = min(first + count, total)
-        guard first >= 0, first < end else { throw StoreError.invalidAudio }
+    ) throws -> DecryptedSamples {
+        guard first >= 0, first < total, count > 0, UInt32(exactly: total) != nil else { throw StoreError.invalidAudio }
+        let frames = min(count, total - first)
+        let end = first + frames
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let (uuid, noncePrefix, format, version) = try parseHeader(
@@ -308,20 +309,32 @@ enum AudioFile {
         }
         if context == .meeting, version == 1 {
             let start = try bytes(from: 0, frames: 2)
-            guard let frame = open(start, at: 0, index: 0) else { throw StoreError.invalidAudio }
-            try checkLegacyFormat(firstFrameBytes: frame.plain.count, format: format) {
-                open(start, at: frame.end, index: 1) != nil
+            guard var frame = open(start, at: 0, index: 0) else { throw StoreError.invalidAudio }
+            let firstFrameBytes = frame.plain.count
+            frame.plain.resetBytes(in: 0..<firstFrameBytes)
+            try checkLegacyFormat(firstFrameBytes: firstFrameBytes, format: format) {
+                guard var second = open(start, at: frame.end, index: 1) else { return false }
+                second.plain.resetBytes(in: 0..<second.plain.count)
+                return true
             }
         }
-        let data = try bytes(from: first, frames: end - first)
-        var samples: [Float] = []
-        samples.reserveCapacity((end - first) * samplesPerFrame)
+        let data = try bytes(from: first, frames: frames)
+        let tailBytes = data.count - (frames - 1) * full - frameOverhead
+        let width = format.bytesPerSample
+        guard tailBytes > 0, tailBytes.isMultiple(of: width), end == total || data.count == frames * full else {
+            throw StoreError.invalidAudio
+        }
+        let samples = DecryptedSamples(count: (frames - 1) * samplesPerFrame + tailBytes / width)
         var offset = 0
         for index in first..<end {
-            guard let frame = open(data, at: offset, index: index), let decoded = decode(frame.plain, format: format),
-                index == total - 1 || decoded.count == samplesPerFrame
+            guard var frame = open(data, at: offset, index: index) else { throw StoreError.invalidAudio }
+            defer {
+                frame.plain.resetBytes(in: 0..<frame.plain.count)
+                scratchObserver?(frame.plain)
+            }
+            guard frame.plain.count == (index == total - 1 ? tailBytes : samplesPerFrame * width)
             else { throw StoreError.invalidAudio }
-            samples.append(contentsOf: decoded)
+            try samples.write(frame: frame.plain, format: format, at: (index - first) * samplesPerFrame)
             offset = frame.end
         }
         if end == total, try handle.seekToEnd() != UInt64(headerLength + first * full + offset) {
