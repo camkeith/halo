@@ -950,7 +950,12 @@ struct GraphBrowser: View {
     }
 
     private func canvasSurface(renderer: GraphCanvasRenderer, admission: GraphCanvasAdmission) -> GraphCanvasSurface {
-        let onPin: ((String, SIMD2<Double>?) -> Bool)? = layout == .web ? commitPin : nil
+        let onPin: ((String, SIMD2<Double>?) -> Bool)?
+        if layout == .web {
+            onPin = { node, position in commitPin(node, position) }
+        } else {
+            onPin = nil
+        }
         let pinnedIDs: Set<String> = layout == .web ? Set(model.webPins.keys) : []
         return GraphCanvasSurface(
             renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
