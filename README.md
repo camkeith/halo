@@ -346,7 +346,9 @@ Other targets:
 
 ### Release pipeline
 
-Debug builds are signed with the local identity once `make dev-signing` has run; `make build` signs every other build ad hoc and needs no credentials. `make release-local` is the one command that signs with Developer ID: the maintainer runs it on their own Mac, and it notarizes and staples a plain Release build and its disk image (`build/release-local/Halo-<version>.dmg`) without publishing anything. That build has no updater, so it never checks for updates.
+Debug builds are signed with the local identity once `make dev-signing` has run; `make build` signs every other build ad hoc and needs no credentials. `make release-local` signs a plain Release build with Developer ID, then notarizes and staples the app and its disk image (`build/release-local/Halo-<version>.dmg`). Publication is a separate step. That build has no updater, so it never checks for updates.
+
+For local signature QA, run the Release build and smoke checks first, then run `Scripts/release-local.sh --sign-only <Halo.app> <new output directory>` with `TEAM_ID` and `SIGN_IDENTITY`. The command checks the app and both XPC services, including the Release entitlements, and reports the signed app’s fingerprint. The full DMG command also requires `NOTARY_PROFILE`.
 
 Create a GitHub Release for each release tag. Prepare the release notes in a draft while qualification runs. After the release pull request from `develop` lands on `main`, check that this README describes the qualified build and its download. Tag that `main` commit with `v<version>` and attach the signed and notarized DMG to the matching draft.
 
