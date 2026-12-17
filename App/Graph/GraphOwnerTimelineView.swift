@@ -9,6 +9,7 @@ struct GraphOwnerTimelineView: View {
     let identityID: String
     let usesSharedDates: Bool
     let onDateChange: (GraphTimeFilter) -> Void
+    let endWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter) -> Void)?
     let open: (LibraryRoute) -> Void
 
     @Environment(\.graphPresentationAccess) private var access
@@ -19,12 +20,15 @@ struct GraphOwnerTimelineView: View {
     init(
         store: LocalStore, identityID: String, scope: GraphEvidenceScope = GraphOwnerTimelineModel.scope,
         time: GraphTimeFilter = .during(nil), usesSharedDates: Bool = false,
-        onDateChange: @escaping (GraphTimeFilter) -> Void = { _ in }, open: @escaping (LibraryRoute) -> Void
+        onDateChange: @escaping (GraphTimeFilter) -> Void = { _ in },
+        endWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter) -> Void)? = nil,
+        open: @escaping (LibraryRoute) -> Void
     ) {
         self.store = store
         self.identityID = identityID
         self.usesSharedDates = usesSharedDates
         self.onDateChange = onDateChange
+        self.endWorkplace = endWorkplace
         self.open = open
         _timeline = State(initialValue: GraphOwnerTimelineModel(scope: scope, time: time))
     }
@@ -53,8 +57,16 @@ struct GraphOwnerTimelineView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(timeline.rows, id: \.evidenceID) { row in
                     if row.evidenceKind == .owner {
-                        relationship(row)
-                            .accessibilityElement(children: .combine)
+                        HStack {
+                            relationship(row)
+                                .accessibilityElement(children: .combine)
+                            if let endWorkplace, timeline.canEndWorkplace(row) {
+                                Button("End Workplace…") {
+                                    guard access?.isCurrent != false else { return }
+                                    endWorkplace(row.evidenceID, timeline.readScope, timeline.time)
+                                }
+                            }
+                        }
                     } else {
                         Button {
                             guard access?.isCurrent != false else { return }
@@ -203,7 +215,7 @@ final class GraphOwnerTimelineModel {
     /// People timelines may cite retained Notes and finalized Meetings in the local library.
     static let scope = GraphEvidenceScope(notes: .all, meetings: .all, relationScopes: ["owner"], ownerIdentities: true)
 
-    private let readScope: GraphEvidenceScope
+    let readScope: GraphEvidenceScope
     private(set) var time: GraphTimeFilter
     private(set) var rows: [GraphNeighbor] = []
     private(set) var loading = true
@@ -244,6 +256,10 @@ final class GraphOwnerTimelineModel {
     func citation(for evidenceID: String) -> LibraryRoute? {
         guard rows.contains(where: { $0.evidenceID == evidenceID && $0.evidenceKind != .owner }) else { return nil }
         return .graphCitation(evidenceID: evidenceID, scope: readScope, time: time)
+    }
+
+    func canEndWorkplace(_ row: GraphNeighbor) -> Bool {
+        time == .during(nil) && row.evidenceKind == .owner && row.predicate == .worksAt && row.status == .accepted
     }
 
     func suspend() {

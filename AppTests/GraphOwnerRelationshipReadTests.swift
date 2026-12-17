@@ -13,7 +13,7 @@ import Testing
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let person = try await store.createGraphIdentity(kind: .person, displayName: "Taylor", at: start).identity
         let company = try await store.createGraphIdentity(kind: .company, displayName: "Fir", at: start).identity
-        _ = try await store.createWorksAt(
+        let relation = try await store.createWorksAt(
             person: person, company: company, start: .init(instant: start, zone: "UTC", precision: .instant),
             at: start.addingTimeInterval(1))
         let model = GraphOwnerTimelineModel()
@@ -29,5 +29,24 @@ import Testing
         #expect(snapshot.proofs.first?.source == .owner)
         let timeline = try await GraphActivityTimeline.build(snapshot: snapshot, calendar: .current)
         #expect(timeline.buckets.isEmpty)
+
+        #expect(model.canEndWorkplace(row))
+        model.apply(.asOf(start))
+        await model.load(model.request, from: store, identityID: person.id)
+        let historicalRow = try #require(model.rows.first)
+        #expect(!model.canEndWorkplace(historicalRow))
+
+        let end = start.addingTimeInterval(60)
+        let requestBeforeEnd = model.request
+        _ = try await store.endWorksAt(
+            id: relation.relationship.id, expectedRevision: relation.relationship.revision, person: person,
+            company: company, end: .init(instant: end, zone: "UTC", precision: .instant),
+            at: end.addingTimeInterval(1))
+        try await waitUntil { model.request > requestBeforeEnd }
+        model.apply(.during(nil))
+        await model.load(model.request, from: store, identityID: person.id)
+        let endedRow = try #require(model.rows.first)
+        #expect(endedRow.status == .ended)
+        #expect(!model.canEndWorkplace(endedRow))
     }
 }

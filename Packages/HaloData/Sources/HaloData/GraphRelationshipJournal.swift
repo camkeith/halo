@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import HaloCore
 
 public struct GraphRelationshipBound: Codable, Equatable, Sendable {
     public enum Precision: String, Codable, Sendable {
@@ -48,7 +49,41 @@ public struct GraphRelationshipEdit: Equatable, Sendable {
     public let changeSetID: String
 }
 
+public struct GraphWorkplaceEndTarget: Identifiable, Equatable, Sendable {
+    public let relationship: GraphOwnerRelationship
+    public let person: GraphOwnerIdentity
+    public let company: GraphOwnerIdentity
+    public var id: String { relationship.id }
+}
+
 extension LocalStore {
+    /// Only All time may offer End. Capture all three revisions in the proof's read transaction.
+    public func workplaceEndTarget(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter) async throws
+        -> GraphWorkplaceEndTarget?
+    {
+        try Task.checkCancellation()
+        guard case .during(nil) = time, let presentation = await graphPresentationFence.presentationID else {
+            return nil
+        }
+        let generation = try await vaultExportGeneration()
+        let target = try await read { db -> GraphWorkplaceEndTarget? in
+            guard let proof = try GraphEvidenceReader.location(db, id: evidenceID, scope: scope, time: time),
+                case .owner(let id, let revision) = proof.source,
+                let relationship = try GraphRelationshipJournal.current(db, id: id),
+                relationship.revision == revision, relationship.end == nil,
+                let person = try GraphIdentityJournal.visibleOwner(db, nodeKey: relationship.personID, asOf: nil),
+                let company = try GraphIdentityJournal.visibleOwner(db, nodeKey: relationship.companyID, asOf: nil)
+            else { return nil }
+            return GraphWorkplaceEndTarget(relationship: relationship, person: person, company: company)
+        }
+        try Task.checkCancellation()
+        guard let target, try await vaultExportGeneration() == generation,
+            await graphPresentationFence.presentationID == presentation
+        else { return nil }
+        try Task.checkCancellation()
+        return target
+    }
+
     public func createWorksAt(
         person: GraphOwnerIdentity, company: GraphOwnerIdentity, start: GraphRelationshipBound, at time: Date
     ) async throws -> GraphRelationshipEdit {

@@ -9,6 +9,34 @@ import Testing
     private let scope = GraphEvidenceScope(
         notes: .only([]), meetings: .only([]), relationScopes: ["owner"], ownerIdentities: true)
 
+    @Test func endTargetCapturesCurrentEndpointsOnlyForLiveOwnerProof() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Taylor", at: start).identity
+        let company = try await store.createGraphIdentity(kind: .company, displayName: "Fir", at: start).identity
+        let relationship = try await store.createWorksAt(
+            person: person, company: company, start: .init(instant: start, zone: "UTC", precision: .instant), at: start
+        ).relationship
+        let rows = try await store.graphViewProjection(scope: scope, time: .during(nil)).rows
+        let proof = try #require(rows.first?.evidenceID)
+        let rename = try #require(
+            try await store.renameGraphIdentity(
+                id: person.id, expectedRevision: person.revision, to: "Taylor Lee", at: start.addingTimeInterval(1)))
+        let target = try #require(
+            try await store.workplaceEndTarget(evidenceID: proof, scope: scope, time: .during(nil)))
+        #expect(target.id == relationship.id && target.relationship == relationship)
+        #expect(target.person == rename.identity && target.company == company)
+        for time in [GraphTimeFilter.asOf(start), .during(DateInterval(start: start, duration: 10))] {
+            #expect(try await store.graphEvidence(id: proof, scope: scope, time: time) != nil)
+            #expect(try await store.workplaceEndTarget(evidenceID: proof, scope: scope, time: time) == nil)
+        }
+        _ = try await store.trashGraphIdentity(
+            id: company.id, expectedRevision: company.revision, at: start.addingTimeInterval(2))
+        #expect(try await store.workplaceEndTarget(evidenceID: proof, scope: scope, time: .during(nil)) == nil)
+    }
+
     @Test func bothEndpointsUseStatedValidityAndNeverOfferText() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -40,6 +68,8 @@ import Testing
             id: created.id, expectedRevision: created.revision, person: person, company: company,
             end: .init(instant: to, zone: "UTC", precision: .instant), at: to.addingTimeInterval(1)
         ).relationship
+        #expect(
+            try await store.workplaceEndTarget(evidenceID: proof.evidenceID, scope: scope, time: .during(nil)) == nil)
         let historical = try await store.graphViewProjection(scope: scope, time: .asOf(from))
         let row = try #require(historical.rows.first)
         #expect(row.evidenceID == proof.evidenceID && row.status == .ended)
@@ -97,6 +127,7 @@ import Testing
         for restricted in denied {
             #expect(try await store.graphViewProjection(scope: restricted, time: .during(nil)).rows.isEmpty)
             #expect(try await store.graphEvidence(id: proof, scope: restricted, time: .during(nil)) == nil)
+            #expect(try await store.workplaceEndTarget(evidenceID: proof, scope: restricted, time: .during(nil)) == nil)
         }
         _ = try await store.undoChangeSet(id: edit.changeSetID, at: start.addingTimeInterval(2))
         #expect(try await store.graphViewProjection(scope: unrestricted, time: .during(nil)).rows.isEmpty)

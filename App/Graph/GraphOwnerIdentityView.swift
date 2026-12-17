@@ -1,3 +1,4 @@
+import HaloCore
 import HaloData
 import HaloUI
 import SwiftUI
@@ -45,6 +46,13 @@ struct GraphOwnerIdentityView: View {
     @State private var retry = 0
     @State private var rename: GraphIdentityNameEdit?
     @State private var workplacePerson: GraphOwnerIdentity?
+    @State private var endedWorkplace: GraphWorkplaceEndTarget?
+    @State private var endRequest: UUID?
+
+    private var relationshipTime: GraphTimeFilter {
+        guard let dates = settings.relationshipDates, dates.identity == id else { return .during(nil) }
+        return dates.filter
+    }
 
     var body: some View {
         Group {
@@ -73,9 +81,8 @@ struct GraphOwnerIdentityView: View {
                         }
                         GraphOwnerTimelineView(
                             store: store, identityID: identity.id,
-                            time: settings.relationshipDates?.identity == id
-                                ? settings.relationshipDates?.filter ?? .during(nil) : .during(nil),
-                            onDateChange: { settings.relationshipDates = (id, $0) }
+                            time: relationshipTime, onDateChange: { settings.relationshipDates = (id, $0) },
+                            endWorkplace: prepareWorkplaceEnd
                         ) { route in
                             guard access?.isCurrent != false else { return }
                             library.state.open(route)
@@ -104,6 +111,10 @@ struct GraphOwnerIdentityView: View {
             GraphWorkplaceSheet(person: person, store: store, library: library)
                 .background(GraphProtectedTransient())
         }
+        .sheet(item: $endedWorkplace) { target in
+            GraphWorkplaceEndSheet(target: target, store: store, library: library)
+                .background(GraphProtectedTransient())
+        }
     }
 
     private func observeIdentity() async {
@@ -117,6 +128,7 @@ struct GraphOwnerIdentityView: View {
                 if item == nil {
                     rename = nil
                     workplacePerson = nil
+                    endedWorkplace = nil
                 }
             }
         } catch {
@@ -124,6 +136,25 @@ struct GraphOwnerIdentityView: View {
             record = .failed
             rename = nil
             workplacePerson = nil
+            endedWorkplace = nil
+        }
+    }
+
+    private func prepareWorkplaceEnd(_ evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter) {
+        let request = UUID()
+        let access = self.access
+        endRequest = request
+        Task {
+            let target = try? await store.workplaceEndTarget(evidenceID: evidenceID, scope: scope, time: time)
+            guard endRequest == request, access?.isCurrent != false,
+                library.state.path.last == .graphIdentity(id), relationshipTime == time
+            else { return }
+            endRequest = nil
+            guard let target else {
+                library.host.postOutcome(.changeNotMade(.failed))
+                return
+            }
+            endedWorkplace = target
         }
     }
 }
@@ -232,6 +263,74 @@ private struct GraphWorkplaceSheet: View {
             error = "Choose a valid start date."
         } catch {
             self.error = "Halo couldn’t add the workplace. Try again."
+        }
+    }
+}
+
+@MainActor
+private struct GraphWorkplaceEndSheet: View {
+    let target: GraphWorkplaceEndTarget
+    let store: LocalStore
+    let library: LibraryWindowModel
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.graphPresentationAccess) private var access
+    @State private var ends = Date()
+    @State private var includesTime = false
+    @State private var saving = false
+
+    var body: some View {
+        let calendar = library.state.calendar
+        let start = target.relationship.start
+        let end = GraphRelationshipBound(displayedDate: ends, includesTime: includesTime, calendar: calendar)
+        let isInvalid = end.map { $0.instant <= start.instant } ?? true
+        var style = Date.FormatStyle(date: .abbreviated, time: start.precision == .day ? .omitted : .shortened)
+        style.timeZone = TimeZone(identifier: start.zone) ?? calendar.timeZone
+        return VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+            Text("End Workplace")
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text("\(target.person.displayName) · \(target.company.displayName)")
+            Text("Started \(start.instant.formatted(style))")
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            DateField(
+                "Until", selection: $ends, mode: includesTime ? .dateAndTime : .date,
+                timeZone: calendar.timeZone, preference: .recent, isInvalid: isInvalid, registersUndo: false
+            )
+            .id(includesTime)
+            Toggle("Include time", isOn: $includesTime)
+            if isInvalid {
+                Text("Choose an end after the start.")
+                    .foregroundStyle(HaloTokens.Color.error.color)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("End Workplace") {
+                    guard let end, access?.isCurrent != false else { return }
+                    saving = true
+                    Task { await save(end) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(isInvalid)
+            }
+        }
+        .disabled(saving)
+        .padding(HaloTokens.Spacing.xl2)
+        .frame(width: 400)
+    }
+
+    private func save(_ end: GraphRelationshipBound) async {
+        defer { saving = false }
+        guard access?.isCurrent != false else { return }
+        do {
+            let edit = try await store.endWorksAt(
+                id: target.id, expectedRevision: target.relationship.revision, person: target.person,
+                company: target.company, end: end, at: Date())
+            library.registerGraphIdentityUndo(changeSetID: edit.changeSetID, name: "End Workplace")
+            if access?.isCurrent != false { dismiss() }
+        } catch {
+            library.host.postOutcome(.changeNotMade(LibraryWindowModel.refusal(error)))
         }
     }
 }
