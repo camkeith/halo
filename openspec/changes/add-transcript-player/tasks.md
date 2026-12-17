@@ -90,6 +90,7 @@ Conventions for every task:
 ## B3. Player for two tracks (B2, B3, B4)
 
 - [ ] B3.1 Two player nodes into a submixer and one time pitch, per-track volume, Back 15 s and Forward 30 s, Skip Silences from segment gaps with the saved-time label. Tests: tracks stay in step after seeks at 0.5×, 1× and 3× (fake output frame counts); skip keeps 0.5 s each side; label rounding. Verify: slot `make test`; the suites passed.
+  - Skip Silences is wired to the meeting page. The 10 hosted queue, engine, and page tests cover paired gap jumps at 0.5×, 1× and 3×, exact paused seeks, an updated transcript restarting playback at the current source position, and audio invalidation. Visual and accessibility acceptance are still open.
 - [ ] B3.2 HaloUI: the docked bar, two lanes, Volume popover (built out per POPOVERS BUILT OUT), Skip Silences toggle, Resume button. Tests: state mapping and accessibility. Verify: `swift test --package-path Packages/HaloUI` passes by the log rule.
 
 ## B4. Transcript follows (B5, B6)
