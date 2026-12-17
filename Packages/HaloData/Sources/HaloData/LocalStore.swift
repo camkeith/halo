@@ -2131,6 +2131,14 @@ public actor LocalStore {
             try await requireFullTruncate()
             try await finishMeetingPurgesAfterTruncate()
         }
+        if let keys {
+            var secret = try RecoverySecret.random()
+            defer { secret.resetBytes(in: 0..<secret.count) }
+            let envelope = try RecoverySecret.seal(databaseKey: keyDB, audioKey: keyAudio, secret: secret)
+            try writePrivate(envelope, to: recoveryURL)
+            try await keys.saveRecoverySecret(secret)
+            HaloLog.store.notice("recovery sealed")
+        }
         let journal: DictationJournalDatabase?
         if let existingJournal {
             try await replayDictationJournal(existingJournal)
@@ -2155,14 +2163,6 @@ public actor LocalStore {
             }
         }
         try await repairRecordingPaths()
-        if let keys {
-            var secret = try RecoverySecret.random()
-            defer { secret.resetBytes(in: 0..<secret.count) }
-            let envelope = try RecoverySecret.seal(databaseKey: keyDB, audioKey: keyAudio, secret: secret)
-            try writePrivate(envelope, to: recoveryURL)
-            try await keys.saveRecoverySecret(secret)
-            HaloLog.store.notice("recovery sealed")
-        }
         await retryVaultRecoveryRetirement()
         registerJournalHandler()
         lastRecoveryCounts = try await recoverDictationsNow()

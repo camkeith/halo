@@ -235,14 +235,20 @@
             await second.close()
         }
 
-        @Test func interruptedFirstJournalCreationLeavesTheExistingLibraryOpenable() async throws {
+        @Test(arguments: [false, true])
+        func interruptedFirstJournalCreationKeepsTheLibraryRecoverable(upgrading: Bool) async throws {
             let fixture = StoreFixture()
             defer { fixture.remove() }
-            let prior = fixture.store()
-            try await prior.open()
-            let kept = try await prior.insertDictation(
-                rawText: "before upgrade", cleanedText: nil, bundleID: nil, createdAt: at)
-            await prior.close()
+            let kept: String?
+            if upgrading {
+                let prior = fixture.store()
+                try await prior.open()
+                kept = try await prior.insertDictation(
+                    rawText: "before upgrade", cleanedText: nil, bundleID: nil, createdAt: at)
+                await prior.close()
+            } else {
+                kept = nil
+            }
 
             let store = LocalStore(root: fixture.root, keys: fixture.keys, independentDictationJournal: true)
             let name = DictationJournalDatabase.filename
@@ -266,7 +272,8 @@
             try await store.open()
             let journal = try #require(await store.dictationJournalDatabase)
             #expect(try await journal.read { try Int.fetchOne($0, sql: "PRAGMA user_version") } == 2)
-            #expect(try await store.dictationRawText(id: kept) == "before upgrade")
+            #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithPendingKey)
+            if let kept { #expect(try await store.dictationRawText(id: kept) == "before upgrade") }
             #expect(FileManager.default.fileExists(atPath: final.path))
             #expect(!FileManager.default.fileExists(atPath: partial.path))
             await store.close()
