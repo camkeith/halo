@@ -24,7 +24,7 @@ import Testing
         let scene = try await GraphCanvasScene.build(snapshot: snapshot, calendar: .current, presentationID: UUID())
         try #require(scene.edges.count == 1)
 
-        let renderer = try await GraphCanvasRenderer(scene: scene)
+        let renderer = try await GraphCanvasRenderer(scene: scene, snapshot: snapshot)
         let clock = TestClock()
         let gate = NotesWorkGate(clock: clock)
         let session = UUID()

@@ -76,7 +76,8 @@ extension GraphViewProjectionPage {
             rows.append(
                 GraphNeighbor(
                     id: candidate["id"], source: source, target: target, layer: layer, predicate: predicate,
-                    status: status, evidenceID: evidenceID, time: evidence.time,
+                    status: status, evidenceID: evidenceID, evidenceKind: evidence.source.kind,
+                    observedAt: evidence.observedAt, time: evidence.time,
                     taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(source.taint, target.taint))))
         }
         return (rows, nil)

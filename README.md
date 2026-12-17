@@ -9,7 +9,7 @@ Halo is a native macOS app for system-wide dictation, meeting capture, and a loc
 
 **Install.** [Build this revision from source](#build-from-source) to try the features below. Halo 0.0.2 is a draft and its installer is pending. When the release is published, open the Developer ID-signed and notarized `Halo-0.0.2.dmg` and drag Halo to Applications. [GitHub Releases](https://github.com/camkeith/halo/releases)
 
-**Second brain.** This source build includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. People and Company pages have dated source timelines and exact citations. The Graph list and native canvas share a selection, During and As of filters, and Connections with citations for the selected source scope. People and Graph are both disabled in the standard build. The canvas still has open acceptance checks, and the timeline brush and Inbox are in development. The full second brain is planned for 0.0.2. [Vault checklist](openspec/changes/add-notes-vault/tasks.md) · [People checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Graph checklist](openspec/changes/add-graph-view/tasks.md)
+**Second brain.** This source build includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. People and Company pages have dated source timelines and exact citations. The Graph list and native canvas share a selection, During and As of filters, and Connections with citations for the selected source scope. The timeline dock counts retained note and meeting citations by date and lets you adjust the range with a pointer or keyboard. People and Graph are both disabled in the standard build. The canvas and timeline dock still have open acceptance checks, and Inbox is in development. The full second brain is planned for 0.0.2. [Vault checklist](openspec/changes/add-notes-vault/tasks.md) · [People checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Graph checklist](openspec/changes/add-graph-view/tasks.md)
 
 **TestFlight.** The macOS beta is on hold until a signed App Sandbox build can start dictation with a global shortcut and insert text into supported apps.
 
@@ -100,7 +100,7 @@ Halo is a native macOS app for system-wide dictation, meeting capture, and a loc
 - Summaries from templates: TL;DR, decisions with quotes, and action items with owners and due dates, each linked back to the moment in the transcript.
 - Reminders before calendar meetings, and export to Markdown and PDF.
 - More of the library: a Board for action items, Inbox, search by meaning alongside full-text search, and `person:` in search.
-- More of the second brain: a live preview that hides Markdown syntax off the cursor line, hover previews, bookmarks, Smart collections and side-by-side notes. The Graph canvas will show connections among notes, meetings, people and decisions over time, with a timeline brush to select the range.
+- More of the second brain: a live preview that hides Markdown syntax off the cursor line, hover previews, bookmarks, Smart collections and side-by-side notes. Graph will also offer focused neighborhoods from Notes, Meetings and People.
 
 ### Local assistant (planned)
 

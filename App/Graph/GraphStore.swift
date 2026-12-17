@@ -15,6 +15,8 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     struct Proof: Sendable {
         let id: String
         let edge: Int
+        let source: GraphEvidenceLocation.Source.Kind
+        let observedAt: Date
         let time: GraphEvidenceTime
         let taint: TaintLabel
 
@@ -54,8 +56,18 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         incident[offsets[node]..<offsets[node + 1]]
     }
 
+    /// A finite During projection already proved historical links and endpoint eligibility.
+    func canPreview(_ filter: GraphTimeFilter) -> Bool {
+        if case .during(.some) = time, case .during(.some) = filter { return true }
+        return false
+    }
+
     /// Masks retained evidence only. A commit still needs a projection for the exact time and source scope.
     func preview(_ filter: GraphTimeFilter) -> Visibility {
+        preview(filter, checking: {})
+    }
+
+    func preview(_ filter: GraphTimeFilter, checking check: () throws -> Void) rethrows -> Visibility {
         let end: Date? =
             switch filter {
             case .during(let range): range?.end
@@ -63,7 +75,8 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             }
         var visibleNodes = [Bool](repeating: false, count: nodes.count)
         var visibleEdges = [Bool](repeating: false, count: edges.count)
-        for proof in proofs {
+        for (i, proof) in proofs.enumerated() {
+            if i.isMultiple(of: 1024) { try check() }
             if let end, proof.start > end { break }
             guard !visibleEdges[proof.edge], filter.includes(proof.time) else { continue }
             let edge = edges[proof.edge]
@@ -96,7 +109,10 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
                             id: row.id, source: source, target: target, layer: row.layer,
                             predicate: row.predicate, status: row.status))
                 }
-                proofs.append(Proof(id: row.evidenceID, edge: edge, time: row.time, taint: row.taint))
+                proofs.append(
+                    Proof(
+                        id: row.evidenceID, edge: edge, source: row.evidenceKind, observedAt: row.observedAt,
+                        time: row.time, taint: row.taint))
             }
         }
 

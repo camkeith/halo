@@ -81,6 +81,8 @@ public struct GraphNeighbor: Equatable, Sendable {
     public let predicate: Predicate
     public let status: Status
     public let evidenceID: String
+    public let evidenceKind: GraphEvidenceLocation.Source.Kind
+    public let observedAt: Date
     public let time: GraphEvidenceTime
     public let taint: TaintLabel
 }
@@ -204,7 +206,7 @@ enum GraphNeighborReader {
                 result.append(
                     GraphNeighbor(
                         id: id, source: source, target: target, layer: layer, predicate: predicate, status: status,
-                        evidenceID: evidenceID,
+                        evidenceID: evidenceID, evidenceKind: evidence.source.kind, observedAt: evidence.observedAt,
                         time: evidence.time,
                         taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(source.taint, target.taint))))
                 found = true

@@ -8,6 +8,7 @@ nonisolated enum GraphCanvasShaders {
             float2 size;
             uint selected;
             float stroke;
+            uint isPreview;
         };
         struct Vertex {
             float4 position [[position]];
@@ -23,12 +24,15 @@ nonisolated enum GraphCanvasShaders {
                                 constant Uniforms &u [[buffer(0)]], device const float4 *nodes [[buffer(1)]]) {
             float2 p = float2(v % 2, v / 2) * 2 - 1;
             float radius = id == u.selected ? 10 : 6;
-            return {graphClip(nodes[id].xy + p * radius, u.size), p, u.ink, uint(nodes[id].z), u.stroke};
+            float4 position = graphClip(nodes[id].xy + p * radius, u.size);
+            if (nodes[id].w == 0) position = float4(2, 2, 0, 1);
+            return {position, p, u.ink, uint(nodes[id].z), u.stroke};
         }
         vertex Vertex graphEdge(uint v [[vertex_id]], uint id [[instance_id]],
                                 constant Uniforms &u [[buffer(0)]], device const float4 *nodes [[buffer(1)]],
-                                device const uint4 *edges [[buffer(2)]]) {
+                                device const uint4 *edges [[buffer(2)]], device const uchar *visible [[buffer(3)]]) {
             uint4 edge = edges[id];
+            if (u.isPreview && !visible[id]) return {float4(2, 2, 0, 1), float2(0), u.line, 0, u.stroke};
             float2 a = nodes[edge.x].xy, b = nodes[edge.y].xy;
             float2 delta = b - a;
             float len = length(delta);

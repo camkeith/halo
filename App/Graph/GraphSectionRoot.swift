@@ -16,6 +16,7 @@ struct GraphSectionRoot: View {
     @State private var asOf: Date?
     @State private var showingDates = false
     @State private var retry = 0
+    @State private var draft: Draft?
 
     init(library: LibraryWindowModel, store: LocalStore, reader: GraphStore, admission: GraphCanvasAdmission? = nil) {
         self.admission = admission
@@ -34,6 +35,11 @@ struct GraphSectionRoot: View {
         let node: String
         let scope: GraphEvidenceScope
         let time: GraphTimeFilter
+    }
+
+    private struct Draft {
+        let presentationID: UUID
+        let filter: GraphTimeFilter
     }
 
     private var request: GraphSectionModel.Request {
@@ -73,7 +79,29 @@ struct GraphSectionRoot: View {
                 .padding(.horizontal, HaloTokens.Spacing.lg)
                 .padding(.vertical, HaloTokens.Spacing.sm)
                 Divider()
-                content(model.phase(for: request), time: time)
+                let phase = model.phase(for: request)
+                content(phase, time: time)
+                    .frame(maxHeight: .infinity)
+                if case .ready(let result) = phase {
+                    let state = library.state
+                    GraphTimeStripView(
+                        filter: time,
+                        extent: result.activity.extent(for: time, now: state.clock, calendar: state.calendar),
+                        calendar: state.calendar, now: state.clock, buckets: result.activity.buckets,
+                        onPreview: { filter in
+                            guard isCurrent(result.presentationID) else { return }
+                            if let filter {
+                                draft = Draft(presentationID: result.presentationID, filter: filter)
+                            } else if draft?.presentationID == result.presentationID {
+                                draft = nil
+                            }
+                        },
+                        onCommit: { filter in
+                            if isCurrent(result.presentationID) { apply(filter) }
+                        }
+                    )
+                    .id(result.presentationID)
+                }
             } else {
                 EmptyStateView(title: "Graph unavailable", sentence: "Open your library to see its connections.")
             }
@@ -87,6 +115,7 @@ struct GraphSectionRoot: View {
     }
 
     private func apply(_ time: GraphTimeFilter) {
+        draft = nil
         switch time {
         case .during(let range):
             asOf = nil
@@ -95,6 +124,13 @@ struct GraphSectionRoot: View {
             asOf = instant
         }
         showingDates = false
+    }
+
+    private func isCurrent(_ id: UUID) -> Bool {
+        guard library.state.load == .ready, case .ready(let current) = model.phase(for: request) else {
+            return false
+        }
+        return current.presentationID == id
     }
 
     @ViewBuilder private func content(_ phase: GraphSectionModel.Phase, time: GraphTimeFilter) -> some View {
@@ -114,12 +150,11 @@ struct GraphSectionRoot: View {
                 HSplitView {
                     GraphBrowser(
                         result: result, admission: admission, calendar: library.state.calendar,
+                        preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
                         showsCanvas: $showsCanvas,
                         selectedID: $selectedID
                     ) {
-                        guard library.state.load == .ready, case .ready(let current) = model.phase(for: request)
-                        else { return false }
-                        return current.presentationID == result.presentationID
+                        isCurrent(result.presentationID)
                     }
                     .id(result.presentationID)
                     .frame(minWidth: 200, idealWidth: 320)
@@ -162,6 +197,7 @@ final class GraphSectionModel {
         let scope: GraphEvidenceScope
         let snapshot: GraphSnapshot
         let nodes: [GraphNodeSummary]
+        let activity: GraphActivityTimeline
     }
 
     enum Phase {
@@ -219,9 +255,10 @@ final class GraphSectionModel {
                 let snapshot = try await reader.load(scope: sources.scope, time: request.time)
                 guard snapshot.generation == sources.generation else { continue }
                 let nodes = await Self.sorted(snapshot.nodes)
+                let activity = try await GraphActivityTimeline.build(snapshot: snapshot, calendar: request.calendar)
                 try Task.checkCancellation()
                 guard try await store.vaultExportGeneration() == sources.generation else { continue }
-                return .ready(Content(scope: sources.scope, snapshot: snapshot, nodes: nodes))
+                return .ready(Content(scope: sources.scope, snapshot: snapshot, nodes: nodes, activity: activity))
             } catch StoreError.conflict {
                 continue
             } catch GraphSourceScopeError.invalidQuery(let problems) {

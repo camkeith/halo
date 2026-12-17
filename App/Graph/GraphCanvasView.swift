@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import HaloData
 import HaloUI
 import Metal
@@ -110,9 +111,11 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let size: SIMD2<Float>
         let selected: UInt32
         let stroke: Float
+        let isPreview: UInt32
     }
 
     let scene: GraphCanvasScene
+    private let snapshot: GraphSnapshot
     private let pipelines: Pipelines
     // Metal reads this copy for the lifetime of the scene. No CPU mapping or subsequent writes are exposed.
     private struct EdgeBuffer: @unchecked Sendable {
@@ -122,8 +125,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private let edgeBuffer: EdgeBuffer
     var device: any MTLDevice { pipelines.queue.device }
 
-    init(scene: GraphCanvasScene) async throws {
+    init(scene: GraphCanvasScene, snapshot: GraphSnapshot) async throws {
         self.scene = scene
+        self.snapshot = snapshot
         (pipelines, edgeBuffer) = try await Self.prepare(scene)
     }
 
@@ -158,7 +162,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     @concurrent fileprivate func encode(
-        source: GraphDrawableSource, size: CGSize, selectedID: String?, appearance: NSAppearance.Name,
+        source: GraphDrawableSource, size: CGSize, selectedID: String?, preview: GraphTimeFilter?,
+        appearance: NSAppearance.Name,
         contrast: Bool, presented: @escaping @Sendable (GraphCanvasViewport) -> Void
     ) async throws -> Frame {
         func color(_ token: ColorToken) -> SIMD4<Float> {
@@ -166,13 +171,27 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             return SIMD4(Float((rgb >> 16) & 255) / 255, Float((rgb >> 8) & 255) / 255, Float(rgb & 255) / 255, 1)
         }
         try Task.checkCancellation()
+        let mask: GraphSnapshot.Visibility? = try preview.flatMap { filter in
+            guard snapshot.canPreview(filter) else { return nil }
+            return try snapshot.preview(filter, checking: { try Task.checkCancellation() })
+        }
         let viewport = GraphCanvasViewport(points: scene.positions, size: size)
         var selected = UInt32.max
         let nodes = try scene.nodes.enumerated().map { index, node in
             if index.isMultiple(of: 512) { try Task.checkCancellation() }
             let point = viewport.point(at: index)
             if node.id == selectedID { selected = UInt32(index) }
-            return SIMD4<Float>(Float(point.x), Float(point.y), Self.shape(node.kind), 0)
+            return SIMD4<Float>(
+                Float(point.x), Float(point.y), Self.shape(node.kind), mask?.nodes[index] == false ? 0 : 1)
+        }
+        let edgeVisibility: any MTLBuffer
+        if let mask {
+            let flags = mask.edges.map { UInt8($0 ? 1 : 0) }
+            guard let buffer = device.makeBuffer(bytes: flags, length: flags.count) else { throw Failure.unavailable }
+            edgeVisibility = buffer
+        } else {
+            // The shader reads this slot only for a preview.
+            edgeVisibility = edgeBuffer.storage
         }
         guard let vertices = device.makeBuffer(bytes: nodes, length: nodes.count * MemoryLayout<SIMD4<Float>>.stride),
             let buffer = pipelines.queue.makeCommandBuffer(), let drawable = source.next()
@@ -187,10 +206,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { throw Failure.unavailable }
         var uniforms = Uniforms(
             ink: color(HaloTokens.Color.ink), line: color(contrast ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3),
-            size: SIMD2(Float(size.width), Float(size.height)), selected: selected, stroke: contrast ? 1.5 : 1)
+            size: SIMD2(Float(size.width), Float(size.height)), selected: selected, stroke: contrast ? 1.5 : 1,
+            isPreview: mask == nil ? 0 : 1)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setVertexBuffer(vertices, offset: 0, index: 1)
         encoder.setVertexBuffer(edgeBuffer.storage, offset: 0, index: 2)
+        encoder.setVertexBuffer(edgeVisibility, offset: 0, index: 3)
         encoder.setRenderPipelineState(pipelines.edges)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.edges.count)
         encoder.setRenderPipelineState(pipelines.nodes)
@@ -214,6 +235,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var inFlight = false
     private var dirty = true
     private var selectedID: String?
+    private var preview: GraphTimeFilter?
     private var revision = 0
     private(set) var submittedFrames = 0
     private(set) var presentedFrames = 0
@@ -311,15 +333,17 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard surface != nil, isCurrent(), let viewport, viewport.size == bounds.size,
+        guard preview == nil, surface != nil, isCurrent(), let viewport, viewport.size == bounds.size,
             let index = viewport.hit(at: convert(event.locationInWindow, from: nil))
         else { return }
         select(renderer.scene.nodes[index].id)
     }
 
-    func update(selectedID: String?) {
-        guard selectedID != self.selectedID else { return }
+    func update(selectedID: String?, preview: GraphTimeFilter? = nil) {
+        guard selectedID != self.selectedID || preview != self.preview else { return }
+        if preview != self.preview { viewport = nil }
         self.selectedID = selectedID
+        self.preview = preview
         invalidateFrame()
     }
 
@@ -360,7 +384,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 let appearance = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
                 let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
                 let frame = try await renderer.encode(
-                    source: GraphDrawableSource(layer: surface), size: size, selectedID: selectedID,
+                    source: GraphDrawableSource(layer: surface), size: size, selectedID: selectedID, preview: preview,
                     appearance: appearance, contrast: contrast
                 ) { [weak self] hitMap in
                     Task { @MainActor [weak self] in
@@ -408,6 +432,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
     let renderer: GraphCanvasRenderer
     let admission: GraphCanvasAdmission
     let isCurrent: () -> Bool
+    let preview: GraphTimeFilter?
     @Binding var selectedID: String?
     let failed: () -> Void
 
@@ -417,7 +442,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
     }
 
     func updateNSView(_ view: GraphCanvasView, context: Context) {
-        view.update(selectedID: selectedID)
+        view.update(selectedID: selectedID, preview: preview)
     }
 
     static func dismantleNSView(_ view: GraphCanvasView, coordinator: ()) { view.retire() }
@@ -427,6 +452,7 @@ struct GraphBrowser: View {
     let result: GraphSectionModel.Content
     let admission: GraphCanvasAdmission?
     let calendar: Calendar
+    let preview: GraphTimeFilter?
     @Binding var showsCanvas: Bool
     @Binding var selectedID: String?
     let isCurrent: () -> Bool
@@ -437,9 +463,25 @@ struct GraphBrowser: View {
     var body: some View {
         Group {
             if showsCanvas, let renderer, let admission {
-                GraphCanvasSurface(
-                    renderer: renderer, admission: admission, isCurrent: isCurrent, selectedID: $selectedID,
-                    failed: fallback)
+                ZStack(alignment: .topLeading) {
+                    GraphCanvasSurface(
+                        renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
+                        selectedID: $selectedID, failed: fallback
+                    )
+                    .accessibilityHidden(preview != nil)
+                    if let preview {
+                        if result.snapshot.canPreview(preview) {
+                            Text("Preview of loaded evidence")
+                                .padding(HaloTokens.Spacing.sm)
+                                .background(HaloTokens.Color.ground.color)
+                                .allowsHitTesting(false)
+                        } else {
+                            Text("Apply the dates to load matching connections.")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(HaloTokens.Color.ground.color)
+                        }
+                    }
+                }
             } else {
                 VStack(spacing: 0) {
                     if unavailable {
@@ -472,7 +514,7 @@ struct GraphBrowser: View {
                 let scene = try await GraphCanvasScene.build(
                     snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID)
                 try await admission.wait()
-                let prepared = try await GraphCanvasRenderer(scene: scene)
+                let prepared = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)
                 guard !Task.isCancelled, isCurrent() else { return }
                 renderer = prepared
             } catch {

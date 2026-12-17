@@ -31,6 +31,7 @@ import Testing
         #expect(Set(earlier.map(\.id)).count == 1)
         #expect(full.rows.allSatisfy { $0.target.id == NoteGraph.noteKey(target) && $0.layer == .authored })
         #expect(earlier.allSatisfy { $0.time == .interval(start: start, end: cutoff) })
+        #expect(earlier.allSatisfy { $0.evidenceKind == .note && $0.observedAt == start })
 
         var rows: [GraphNeighbor] = []
         var cursor: GraphViewProjectionCursor?
@@ -95,6 +96,7 @@ import Testing
         #expect(row.layer == .mention)
         #expect(row.taint == .mixed)
         #expect(row.time == .interval(start: atStart, end: atEnd))
+        #expect(row.evidenceKind == .meeting && row.observedAt == atStart)
         let citation = try await store.graphEvidence(id: row.evidenceID, scope: all, time: .asOf(atStart))
         #expect(
             citation?.source == .meeting(id: meeting, revision: first.revision, block: first.blockID, range: 3..<10))

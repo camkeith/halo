@@ -57,8 +57,7 @@ public struct Lens: Equatable, Sendable {
 
     private static func shiftedDay(_ date: Date, by days: Int, calendar: Calendar) -> Date? {
         let gregorian = Calendar.gregorian(matching: calendar)
-        return gregorian.date(byAdding: .day, value: days, to: gregorian.startOfDay(for: date))
-            .map { gregorian.startOfDay(for: $0) }
+        return gregorian.date(byAdding: .day, value: days, to: date)
     }
 
     /// The Lens bar shows Clear only when the Lens is not All time with no tags.

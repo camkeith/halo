@@ -5,8 +5,17 @@ import HaloCore
 
 public struct GraphEvidenceLocation: Equatable, Sendable {
     public enum Source: Equatable, Sendable {
+        public enum Kind: Equatable, Sendable { case note, meeting }
+
         case note(id: String, version: String, range: Range<Int>)
         case meeting(id: String, revision: Int, block: String, range: Range<Int>)
+
+        var kind: Kind {
+            switch self {
+            case .note: .note
+            case .meeting: .meeting
+            }
+        }
 
         fileprivate var range: Range<Int> {
             switch self {
@@ -17,6 +26,8 @@ public struct GraphEvidenceLocation: Equatable, Sendable {
 
     public let source: Source
     public let time: GraphEvidenceTime
+    /// The source anchor's instant. A relationship may state a different validity interval.
+    public let observedAt: Date
     public let taint: TaintLabel
 }
 
@@ -139,7 +150,8 @@ enum GraphEvidenceReader {
         else { return nil }
         return (
             GraphEvidenceLocation(
-                source: anchor.source, time: stated ?? anchor.time, taint: TaintRuns.maximum(recorded, taint)),
+                source: anchor.source, time: stated ?? anchor.time, observedAt: anchor.start,
+                taint: TaintRuns.maximum(recorded, taint)),
             anchor
         )
     }
@@ -239,7 +251,11 @@ enum GraphEvidenceReader {
                 else { return nil }
             }
         }
-        return (GraphEvidenceLocation(source: anchor.source, time: anchor.time, taint: anchor.taint), anchor)
+        return (
+            GraphEvidenceLocation(
+                source: anchor.source, time: anchor.time, observedAt: anchor.start, taint: anchor.taint),
+            anchor
+        )
     }
 
     private static func titleAt(_ db: Database, current: String?, noteID: String, at instant: Date) throws -> String? {

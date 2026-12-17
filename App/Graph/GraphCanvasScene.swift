@@ -14,19 +14,19 @@ nonisolated struct GraphCanvasScene: Sendable {
         -> Self
     {
         try Task.checkCancellation()
-        let end: Date =
+        let end: Date? =
             switch snapshot.time {
-            case .during(let range): range?.end ?? snapshot.proofs.last?.start ?? .distantPast
+            case .during(let range): range?.end
             case .asOf(let instant): instant
             }
-        // Proofs arrive in chronological order. An interval's expiry never counts as new activity.
+        // The cited anchor counts as activity. A relationship's stated validity is a separate clock.
         var latest = [Date?](repeating: nil, count: snapshot.nodes.count)
         for (index, proof) in snapshot.proofs.enumerated() {
             if index.isMultiple(of: 1024) { try Task.checkCancellation() }
-            guard proof.start <= end else { break }
+            if let end, proof.observedAt > end { continue }
             let edge = snapshot.edges[proof.edge]
-            latest[edge.source] = proof.start
-            latest[edge.target] = proof.start
+            latest[edge.source] = max(latest[edge.source] ?? proof.observedAt, proof.observedAt)
+            latest[edge.target] = max(latest[edge.target] ?? proof.observedAt, proof.observedAt)
         }
         let nodes = try snapshot.nodes.enumerated().map { index, node in
             if index.isMultiple(of: 256) { try Task.checkCancellation() }
@@ -36,7 +36,8 @@ nonisolated struct GraphCanvasScene: Sendable {
             if index.isMultiple(of: 1024) { try Task.checkCancellation() }
             return GraphLayout.Link(nodes[edge.source].id, nodes[edge.target].id)
         }
-        let bands = GraphLayout.bands(nodes: nodes, end: end, calendar: calendar)
+        let bandEnd = end ?? latest.compactMap { $0 }.max() ?? .distantPast
+        let bands = GraphLayout.bands(nodes: nodes, end: bandEnd, calendar: calendar)
         let rows = GraphLayout.rows(for: bands)
         let solved = try await GraphLayout.solve(nodes: nodes, links: links, mode: .strata(rows: rows))
         let positions = try nodes.enumerated().map { index, node in

@@ -119,7 +119,8 @@ extension GraphTimelinePage {
             rows.append(
                 GraphNeighbor(
                     id: row["id"], source: outgoing ? root : other, target: outgoing ? other : root,
-                    layer: layer, predicate: predicate, status: status, evidenceID: proof, time: evidence.time,
+                    layer: layer, predicate: predicate, status: status, evidenceID: proof,
+                    evidenceKind: evidence.source.kind, observedAt: evidence.observedAt, time: evidence.time,
                     taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(root.taint, other.taint))))
         }
         return Self(rows: rows, next: nil)

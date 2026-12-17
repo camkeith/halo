@@ -7,6 +7,39 @@ import Testing
 @Suite struct GraphTimeStripTests {
     private func date(_ text: String) -> Date { LibraryTestSupport.instant(text) }
 
+    @Test func movingTypedBoundsPreservesLocalClockAcrossSpringForward() {
+        let calendar = LibraryTestSupport.calendar("America/Los_Angeles")
+        let range = DateInterval(start: date("2026-03-07T23:07:00Z"), end: date("2026-03-07T23:22:00Z"))
+        var brush = TimeStripBrush(selection: range, calendar: calendar) { _ in }
+        brush.nudge(.window, by: 1)
+        #expect(brush.displayed.start == date("2026-03-08T22:07:00Z"))
+        #expect(brush.displayed.end == date("2026-03-08T22:22:00Z"))
+        brush.cancel()
+        brush.beginDrag(.end)
+        brush.previewDrag(by: 1)
+        #expect(brush.displayed.end == date("2026-03-08T22:22:00Z"))
+        brush.cancel()
+        brush.finishDrag()
+        #expect(brush.displayed == range)
+    }
+
+    @Test func drawingPreviewCanCancelAndCommitOnce() {
+        let calendar = LibraryTestSupport.calendar("America/Los_Angeles")
+        let initial = DateInterval(start: date("2026-03-06T08:00:00Z"), end: date("2026-03-09T07:00:00Z"))
+        let drawn = DateInterval(start: date("2026-03-08T08:00:00Z"), end: date("2026-03-09T07:00:00Z"))
+        var commits: [DateInterval] = []
+        var brush = TimeStripBrush(selection: initial, calendar: calendar) { commits.append($0) }
+        brush.previewDraw(drawn)
+        #expect(brush.displayed == drawn && commits.isEmpty)
+        brush.cancel()
+        brush.applyKeyboard()
+        #expect(brush.displayed == initial && commits.isEmpty)
+        brush.previewDraw(drawn)
+        brush.applyKeyboard()
+        brush.applyKeyboard()
+        #expect(brush.selection == drawn && commits == [drawn])
+    }
+
     @Test func duringUsesHalfOpenPointsAndIntervals() {
         let start = date("2026-03-08T08:00:00Z")
         let end = date("2026-03-09T07:00:00Z")

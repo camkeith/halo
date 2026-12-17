@@ -41,6 +41,11 @@ struct TimeStripBrush {
         draft = adjusted(displayed, handle: handle, by: days)
     }
 
+    mutating func previewDraw(_ range: DateInterval) {
+        guard dragHandle == nil else { return }
+        draft = Lens.validFixedRange(range)
+    }
+
     mutating func applyKeyboard() {
         guard dragHandle == nil, let draft else { return }
         commit(draft)
