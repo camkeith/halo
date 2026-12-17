@@ -858,6 +858,8 @@ COMPONENT_USES = {
     "graph-edge": {"color": ("decorative", "rule")},
     "graph-edge-hover": {"color": ("nontext", "border", "ground", "strata-band-b")},
     "graph-edge-selected": {"color": ("nontext", "ink", "ground", "strata-band-b")},
+    "graph-time-strip": {"backgroundColor": ("text-fill", "sunken")},
+    "graph-time-strip-brush": {"backgroundColor": ("nontext", "graphite", "sunken")},
     "strata-band-a": {"backgroundColor": ("text-fill", "strata-band-a")},
     "strata-band-b": {"backgroundColor": ("text-fill", "strata-band-b")},
     "progress-track": {"backgroundColor": ("nontext", "sunken")},
@@ -884,6 +886,7 @@ FILL_TEXT = {
     "preview-card": ("ink", "ink-2", "ink-3"),
     "preview-card-hover": ("ink", "ink-2", "ink-3"),
     "cite-card": ("ink", "ink-3", "gold-ink"),
+    "graph-time-strip": ("ink", "ink-2", "ink-3"),
 }
 COVERAGE_ALIASES = {"strata-band-a": "ground"}
 

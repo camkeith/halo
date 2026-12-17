@@ -24,6 +24,43 @@ public struct Lens: Equatable, Sendable {
 
     public static let allTime = Lens()
 
+    /// Commit an exact fixed interval, preserving tags and query. An invalid edit preserves the existing preset.
+    mutating func commitFixedRange(_ interval: DateInterval?) {
+        guard let interval = Self.validFixedRange(interval) else { return }
+        range = interval
+    }
+
+    static func validFixedRange(_ interval: DateInterval?) -> DateInterval? {
+        guard let interval, interval.start < interval.end else { return nil }
+        return interval
+    }
+
+    enum RangeEdge { case start, end }
+
+    mutating func stepEdge(_ edge: RangeEdge, by days: Int, calendar: Calendar) {
+        guard let range, days != 0 else { return }
+        let date = edge == .start ? range.start : range.end
+        guard let moved = Self.shiftedDay(date, by: days, calendar: calendar) else { return }
+        let start = edge == .start ? moved : range.start
+        let end = edge == .end ? moved : range.end
+        guard start < end else { return }
+        self.range = DateInterval(start: start, end: end)
+    }
+
+    mutating func shiftWindow(by days: Int, calendar: Calendar) {
+        guard let range, days != 0,
+            let start = Self.shiftedDay(range.start, by: days, calendar: calendar),
+            let end = Self.shiftedDay(range.end, by: days, calendar: calendar), start < end
+        else { return }
+        self.range = DateInterval(start: start, end: end)
+    }
+
+    private static func shiftedDay(_ date: Date, by days: Int, calendar: Calendar) -> Date? {
+        let gregorian = Calendar.gregorian(matching: calendar)
+        return gregorian.date(byAdding: .day, value: days, to: gregorian.startOfDay(for: date))
+            .map { gregorian.startOfDay(for: $0) }
+    }
+
     /// The Lens bar shows Clear only when the Lens is not All time with no tags.
     public var showsClear: Bool { range != nil || rangePreset != nil || !tagPaths.isEmpty }
 
