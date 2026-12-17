@@ -23,6 +23,21 @@ import Testing
         #expect(abs(moved.point(at: 0).x - anchor.x - 0.1 * viewport.pointsPerUnit) < 0.001)
         #expect(moved.hit(at: moved.point(at: 0)) == 0)
         #expect(viewport.hit(at: viewport.point(at: 1)) == nil)
+        #expect(viewport.cameraRevealing(0) == zoomed)
+        let revealed = viewport.cameraRevealing(1)
+        let reframed = GraphCanvasViewport(points: points, size: size, camera: revealed)
+        #expect(revealed.zoom == zoomed.zoom)
+        #expect(reframed.contains(1))
+        #expect(abs(reframed.point(at: 1).x - size.width / 2) < 0.001)
+        let pin = [1: SIMD2<Double>(10, 0)]
+        let resized = CGSize(width: 1_200, height: 1_200)
+        let enlarged = GraphCamera().scaled(by: 4, at: CGPoint(x: 600, y: 600), in: resized)
+        let farPin = GraphCanvasViewport(points: points, size: resized, camera: enlarged, overrides: pin)
+        #expect(!farPin.contains(1))
+        let shifted = farPin.cameraRevealing(1)
+        #expect(shifted.zoom == enlarged.zoom)
+        #expect(GraphCanvasViewport(points: points, size: resized, camera: shifted, overrides: pin).contains(1))
+        #expect(shifted.moved(by: .zero, in: resized) == shifted)
         #expect(zoomed.scaled(by: 100, at: anchor, in: size).zoom == 8)
         #expect(zoomed.scaled(by: 0.01, at: anchor, in: size).zoom == 0.5)
         let delta = CGPoint(x: 1_000_000, y: -1_000_000)
@@ -250,6 +265,38 @@ import Testing
             #expect(pins[0].1 == pins[1].1)
             retained = try #require(button.accessibilityCustomActions()?.first)
         }
+        #if DEBUG
+            let size = view.bounds.size
+            let panned = GraphCamera()
+                .scaled(by: 4, at: CGPoint(x: size.width / 2, y: size.height / 2), in: size)
+                .moved(by: CGPoint(x: size.width * 3, y: 0), in: size)
+            view.requestMeasuredCamera(panned)
+            try await waitUntil { view.viewport?.camera == panned }
+            let pannedViewport = try #require(view.viewport)
+            let offscreen = try #require(renderer.ranked.first { !pannedViewport.contains($0) })
+            let nodeID = scene.nodes[offscreen].id
+            let reveal = UUID()
+            view.update(selectedID: nodeID, revealAction: reveal)
+            try await waitUntil { view.viewport?.contains(offscreen) == true }
+            view.requestMeasuredCamera(panned)
+            try await waitUntil { view.viewport?.camera == panned }
+            let pannedFrames = view.submittedFrames
+            view.update(selectedID: nodeID, revealAction: reveal)
+            try await Task.sleep(for: .milliseconds(80))
+            #expect(view.submittedFrames == pannedFrames)
+            #expect(view.viewport?.contains(offscreen) == false)
+
+            let held = UUID()
+            gate.keyDown(held)
+            view.update(selectedID: nodeID, revealAction: UUID())
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(view.submittedFrames == pannedFrames)
+            #expect(view.viewport?.contains(offscreen) == false)
+            gate.settled(held)
+            try await waitUntil { clock.sleepers == 1 }
+            clock.advance(by: .seconds(1))
+            try await waitUntil { view.viewport?.contains(offscreen) == true }
+        #endif
         view.keyDown(with: reset)
         try await waitUntil { view.viewport?.camera == GraphCamera() }
         let settledFrames = view.submittedFrames

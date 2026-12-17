@@ -29,13 +29,26 @@ struct GraphCanvasAdmission {
 nonisolated struct GraphCamera: Sendable, Equatable {
     private(set) var zoom: CGFloat = 1
     private(set) var offset = CGPoint.zero
+    private var revealedExtent = CGPoint.zero
 
     func moved(by delta: CGPoint, in size: CGSize) -> Self {
         guard size.width > 0, size.height > 0, delta.x.isFinite, delta.y.isFinite else { return self }
         var next = self
         let limit = zoom * 0.5 + 0.4
-        next.offset.x = min(limit, max(-limit, offset.x + delta.x / size.width))
-        next.offset.y = min(limit, max(-limit, offset.y + delta.y / size.height))
+        let xLimit = max(limit, revealedExtent.x * zoom)
+        let yLimit = max(limit, revealedExtent.y * zoom)
+        next.offset.x = min(xLimit, max(-xLimit, offset.x + delta.x / size.width))
+        next.offset.y = min(yLimit, max(-yLimit, offset.y + delta.y / size.height))
+        return next
+    }
+
+    func centering(_ point: CGPoint, in size: CGSize) -> Self {
+        var next = self
+        next.offset.x += 0.5 - point.x / size.width
+        next.offset.y += 0.5 - point.y / size.height
+        // A dragged pin can sit beyond the initial layout bounds, especially after resizing.
+        next.revealedExtent.x = max(revealedExtent.x, abs(next.offset.x) / zoom)
+        next.revealedExtent.y = max(revealedExtent.y, abs(next.offset.y) / zoom)
         return next
     }
 
@@ -108,6 +121,11 @@ nonisolated struct GraphCanvasViewport: Sendable {
     }
 
     func point(at index: Int) -> CGPoint { centers[index] }
+
+    func cameraRevealing(_ index: Int) -> GraphCamera {
+        guard !contains(index) else { return camera }
+        return camera.centering(point(at: index), in: size)
+    }
 
     func hit(at point: CGPoint) -> Int? {
         guard CGRect(origin: .zero, size: size).contains(point) else { return nil }
@@ -362,6 +380,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var dragCamera = GraphCamera()
     private var dragging = false
     private var selectedID: String?
+    private var revealAction: UUID?
+    private var needsReveal = false
     private var preview: GraphTimeFilter?
     private(set) var atlas: GraphLabelAtlas?
     private(set) var presentedLabels = 0
@@ -420,6 +440,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         atlas = nil
         presentedLabels = 0
         camera = GraphCamera()
+        needsReveal = false
         clearDrag()
         pinnedIDs.removeAll()
         movedPositions.removeAll()
@@ -665,7 +686,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     // Keep the scoped revision valid while a camera frame is encoding. New input replaces
     // only the next requested transform, so a continuous gesture cannot starve presentation.
     private func moveCamera(_ next: GraphCamera) {
-        guard interactive, next != camera else { return }
+        guard interactive else { return }
+        needsReveal = false
+        guard next != camera else { return }
         if dragNode != nil {
             clearDrag()
             invalidateFrame()
@@ -696,6 +719,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     override func mouseDown(with event: NSEvent) {
         guard interactive, commitWebPin == nil || viewport?.camera == camera else { return }
+        needsReveal = false
         let needsRedraw = tentative != nil
         clearDrag()
         if needsRedraw { invalidateFrame() }
@@ -763,8 +787,11 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             camera.scaled(by: 1 + event.magnification, at: convert(event.locationInWindow, from: nil), in: bounds.size))
     }
 
-    func update(selectedID: String?, preview: GraphTimeFilter? = nil) {
-        guard selectedID != self.selectedID || preview != self.preview else { return }
+    func update(selectedID: String?, preview: GraphTimeFilter? = nil, revealAction: UUID? = nil) {
+        let newReveal = revealAction.map { $0 != self.revealAction } ?? false
+        guard selectedID != self.selectedID || preview != self.preview || newReveal else { return }
+        needsReveal = preview == nil && newReveal
+        if newReveal { self.revealAction = revealAction }
         if preview != self.preview {
             camera = viewport?.camera ?? camera
             clearDrag()
@@ -777,6 +804,18 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         self.selectedID = selectedID
         self.preview = preview
         invalidateFrame()
+    }
+
+    private func revealSelection(in viewport: GraphCanvasViewport) {
+        guard needsReveal, dragStart == nil, interactive, viewport.camera == camera, let selectionIndex else {
+            return
+        }
+        guard admission.allowed else {
+            dirty = true
+            schedule()
+            return
+        }
+        moveCamera(viewport.cameraRevealing(selectionIndex))
     }
 
     private var visible: Bool {
@@ -838,6 +877,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                             cancelPresentationRetry()
                         }
                         presentedFrames += 1
+                        revealSelection(in: hitMap)
                         #if DEBUG
                             if let measurement = hitMap.measurement { onMeasuredPresentation?(measurement) }
                         #endif
@@ -914,6 +954,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
 
     var commitWebPin: ((String, SIMD2<Double>?) -> Bool)? = nil
     var pinnedIDs: Set<String> = []
+    var revealAction: UUID? = nil
 
     func makeNSView(context: Context) -> GraphCanvasView {
         GraphCanvasView(
@@ -923,7 +964,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
 
     func updateNSView(_ view: GraphCanvasView, context: Context) {
         view.commitWebPin = commitWebPin
-        view.update(selectedID: selectedID, preview: preview)
+        view.update(selectedID: selectedID, preview: preview, revealAction: revealAction)
     }
 
     static func dismantleNSView(_ view: GraphCanvasView, coordinator: ()) { view.retire() }
@@ -1047,9 +1088,11 @@ struct GraphBrowser: View {
             onPin = nil
         }
         let pinnedIDs: Set<String> = layout == .web ? Set(model.webPins.keys) : []
+        let revealAction = findSelection.flatMap { $0.id == selectedID ? $0.action : nil }
         return GraphCanvasSurface(
             renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
-            selectedID: $selectedID, failed: fallback, commitWebPin: onPin, pinnedIDs: pinnedIDs)
+            selectedID: $selectedID, failed: fallback, commitWebPin: onPin, pinnedIDs: pinnedIDs,
+            revealAction: revealAction)
     }
 
     var body: some View {
