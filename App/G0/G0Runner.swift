@@ -178,8 +178,11 @@
             target.show()
             try await target.waitForInitialFocus()
             var guardTransition: (session: UUID, before: ContinuousClock.Instant, after: ContinuousClock.Instant)?
-            controller.onBackgroundWorkSignal = { [gate = load.gate] signal in
+            controller.onBackgroundWorkSignal = { [weak self, gate = load.gate] signal in
                 if case .keyDown(let session, _) = signal {
+                    // The next trial can be preparing before an idle release callback arrives.
+                    let sessionMeter = self?.vaultMeter
+                    gate.onFixtureWorkReleased = { [weak sessionMeter] in sessionMeter?.workReleased(at: .now) }
                     let before = ContinuousClock.now
                     gate.receive(signal)
                     guardTransition = (session, before, .now)
@@ -188,7 +191,6 @@
                 }
             }
             controller.onBackgroundInputDrained = { [gate = load.gate] in gate.inputDrained() }
-            load.gate.onFixtureWorkReleased = { [weak self] in self?.vaultMeter?.workReleased(at: .now) }
             controller.startListening()
             defer {
                 controller.stopListening()
