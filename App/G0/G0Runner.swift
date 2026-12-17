@@ -173,7 +173,16 @@
             let controller = makeController(defaults: defaults, history: sink)
             target.show()
             try await target.waitForInitialFocus()
-            controller.onBackgroundWorkSignal = { [gate = load.gate] in gate.receive($0) }
+            var guardTransition: (session: UUID, before: ContinuousClock.Instant, after: ContinuousClock.Instant)?
+            controller.onBackgroundWorkSignal = { [gate = load.gate] signal in
+                if case .keyDown(let session, _) = signal {
+                    let before = ContinuousClock.now
+                    gate.receive(signal)
+                    guardTransition = (session, before, .now)
+                } else {
+                    gate.receive(signal)
+                }
+            }
             controller.startListening()
             defer {
                 controller.stopListening()
@@ -217,6 +226,21 @@
                     outcome: outcome, insertionMs: pulse.insertionMs)
                 try output.write(contentsOf: Data(G0Line.encode(result).utf8))
                 try output.synchronize()
+                if let transition = guardTransition, transition.session == pulse.session,
+                    result.steps.contains(where: { $0.startMs >= result.keyDownMs })
+                {
+                    let before = meter.milliseconds(at: transition.before)
+                    let after = meter.milliseconds(at: transition.after)
+                    let beforeGuard = result.steps.filter { $0.startMs >= result.keyDownMs && $0.startMs < before }
+                        .count
+                    let afterGuard = result.steps.filter { $0.startMs >= after }.count
+                    let duringGuard = result.steps.filter { $0.startMs >= before && $0.startMs < after }.count
+                    let message =
+                        "g0 vault guard pair=\(trial.pair) keyDownMs=\(result.keyDownMs) "
+                        + "startedClosingMs=\(before) closedMs=\(after) "
+                        + "lateBefore=\(beforeGuard) lateDuring=\(duringGuard) lateAfter=\(afterGuard)\n"
+                    try FileHandle.standardOutput.write(contentsOf: Data(message.utf8))
+                }
                 for wait in meter.writerWaits() {
                     let summary = "g0 vault writer wait pair=\(trial.pair) condition=\(result.condition)"
                     let cause: String
