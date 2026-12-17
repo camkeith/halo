@@ -3,11 +3,35 @@ import HaloCore
 import HaloData
 import HaloModels
 import Metal
+import QuartzCore
 import Testing
 
 @testable import Halo
 
 @Suite @MainActor struct GraphCanvasHostedTests {
+    @Test func edgeHoverUsesClippedSegmentsAndReportsAmbiguity() async throws {
+        let size = CGSize(width: 232, height: 232)
+        let center = CGPoint(x: 116, y: 116)
+        let viewport = GraphCanvasViewport(
+            points: [SIMD2(-1, 0), SIMD2(1, 0), SIMD2(0, -1), SIMD2(0, 1)], size: size,
+            camera: GraphCamera().scaled(by: 2, at: center, in: size))
+        let edges = [(0, 1), (2, 3), (0, 0)].map { source, target in
+            GraphSnapshot.Edge(
+                id: "\(source)-\(target)", source: source, target: target, layer: .authored,
+                predicate: .linksTo, status: .accepted)
+        }
+        #expect(!viewport.contains(0))
+        #expect(!viewport.contains(1))
+        let crossing = try await viewport.edgeHit(at: center, edges: edges, wait: {})
+        #expect(crossing == .nearby(2))
+        let horizontal = try await viewport.edgeHit(at: CGPoint(x: 119, y: 116), edges: edges, wait: {})
+        #expect(horizontal == .single(0))
+        let miss = try await viewport.edgeHit(at: CGPoint(x: 126, y: 126), edges: edges, wait: {})
+        #expect(miss == nil)
+        let degenerate = try await viewport.edgeHit(at: viewport.point(at: 0), edges: [edges[2]], wait: {})
+        #expect(degenerate == nil)
+    }
+
     @Test func cameraAnchorsZoomClampsMotionAndRanksOnlyVisibleNodes() {
         let size = CGSize(width: 400, height: 300)
         let points: [SIMD2<Double>] = [SIMD2(-1, 0), SIMD2(1, 0), SIMD2(0, 0)]
@@ -128,6 +152,25 @@ import Testing
         if let viewport = view.viewport {
             #expect(viewport.hit(at: viewport.point(at: 0)) == 0)
         }
+        let viewport = try #require(view.viewport)
+        let edge = scene.edges[0]
+        let sourcePoint = viewport.point(at: edge.source)
+        let targetPoint = viewport.point(at: edge.target)
+        let middle = CGPoint(x: (sourcePoint.x + targetPoint.x) / 2, y: (sourcePoint.y + targetPoint.y) / 2)
+        let overEdge = try #require(
+            NSEvent.mouseEvent(
+                with: .mouseMoved, location: view.convert(middle, to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 0, pressure: 0))
+        func edgeCaption() -> String? {
+            (view.layer?.sublayers ?? []).flatMap { $0.sublayers ?? [] }
+                .compactMap { ($0 as? CATextLayer)?.string as? NSAttributedString }
+                .first?.string
+        }
+        view.mouseMoved(with: overEdge)
+        try await waitUntil { edgeCaption()?.contains("Journal · links to · Plan") == true }
+        view.mouseExited(with: overEdge)
+        #expect(edgeCaption() == nil)
         let atlas = try #require(view.atlas)
         #expect(atlas.scope == scene.presentationID)
         #expect(view.presentedLabels > 0)

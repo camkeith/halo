@@ -136,6 +136,47 @@ nonisolated struct GraphCanvasViewport: Sendable {
         return camera.centering(point(at: index), in: size)
     }
 
+    enum EdgeHit: Sendable, Equatable {
+        case single(Int)
+        case nearby(Int)
+    }
+
+    @concurrent func edgeHit(
+        at point: CGPoint, edges: [GraphSnapshot.Edge], wait: @Sendable () async throws -> Void
+    ) async throws -> EdgeHit? {
+        var nearest = CGFloat.infinity
+        var second = CGFloat.infinity
+        var best = 0
+        var count = 0
+        for (index, edge) in edges.enumerated() {
+            if index.isMultiple(of: 512) {
+                try Task.checkCancellation()
+                try await wait()
+            }
+            let a = centers[edge.source]
+            let b = centers[edge.target]
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let lengthSquared = dx * dx + dy * dy
+            guard lengthSquared > 0 else { continue }
+            let x = point.x - a.x
+            let y = point.y - a.y
+            let t = min(1, max(0, (x * dx + y * dy) / lengthSquared))
+            let distance = hypot(x - t * dx, y - t * dy)
+            guard distance <= 4 else { continue }
+            count += 1
+            if distance < nearest {
+                second = nearest
+                nearest = distance
+                best = index
+            } else {
+                second = min(second, distance)
+            }
+        }
+        guard count > 0 else { return nil }
+        return second - nearest <= 1 ? .nearby(count) : .single(best)
+    }
+
     func hit(at point: CGPoint) -> Int? {
         guard CGRect(origin: .zero, size: size).contains(point) else { return nil }
         var closest: Int?
@@ -205,7 +246,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     let scene: GraphCanvasScene
-    private let snapshot: GraphSnapshot
+    fileprivate let snapshot: GraphSnapshot
     private let pipelines: Pipelines
     // Metal reads this copy for the lifetime of the scene. No CPU mapping or subsequent writes are exposed.
     private struct EdgeBuffer: @unchecked Sendable {
@@ -396,6 +437,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var preview: GraphTimeFilter?
     private(set) var atlas: GraphLabelAtlas?
     private(set) var presentedLabels = 0
+    fileprivate var hasPreview: () -> Bool = { false }
+    private var edgeTask: Task<Void, Never>?
+    private var caption: CALayer?
     private var tracking: NSTrackingArea?
     private var hover: Int? {
         didSet { if hover != oldValue { invalidateFrame() } }
@@ -465,6 +509,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         clearDrag()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
         NotificationCenter.default.removeObserver(
             self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
         pending?.cancel()
@@ -476,6 +521,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(clearEdge), name: NSWindow.didResignKeyNotification, object: window)
             NotificationCenter.default.addObserver(
                 self, selector: #selector(invalidateFrame), name: NSWindow.didChangeOcclusionStateNotification,
                 object: window)
@@ -686,12 +733,83 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         tracking = area
     }
 
-    override func mouseMoved(with event: NSEvent) {
-        guard interactive else { return }
-        hover = viewport?.hit(at: convert(event.locationInWindow, from: nil))
+    @objc private func clearEdge() {
+        edgeTask?.cancel()
+        edgeTask = nil
+        caption?.removeFromSuperlayer()
+        caption = nil
     }
 
-    override func mouseExited(with event: NSEvent) { hover = nil }
+    private var allowsEdge: Bool {
+        interactive && !hasPreview() && window?.isKeyWindow == true && dragStart == nil && admission.allowed
+            && viewport?.camera == camera && presentedRevision == revision
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        clearEdge()
+        guard interactive else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        hover = viewport?.hit(at: point)
+        guard hover == nil, dragStart == nil, bounds.contains(point) else { return }
+        edgeTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+                guard let self, allowsEdge, let viewport else { return }
+                let sequence = lastPresentation
+                let hit = try await viewport.edgeHit(
+                    at: point, edges: renderer.snapshot.edges, wait: admission.layoutWait)
+                guard !Task.isCancelled, allowsEdge, lastPresentation == sequence, let hit else { return }
+                showEdge(hit, at: point)
+            } catch { return }
+        }
+    }
+
+    private func showEdge(_ hit: GraphCanvasViewport.EdgeHit, at point: CGPoint) {
+        let text: String
+        switch hit {
+        case .nearby(let count):
+            text = String(localized: "\(count) connections nearby. Select an endpoint to read Connections.")
+        case .single(let index):
+            guard let detail = renderer.snapshot.edgeDetail(at: index) else { return }
+            let labels = GraphRelationshipLabels(detail)
+            let count = detail.proofCount > 1 ? String(localized: " · \(detail.proofCount) pieces of evidence") : ""
+            text = "\(labels.relationship)\n\(labels.validity)\n\(labels.provenance)\(count)"
+        }
+        let padding = HaloTokens.Spacing.sm
+        let width = min(320, bounds.width - 2 * padding)
+        guard let layer, width > 0 else { return }
+        let label = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: NSFont.preferredFont(forTextStyle: .callout, options: [:]),
+                .foregroundColor: NSColor.labelColor,
+            ])
+        let measured = label.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let size = CGSize(width: ceil(measured.width) + 2 * padding, height: ceil(measured.height) + 2 * padding)
+        guard size.width <= bounds.width, size.height <= bounds.height else { return }
+        let x = min(point.x + 12, bounds.maxX - size.width)
+        let y = point.y + 12 + size.height <= bounds.maxY ? point.y + 12 : point.y - 12 - size.height
+        let bubble = CALayer()
+        bubble.frame = convertToLayer(CGRect(origin: CGPoint(x: x, y: max(bounds.minY, y)), size: size))
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            bubble.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        let glyphs = CATextLayer()
+        glyphs.string = label
+        glyphs.isWrapped = true
+        glyphs.contentsScale = window?.backingScaleFactor ?? 1
+        glyphs.frame = bubble.bounds.insetBy(dx: padding, dy: padding)
+        bubble.addSublayer(glyphs)
+        layer.addSublayer(bubble)
+        caption = bubble
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearEdge()
+        hover = nil
+    }
 
     #if DEBUG
         var onMeasuredPresentation: ((GraphCanvasViewport.Measurement) -> Void)?
@@ -704,6 +822,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         guard interactive else { return }
         needsReveal = false
         guard next != camera else { return }
+        clearEdge()
         if dragNode != nil {
             clearDrag()
             invalidateFrame()
@@ -717,6 +836,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     private func clearDrag() {
+        clearEdge()
         dragStart = nil
         dragNode = nil
         tentative = nil
@@ -846,6 +966,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     @objc private func invalidateFrame() {
+        clearEdge()
         revision += 1
         retriesLeft = 4
         cancelPresentationRetry()
@@ -975,6 +1096,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
     @Binding var selectedID: String?
     let failed: () -> Void
 
+    var hasPreview: () -> Bool = { false }
     var commitWebPin: ((String, SIMD2<Double>?) -> Bool)? = nil
     var pinnedIDs: Set<String> = []
     var revealAction: UUID? = nil
@@ -987,6 +1109,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
     }
 
     func updateNSView(_ view: GraphCanvasView, context: Context) {
+        view.hasPreview = hasPreview
         view.commitWebPin = commitWebPin
         view.update(
             selectedID: selectedID, preview: preview, revealAction: revealAction,
@@ -1147,7 +1270,8 @@ struct GraphBrowser: View {
         let revealAction = findSelection.flatMap { $0.id == selectedID ? $0.action : nil }
         return GraphCanvasSurface(
             renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
-            selectedID: $selectedID, failed: fallback, commitWebPin: onPin, pinnedIDs: pinnedIDs,
+            selectedID: $selectedID, failed: fallback, hasPreview: hasPreview,
+            commitWebPin: onPin, pinnedIDs: pinnedIDs,
             revealAction: revealAction, clearHighlight: highlighting ? { highlight = nil } : nil)
     }
 

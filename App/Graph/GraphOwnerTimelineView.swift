@@ -56,9 +56,10 @@ struct GraphOwnerTimelineView: View {
             }
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(timeline.rows, id: \.evidenceID) { row in
+                    let labels = GraphRelationshipLabels(row)
                     if row.evidenceKind == .owner {
                         HStack {
-                            relationship(row)
+                            relationship(labels, isOwner: true)
                                 .accessibilityElement(children: .combine)
                             if let editWorkplace {
                                 ForEach([GraphWorkplaceAction.end, .remove], id: \.self) { action in
@@ -76,11 +77,11 @@ struct GraphOwnerTimelineView: View {
                             guard access?.isCurrent != false else { return }
                             if let route = timeline.citation(for: row.evidenceID) { open(route) }
                         } label: {
-                            relationship(row)
+                            relationship(labels, isOwner: false)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(relationLabel(row))
-                        .accessibilityValue(dateLabel(row))
+                        .accessibilityLabel(labels.relationship)
+                        .accessibilityValue(labels.validity)
                         .accessibilityIdentifier("graph.timeline.evidence.\(row.evidenceID)")
                         .accessibilityHint("Opens the cited source")
                     }
@@ -106,14 +107,14 @@ struct GraphOwnerTimelineView: View {
         .onDisappear { timeline.suspend() }
     }
 
-    private func relationship(_ row: GraphNeighbor) -> some View {
+    private func relationship(_ labels: GraphRelationshipLabels, isOwner: Bool) -> some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-            Text(relationLabel(row))
+            Text(labels.relationship)
                 .haloTextStyle(HaloTokens.Typography.body)
-            Text(dateLabel(row))
+            Text(labels.validity)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-            if row.evidenceKind == .owner {
-                Text("Added in People")
+            if isOwner {
+                Text(labels.provenance)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
             }
         }
@@ -121,25 +122,54 @@ struct GraphOwnerTimelineView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
+}
 
-    private func relationLabel(_ row: GraphNeighbor) -> String {
-        let predicate = row.predicate.rawValue.replacingOccurrences(of: "_", with: " ").lowercased()
-        return "\(row.source.title) · \(predicate) · \(row.target.title)"
+struct GraphRelationshipLabels {
+    let relationship: String
+    let validity: String
+    let provenance: String
+
+    init(_ row: GraphNeighbor) {
+        self.init(
+            source: row.source, target: row.target, predicate: row.predicate,
+            status: row.status, evidenceKind: row.evidenceKind, time: row.time)
     }
 
-    private func dateLabel(_ row: GraphNeighbor) -> String {
-        let text: String
-        switch row.time {
-        case .point(let date):
-            text = date.formatted(date: .abbreviated, time: .shortened)
+    init(_ detail: GraphSnapshot.EdgeDetail) {
+        self.init(
+            source: detail.source, target: detail.target, predicate: detail.predicate,
+            status: detail.status, evidenceKind: detail.proof.source, time: detail.proof.time)
+    }
+
+    init(
+        source: GraphNodeSummary, target: GraphNodeSummary, predicate: GraphNeighbor.Predicate,
+        status: GraphNeighbor.Status, evidenceKind: GraphEvidenceLocation.Source.Kind, time: GraphEvidenceTime
+    ) {
+        let englishPredicate = predicate.rawValue.replacingOccurrences(of: "_", with: " ").lowercased()
+        let predicateLabel = String(localized: String.LocalizationValue(englishPredicate))
+        relationship = String(localized: "\(source.title) · \(predicateLabel) · \(target.title)")
+        let date: String
+        switch time {
+        case .point(let point):
+            date = point.formatted(date: .abbreviated, time: .shortened)
         case .interval(let start, let end):
             let first = start.formatted(date: .abbreviated, time: .shortened)
-            text = end.map { "\(first) to \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "From \(first)"
+            if let end {
+                let last = end.formatted(date: .abbreviated, time: .shortened)
+                date = String(localized: "\(first) to \(last)")
+            } else {
+                date = String(localized: "From \(first)")
+            }
         }
-        switch row.status {
-        case .accepted: return text
-        case .ended: return "\(text) · Ended"
-        case .superseded: return "\(text) · Superseded"
+        switch status {
+        case .accepted: validity = date
+        case .ended: validity = String(localized: "\(date) · Ended")
+        case .superseded: validity = String(localized: "\(date) · Superseded")
+        }
+        switch evidenceKind {
+        case .note: provenance = String(localized: "From a note")
+        case .meeting: provenance = String(localized: "From a meeting")
+        case .owner: provenance = String(localized: "Added in People")
         }
     }
 }

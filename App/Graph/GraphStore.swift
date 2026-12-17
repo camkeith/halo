@@ -31,6 +31,20 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         }
     }
 
+    struct EdgeDetail: Sendable {
+        let source: GraphNodeSummary
+        let target: GraphNodeSummary
+        let predicate: GraphNeighbor.Predicate
+        let status: GraphNeighbor.Status
+        let proof: Proof
+        let proofCount: Int
+    }
+
+    private struct EdgeProofIndex: Sendable {
+        var first: Int = 0
+        var count: Int = 0
+    }
+
     struct Visibility: Sendable {
         let nodes: [Bool]
         let edges: [Bool]
@@ -44,6 +58,7 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     let acceptedDegrees: [Int]
     /// Ordered by start, then proof ID. The complete interval remains on each proof.
     let proofs: [Proof]
+    private let edgeProofs: [EdgeProofIndex]
     private let offsets: [Int]
     private let incident: [Int]
 
@@ -54,6 +69,16 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     func edge(at index: Int) -> GraphLocalRank.Edge? {
         guard edges.indices.contains(index) else { return nil }
         return edges[index].rankEdge
+    }
+
+    func edgeDetail(at index: Int) -> EdgeDetail? {
+        guard edges.indices.contains(index) else { return nil }
+        let edge = edges[index]
+        let evidence = edgeProofs[index]
+        guard evidence.count > 0 else { return nil }
+        return EdgeDetail(
+            source: nodes[edge.source], target: nodes[edge.target], predicate: edge.predicate,
+            status: edge.status, proof: proofs[evidence.first], proofCount: evidence.count)
     }
 
     func incidentEdges(at node: Int) -> ArraySlice<Int> {
@@ -145,6 +170,14 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
                 if comparisons.isMultiple(of: 4096) { try Task.checkCancellation() }
                 return (left.start, left.id) < (right.start, right.id)
             }
+            var edgeProofs = [EdgeProofIndex](repeating: EdgeProofIndex(), count: edges.count)
+            for (index, proof) in proofs.enumerated() {
+                if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+                if edgeProofs[proof.edge].count == 0 {
+                    edgeProofs[proof.edge].first = index
+                }
+                edgeProofs[proof.edge].count += 1
+            }
             var offsets = [Int](repeating: 0, count: nodes.count + 1)
             var acceptedDegrees = [Int](repeating: 0, count: nodes.count)
             for (index, edge) in edges.enumerated() {
@@ -171,7 +204,7 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             }
             return GraphSnapshot(
                 generation: generation, time: time, nodes: nodes, edges: edges, acceptedDegrees: acceptedDegrees,
-                proofs: proofs, offsets: offsets, incident: incident)
+                proofs: proofs, edgeProofs: edgeProofs, offsets: offsets, incident: incident)
         }
     }
 }
