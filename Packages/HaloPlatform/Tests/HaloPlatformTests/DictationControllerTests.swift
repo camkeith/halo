@@ -861,6 +861,22 @@ struct DictationControllerTests {
         }
     }
 
+    @Test func backgroundWorkGuardClosesBeforeJournalBegins() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        let log = SignalLog(rig.controller.signals())
+        var guarded: [DictationSignal] = []
+        rig.controller.onBackgroundWorkSignal = { signal in
+            if case .keyDown = signal { #expect(history.began.isEmpty) }
+            guarded.append(signal)
+        }
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { log.settled.count == 1 })
+        #expect(guarded == log.signals)
+        #expect(history.began == log.keyDowns)
+    }
+
     @Test func historyGetsTheRawAndCleanedTextAndTheCleanupModel() async {
         let history = HistoryTexts()
         let rig = DictationRig(history: history.sink)

@@ -167,11 +167,9 @@
             let controller = makeController(defaults: defaults, history: sink)
             target.show()
             try await target.waitForInitialFocus()
-            let events = controller.signals()
-            let gate = Task { await load.gate.follow(events) }
+            controller.onBackgroundWorkSignal = { [gate = load.gate] in gate.receive($0) }
             controller.startListening()
             defer {
-                gate.cancel()
                 controller.stopListening()
                 vaultMeter = nil
             }

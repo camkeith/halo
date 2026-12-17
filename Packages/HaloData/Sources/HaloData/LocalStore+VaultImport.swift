@@ -181,7 +181,7 @@ extension LocalStore {
     /// One cancellation boundary per entry. A retry with the same review skips committed members.
     public func importVaultNote(
         _ note: VaultImportNote, attachments: [VaultImportAttachment] = [], at time: Date,
-        waitForWork: @Sendable () async throws -> Void = {}
+        canPublish: @Sendable () -> Bool = { true }, waitForWork: @Sendable () async throws -> Void = {}
     ) async throws {
         let linked = Set(note.occurrences.compactMap { $0.targetAttachmentID })
         let ids = Set(attachments.map { $0.id })
@@ -224,7 +224,7 @@ extension LocalStore {
         }
         let stamp = StoreTime.string(from: time)
         try await waitForWork()
-        try await exclusive {
+        try await vaultPublication {
             guard self.vaultExportSession == session else { throw StoreError.notOpen }
             try Task.checkCancellation()
             guard files.allSatisfy({ self.vaultAssetStages.contains($0.prepared.stage) }) else {
@@ -247,7 +247,7 @@ extension LocalStore {
                     #if DEBUG
                         self.vaultPublicationPhase = "fileSync"
                     #endif
-                    try await self.syncVaultPublication {
+                    try await Self.syncVaultPublication {
                         try AskAttachmentCleanup.writeBatch(
                             parent: lease, completeProtection: Self.canApplyClassAOnDirectory, beforeSync: { _ in }
                         ) { directory in
@@ -257,7 +257,10 @@ extension LocalStore {
                         }
                     }
                 }
-                try Task.checkCancellation()
+                #if DEBUG
+                    self.vaultPublicationPhase = "publicationAdmission"
+                #endif
+                try await self.admitVaultDatabaseWrite(waiting: waitForWork, allowed: canPublish)
                 #if DEBUG
                     self.vaultPublicationPhase = "databaseWrite"
                 #endif

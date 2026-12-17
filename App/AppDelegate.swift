@@ -1898,6 +1898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// D11).
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
+        controller.onBackgroundWorkSignal = { [gate = notesGate] in gate.receive($0) }
         wiring.openToday = { [weak self] in self?.openToday() }
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)
@@ -1984,9 +1985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         askRing.attach(island.host)
         bar.start()
         island.start()
-        // Notes work waits while a dictation runs (D22); a no-field dictation goes into Today after its outcome (D17).
-        let gate = notesGate
-        Task { await gate.follow(controller.signals()) }
+        // A no-field dictation goes into Today after its published outcome (D17).
         Task {
             await today.follow(controller.signals()) { id in
                 controller.lastTranscript?.sessionID == id ? controller.lastTranscript?.text : nil

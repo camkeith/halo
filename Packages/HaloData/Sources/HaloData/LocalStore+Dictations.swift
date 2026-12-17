@@ -662,7 +662,7 @@ extension LocalStore {
     /// The dictations recording right now: their journal is open in this process. Every other `recording` row is
     /// stale, left by a recovery or a finish that could not write its file (#176), and Delete All and retention
     /// treat it as any other dictation. Journal operations cannot change this set under a delete or a sweep.
-    /// The sole concurrent admission is during Vault's file-only directory sync.
+    /// Vault preflight can lend the journal a separate lane before admitting its own database write.
     var liveJournalIDs: [String] { Array(openJournals.keys) }
 
     /// A condition true when `column` is not one of `live`, whose ids bind to its placeholders in order.

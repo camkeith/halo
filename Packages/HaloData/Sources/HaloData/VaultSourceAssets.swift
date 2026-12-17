@@ -51,14 +51,16 @@ extension LocalStore {
 
     /// Stages checked review bytes without occupying the store or its SQL writer.
     public func importVaultSourceAsset(
-        _ asset: VaultSourceAsset, bytes: Data, waitForWork: @Sendable () async throws -> Void = {}
+        _ asset: VaultSourceAsset, bytes: Data, canPublish: @Sendable () -> Bool = { true },
+        waitForWork: @Sendable () async throws -> Void = {}
     ) async throws {
-        try await importVaultSourceAsset(asset, bytes: bytes, waitForWork: waitForWork, didStage: {})
+        try await importVaultSourceAsset(
+            asset, bytes: bytes, canPublish: canPublish, waitForWork: waitForWork, didStage: {})
     }
 
     func importVaultSourceAsset(
-        _ asset: VaultSourceAsset, bytes: Data, waitForWork: @Sendable () async throws -> Void = {},
-        didStage: @Sendable () async throws -> Void,
+        _ asset: VaultSourceAsset, bytes: Data, canPublish: @Sendable () -> Bool = { true },
+        waitForWork: @Sendable () async throws -> Void = {}, didStage: @Sendable () async throws -> Void,
         beforeSync: @Sendable (Int32) throws -> Void = { _ in }
     ) async throws {
         guard asset.isValidName else { throw StoreError.invalidPath }
@@ -67,7 +69,7 @@ extension LocalStore {
         defer { discardVaultStage(prepared.stage, directory: prepared.directory) }
         try await didStage()
         try await waitForWork()
-        try await exclusive {
+        try await vaultPublication {
             try Task.checkCancellation()
             guard self.vaultAssetStages.contains(prepared.stage) else { throw StoreError.notOpen }
             #if DEBUG
@@ -89,14 +91,17 @@ extension LocalStore {
                 #if DEBUG
                     self.vaultPublicationPhase = "fileSync"
                 #endif
-                try await self.syncVaultPublication {
+                try await Self.syncVaultPublication {
                     try AskAttachmentCleanup.writeBatch(
                         parent: lease, completeProtection: Self.canApplyClassAOnDirectory, beforeSync: beforeSync
                     ) { destination in
                         try prepared.publish(id: asset.fileID, to: destination)
                     }
                 }
-                try Task.checkCancellation()
+                #if DEBUG
+                    self.vaultPublicationPhase = "publicationAdmission"
+                #endif
+                try await self.admitVaultDatabaseWrite(waiting: waitForWork, allowed: canPublish)
                 #if DEBUG
                     self.vaultPublicationPhase = "databaseWrite"
                 #endif
