@@ -116,7 +116,7 @@
         }
 
         let store: LocalStore
-        let gate = NotesWorkGate()
+        let gate: NotesWorkGate
         private let mode: G0VaultMode
         private let root: URL
         private let library: URL
@@ -124,8 +124,9 @@
         private var job: Task<Void, Error>?
         private var destinations: [URL] = []
 
-        init(mode: G0VaultMode) throws {
+        init(mode: G0VaultMode, gate: NotesWorkGate = NotesWorkGate()) throws {
             self.mode = mode
+            self.gate = gate
             guard let canonical = realpath(FileManager.default.temporaryDirectory.path, nil) else {
                 throw StoreError.fileSystem
             }

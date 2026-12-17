@@ -1,7 +1,6 @@
 import Foundation
 import HaloCore
 import HaloPlatform
-import Synchronization
 
 /// Background notes work never slows dictation (add-notes-editor D22): the gate is `add-llm-service`'s
 /// `DictationGuard` (task 17.1), held from each dictation's `keyDown` until 1 s after the last open session's
@@ -13,21 +12,22 @@ import Synchronization
 
     private let clock: any Clock<Duration>
     private var guardState = DictationGuard()
-    nonisolated private let vaultWriteAllowed = Mutex(true)
+    nonisolated let workAdmission: DictationWorkAdmission
 
     /// Synchronous admission point for a Vault write that already holds the store's publication lease.
-    nonisolated var canPublishVaultWrite: Bool { vaultWriteAllowed.withLock { $0 } }
+    nonisolated var canPublishVaultWrite: Bool { workAdmission.allowsWork }
     /// The hold-over after the last open session settled; nil when none is running.
     private var holdOver: Task<Void, Never>?
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var vaultWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
 
-    init(clock: any Clock<Duration> = ContinuousClock()) {
+    init(clock: any Clock<Duration> = ContinuousClock(), workAdmission: DictationWorkAdmission = .init()) {
         self.clock = clock
+        self.workAdmission = workAdmission
     }
 
-    /// A session is open, or the hold-over after the last one is still running.
-    var isHeld: Bool { hasOpenSession || holdOver != nil }
+    /// A possible press is in transit, a session is open, or the hold-over is running.
+    var isHeld: Bool { !workAdmission.allowsWork }
 
     /// At its own release time the guard is held only by an open session.
     private var hasOpenSession: Bool {
@@ -43,7 +43,7 @@ import Synchronization
     }
 
     func keyDown(_ session: UUID) {
-        vaultWriteAllowed.withLock { $0 = false }
+        workAdmission.setSessionHeld(true)
         guardState.keyDown(session: session)
         holdOver?.cancel()
         holdOver = nil
@@ -106,8 +106,14 @@ import Synchronization
 
     private func endHoldOver() {
         holdOver = nil
+        guard !hasOpenSession else { return }
+        workAdmission.setSessionHeld(false)
+        inputDrained()
+    }
+
+    /// A modifier was processed without starting a session, or an existing hold just ended.
+    func inputDrained() {
         guard !isHeld else { return }
-        vaultWriteAllowed.withLock { $0 = true }
         let ready = waiters
         waiters = []
         for waiter in ready { waiter.resume() }

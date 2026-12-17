@@ -64,12 +64,13 @@ final class DictationWiring {
     /// Retry through the one cleaner; `engineRoute` turns the stored pin into the engine sessions prefer (D9).
     init(
         monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub, history: DictationHistorySink,
+        workAdmission: DictationWorkAdmission,
         allowsModel: @escaping @Sendable () -> Bool,
         engineRoute: @escaping @MainActor (SpeechEngineID?) -> SpeechEngineID?
     ) {
         self.monitor = monitor
         self.hub = hub
-        let tap = KeyEventTap()
+        let tap = KeyEventTap(workAdmission: workAdmission)
         self.tap = tap
         // The Globe key's action from the health report, so a key event never reads preferences.
         let settings = DictationSettings(

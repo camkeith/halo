@@ -25,12 +25,16 @@
         private let plan: G0Plan
         private let speech = SpeechServiceClient.embedded()
         private let target = G0TargetWindow()
-        private let keys = FixtureKeySource()
+        private let keys: FixtureKeySource
+        private let vaultGate: NotesWorkGate
         private let capture = FixtureCapture()
         private var vaultMeter: VaultG0Meter?
 
         private init(plan: G0Plan) {
             self.plan = plan
+            let gate = NotesWorkGate()
+            vaultGate = gate
+            keys = FixtureKeySource(workAdmission: plan.vaultMode == nil ? nil : gate.workAdmission)
         }
 
         static func runIfRequested() -> Bool {
@@ -79,7 +83,7 @@
             defaults.removePersistentDomain(forName: suite)
             defer { defaults.removePersistentDomain(forName: suite) }
             if let mode = plan.vaultMode {
-                let vault = try VaultG0Load(mode: mode)
+                let vault = try VaultG0Load(mode: mode, gate: vaultGate)
                 do {
                     try await vault.prepare()
                     try await runVaultTrials(
@@ -183,6 +187,7 @@
                     gate.receive(signal)
                 }
             }
+            controller.onBackgroundInputDrained = { [gate = load.gate] in gate.inputDrained() }
             controller.startListening()
             defer {
                 controller.stopListening()

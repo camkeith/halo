@@ -15,6 +15,29 @@ struct DictationControllerTests {
 
     private var controller: DictationController { rig.controller }
 
+    @Test func modifierAdmissionDrainsAfterMappingAndOnTerminalStreamExit() async throws {
+        let admission = try #require(rig.source.workAdmission)
+        var drains = 0
+        controller.onBackgroundInputDrained = { drains += 1 }
+        controller.startListening()
+        rig.rightCommandDown()
+        #expect(!admission.allowsWork)
+        controller.stopListening()
+        #expect(!admission.allowsWork)
+        controller.startListening()
+        #expect(await eventually { drains == 1 })
+        #expect(admission.allowsWork)
+
+        admission.setSessionHeld(true)
+        admission.willDeliverModifier(.maskSecondaryFn)
+        rig.source.finishEvents()
+        #expect(await eventually { drains == 2 })
+        #expect(!admission.allowsWork)
+        admission.setSessionHeld(false)
+        admission.willDeliverModifier(.maskSecondaryFn)
+        #expect(admission.allowsWork)
+    }
+
     /// Holds Fn for `hold` of controller time and releases it.
     private func dictate(hold: Duration = .milliseconds(300)) async {
         await dictate(rig, hold: hold)

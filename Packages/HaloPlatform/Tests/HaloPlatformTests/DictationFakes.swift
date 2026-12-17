@@ -75,6 +75,7 @@ final class FakeKeySource: KeyEventSource {
         var keyTapStops = 0
     }
 
+    let workAdmission: DictationWorkAdmission? = DictationWorkAdmission()
     let events: AsyncStream<KeyEvent>
     private let continuation: AsyncStream<KeyEvent>.Continuation
     private let physical = Mutex(CGEventFlags())
@@ -95,7 +96,12 @@ final class FakeKeySource: KeyEventSource {
     /// The next `start()` throws, like a refused tap.
     func refuseStart() { refuse.withLock { $0 = true } }
 
-    func send(_ event: KeyEvent) { continuation.yield(event) }
+    func send(_ event: KeyEvent) {
+        if case .flags(_, let flags, _) = event { workAdmission?.willDeliverModifier(flags) }
+        if case .terminated = continuation.yield(event) { workAdmission?.finishHandling(event) }
+    }
+
+    func finishEvents() { continuation.finish() }
 
     func start() throws {
         if refuse.withLock({ $0 }) { throw KeyEventTapError.tapUnavailable }

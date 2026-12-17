@@ -296,6 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let cleanupGate = OSAllocatedUnfairLock(initialState: true)
             let wiring = DictationWiring(
                 monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
+                workAdmission: notesGate.workAdmission,
                 allowsModel: { cleanupGate.withLock { $0 } },
                 engineRoute: { [weak self] pin in
                     guard let selfTests = self?.selfTests else { return pin }
@@ -2002,6 +2003,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
         controller.onBackgroundWorkSignal = { [gate = notesGate] in gate.receive($0) }
+        controller.onBackgroundInputDrained = { [gate = notesGate] in gate.inputDrained() }
         wiring.openToday = { [weak self] in self?.openToday() }
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)

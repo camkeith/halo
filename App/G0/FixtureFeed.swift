@@ -81,10 +81,12 @@
     /// reports it. No CGEvent is created or posted, so no other app sees a key.
     nonisolated final class FixtureKeySource: KeyEventSource {
         let events: AsyncStream<KeyEvent>
+        let workAdmission: DictationWorkAdmission?
         private let continuation: AsyncStream<KeyEvent>.Continuation
         private let held = Mutex(CGEventFlags())
 
-        init() {
+        init(workAdmission: DictationWorkAdmission? = nil) {
+            self.workAdmission = workAdmission
             (events, continuation) = AsyncStream.makeStream(of: KeyEvent.self)
         }
 
@@ -93,7 +95,11 @@
 
         private func emit(_ flags: CGEventFlags) {
             held.withLock { $0 = flags }
-            continuation.yield(.flags(keyCode: CGKeyCode(kVK_Function), flags: flags, machTime: mach_absolute_time()))
+            workAdmission?.willDeliverModifier(flags)
+            let event = KeyEvent.flags(keyCode: CGKeyCode(kVK_Function), flags: flags, machTime: mach_absolute_time())
+            if case .terminated = continuation.yield(event) {
+                _ = workAdmission?.finishHandling(event)
+            }
         }
 
         func start() throws {}

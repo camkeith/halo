@@ -1,4 +1,5 @@
 import CoreGraphics
+import Synchronization
 
 /// Why macOS disabled an event tap.
 public enum TapDisabledReason: String, Sendable, Equatable {
@@ -32,6 +33,8 @@ public enum KeyEvent: Sendable, Equatable {
 
 /// The key listener seam: the live `KeyEventTap`, or a fake in tests.
 public protocol KeyEventSource: Sendable {
+    /// Shared with the background worker for the lifetime of this stream's single consumer.
+    var workAdmission: DictationWorkAdmission? { get }
     /// Every event the listener sees, in order. One consumer.
     var events: AsyncStream<KeyEvent> { get }
     /// Creates the idle modifier tap; throws when macOS refuses it.
@@ -44,4 +47,60 @@ public protocol KeyEventSource: Sendable {
     func stopKeyTap()
     /// `CGEventSource.flagsState(.combinedSessionState)`: the modifiers macOS believes are held.
     func currentFlags() -> CGEventFlags
+}
+
+extension KeyEventSource {
+    public var workAdmission: DictationWorkAdmission? { nil }
+}
+
+/// Bridge the interval between receiving a possible modifier press and mapping it on the main actor.
+/// Neither the tap nor the worker holds the lock across delivery or work.
+public final class DictationWorkAdmission: Sendable {
+    private struct State {
+        var pending = 0
+        var sessionHeld = false
+        var listening = true
+    }
+
+    private let state = Mutex(State())
+
+    public init() {}
+
+    public var allowsWork: Bool {
+        state.withLock { !$0.sessionHeld && $0.pending == 0 }
+    }
+
+    public func setSessionHeld(_ held: Bool) {
+        state.withLock { $0.sessionHeld = held }
+    }
+
+    private static func possiblePress(_ flags: CGEventFlags) -> Bool {
+        DictationKey.fn.isDown(in: flags) || DictationKey.rightOption.isDown(in: flags)
+            || DictationKey.rightCommand.isDown(in: flags) || DictationKey.controlOption.isDown(in: flags)
+    }
+
+    public func willDeliverModifier(_ flags: CGEventFlags) {
+        guard Self.possiblePress(flags) else { return }
+        state.withLock { if $0.listening { $0.pending += 1 } }
+    }
+
+    /// True only for the last pending modifier. The session guard may still be held.
+    @discardableResult public func finishHandling(_ event: KeyEvent) -> Bool {
+        guard case .flags(_, let flags, _) = event, Self.possiblePress(flags) else { return false }
+        return state.withLock {
+            guard $0.pending > 0 else { return false }
+            $0.pending -= 1
+            return $0.pending == 0
+        }
+    }
+
+    /// Only permanent consumer teardown abandons queued input. A tap stop keeps the stream alive.
+    func finishListening() -> Bool {
+        state.withLock {
+            $0.listening = false
+            let drained = $0.pending > 0
+            $0.pending = 0
+            return drained
+        }
+    }
 }

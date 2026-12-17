@@ -474,6 +474,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var subscribers: [UUID: AsyncStream<DictationSignal>.Continuation] = [:]
     /// Lets the app close background-work admission before handing the session to the journal.
     @ObservationIgnored public var onBackgroundWorkSignal: (@MainActor (DictationSignal) -> Void)?
+    /// Recheck waiting work after the last possible modifier press was mapped or ignored.
+    @ObservationIgnored public var onBackgroundInputDrained: (@MainActor () -> Void)?
     /// Last measured transcription real-time factor; seeds the processing estimate (D3 input 6).
     @ObservationIgnored private var measuredRealtimeFactor = 0.4
 
@@ -512,6 +514,7 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     isolated deinit {
+        if source.workAdmission?.finishListening() == true { onBackgroundInputDrained?() }
         for task in [eventsTask, captureEventsTask, reconcileTask, capTimer, pauseTimer, outcomeTimer] {
             task?.cancel()
         }
@@ -526,8 +529,12 @@ public struct InputEnvironment: Sendable, Equatable {
     public func startListening() {
         guard termsAccepted() else { return }
         if eventsTask == nil {
-            eventsTask = Task { [weak self, events = source.events] in
-                for await event in events { self?.handle(event) }
+            eventsTask = Task { [weak self, events = source.events, admission = source.workAdmission] in
+                for await event in events {
+                    self?.handle(event)
+                    if admission?.finishHandling(event) == true { self?.onBackgroundInputDrained?() }
+                }
+                if admission?.finishListening() == true { self?.onBackgroundInputDrained?() }
             }
         }
         if captureEventsTask == nil {
