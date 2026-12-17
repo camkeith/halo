@@ -106,6 +106,80 @@ import Testing
         await store.close()
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func journalCommitsWhilePublicationWaitsForDictation(cancelImport: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await store.beginVaultImport(sourceID: "batch", at: Date())
+        let canvas = asset()
+        let allowed = Mutex(true)
+        let finalCheckStarted = Mutex(false)
+        let afterSync = Mutex(false)
+        let parked = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let publication = Task {
+            defer { parked.continuation.finish() }
+            try await store.importVaultSourceAsset(
+                canvas, bytes: bytes, canPublish: { allowed.withLock { $0 } },
+                waitForWork: {
+                    guard afterSync.withLock({ $0 }) else { return }
+                    let first = finalCheckStarted.withLock { started in
+                        if started { return false }
+                        started = true
+                        return true
+                    }
+                    if first {
+                        // Key-down closes admission after the first wait has found the gate open.
+                        allowed.withLock { $0 = false }
+                        return
+                    }
+                    parked.continuation.yield()
+                    var stream = resume.stream.makeAsyncIterator()
+                    _ = await stream.next()
+                }, didStage: {}, beforeSync: { _ in afterSync.withLock { $0 = true } })
+        }
+        defer {
+            allowed.withLock { $0 = true }
+            resume.continuation.finish()
+            publication.cancel()
+        }
+        var events = parked.stream.makeAsyncIterator()
+        try #require(await events.next() != nil)
+
+        let journal = UUID()
+        try await store.beginDictationJournal(
+            id: journal, createdAt: Date(), language: nil, mode: nil, appName: nil, bundleID: nil, expiresAt: nil,
+            audioExpiresAt: nil)
+        let samples = sineSamples(16_000)
+        try await store.appendJournal(id: journal, samples: samples)
+        try await store.finishDictationJournal(id: journal, text: textFields("dictation during publication"))
+        try await store.setDictationOutcome(id: journal, .inserted)
+        let outcome = try await store.read { db in
+            try String.fetchOne(
+                db, sql: "SELECT outcome FROM dictation WHERE id=?", arguments: [LocalStore.key(journal)])
+        }
+        #expect(outcome == DictationOutcomeCode.inserted.rawValue)
+        #expect(try await store.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM source_asset") } == 0)
+
+        if cancelImport { publication.cancel() }
+        allowed.withLock { $0 = true }
+        resume.continuation.finish()
+        if cancelImport {
+            await #expect(throws: CancellationError.self) { try await publication.value }
+            #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == nil)
+            try await store.importVaultSourceAsset(canvas, bytes: bytes)
+        } else {
+            try await publication.value
+        }
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == bytes)
+        let record = try #require(try await store.dictation(id: LocalStore.key(journal)))
+        let recordingID = try #require(record.recordingID)
+        #expect(try await store.readSamples(recordingID: recordingID) == samples)
+        await store.close()
+    }
+
     @Test func interruptedStageCannotPublishAfterCloseAndReopen() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

@@ -250,9 +250,10 @@ public actor LocalStore {
     var noteIndexer: (any NoteIndexing)?
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationOwner: StaticString?
-    private var vaultFileSyncInFlight = false
-    private var vaultSyncJournalInFlight = false
-    private var vaultSyncJournalDrained: CheckedContinuation<Void, Never>?
+    private var vaultAdmitsJournal = false
+    private var vaultJournalOwner: StaticString?
+    private var vaultJournalWaiters: [(StaticString, CheckedContinuation<Void, Never>)] = []
+    private var vaultJournalDrained: CheckedContinuation<Void, Never>?
     #if DEBUG
         public enum VaultJournalWait: Sendable {
             case storeGate(
@@ -2558,74 +2559,116 @@ public actor LocalStore {
         }
     #endif
 
-    /// Called under `exclusive` for directory publication only. Retain the store and root leases so
-    /// close, Forget and sweeps remain fenced, while the serialized dictation journal may use SQLite.
-    func syncVaultPublication(_ flush: @Sendable () throws -> Void) async throws {
-        precondition(operationOwner != nil && !vaultFileSyncInFlight && !vaultSyncJournalInFlight)
-        vaultFileSyncInFlight = true
-        let result = await Self.performVaultPublicationSync(flush)
-        vaultFileSyncInFlight = false
-        if vaultSyncJournalInFlight {
-            await withCheckedContinuation { vaultSyncJournalDrained = $0 }
+    /// Preflight and file publication lend the dictation journal its own FIFO lane. Closing, sweeping,
+    /// and unrelated writes still wait for the publication lease.
+    func vaultPublication(_ owner: StaticString = #function, _ work: () async throws -> Void) async throws {
+        try await exclusive(owner) {
+            precondition(!vaultAdmitsJournal && vaultJournalOwner == nil)
+            vaultAdmitsJournal = true
+            do {
+                try await work()
+            } catch {
+                await closeVaultJournalAdmission()
+                throw error
+            }
+            await closeVaultJournalAdmission()
         }
-        try result.get()
+    }
+
+    /// At the last synchronous admission check, close the lane to keep both writers serialized. A key-down
+    /// after this point can collide with an admitted writer and remains visible to the qualification probe.
+    func admitVaultDatabaseWrite(
+        waiting waitForWork: @Sendable () async throws -> Void, allowed: @Sendable () -> Bool
+    ) async throws {
+        precondition(vaultAdmitsJournal)
+        while true {
+            try await waitForWork()
+            try Task.checkCancellation()
+            if vaultJournalOwner == nil, allowed() {
+                vaultAdmitsJournal = false
+                return
+            }
+            await drainVaultJournal()
+        }
+    }
+
+    private func closeVaultJournalAdmission() async {
+        vaultAdmitsJournal = false
+        await drainVaultJournal()
+    }
+
+    private func drainVaultJournal() async {
+        if vaultJournalOwner != nil {
+            await withCheckedContinuation { vaultJournalDrained = $0 }
+        }
+    }
+
+    private func acquireVaultJournal(_ stage: StaticString) async {
+        if vaultJournalOwner == nil {
+            vaultJournalOwner = stage
+        } else {
+            await withCheckedContinuation { vaultJournalWaiters.append((stage, $0)) }
+        }
+    }
+
+    private func releaseVaultJournal() {
+        if vaultJournalWaiters.isEmpty {
+            vaultJournalOwner = nil
+            vaultJournalDrained?.resume()
+            vaultJournalDrained = nil
+        } else {
+            let (owner, next) = vaultJournalWaiters.removeFirst()
+            vaultJournalOwner = owner
+            next.resume()
+        }
     }
 
     /// Cleanup can need both a reader and a checkpoint, so it must finish even when the import was cancelled.
     func sweepFailedVaultPublication() async {
+        await closeVaultJournalAdmission()
         let cleanup = Task { try? await sweepAttachmentFiles() }
         _ = await cleanup.value
     }
 
-    @concurrent private nonisolated static func performVaultPublicationSync(
-        _ flush: @Sendable () throws -> Void
-    ) async -> Result<Void, any Error> {
-        Result(catching: flush)
+    @concurrent nonisolated static func syncVaultPublication(_ flush: @Sendable () throws -> Void) async throws {
+        try flush()
     }
 
     func journalExclusive<Value: Sendable>(
         _ stage: StaticString, _ body: () async throws -> Value
     ) async throws -> Value {
-        let canRunDuringSync = vaultFileSyncInFlight && !vaultSyncJournalInFlight
-        if canRunDuringSync { vaultSyncJournalInFlight = true }
-        defer {
-            if canRunDuringSync {
-                vaultSyncJournalInFlight = false
-                vaultSyncJournalDrained?.resume()
-                vaultSyncJournalDrained = nil
-            }
-        }
+        let usesVaultLane = vaultAdmitsJournal
         #if DEBUG
             let probe = vaultJournalProbe
             let collision:
                 (
                     owner: StaticString, phase: StaticString?, writing: Bool, queuedAt: ContinuousClock.Instant
                 )?
-            if probe != nil, !canRunDuringSync, let owner = operationOwner {
+            if probe != nil, let owner = usesVaultLane ? vaultJournalOwner : operationOwner {
                 collision = (owner, vaultPublicationPhase, isInWriteTransaction, .now)
             } else {
                 collision = nil
             }
         #endif
+        func run() async throws -> Value {
+            #if DEBUG
+                probe?(
+                    stage,
+                    collision.map {
+                        .storeGate(
+                            $0.owner, vaultPhase: $0.phase, runningWrite: $0.writing, queuedAt: $0.queuedAt,
+                            admission: $0.queuedAt.duration(to: .now))
+                    })
+            #endif
+            return try await body()
+        }
         do {
-            if canRunDuringSync {
-                #if DEBUG
-                    probe?(stage, nil)
-                #endif
-                return try await body()
+            if usesVaultLane {
+                await acquireVaultJournal(stage)
+                defer { releaseVaultJournal() }
+                return try await run()
             }
-            return try await exclusive(stage) {
-                #if DEBUG
-                    probe?(
-                        stage,
-                        collision.map {
-                            .storeGate(
-                                $0.owner, vaultPhase: $0.phase, runningWrite: $0.writing, queuedAt: $0.queuedAt,
-                                admission: $0.queuedAt.duration(to: .now))
-                        })
-                #endif
-                return try await body()
-            }
+            return try await exclusive(stage, run)
         } catch {
             #if DEBUG
                 if let database = error as? DatabaseError,

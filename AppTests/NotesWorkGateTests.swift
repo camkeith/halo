@@ -12,6 +12,7 @@ import Testing
         let gate = NotesWorkGate(clock: clock)
         let session = UUID()
         #expect(!gate.isHeld)
+        #expect(gate.canPublishVaultWrite)
 
         gate.keyDown(session)
         #expect(gate.isHeld)
@@ -21,10 +22,12 @@ import Testing
         clock.advance(by: .milliseconds(999))
         try await Task.sleep(for: .milliseconds(20))
         #expect(gate.isHeld)
+        #expect(!gate.canPublishVaultWrite)
 
         clock.advance(by: .milliseconds(1))
         await waiter.value
         #expect(!gate.isHeld)
+        #expect(gate.canPublishVaultWrite)
     }
 
     @Test func overlappingSessionsHoldUntilTheLastIsReleased() async throws {

@@ -168,14 +168,15 @@ import Observation
                     try await waitForWork()
                     try await store.importVaultNote(
                         entry.note, attachments: entry.attachments, at: now(),
-                        waitForWork: { try await gate.waitForVaultWork() })
+                        canPublish: { gate.canPublishVaultWrite }, waitForWork: { try await gate.waitForVaultWork() })
                     progress.notes += 1
                     VaultWorkTrace.count(.committed)
                 }
                 for entry in batch.assets.dropFirst(progress.opaqueAssets) {
                     try await waitForWork()
                     try await store.importVaultSourceAsset(
-                        entry.asset, bytes: entry.bytes, waitForWork: { try await gate.waitForVaultWork() })
+                        entry.asset, bytes: entry.bytes,
+                        canPublish: { gate.canPublishVaultWrite }, waitForWork: { try await gate.waitForVaultWork() })
                     progress.opaqueAssets += 1
                 }
                 try await waitForWork()

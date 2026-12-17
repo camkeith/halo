@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import HaloPlatform
+import Synchronization
 
 /// Background notes work never slows dictation (add-notes-editor D22): the gate is `add-llm-service`'s
 /// `DictationGuard` (task 17.1), held from each dictation's `keyDown` until 1 s after the last open session's
@@ -12,6 +13,10 @@ import HaloPlatform
 
     private let clock: any Clock<Duration>
     private var guardState = DictationGuard()
+    nonisolated private let vaultWriteAllowed = Mutex(true)
+
+    /// Synchronous admission point for a Vault write that already holds the store's publication lease.
+    nonisolated var canPublishVaultWrite: Bool { vaultWriteAllowed.withLock { $0 } }
     /// The hold-over after the last open session settled; nil when none is running.
     private var holdOver: Task<Void, Never>?
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -29,17 +34,16 @@ import HaloPlatform
         guardState.isHeld(at: guardState.releaseTime ?? ContinuousClock.now)
     }
 
-    /// Follows the controller's published signals until the stream ends.
-    func follow(_ signals: AsyncStream<DictationSignal>) async {
-        for await signal in signals {
-            switch signal {
-            case .keyDown(let id, _): keyDown(id)
-            case .settled(let id, _, _, _, _): settled(id)
-            }
+    /// The controller calls this on the session transition before handing off journal work.
+    func receive(_ signal: DictationSignal) {
+        switch signal {
+        case .keyDown(let id, _): keyDown(id)
+        case .settled(let id, _, _, _, _): settled(id)
         }
     }
 
     func keyDown(_ session: UUID) {
+        vaultWriteAllowed.withLock { $0 = false }
         guardState.keyDown(session: session)
         holdOver?.cancel()
         holdOver = nil
@@ -103,6 +107,7 @@ import HaloPlatform
     private func endHoldOver() {
         holdOver = nil
         guard !isHeld else { return }
+        vaultWriteAllowed.withLock { $0 = true }
         let ready = waiters
         waiters = []
         for waiter in ready { waiter.resume() }
