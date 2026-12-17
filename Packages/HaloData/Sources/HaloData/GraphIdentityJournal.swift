@@ -46,6 +46,31 @@ extension LocalStore {
         }
     }
 
+    /// Keep the returned revision for an explicit restore.
+    public func trashGraphIdentity(id: String, expectedRevision: String, at time: Date) async throws
+        -> GraphIdentityEdit
+    {
+        try await setGraphIdentityVisibility(id: id, expectedRevision: expectedRevision, visible: false, at: time)
+    }
+
+    public func restoreGraphIdentity(id: String, expectedRevision: String, at time: Date) async throws
+        -> GraphIdentityEdit
+    {
+        try await setGraphIdentityVisibility(id: id, expectedRevision: expectedRevision, visible: true, at: time)
+    }
+
+    private func setGraphIdentityVisibility(
+        id: String, expectedRevision: String, visible: Bool, at time: Date
+    ) async throws -> GraphIdentityEdit {
+        let stamp = StoreTime.retrievalStamp(from: time)
+        return try await exclusiveWithGraphWithdrawal(when: !visible) {
+            try await self.write { db in
+                try GraphIdentityJournal.setVisibility(
+                    db, nodeKey: id, expected: expectedRevision, visible: visible, stamp: stamp)
+            }
+        }
+    }
+
     public func ownerGraphIdentity(id: String, asOf instant: Date? = nil) async throws -> GraphOwnerIdentity? {
         let generation = try await vaultExportGeneration()
         let identity = try await read { db in
@@ -135,6 +160,18 @@ enum GraphIdentityJournal {
         guard name != owner.state.name else { return nil }
         let next = State(name: name)
         let set = try apply(db, owner: owner, next: next, message: "graph.identity.rename", stamp: stamp)
+        return GraphIdentityEdit(identity: owner.identity(next), changeSetID: set)
+    }
+
+    static func setVisibility(_ db: Database, nodeKey: String, expected: String, visible: Bool, stamp: String) throws
+        -> GraphIdentityEdit
+    {
+        guard let owner = try owner(db, key: nodeKey), owner.state.visible != visible,
+            owner.state.revision == expected, stamp >= owner.stamp
+        else { throw StoreError.conflict }
+        let next = State(name: owner.state.name, visible: visible)
+        let message = visible ? "graph.identity.restore" : "graph.identity.trash"
+        let set = try apply(db, owner: owner, next: next, message: message, stamp: stamp)
         return GraphIdentityEdit(identity: owner.identity(next), changeSetID: set)
     }
 

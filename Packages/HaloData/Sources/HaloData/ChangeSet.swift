@@ -1463,6 +1463,8 @@ public enum ChangeMessage {
         case "branched-chat": "Branch into New Chat"
         case "graph.identity.create": "Add Person or Company"
         case "graph.identity.rename": "Rename Person or Company"
+        case "graph.identity.trash": "Move Person or Company to Trash"
+        case "graph.identity.restore": "Restore Person or Company"
         default: nil
         }
     }
@@ -1559,6 +1561,8 @@ public enum ChangeMessage {
         case "undone-chat": "Undid a chat change"
         case "graph.identity.create": "Added a person or company"
         case "graph.identity.rename": "Renamed a person or company"
+        case "graph.identity.trash": "Moved a person or company to Trash"
+        case "graph.identity.restore": "Restored a person or company"
         case "graph.identity.undo": "Undid a People change"
         default: throw StoreError.invalidJournal
         }

@@ -9,6 +9,81 @@ import Testing
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let ownerScope = GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true)
 
+    @Test func trashWithdrawsMentionsWithoutDeletingTheSource() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Sam Li", at: start)
+        let id = person.identity.id
+        let note = try await store.createNote(title: "Plan", body: "Sam Li", at: start)
+        let snapshot = try #require(try await store.snapshotGraphNoteMentions(id: note))
+        try await store.publishGraphNoteMentions(snapshot, matches: [GraphNoteMentionMatch(personID: id, range: 0..<6)])
+        let scope = GraphEvidenceScope(notes: .all, meetings: .all, ownerIdentities: true)
+        let query = GraphNeighborQuery(nodeID: id, scope: scope, time: .during(nil), includeMentions: true)
+        let rows = try await store.graphTimeline(query).rows
+        let evidence = try #require(rows.first?.evidenceID)
+        let hiddenAt = start.addingTimeInterval(1)
+        let original = await store.graphPresentationFence.presentationID
+        let trash = try await store.trashGraphIdentity(id: id, expectedRevision: person.identity.revision, at: hiddenAt)
+        let withdrawn = await store.graphPresentationFence.presentationID
+        #expect(withdrawn != nil && withdrawn != original)
+        #expect(try await store.ownerGraphIdentity(id: id) == nil)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: start) == nil)
+        #expect(try await store.graphNode(id: id, scope: scope, time: .asOf(start)) == nil)
+        #expect(try await store.graphEvidence(id: evidence, scope: scope, time: .during(nil)) == nil)
+        #expect(try await store.graphTimeline(query).rows.isEmpty)
+        let source = try #require(try await store.snapshotGraphNoteMentions(id: note))
+        #expect(source.versionID == snapshot.versionID && source.body == snapshot.body)
+        #expect(!source.people.contains { $0.id == id })
+
+        let restore = try await store.restoreGraphIdentity(
+            id: id, expectedRevision: trash.identity.revision, at: start.addingTimeInterval(2))
+        let restored = await store.graphPresentationFence.presentationID
+        #expect(restored == withdrawn)
+        #expect(restore.identity.id == id && restore.identity.displayName == person.identity.displayName)
+        #expect(restore.identity.revision != person.identity.revision)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: start) == person.identity)
+        #expect(try await store.graphNode(id: id, scope: scope, time: .asOf(hiddenAt)) == nil)
+        #expect(try await store.graphTimeline(query).rows == rows)
+    }
+
+    @Test func companyTrashChecksRevisionTimeAndDirectionAcrossUndoRedo() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let company = try await store.createGraphIdentity(kind: .company, displayName: "Juniper", at: start)
+        let id = company.identity.id
+        let revision = company.identity.revision
+        let trash = try await store.trashGraphIdentity(
+            id: id, expectedRevision: revision, at: start.addingTimeInterval(1))
+        let hidden = trash.identity.revision
+        let later = start.addingTimeInterval(2)
+        await #expect(throws: StoreError.conflict) {
+            try await store.restoreGraphIdentity(id: id, expectedRevision: hidden, at: start)
+        }
+        await #expect(throws: StoreError.conflict) {
+            try await store.restoreGraphIdentity(id: id, expectedRevision: revision, at: later)
+        }
+        await #expect(throws: StoreError.conflict) {
+            try await store.trashGraphIdentity(id: id, expectedRevision: hidden, at: later)
+        }
+        let undo = try await store.undoChangeSet(id: trash.changeSetID, at: later)
+        #expect(try await store.ownerGraphIdentity(id: id) == company.identity)
+        let redo = try #require(undo.recordedChangeSetID)
+        _ = try await store.undoChangeSet(id: redo, at: start.addingTimeInterval(3))
+        #expect(try await store.ownerGraphIdentity(id: id) == nil)
+        let restored = try await store.restoreGraphIdentity(
+            id: id, expectedRevision: hidden, at: start.addingTimeInterval(4))
+        await #expect(throws: StoreError.conflict) {
+            try await store.restoreGraphIdentity(
+                id: id, expectedRevision: restored.identity.revision, at: start.addingTimeInterval(5))
+        }
+        #expect(try await store.ownerGraphIdentity(id: id) == restored.identity)
+    }
+
     @Test func anOwnerCanCreateADuplicateNameWithoutMergingIdentities() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
