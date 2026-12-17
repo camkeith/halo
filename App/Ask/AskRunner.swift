@@ -906,7 +906,8 @@ actor AskRunner: AskQuitWork {
             runs[chatID]?.finalizing = false
             runs[chatID]?.guardedWebFinish = false
             do {
-                try await self.store.resetAskIndexedQuotes(replyID: replyID)
+                // Stop cancels this run while its guarded web save is in flight. Cleanup must still commit.
+                try await Task { [store = self.store] in try await store.resetAskIndexedQuotes(replyID: replyID) }.value
             } catch {
                 return false
             }
