@@ -69,15 +69,19 @@ import Testing
                 query: query, tagPaths: [], includeNotes: true, includeMeetings: false, ownerIdentities: false,
                 calendar: .current, time: time)
         }
-        func titles(_ request: GraphSectionModel.Request) -> [String]? {
+        func content(_ request: GraphSectionModel.Request) -> GraphSectionModel.Content? {
             guard case .ready(let result) = model.phase(for: request) else { return nil }
-            return result.nodes.map(\.title)
+            return result
         }
+        func titles(_ request: GraphSectionModel.Request) -> [String]? { content(request)?.nodes.map(\.title) }
 
         let retained = request(time: .asOf(end.addingTimeInterval(-1)))
         let readingRetained = Task { await model.observe(retained) }
         defer { readingRetained.cancel() }
         try await waitUntil { titles(retained) == ["Journal", "Plan"] }
+        let initial = try #require(content(retained))
+        let pinned = try #require(initial.nodes.first?.id)
+        #expect(model.commitWebPin(node: pinned, position: SIMD2(8, 4), presentationID: initial.presentationID))
 
         let narrow = request(time: retained.time, query: "Outline")
         #expect(titles(narrow) == nil)
@@ -85,6 +89,7 @@ import Testing
         let readingNarrow = Task { await model.observe(narrow) }
         defer { readingNarrow.cancel() }
         try await waitUntil { titles(narrow) == [] }
+        #expect(model.webPins.isEmpty)
 
         let exactEnd = request(time: .asOf(end))
         readingNarrow.cancel()

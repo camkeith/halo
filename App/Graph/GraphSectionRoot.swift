@@ -290,11 +290,15 @@ final class GraphSectionModel {
 
     func observe(_ request: Request) async {
         guard !Task.isCancelled else { return }
-        var candidate: (GraphEvidenceScope, VaultExportGeneration, GraphCanvasScene.Strata)?
-        if var prior = self.request, prior.time != request.time, case .ready(let current) = phase, let settled {
+        var candidate:
+            (
+                scope: GraphEvidenceScope, generation: VaultExportGeneration, strata: GraphCanvasScene.Strata?,
+                pins: [String: SIMD2<Double>]
+            )?
+        if var prior = self.request, prior.time != request.time, case .ready(let current) = phase {
             prior.time = request.time
             if prior == request {
-                candidate = (current.scope, current.snapshot.generation, settled)
+                candidate = (current.scope, current.snapshot.generation, settled, webPins)
             }
         }
         clear()
@@ -310,10 +314,11 @@ final class GraphSectionModel {
                 phase = .loading
                 let result = await load(request)
                 guard observation == id, !Task.isCancelled else { return }
-                if let (scope, generation, layout) = candidate, case .ready(let content) = result,
-                    content.scope == scope, content.snapshot.generation == generation, !content.nodes.isEmpty
+                if let candidate, case .ready(let content) = result,
+                    content.scope == candidate.scope, content.snapshot.generation == candidate.generation
                 {
-                    previous = layout
+                    previous = content.nodes.isEmpty ? nil : candidate.strata
+                    webPins = candidate.pins
                 }
                 candidate = nil
                 phase = result

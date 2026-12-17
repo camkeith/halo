@@ -174,7 +174,12 @@ import Testing
         defer { committed.cancel() }
         try await waitUntil { content(next) != nil }
         let after = try #require(content(next))
-        #expect(model.webPins.isEmpty)
+        #expect(model.webPins == [pinTarget: pin])
+        let web = try await GraphCanvasScene.build(
+            snapshot: after.snapshot, calendar: next.calendar, presentationID: after.presentationID,
+            layout: .web, webPins: model.webPins)
+        let pinned = try #require(web.nodes.firstIndex { $0.id == pinTarget })
+        #expect(web.positions[pinned] == pin)
         #expect(!model.commitWebPin(node: pinTarget, position: pin, presentationID: before.presentationID))
         #expect(!model.commitWebPin(node: pinTarget, position: nil, presentationID: before.presentationID))
         let previous = try #require(model.previous)
@@ -206,6 +211,7 @@ import Testing
         #expect(Set(current.nodes.map(\.id)) == Set(after.nodes.map(\.id)))
         #expect(current.snapshot.generation != after.snapshot.generation)
         #expect(model.previous == nil)
+        #expect(model.webPins.isEmpty)
 
         model.clear()
         model.remember(scene)
