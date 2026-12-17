@@ -319,13 +319,33 @@ extension LocalStore {
                 """,
             arguments: [meetingID, track.rawValue]
         ).map { row -> (Int, Int) in (row["start_ms"], row["end_ms"]) }
-        try db.execute(
-            sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
-            arguments: [meetingID, track.rawValue])
-        for segment in segments {
+        func segmentTaint(_ segment: MeetingSegmentDraft) -> SegmentTaint {
             let onSpeakers = speakers.contains { $0.0 < segment.endMs && segment.startMs < $0.1 }
-            let taint = MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
-            try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
+            return MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
+        }
+        let current = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT * FROM transcript_segment WHERE meeting_id = ? AND track = ? ORDER BY rowid
+                """, arguments: [meetingID, track.rawValue])
+        let unchanged =
+            current.count == segments.count
+            && zip(current, segments).allSatisfy { row, segment in
+                (row["pass"] as String) == "final" && (row["start_ms"] as Int) == segment.startMs
+                    && (row["end_ms"] as Int) == segment.endMs && (row["gated"] as Bool) == segment.gated
+                    && (row["taint"] as String) == segmentTaint(segment).rawValue
+                    && (row["text"] as String).utf8.elementsEqual(segment.text.utf8)
+            }
+        if !unchanged {
+            let blocks = try TranscriptBlocks.snapshot(db, meeting: meetingID, track: track)
+            try db.execute(
+                sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
+                arguments: [meetingID, track.rawValue])
+            for segment in segments {
+                let taint = segmentTaint(segment)
+                try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
+            }
+            try TranscriptBlocks.remap(db, blocks, meeting: meetingID, track: track)
         }
         try db.execute(
             sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",

@@ -2085,6 +2085,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let blocks = try migrationSQL(name: "v14-meeting-notes")
         let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2100,6 +2101,7 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let blockDigest = SHA256.hash(data: Data(blocks.utf8)).map { String(format: "%02x", $0) }.joined()
         let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
@@ -2111,6 +2113,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            blockDigest == "6fa60db6d30cf223900536eabf338334cb966844b8ee99253bfd630be2a4c8b2",
             trashDigest == Self.migrationTrashDigest, vaultDigest == Self.migrationVaultDigest
         else {
             throw StoreError.cipherMismatch
@@ -2145,7 +2148,7 @@ public actor LocalStore {
         }
         // Registration order: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
         // v8-speech-timing, v9-dictionary-snippet-trash, then v10-dictation-field-groups
-        // and v11-dictation-start-precision, then v12-trash and v13-notes-vault.
+        // and v11-dictation-start-precision, then v12-trash, v13-notes-vault and v14-meeting-notes.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -2213,6 +2216,9 @@ public actor LocalStore {
         }
         migrator.registerMigration("v13-notes-vault") { db in
             try db.execute(sql: vault)
+        }
+        migrator.registerMigration("v14-meeting-notes") { db in
+            try db.execute(sql: blocks)
         }
         return migrator
     }

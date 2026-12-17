@@ -2,7 +2,9 @@
 
 ## 1. Evidence
 
-- [ ] 1.1 Migrate and document block IDs and revision mappings. Extend MeetingSegmentTests for redo, split, merge, duplicate quotes, concurrent edits and reopen.
+- [x] 1.1 Migrate and document block IDs and revision mappings. Extend MeetingSegmentTests for redo, split, merge, duplicate quotes, concurrent edits and reopen.
+
+  The encrypted-store rerun passed 79 focused tests in eight suites. All 15 predecessor SQL resources matched byte for byte. The branch-local suffix adds only `v14-meeting-notes.sql` with its verified digest. Anchor reads remain internal pending Redact and citation integration.
 - [ ] 1.2 Implement Redact and permanent deletion across derived stores before enabling the new citation resolver. Extend MeetingTrashTests and PurgeScanTests for crash recovery, audio, WAL, pinned versions, Ask and Undo. Document deletion limits.
 - [ ] 1.3 Route Ask and Notes through the resolver. Test old offsets, deleted sources and playback jumps on both tracks.
 

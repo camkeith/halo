@@ -25,6 +25,7 @@ import Testing
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
         "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing", "v9-dictionary-snippet-trash",
         "v10-dictation-field-groups", "v11-dictation-start-precision", "v12-trash", "v13-notes-vault",
+        "v14-meeting-notes",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -385,7 +386,7 @@ import Testing
         ]
         let gained = [
             "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
-            "v9-dictionary-snippet-trash", "v12-trash", "v13-notes-vault",
+            "v9-dictionary-snippet-trash", "v12-trash", "v13-notes-vault", "v14-meeting-notes",
         ]
         for name in applied {
             let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)
@@ -593,7 +594,7 @@ import Testing
         let applied = try await store.migrationIdentifiers()
         #expect(applied == identifiers)
         #expect(applied.contains("v8-speech-timing"))
-        #expect(applied.last == "v13-notes-vault")
+        #expect(applied.last == "v14-meeting-notes")
         let columns = timingColumns
         let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
             let row = try #require(
