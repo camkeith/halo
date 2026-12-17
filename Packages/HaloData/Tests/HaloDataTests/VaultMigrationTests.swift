@@ -45,9 +45,9 @@ import Testing
             let store = fixture.store()
             try await store.open()
             #expect(
-                try await store.migrationIdentifiers().suffix(5) == [
+                try await store.migrationIdentifiers().suffix(6) == [
                     "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes", "v20-context-retrieval",
-                    "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
+                    "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions", "v23-knowledge-graph",
                 ])
             #expect(try await store.search(.note, query: "peregrine") == [note])
             #expect(try await store.noteVersionID(id: note) == version)

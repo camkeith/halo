@@ -2183,6 +2183,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let graph = try migrationSQL(name: "v23-knowledge-graph")
         let noteRevisions = try migrationSQL(name: "v22-note-retrieval-revisions")
         let meetingRevisions = try migrationSQL(name: "v21-meeting-retrieval-revisions")
         let retrieval = try migrationSQL(name: "v20-context-retrieval")
@@ -2207,6 +2208,7 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let graphDigest = SHA256.hash(data: Data(graph.utf8)).map { String(format: "%02x", $0) }.joined()
         let noteRevisionsDigest = SHA256.hash(data: Data(noteRevisions.utf8))
             .map { String(format: "%02x", $0) }.joined()
         let meetingRevisionsDigest = SHA256.hash(data: Data(meetingRevisions.utf8))
@@ -2231,6 +2233,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            graphDigest == "41d111508957d74e884b2205ce670eb2b561c2dc2a352d6c5825724c8652e1a1",
             noteRevisionsDigest == "9f18514c2cad3f7618b4136638e73b83236b1d367e24022f303b8b8d94625ef6",
             meetingRevisionsDigest == "d488d561ed28b7c8012fc1a6599782d09a53f37d3a4dfb9e9f6f7905d8a83961",
             retrievalDigest == "07ba3a86ec318bd32300dc0b87084ec940d1c4598462e94678d3495d357ff385",
@@ -2371,6 +2374,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v22-note-retrieval-revisions") { db in
                 try db.execute(sql: noteRevisions)
+            }
+            migrator.registerMigration("v23-knowledge-graph") { db in
+                try db.execute(sql: graph)
             }
         }
         return migrator

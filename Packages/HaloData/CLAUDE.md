@@ -151,3 +151,6 @@ The Ask-enabled migration adds empty tables for dated chunks, source spans, curr
 
 ### Retrieval source revisions (v21 and v22)
 Meeting revisions change with finalized text, eligibility and redaction. Note revisions change with body versions, visibility and direct scope membership. The source row and its retrieval changes commit together. Superseded note text stays available as lexical history only while its version survives. Thinning and Forget remove derived text and queued work along with its source. Producers and readers must revalidate the source revision in their transaction before publishing results.
+
+### Knowledge graph schema (v23-knowledge-graph)
+The Ask-enabled chain adds graph identities, their source memberships and exact evidence dependencies alongside the existing Notes link tables. The app leaves the new tables empty. Before enabling graph writes, wire note history and purge, transcript replacement and Redact, and source Forget to retire affected assertions and rederive any surviving evidence in the same transaction. The source foreign keys require that order. To downgrade the schema, restore an encrypted backup taken before the upgrade.
