@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import GRDB
 import HaloCore
@@ -405,22 +406,53 @@ extension LocalStore {
     public func deleteMeetingNow(id: String) async throws {
         let handlers = derivedHandlers
         try await exclusive {
-            let paths = try await self.write { db -> [String] in
+            try await self.write { db in
                 try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
             }
             try await self.requireFullTruncate()
-            for path in paths {
-                try self.removeRelative(path)
-            }
+            try await self.finishMeetingPurgesAfterTruncate()
         }
     }
 
-    static func purgeInactiveMeeting(_ db: Database, id: String, handlers: [any DerivedDataHandler]) throws -> [String]
-    {
+    /// Under the exclusive store gate, keep the entire receipt until every unlink succeeds.
+    func finishMeetingPurgesAfterTruncate() async throws {
+        let pending = try await read { db in
+            try String.fetchAll(db, sql: "SELECT relative_path FROM meeting_purge_pending")
+        }
+        guard !pending.isEmpty else { return }
+        try unlinkPurgedMeetingAudio(pending)
+        try await write { db in
+            try db.execute(sql: "DELETE FROM meeting_purge_pending")
+        }
+        try await requireFullTruncate()
+    }
+
+    private func unlinkPurgedMeetingAudio(_ pending: [String]) throws {
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let library = Darwin.open(root.path, flags)
+        guard library >= 0 else { throw StoreError.fileSystem }
+        defer { _ = Darwin.close(library) }
+        for path in pending where !path.isEmpty {
+            let id = try fileURL(path).deletingPathExtension().lastPathComponent
+            let filename = "\(id).haloaudio"
+            guard UUID(uuidString: id) != nil,
+                path == "Audio/\(filename)" || path == "Staging/\(filename)"
+            else { throw StoreError.invalidPath }
+            let directory = path.hasPrefix("Audio/") ? "Audio" : "Staging"
+            let folder = openat(library, directory, flags)
+            if folder < 0, errno == ENOENT { continue }
+            guard folder >= 0 else { throw StoreError.fileSystem }
+            defer { _ = Darwin.close(folder) }
+            // Keep the directory anchored even if the pathname changes. Never recurse into a directory.
+            guard unlinkat(folder, filename, 0) == 0 || errno == ENOENT else { throw StoreError.fileSystem }
+        }
+    }
+
+    static func purgeInactiveMeeting(_ db: Database, id: String, handlers: [any DerivedDataHandler]) throws {
         let state = try String.fetchOne(db, sql: "SELECT state FROM meeting WHERE id = ?", arguments: [id])
         guard let state, state != MeetingState.recording.rawValue, state != MeetingState.paused.rawValue
         else { throw StoreError.invalidJournal }
-        return try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
+        try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
     }
 
     // MARK: Retention

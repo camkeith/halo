@@ -6,6 +6,122 @@ import Testing
 @testable import HaloData
 
 @Suite struct MeetingTrashTests {
+    private func pending(_ store: LocalStore) async throws -> [String] {
+        try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT relative_path FROM meeting_purge_pending ORDER BY relative_path")
+        }
+    }
+
+    /// Stop at the real transaction boundary, before the caller can checkpoint or unlink.
+    @Test(arguments: [false, true])
+    func interruptedPurgeDrainsBeforeRecovery(withAudio: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let kept = try await finishedMeeting(store, at: Date())
+        let other = try #require(try await store.meeting(id: kept)?.recordings.first)
+        let untouched = fixture.root.appending(path: "Audio/\(other.id).haloaudio")
+        let original = try Data(contentsOf: untouched)
+        let id: String
+        if withAudio {
+            id = try await finishedMeeting(store, at: Date())
+        } else {
+            id = try await startMeeting(store)
+            try await store.setMeetingState(id: id, .done, endedAt: Date(), durationMs: 0)
+        }
+        let record = try #require(try await store.meeting(id: id))
+        let audioPaths = record.recordings.map { "Audio/\($0.id).haloaudio" }.sorted()
+        let stagedPaths = record.recordings.map { "Staging/\($0.id).haloaudio" }.sorted()
+        #expect(audioPaths.count == (withAudio ? 2 : 0))
+        let handlers = await store.derivedHandlers
+        try await store.withWrite { db in
+            // The file move landed, but the recording still points at its old staging path.
+            for (finished, staging) in zip(audioPaths, stagedPaths) {
+                try db.execute(
+                    sql: "UPDATE recording SET relative_path = ? WHERE relative_path = ?",
+                    arguments: [staging, finished])
+            }
+            try LocalStore.purgeInactiveMeeting(db, id: id, handlers: handlers)
+        }
+        #expect(try await pending(store) == [""] + audioPaths + stagedPaths)
+        #expect(try await store.meeting(id: id) == nil)
+        if let first = audioPaths.first {
+            try FileManager.default.removeItem(at: fixture.root.appending(path: first))
+        }
+        await store.close()
+        for _ in 0..<2 {
+            let reopened = fixture.store()
+            try await reopened.open()
+            #expect(try await pending(reopened).isEmpty)
+            #expect(try await reopened.meeting(id: id) == nil)
+            #expect(try Data(contentsOf: untouched) == original)
+            for path in audioPaths + stagedPaths {
+                #expect(!FileManager.default.fileExists(atPath: fixture.root.appending(path: path).path))
+            }
+            await reopened.close()
+        }
+    }
+
+    @Test func failedUnlinkKeepsReceiptAndNeverRestoresDeletedRows() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Date())
+        let track = try #require(try await store.meeting(id: id)?.recordings.first)
+        let path = "Audio/\(track.id).haloaudio"
+        let file = fixture.root.appending(path: path)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        await #expect(throws: StoreError.fileSystem) {
+            try await store.deleteMeetingNow(id: id)
+        }
+        #expect(try await store.meeting(id: id) == nil)
+        #expect(try await pending(store).contains(path))
+        await store.close()
+        let reopened = fixture.store()
+        await #expect(throws: StoreError.fileSystem) { try await reopened.open() }
+        try FileManager.default.removeItem(at: file)
+        try await reopened.open()
+        #expect(try await pending(reopened).isEmpty)
+        #expect(try await reopened.meeting(id: id) == nil)
+    }
+
+    @Test func purgePreservesFilesOutsideTheLibrary() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Date())
+        let track = try #require(try await store.meeting(id: id)?.recordings.first)
+        let name = "\(track.id).haloaudio"
+        let manager = FileManager.default
+        let audio = fixture.root.appending(path: "Audio")
+        let parked = fixture.root.appending(path: "Audio-parked")
+        let outside = fixture.support.appending(path: "unrelated-audio")
+        try manager.createDirectory(at: outside, withIntermediateDirectories: false)
+        let sentinel = outside.appending(path: name)
+        let original = Data("unrelated".utf8)
+        try original.write(to: sentinel)
+        try manager.moveItem(at: audio, to: parked)
+        try manager.createSymbolicLink(at: audio, withDestinationURL: outside)
+
+        await #expect(throws: StoreError.fileSystem) { try await store.deleteMeetingNow(id: id) }
+        #expect(try Data(contentsOf: sentinel) == original)
+        #expect(try await pending(store).contains("Audio/\(name)"))
+        await store.close()
+        try manager.removeItem(at: audio)
+        try manager.moveItem(at: parked, to: audio)
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await pending(reopened).isEmpty)
+        #expect(!manager.fileExists(atPath: audio.appending(path: name).path))
+        #expect(try Data(contentsOf: sentinel) == original)
+        await reopened.close()
+    }
+
     /// Spec "Delete then restore" and "Trashed meeting is hidden": Trash first (D6). The audio stays encrypted and
     /// playable while the meeting is in Trash, and Restore puts back the title, the transcript and the audio.
     @Test func trashKeepsTheAudioAndRestoreReturnsEverything() async throws {

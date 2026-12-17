@@ -6,6 +6,8 @@
 
   The encrypted-store rerun passed 79 focused tests in eight suites. All 15 predecessor SQL resources matched byte for byte. The branch-local suffix adds only `v14-meeting-notes.sql` with its verified digest. Anchor reads remain internal pending Redact and citation integration.
 - [ ] 1.2 Implement Redact and permanent deletion across derived stores before enabling the new citation resolver. Extend MeetingTrashTests and PurgeScanTests for crash recovery, audio, WAL, pinned versions, Ask and Undo. Document deletion limits.
+
+  Permanent meeting deletion now records pending audio cleanup with the deletion transaction and drains it after a WAL truncate. Reopen retries before journal recovery. The receipt covers both managed locations for each recording, including an interrupted staging rename. The focused run passed 110 tests in 12 suites, including interrupted deletion, unrelated file preservation, unlink failure and retry, Ask-derived data, retention and migrations. All predecessor SQL resources are unchanged. Span Redact and its derived-data and stale-write checks remain open.
 - [ ] 1.3 Route Ask and Notes through the resolver. Test old offsets, deleted sources and playback jumps on both tracks.
 
 ## 2. Summaries
