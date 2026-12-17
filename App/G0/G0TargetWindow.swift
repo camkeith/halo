@@ -29,9 +29,19 @@
             NSApp.activate()
         }
 
+        /// Present the test window while the owner can still select it, before warmup or trial timing.
+        func waitForVaultStart() async throws {
+            window.subtitle = "Click the text area to start the Vault test"
+            window.collectionBehavior.insert(.moveToActiveSpace)
+            window.orderFrontRegardless()
+            show()
+            try await waitForInitialFocus(timeout: .seconds(90))
+            window.subtitle = "Keep this window in front during the test"
+        }
+
         /// Give macOS time to activate a newly shown test window before the measured trials start.
-        func waitForInitialFocus() async throws {
-            let deadline = ContinuousClock.now + .seconds(15)
+        func waitForInitialFocus(timeout: Duration = .seconds(15)) async throws {
+            let deadline = ContinuousClock.now + timeout
             while let refusal = refusal(frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
                 guard ContinuousClock.now < deadline else { throw refusal }
                 try await Task.sleep(for: .milliseconds(100))

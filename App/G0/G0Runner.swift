@@ -63,17 +63,13 @@
         private func run() async throws {
             let fixtures = try fixturesForPlan()
             let trials = plan.trials
+            if plan.vaultMode != nil { try await target.waitForVaultStart() }
             // A stuck trial never hangs the run: every trial gets its fixture, the lead-in, the gap and 30 s.
             let longest = fixtures.map { Double($0.samples.count) / Double(SpeechAudioFormat.sampleRate) }.max() ?? 0
             let budget = 180 + Double(trials.count) * (longest + Double(plan.gapMilliseconds) / 1_000 + 30.5)
             Task {
                 try? await Task.sleep(for: .seconds(budget))
                 Self.fail("timeout")
-            }
-            if plan.vaultMode != nil {
-                // Claim the dedicated test window during launch, before the model and Vault fixture warm up.
-                target.show()
-                try await target.waitForInitialFocus()
             }
             try await waitForModels()
 

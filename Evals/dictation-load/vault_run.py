@@ -81,6 +81,7 @@ def run(args):
         if build.returncode:
             return 1
 
+        print("When G0 Target appears, click its text area if needed and keep the window in front.", flush=True)
         lease = Path("/tmp/halo-slots")
         lease.mkdir(exist_ok=True)
         with (root / "launch.log").open("wb") as launch_log:
