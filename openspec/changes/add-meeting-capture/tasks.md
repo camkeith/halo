@@ -143,7 +143,7 @@ Conventions for every task:
 - [ ] 12.7 Memory and energy: whole stack at most 2.1 GB during a two-track meeting with no LLM (`footprint` per process), and during the final pass of a 3 h 30 min two-track meeting (Halo.app's peak stays flat with length: the pass streams each track 30 frames at a time); energy over 1 hour with `powermetrics` if root is available. (owner acceptance)
   Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled.
 - [ ] 12.8 Tap probe spike through the app (D3, K1): with Halo built and signed by `make dev-signing`, `open` it with `-HaloTapProbe <absolute file>` on a Mac where Halo has not been granted System Audio Recording, answer the prompt Allow, then rerun; repeat with Don't Allow on a reset grant if the owner agrees. Record the verdicts before and after each answer, whether the probe tap raised the prompt, and what `SystemSettingsPane.systemAudio`'s URL opens (and whether it names "System Audio Recording Only"); update the URL and its unverified note from the result.
-  Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled.
+  On macOS 26.1 the signed Debug app was launched through LaunchServices in a reserved GUI slot with `-HaloTapProbe`. Halo’s muted self-test returned `{"buffers":133,"verdict":"granted"}` and exited. This records the current grant. The fresh-state, denial and System Settings deep-link runs remain open.
 
 ## 13. Deferred follow-ups
 
