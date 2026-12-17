@@ -177,6 +177,186 @@ import Testing
     }
 
     #if DEBUG
+        private func importWithBarrier(
+            _ store: LocalStore, note: VaultImportNote, time: Date, pause: VaultNoteWriterBarrier, afterUpdates: Bool
+        ) -> Task<Void, Error> {
+            Task {
+                defer { pause.started.continuation.finish() }
+                try await LocalStore.$vaultNoteTransactionProbe.withValue({ db in
+                    try #require(db.isInsideTransaction)
+                    if afterUpdates {
+                        db.add(transactionObserver: VaultNoteCommitObserver(pause: pause), extent: .nextTransaction)
+                    } else {
+                        try pause.hold()
+                    }
+                }) {
+                    try await store.importVaultNote(note, at: time)
+                }
+            }
+        }
+
+        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        func independentJournalCommitsWhileNoteWriterIsHeld(afterUpdates: Bool) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.open()
+            try await store.enableIndependentJournalForTesting()
+            await store.setNoteIndexer(FakeNoteIndexer())
+            let keys = await fixture.keys.libraryKeys()
+            let key = try DictationJournalDatabase.journalKey(#require(keys.database))
+            let audioKey = try #require(keys.audio)
+            var config = Configuration()
+            config.readonly = true
+            config.prepareDatabase { try LocalStore.prepareCipher($0, key: key) }
+            let reader = try DatabaseQueue(
+                path: fixture.root.appending(path: DictationJournalDatabase.filename).path, configuration: config)
+            defer { try? reader.close() }
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            let note = entry("held-note", body: "Held note transaction")
+            let pause = VaultNoteWriterBarrier()
+            let importing = importWithBarrier(store, note: note, time: time, pause: pause, afterUpdates: afterUpdates)
+            defer { pause.resume.signal() }
+            var events = pause.started.stream.makeAsyncIterator()
+            try #require(await events.next() != nil)
+            #expect(store.isInWriteTransaction == !afterUpdates)
+            let stages = Mutex<[String]>([])
+            await store.observeVaultJournal { stage, wait in
+                stages.withLock { $0.append(String(describing: stage)) }
+                #expect(wait == nil)
+            }
+            let session = UUID()
+            let id = LocalStore.key(session)
+            let group = UUID()
+            let transcript = "Recorded during a Vault note transaction"
+            let frame = sineSamples(16_000)
+            try await beginJournal(store, id: session, at: time)
+            let wrapped = try await reader.read { db in
+                try #require(
+                    try Data.fetchOne(
+                        db,
+                        sql: """
+                            SELECT wrapped_file_key FROM recording r JOIN dictation d ON r.subject_id = d.id
+                            WHERE d.id = ? AND d.state = 'recording' AND r.frame_count = 0
+                            """, arguments: [id]))
+            }
+            let fileKey = try unwrapFileKey(wrapped, audioKey: audioKey)
+            try await store.appendJournal(id: session, samples: frame)
+            try await store.appendJournal(id: session, samples: frame)
+            try await store.finishDictationJournal(id: session, text: textFields(transcript))
+            let path = try await reader.read { db in
+                try #require(
+                    try String.fetchOne(
+                        db,
+                        sql: """
+                            SELECT relative_path FROM recording r JOIN dictation d ON r.subject_id = d.id
+                            WHERE d.id = ? AND d.state = 'done' AND d.raw_text = ? AND d.audio_ms = 2000
+                              AND d.mode = 'pushToTalk' AND d.language = 'en' AND d.outcome IS NULL
+                              AND r.frame_count = 2 AND r.wrapped_file_key = ?
+                            """, arguments: [id, transcript, wrapped]))
+            }
+            let frames = try AudioFile.readCompleteFrames(
+                from: fixture.root.appending(path: path), fileKey: fileKey, context: .dictation)
+            #expect(!frames.corrupt && !frames.tornTail)
+            #expect(frames.samples == frame + frame)
+            try await store.setDictationOutcome(id: session, .inserted, fieldGroupID: group)
+            let fieldGroup = try await reader.read { db in
+                try String.fetchOne(
+                    db, sql: "SELECT field_group_id FROM dictation WHERE id = ? AND outcome = 'inserted'",
+                    arguments: [id])
+            }
+            #expect(fieldGroup == LocalStore.key(group))
+            #expect(stages.withLock { $0 } == ["begin", "append", "append", "finish", "outcome"])
+            #expect(try await store.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation") } == 0)
+            pause.resume.signal()
+            try await importing.value
+            #expect(try await store.noteBody(id: note.noteID) == note.body)
+            await store.close()
+        }
+
+        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        func independentDiscardDuringVaultCommit(afterFinish: Bool) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.open()
+            try await store.enableIndependentJournalForTesting()
+            let journal = try #require(await store.dictationJournalDatabase)
+            await store.setNoteIndexer(FakeNoteIndexer())
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            let pause = VaultNoteWriterBarrier()
+            let importing = importWithBarrier(store, note: entry("held"), time: time, pause: pause, afterUpdates: true)
+            defer { pause.resume.signal() }
+            var events = pause.started.stream.makeAsyncIterator()
+            try #require(await events.next() != nil)
+            let session = UUID()
+            try await beginJournal(store, id: session)
+            try await store.appendJournal(id: session, samples: sineSamples(16_000))
+            if afterFinish {
+                try await store.finishDictationJournal(id: session, text: textFields("discarded session"))
+            }
+            let path = try await journal.read { db in
+                try #require(try String.fetchOne(db, sql: "SELECT relative_path FROM recording"))
+            }
+            let url = fixture.root.appending(path: path)
+            #expect(FileManager.default.fileExists(atPath: url.path))
+            try await store.discardDictation(id: session)
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+            try await journal.read { db throws -> Void in
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM recording") == 0)
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation") == 0)
+            }
+            pause.resume.signal()
+            try await importing.value
+            await store.close()
+        }
+
+        @Test(arguments: [false, true])
+        func independentJournalKeepsCompleteUntranscribedFramesAndDiscardsThem(failAppend: Bool) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.open()
+            try await store.enableIndependentJournalForTesting()
+            let journal = try #require(await store.dictationJournalDatabase)
+            let session = UUID()
+            let frame = sineSamples(16_000)
+            try await beginJournal(store, id: session)
+            try await store.appendJournal(id: session, samples: frame)
+            if failAppend {
+                await store.failNextIndependentFrame()
+                await #expect(throws: StoreError.diskFull) {
+                    try await store.appendJournal(id: session, samples: frame)
+                }
+            }
+            try await store.markUntranscribed(id: session)
+            let (path, wrapped) = try await journal.read { db -> (String, Data) in
+                let row = try #require(
+                    try Row.fetchOne(
+                        db,
+                        sql: """
+                            SELECT relative_path, wrapped_file_key FROM recording r JOIN dictation d ON d.id = r.subject_id
+                            WHERE d.state = 'untranscribed' AND d.recovered = 0 AND d.audio_ms = 1000 AND r.frame_count = 1
+                            """))
+                return (row["relative_path"], row["wrapped_file_key"])
+            }
+            let audioKey = try #require(await fixture.keys.audioKey())
+            let url = fixture.root.appending(path: path)
+            let frames = try AudioFile.readCompleteFrames(
+                from: url, fileKey: unwrapFileKey(wrapped, audioKey: audioKey), context: .dictation)
+            #expect(frames.samples == frame)
+            #expect(!frames.corrupt && !frames.tornTail)
+            try await store.discardDictation(id: session)
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+            let remaining = try await journal.read { db in
+                try Int.fetchOne(db, sql: "SELECT (SELECT count(*) FROM recording) + (SELECT count(*) FROM dictation)")
+            }
+            #expect(remaining == 0)
+            await store.close()
+        }
+
         @Test(.timeLimit(.minutes(1)), arguments: [false, true])
         func admittedNoteWriterBlocksTheCurrentJournal(afterUpdates: Bool) async throws {
             try await withIndexedStore { store, _ in
@@ -184,19 +364,8 @@ import Testing
                 try await store.beginVaultImport(sourceID: "batch", at: time)
                 let note = entry("held-note", body: "Held note transaction")
                 let pause = VaultNoteWriterBarrier()
-                let importing = Task {
-                    defer { pause.started.continuation.finish() }
-                    try await LocalStore.$vaultNoteTransactionProbe.withValue({ db in
-                        try #require(db.isInsideTransaction)
-                        if afterUpdates {
-                            db.add(transactionObserver: VaultNoteCommitObserver(pause: pause), extent: .nextTransaction)
-                        } else {
-                            try pause.hold()
-                        }
-                    }) {
-                        try await store.importVaultNote(note, at: time)
-                    }
-                }
+                let importing = importWithBarrier(
+                    store, note: note, time: time, pause: pause, afterUpdates: afterUpdates)
                 defer { pause.resume.signal() }
                 var events = pause.started.stream.makeAsyncIterator()
                 try #require(await events.next() != nil)
@@ -397,6 +566,15 @@ private final class PausedVaultNoteIndex: NoteIndexing {
 }
 
 #if DEBUG
+    extension LocalStore {
+        fileprivate func failNextIndependentFrame() {
+            journalFrameWriter = { handle, bytes in
+                try handle.write(contentsOf: bytes.prefix(bytes.count / 2))
+                throw POSIXError(.ENOSPC)
+            }
+        }
+    }
+
     private final class VaultNoteWriterBarrier: Sendable {
         let started = AsyncStream<Void>.makeStream()
         let resume = DispatchSemaphore(value: 0)

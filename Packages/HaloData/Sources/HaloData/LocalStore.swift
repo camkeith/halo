@@ -229,6 +229,8 @@ public actor LocalStore {
     let libraryObservations = StoreObservations()
     /// True while a close waits for those observations; no observation starts then.
     var closingPool = false
+    // Until publication and startup reconciliation are available, only disposable fixtures opt in.
+    private(set) var dictationJournalDatabase: DictationJournalDatabase?
     private var databaseKey: Data?
     var audioKey: Data?
     /// Open dictation journals by lowercased dictation id. Key bytes are wiped when one ends.
@@ -364,6 +366,7 @@ public actor LocalStore {
     /// Stops the store observations and waits for their queued reads, then closes the library (issue #220).
     private func closeStorageAfterObservations() async {
         closingPool = true
+        if dictationJournalDatabase != nil { await drainVaultJournal() }
         await withGraphPresentationWithdrawal {
             if pool != nil { await meetingPlaybackInvalidation?(nil) }
             await stopLibraryObservations()
@@ -394,6 +397,12 @@ public actor LocalStore {
         } catch {
             HaloLog.store.notice("store close deferred reason=fileSystem")
         }
+        do {
+            try dictationJournalDatabase?.close()
+        } catch {
+            HaloLog.store.notice("dictation journal close deferred reason=fileSystem")
+        }
+        dictationJournalDatabase = nil
         pool = nil
         vaultExportSession = UUID()
         databaseKey = nil
@@ -2580,16 +2589,30 @@ public actor LocalStore {
             vaultJournalProbe = operation
         }
 
+        /// Opt in before the first session. The journal remains its owner until a future publication step.
+        func enableIndependentJournalForTesting() async throws {
+            try await exclusive {
+                let path = self.root.appending(path: DictationJournalDatabase.filename).path
+                guard self.keys is MemoryKeyStore, let key = self.databaseKey, self.pool != nil,
+                    self.dictationJournalDatabase == nil, self.openJournals.isEmpty,
+                    !self.fileManager.fileExists(atPath: path),
+                    try await self.read({ db in try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation") }) == 0
+                else { throw StoreError.invalidJournal }
+                self.dictationJournalDatabase = try DictationJournalDatabase(
+                    root: self.root, databaseKey: key, lease: self.relocationWriterLease)
+            }
+        }
+
         func hasQueuedStoreOperation(_ owner: StaticString) -> Bool {
             operationWaiters.contains { String(describing: $0.0) == String(describing: owner) }
         }
     #endif
 
-    /// Preflight and file publication lend the dictation journal its own FIFO lane. Closing, sweeping,
-    /// and unrelated writes still wait for the publication lease.
+    /// A journal on the primary writer borrows the FIFO during preflight and file publication.
+    /// An independent journal owns the FIFO throughout publication.
     func vaultPublication(_ owner: StaticString = #function, _ work: () async throws -> Void) async throws {
         try await exclusive(owner) {
-            precondition(!vaultAdmitsJournal && vaultJournalOwner == nil)
+            precondition(!vaultAdmitsJournal && (dictationJournalDatabase != nil || vaultJournalOwner == nil))
             vaultAdmitsJournal = true
             do {
                 try await work()
@@ -2601,8 +2624,7 @@ public actor LocalStore {
         }
     }
 
-    /// At the last synchronous admission check, close the lane to keep both writers serialized. A key-down
-    /// after this point can collide with an admitted writer and remains visible to the qualification probe.
+    /// Stop lending the FIFO before writing. Only a journal sharing the primary writer must drain.
     func admitVaultDatabaseWrite(
         waiting waitForWork: @Sendable () async throws -> Void, allowed: @Sendable () -> Bool
     ) async throws {
@@ -2610,7 +2632,7 @@ public actor LocalStore {
         while true {
             try await waitForWork()
             try Task.checkCancellation()
-            if vaultJournalOwner == nil, allowed() {
+            if dictationJournalDatabase != nil || vaultJournalOwner == nil, allowed() {
                 vaultAdmitsJournal = false
                 return
             }
@@ -2620,7 +2642,7 @@ public actor LocalStore {
 
     private func closeVaultJournalAdmission() async {
         vaultAdmitsJournal = false
-        await drainVaultJournal()
+        if dictationJournalDatabase == nil { await drainVaultJournal() }
     }
 
     private func drainVaultJournal() async {
@@ -2661,9 +2683,15 @@ public actor LocalStore {
     }
 
     func journalExclusive<Value: Sendable>(
-        _ stage: StaticString, _ body: () async throws -> Value
+        _ stage: StaticString, lendDuringPreflight: Bool = true, _ body: () async throws -> Value
     ) async throws -> Value {
-        let usesVaultLane = vaultAdmitsJournal
+        // The independent database uses the same FIFO throughout the session, even during Vault commit.
+        if dictationJournalDatabase != nil {
+            guard !closingPool else { throw StoreError.notOpen }
+        } else if !lendDuringPreflight {
+            return try await exclusive(stage, body)
+        }
+        let usesVaultLane = dictationJournalDatabase != nil || vaultAdmitsJournal
         #if DEBUG
             let probe = vaultJournalProbe
             let collision:
