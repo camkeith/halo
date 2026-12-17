@@ -35,6 +35,7 @@ struct GraphOwnerIdentityView: View {
     let store: LocalStore
     let library: LibraryWindowModel
     let settings: GraphWindowSettings
+    var graphInspector: ((GraphTimeFilter?) -> AnyView?)? = nil
 
     @Environment(\.graphPresentationAccess) private var access
     private enum Record {
@@ -44,6 +45,7 @@ struct GraphOwnerIdentityView: View {
 
     @State private var record = Record.loading
     @State private var retry = 0
+    @State private var showingGraph = false
     @State private var rename: GraphIdentityNameEdit?
     @State private var workplacePerson: GraphOwnerIdentity?
     @State private var workplaceEdit: GraphWorkplaceEdit?
@@ -73,6 +75,10 @@ struct GraphOwnerIdentityView: View {
                                     guard access?.isCurrent != false else { return }
                                     workplacePerson = identity
                                 }
+                                if graphInspector?(nil) != nil {
+                                    Button("Graph") { showingGraph.toggle() }
+                                        .help("Show the person’s Graph inspector")
+                                }
                             }
                             Button("Move to Trash") {
                                 guard access?.isCurrent != false else { return }
@@ -92,6 +98,13 @@ struct GraphOwnerIdentityView: View {
                     }
                     .padding(HaloTokens.Spacing.xl2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .inspector(isPresented: $showingGraph) {
+                    let time = settings.relationshipDates.flatMap { $0.identity == id ? $0.filter : nil }
+                    graphInspector?(time)
+                        .inspectorColumnWidth(
+                            min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
+                            max: HaloTokens.Layout.inspectorMax)
                 }
             case .loading:
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -1,10 +1,64 @@
 import Foundation
 import HaloCore
 
+/// The exact library item a local Graph is opened from.
+public enum GraphFocus: Hashable, Sendable {
+    case note(String)
+    case meeting(String)
+    case person(String)
+
+    public var origin: LibraryRoute {
+        switch self {
+        case .note(let id): .item(.note, id)
+        case .meeting(let id): .item(.meeting, id)
+        case .person(let id): .graphIdentity(id)
+        }
+    }
+}
+
+/// One navigation push keeps its identity when Graph replaces its protected view.
+public struct LocalGraphRoute: Hashable, Sendable {
+    public let id = UUID()
+    public let focus: GraphFocus
+    public let time: GraphTimeFilter
+    /// A local route opened under the window’s During Lens follows its later changes.
+    public let followsLens: Bool
+
+    public init(focus: GraphFocus, time: GraphTimeFilter, followsLens: Bool = false) {
+        self.focus = focus
+        self.time = time
+        self.followsLens = followsLens
+    }
+
+    public func isCurrent(in path: some BidirectionalCollection<LibraryRoute>) -> Bool {
+        path.suffix(2).elementsEqual([focus.origin, .localGraph(self)])
+    }
+}
+
+public struct LocalGraphCitation: Hashable, Sendable {
+    public let route: LocalGraphRoute
+    public let depth: Int
+    public let evidenceID: String
+    public let scope: GraphEvidenceScope
+    public let time: GraphTimeFilter
+
+    public init(
+        route: LocalGraphRoute, depth: Int, evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter
+    ) {
+        self.route = route
+        self.depth = depth
+        self.evidenceID = evidenceID
+        self.scope = scope
+        self.time = time
+    }
+}
+
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
+    case localGraph(LocalGraphRoute)
+    case localGraphCitation(LocalGraphCitation)
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
@@ -15,6 +69,8 @@ public enum LibraryRoute: Hashable, Sendable {
 public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
+    case localGraph(LocalGraphRoute)
+    case localGraphCitation(LocalGraphCitation)
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
@@ -549,11 +605,21 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .graphIdentity = route, !ownedSections.contains(.people) { return }
+        if case .localGraph(let local) = route,
+            !ownedSections.contains(.graph) || path.last != local.focus.origin
+        {
+            return
+        }
+        if case .localGraphCitation(let citation) = route,
+            !ownedSections.contains(.graph) || !citation.route.isCurrent(in: path)
+        {
+            return
+        }
         let ownerSection: LibrarySection? =
             switch route {
             case .item(let kind, _): kind.section
             case .graphIdentity: .people
-            case .askChatList, .askCitation, .graphCitation: nil
+            case .askChatList, .askCitation, .graphCitation, .localGraph, .localGraphCitation: nil
             }
         if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {
             // The rail position the view recorded before opening survives the section change (D2).

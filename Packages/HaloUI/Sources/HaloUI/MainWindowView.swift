@@ -180,6 +180,10 @@ public struct MainWindowView: View {
             }
         case .graphIdentity(let id):
             if let owned = ownerView(.graphIdentity(id)) { owned } else { Ground() }
+        case .localGraph(let local):
+            if let owned = ownerView(.localGraph(local)) { owned } else { Ground() }
+        case .localGraphCitation(let citation):
+            if let owned = ownerView(.localGraphCitation(citation)) { owned } else { Ground() }
         case .graphCitation(let evidenceID, let scope, let time):
             if let owned = ownerView(.graphCitation(evidenceID: evidenceID, scope: scope, time: time)) {
                 owned

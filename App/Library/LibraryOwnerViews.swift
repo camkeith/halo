@@ -1,3 +1,4 @@
+import HaloCore
 import HaloData
 import HaloUI
 import SwiftUI
@@ -34,6 +35,17 @@ enum LibraryOwnerViews {
             }
             library.perform(.search)
         }
+        let graphInspector: (GraphFocus, GraphTimeFilter?) -> AnyView? = { [weak library] focus, time in
+            guard let graphStore, let graph, let library else { return nil }
+            return AnyView(
+                GraphProtectedPresentation(fence: graphStore.graphPresentationFence) {
+                    AnyView(
+                        GraphLocalInspector(
+                            library: library, store: graphStore, reader: graph, settings: graphSettings,
+                            focus: focus, time: time, admission: graphAdmission))
+                }
+                .id(focus))
+        }
         return { [weak library] ref in
             switch ref {
             case .askCitation(let replyID, let number):
@@ -52,13 +64,23 @@ enum LibraryOwnerViews {
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
                         admission: graphAdmission)
                 }
+            case .localGraph(let local):
+                guard let graphStore, let graph, let library else { return nil }
+                return protected(graphStore, ref: ref) {
+                    GraphSectionRoot(
+                        library: library, store: graphStore, reader: graph, settings: graphSettings,
+                        admission: graphAdmission, local: local)
+                }
             case .section(.people):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return protected(graphStore, ref: ref) { GraphOwnerDirectoryRoot(store: graphStore, library: library) }
             case .graphIdentity(let id):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return protected(graphStore, ref: ref) {
-                    GraphOwnerIdentityView(id: id, store: graphStore, library: library, settings: graphSettings)
+                    GraphOwnerIdentityView(id: id, store: graphStore, library: library, settings: graphSettings) {
+                        time in
+                        graphInspector(.person(id), time)
+                    }
                 }
             case .graphCitation(let evidenceID, let scope, let time):
                 guard let graphStore, let library,
@@ -66,7 +88,15 @@ enum LibraryOwnerViews {
                 else { return nil }
                 return protected(graphStore, ref: ref) {
                     GraphCitedSourceRoot(store: graphStore, evidenceID: evidenceID, scope: scope, time: time)
-                        .id(ref)
+                }
+            case .localGraphCitation(let citation):
+                guard let graphStore, let graph, let library else { return nil }
+                return protected(graphStore, ref: ref) {
+                    GraphCitedSourceRoot(
+                        store: graphStore, evidenceID: citation.evidenceID, scope: citation.scope, time: citation.time,
+                        local: .init(
+                            citation: citation, library: library, reader: graph, settings: graphSettings,
+                            admission: graphAdmission))
                 }
             case .section(.sources):
                 return sources?()
@@ -90,10 +120,16 @@ enum LibraryOwnerViews {
             case .item(.meeting, let id):
                 // Read at each call: the context arrives when the library opens, after the window may exist.
                 guard let library, let context = library.meetingPages else { return nil }
-                return AnyView(MeetingItemRoot(id: id, context: context, library: library).id(id))
+                return AnyView(
+                    MeetingItemRoot(id: id, context: context, library: library) {
+                        graphInspector(.meeting(id), nil)
+                    }
+                    .id(id))
             case .item(.note, let id):
                 guard let context = notes() else { return nil }
-                return AnyView(NoteItemView(host: context.makeHost(noteID: id)).id(id))
+                return AnyView(
+                    NoteItemView(host: context.makeHost(noteID: id)) { time in graphInspector(.note(id), time) }
+                        .id(id))
             default:
                 return nil
             }
@@ -250,11 +286,17 @@ struct DictationDetailColumn: View {
 private struct MeetingItemRoot: View {
     let library: LibraryWindowModel
     let citedSegmentID: String?
+    let graphInspector: (() -> AnyView?)?
     @State private var model: MeetingPageModel
+    @State private var showingGraph = false
     @Environment(\.undoManager) private var undoManager
 
-    init(id: String, context: MeetingPageContext, library: LibraryWindowModel, citedSegmentID: String? = nil) {
+    init(
+        id: String, context: MeetingPageContext, library: LibraryWindowModel, citedSegmentID: String? = nil,
+        graphInspector: (() -> AnyView?)? = nil
+    ) {
         self.library = library
+        self.graphInspector = graphInspector
         self.citedSegmentID = citedSegmentID
         _model = State(initialValue: MeetingPageModel(id: id, context: context))
     }
@@ -262,8 +304,24 @@ private struct MeetingItemRoot: View {
     var body: some View {
         Group {
             if let state = model.state {
+                let panel = model.input?.phase == .done ? graphInspector?() : nil
                 MeetingItemColumn(
-                    state: state, actions: model.actions, playback: model.playback, citedSegmentID: citedSegmentID)
+                    state: state, actions: model.actions, playback: model.playback, citedSegmentID: citedSegmentID
+                )
+                .toolbar {
+                    if panel != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Graph", systemImage: "sidebar.trailing") { showingGraph.toggle() }
+                                .help("Show the meeting’s Graph inspector")
+                        }
+                    }
+                }
+                .inspector(isPresented: $showingGraph) {
+                    panel
+                        .inspectorColumnWidth(
+                            min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
+                            max: HaloTokens.Layout.inspectorMax)
+                }
             } else {
                 // Before the first read: the page's ground in its own scroll view, so the column never shows a band.
                 ScrollView { Color.clear }

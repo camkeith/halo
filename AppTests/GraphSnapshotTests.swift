@@ -110,6 +110,137 @@ import Testing
                 == nil)
     }
 
+    @Test func localNeighborhoodReindexesProofsAndKeepsLinksBetweenNeighbors() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let plan = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        let nearby = try await store.createNote(title: "Nearby", body: "[[Plan]] and [[Plan]]", at: start)
+        let other = try await store.createNote(title: "Other", body: "[[Plan]] and [[Nearby]]", at: start)
+        let distant = try await store.createNote(title: "Distant", body: "[[Nearby]]", at: start)
+        try await store.withWrite { db in
+            try db.execute(
+                sql: "UPDATE edge_evidence SET id='!first' WHERE edge_id IN (SELECT id FROM edge WHERE src_key=?)",
+                arguments: [NoteGraph.noteKey(distant)])
+        }
+
+        let graph = GraphStore(store: store)
+        let full = try await graph.load(scope: all, time: .during(nil))
+        #expect(full.proofs.first?.id == "!first")
+        let target = NoteGraph.noteKey(plan)
+        let result = try await graph.localNeighborhood(
+            focusID: target, depth: .one, excluding: [], scope: all, time: .during(nil))
+        let local = try #require(result)
+        #expect(local.focusID == target)
+        let snapshot = local.snapshot
+        #expect(snapshot.generation == full.generation)
+        #expect(snapshot.time == full.time)
+        #expect(Set(snapshot.nodes.map(\.id)) == Set([plan, nearby, other].map(NoteGraph.noteKey)))
+        #expect(Set(snapshot.nodes.map(\.id)) == Set(local.ranking.nodeIDs))
+        #expect(snapshot.acceptedDegrees == [2, 2, 2])
+        #expect(snapshot.edges.count == 3)
+        #expect(snapshot.proofs.map(\.id) == Array(full.proofs.dropFirst().map(\.id)))
+        for (index, edge) in snapshot.edges.enumerated() {
+            let detail = try #require(snapshot.edgeDetail(at: index))
+            #expect(snapshot.incidentEdges(at: edge.source).contains(index))
+            #expect(snapshot.incidentEdges(at: edge.target).contains(index))
+            let original = try #require(full.edges.firstIndex { $0.id == edge.id })
+            let expected = try #require(full.edgeDetail(at: original))
+            #expect(detail.source == expected.source && detail.target == expected.target)
+            #expect(detail.proofCount == expected.proofCount)
+            #expect(detail.proof.id == expected.proof.id)
+            #expect(
+                snapshot.proofs.filter { $0.edge == index }.map(\.id)
+                    == full.proofs.filter { $0.edge == original }.map(\.id))
+        }
+    }
+
+    @Test func localNeighborhoodRequiresExactScopedFocusAndKeepsSingleton() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let plan = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        let nearby = try await store.createNote(title: "Nearby", body: "[[Plan]]", at: start)
+        let graph = GraphStore(store: store)
+        let target = NoteGraph.noteKey(plan)
+        let result = try await graph.localNeighborhood(
+            focusID: target, depth: .one, excluding: [NoteGraph.noteKey(nearby)], scope: all, time: .asOf(start))
+        let local = try #require(result)
+        #expect(local.snapshot.nodes.map(\.id) == [target])
+        #expect(local.snapshot.acceptedDegrees == [0])
+        #expect(local.snapshot.incidentEdges(at: 0).isEmpty)
+        #expect(local.snapshot.proofs.isEmpty && local.snapshot.edges.isEmpty)
+        let narrow = GraphEvidenceScope(notes: .only([nearby]), meetings: .only([]))
+        #expect(
+            try await graph.localNeighborhood(
+                focusID: target, depth: .one, excluding: [], scope: narrow, time: .asOf(start)) == nil)
+        #expect(
+            try await graph.localNeighborhood(
+                focusID: "Plan", depth: .one, excluding: [], scope: all, time: .asOf(start)) == nil)
+        #expect(
+            try await graph.localNeighborhood(
+                focusID: target, depth: .one, excluding: [target], scope: all, time: .asOf(start)) == nil)
+        #expect(
+            try await graph.localNeighborhood(
+                focusID: target, depth: .one, excluding: [], scope: all, time: .asOf(start.addingTimeInterval(-1)))
+                == nil)
+    }
+
+    @Test func finalizedMeetingWithoutEdgesIsOnlyVisibleInItsExactScope() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let id = try await store.createMeeting(
+            createdAt: start, title: "Planning", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        let key = "meeting:\(id)"
+        let scope = GraphEvidenceScope(notes: .only([]), meetings: .only([id]))
+        let excluded = GraphEvidenceScope(notes: .only([]), meetings: .only([]))
+        let graph = GraphStore(store: store)
+        func lookup(_ scope: GraphEvidenceScope, _ time: GraphTimeFilter) async throws -> GraphStore.Neighborhood? {
+            try await graph.localNeighborhood(focusID: key, depth: .one, excluding: [], scope: scope, time: time)
+        }
+        var updates = try await graph.snapshotUpdates().makeAsyncIterator()
+        try #require(try await updates.next() != nil)
+        #expect(try await lookup(scope, .asOf(start)) == nil)
+        // Wait for each observation to retire the previous snapshot before checking the new state.
+        try await store.setMeetingState(id: id, .processing)
+        try #require(try await updates.next() != nil)
+        try await store.markFinalDone(id: id)
+        try #require(try await updates.next() != nil)
+        #expect(try await store.graphNode(id: key, scope: scope, time: .asOf(start)) == nil)
+        let retained = try #require(try await lookup(scope, .asOf(start)))
+        #expect(retained.snapshot.nodes.map(\.id) == [key])
+        #expect(retained.snapshot.edges.isEmpty && retained.snapshot.proofs.isEmpty)
+        #expect(try await lookup(scope, .asOf(start.addingTimeInterval(-1))) == nil)
+        #expect(try await lookup(excluded, .asOf(start)) == nil)
+        _ = try await store.trashMeeting(id: id, at: start.addingTimeInterval(1))
+        try #require(try await updates.next() != nil)
+        #expect(try await lookup(scope, .asOf(start)) == nil)
+    }
+
+    @Test func localNeighborhoodPropagatesResultCapAndDropsUnrankedProofs() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let plan = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        for index in 1...150 {
+            _ = try await store.createNote(title: "Leaf \(index)", body: "[[Plan]]", at: start)
+        }
+        let result = try await GraphStore(store: store).localNeighborhood(
+            focusID: NoteGraph.noteKey(plan), depth: .one, excluding: [], scope: all, time: .during(nil))
+        let local = try #require(result)
+        #expect(local.ranking.resultsTruncated)
+        #expect(!local.ranking.edgeVisitsTruncated && !local.ranking.inspectionsTruncated)
+        #expect(local.snapshot.nodes.count == 150)
+        #expect(local.snapshot.edges.count == 149)
+        #expect(local.snapshot.proofs.count == 149)
+        #expect(local.snapshot.connectedIDs(to: local.focusID).count == 149)
+    }
+
     @Test func changeAfterReadingFinalPageRejectsTheSnapshot() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }

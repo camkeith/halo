@@ -154,7 +154,34 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             }
         }
 
-        private mutating func index(_ node: GraphNodeSummary) -> Int {
+        /// Ranking admits nodes. Keep every already-scoped proof between them, including non-ranking layers.
+        mutating func retain(_ ids: Set<String>, from snapshot: GraphSnapshot) throws {
+            for (slot, node) in snapshot.nodes.enumerated() {
+                if slot.isMultiple(of: 1024) { try Task.checkCancellation() }
+                if ids.contains(node.id) { _ = index(node) }
+            }
+            for (slot, edge) in snapshot.edges.enumerated() {
+                if slot.isMultiple(of: 1024) { try Task.checkCancellation() }
+                guard let source = nodeIndices[snapshot.nodes[edge.source].id],
+                    let target = nodeIndices[snapshot.nodes[edge.target].id]
+                else { continue }
+                edgeIndices[edge.id] = edges.count
+                edges.append(
+                    Edge(
+                        id: edge.id, source: source, target: target, layer: edge.layer,
+                        predicate: edge.predicate, status: edge.status))
+            }
+            for (slot, proof) in snapshot.proofs.enumerated() {
+                if slot.isMultiple(of: 1024) { try Task.checkCancellation() }
+                guard let edge = edgeIndices[snapshot.edges[proof.edge].id] else { continue }
+                proofs.append(
+                    Proof(
+                        id: proof.id, edge: edge, source: proof.source, observedAt: proof.observedAt,
+                        time: proof.time, taint: proof.taint))
+            }
+        }
+
+        fileprivate mutating func index(_ node: GraphNodeSummary) -> Int {
             if let existing = nodeIndices[node.id] { return existing }
             let index = nodes.count
             nodeIndices[node.id] = index
@@ -315,11 +342,61 @@ actor GraphStore {
         let request = revision
         let snapshot = try await load(scope: scope, time: time)
         let result = try await Self.rank(snapshot, focusID: focusID, depth: depth, excluding: excludedIDs)
+        try await validate(snapshot, request: request)
+        return result
+    }
+
+    struct Neighborhood: Sendable {
+        let focusID: String
+        let ranking: GraphLocalRank.Result
+        let snapshot: GraphSnapshot
+    }
+
+    /// An absent or explicitly excluded focus cannot be resolved outside this projection.
+    func localNeighborhood(
+        focusID: String, depth: GraphLocalRank.Depth, excluding excludedIDs: Set<String>,
+        scope: GraphEvidenceScope, time: GraphTimeFilter
+    ) async throws -> Neighborhood? {
+        let request = revision
+        let snapshot = try await load(scope: scope, time: time)
+        if let result = try await Self.neighborhood(snapshot, focusID: focusID, depth: depth, excluding: excludedIDs) {
+            try await validate(snapshot, request: request)
+            return result
+        }
+        // Registered sources can be eligible before they have a retained edge.
+        let node =
+            excludedIDs.contains(focusID)
+            ? nil : try await store.graphNode(id: focusID, scope: scope, time: time, allowIsolatedMeeting: true)
+        try await validate(snapshot, request: request)
+        guard let node,
+            node.kind == .note || node.kind == .meeting
+                || (node.kind == .person && scope.relationScopes.contains("owner"))
+        else { return nil }
+        var builder = GraphSnapshot.Builder()
+        _ = builder.index(node)
+        let singleton = try builder.finish(generation: snapshot.generation, time: time)
+        guard let ranking = try GraphLocalRank.rank(from: 0, depth: depth, excluding: excludedIDs, in: singleton)
+        else { return nil }
+        return Neighborhood(focusID: focusID, ranking: ranking, snapshot: singleton)
+    }
+
+    @concurrent private nonisolated static func neighborhood(
+        _ snapshot: GraphSnapshot, focusID: String, depth: GraphLocalRank.Depth, excluding excludedIDs: Set<String>
+    ) async throws -> Neighborhood? {
+        guard let ranking = try await rank(snapshot, focusID: focusID, depth: depth, excluding: excludedIDs) else {
+            return nil
+        }
+        var builder = GraphSnapshot.Builder()
+        try builder.retain(Set(ranking.nodeIDs), from: snapshot)
+        let compact = try builder.finish(generation: snapshot.generation, time: snapshot.time)
+        return Neighborhood(focusID: focusID, ranking: ranking, snapshot: compact)
+    }
+
+    private func validate(_ snapshot: GraphSnapshot, request: UUID) async throws {
         try check(request)
         let latest = try await store.vaultExportGeneration()
         try check(request)
         guard latest == snapshot.generation else { throw StoreError.conflict }
-        return result
     }
 
     @concurrent private nonisolated static func rank(
