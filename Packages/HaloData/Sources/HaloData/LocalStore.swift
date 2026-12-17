@@ -2091,6 +2091,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let askMeetingLineage = try migrationSQL(name: "v18-ask-meeting-lineage")
         let askMeetingSources = try migrationSQL(name: "v17-ask-meeting-sources")
         let redaction = try migrationSQL(name: "v16-meeting-redaction")
         let purge = try migrationSQL(name: "v15-meeting-purge")
@@ -2110,6 +2111,7 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let lineageDigest = SHA256.hash(data: Data(askMeetingLineage.utf8)).map { String(format: "%02x", $0) }.joined()
         let askSourcesDigest = SHA256.hash(data: Data(askMeetingSources.utf8)).map { String(format: "%02x", $0) }
             .joined()
         let redactionDigest = SHA256.hash(data: Data(redaction.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2126,6 +2128,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            lineageDigest == "07cc141ea0e054ebb233598e4992cbe4674cd85ed800800170a8fb6d53f5c2d7",
             askSourcesDigest == "a9661e060adbd52fa953482c910a32f48f6e7dfda37b082554525b5a165e045a",
             redactionDigest == "fbbaaadc3b234243d8d626e4dfbfb8688d8776fc1c2a78dd96e051fe2588f915",
             purgeDigest == "6c9f8105a19900d5b570969f7fa9bc5be7bc95ee08d71fbe6802eb3186967a93",
@@ -2165,7 +2168,7 @@ public actor LocalStore {
         // Registration order: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
         // v8-speech-timing, v9-dictionary-snippet-trash, then v10-dictation-field-groups
         // and v11-dictation-start-precision, then v12-trash, v13-notes-vault, v14-meeting-notes, v15-meeting-purge
-        // and v16-meeting-redaction, then v17-ask-meeting-sources for stores that include Ask.
+        // and v16-meeting-redaction, then v17-ask-meeting-sources and v18-ask-meeting-lineage for stores with Ask.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -2246,6 +2249,9 @@ public actor LocalStore {
         if includesAsk {
             migrator.registerMigration("v17-ask-meeting-sources") { db in
                 try db.execute(sql: askMeetingSources)
+            }
+            migrator.registerMigration("v18-ask-meeting-lineage") { db in
+                try db.execute(sql: askMeetingLineage)
             }
         }
         return migrator

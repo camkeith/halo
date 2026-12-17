@@ -46,7 +46,7 @@ import Testing
             try await store.open()
             #expect(
                 try await store.migrationIdentifiers().suffix(2) == [
-                    "v16-meeting-redaction", "v17-ask-meeting-sources",
+                    "v17-ask-meeting-sources", "v18-ask-meeting-lineage",
                 ])
             #expect(try await store.search(.note, query: "peregrine") == [note])
             #expect(try await store.noteVersionID(id: note) == version)

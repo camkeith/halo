@@ -4,6 +4,11 @@ import GRDB
 import HaloCore
 import Synchronization
 
+/// A meeting used by this Ask reply was redacted or erased.
+public enum AskMeetingInputError: Error, Equatable {
+    case erased
+}
+
 /// Refusal leaves the reply writable so Ask can finish the same turn with local evidence.
 public enum AskSearchOnlyCommitError: Error, Equatable {
     case approvalRevoked
@@ -222,6 +227,7 @@ extension LocalStore {
     public func setReplyEvidence(id: String, evidence: AskEvidenceRecord) async throws {
         try await exclusive {
             try await self.write { db in
+                try AskStore.requireMeetingInputs(id, db)
                 try db.execute(
                     sql: """
                         UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?
@@ -234,11 +240,49 @@ extension LocalStore {
         }
     }
 
+    /// Bind prompt inputs before inference, while the examined generations and prior replies can still be checked.
+    public func registerAskMeetingInputs(
+        replyID: String, sources: [AskSourceRecord], previousReplies: [AskReply]
+    ) async throws {
+        let meetings = sources.filter { $0.kind == "meeting" }
+        guard !meetings.isEmpty || !previousReplies.isEmpty else { return }
+        try await exclusive {
+            try await self.write { db in
+                try AskStore.requireMeetingInputs(replyID, db)
+                guard
+                    try Bool.fetchOne(
+                        db,
+                        sql: """
+                            SELECT EXISTS(SELECT 1 FROM ask_reply WHERE id = ? AND state IN ('waiting', 'writing'))
+                            """, arguments: [replyID]) == true
+                else { throw StoreError.invalidChat }
+                for source in meetings {
+                    guard try !AskStore.checkedSource(db, source).excerptRemoved else { throw StoreError.conflict }
+                    try db.execute(
+                        sql: "INSERT OR IGNORE INTO ask_reply_meeting_input VALUES (?, ?, ?)",
+                        arguments: [replyID, source.itemID, source.meetingGeneration ?? 0])
+                }
+                for previous in previousReplies {
+                    guard previous.state.isFinal, !previous.text.isEmpty,
+                        try Bool.fetchOne(
+                            db,
+                            sql: """
+                                SELECT EXISTS(SELECT 1 FROM ask_reply WHERE id = ? AND text = ? AND state = ?
+                                    AND meeting_inputs_erased = 0)
+                                """, arguments: [previous.id, previous.text, previous.state.rawValue]) == true
+                    else { throw StoreError.conflict }
+                    try AskStore.copyMeetingInputs(db, from: previous.id, to: replyID)
+                }
+            }
+        }
+    }
+
     /// The once-per-second flush of a streaming reply (D7): the text so far, state `writing`. A final reply is never
     /// changed here, and the search index is not touched until the reply finishes.
     public func updateReplyText(id: String, text: String) async throws {
         try await exclusive {
             try await self.write { db in
+                try AskStore.requireMeetingInputs(id, db)
                 try db.execute(
                     sql: """
                         UPDATE ask_reply SET text = ?, state = 'writing'
@@ -268,6 +312,7 @@ extension LocalStore {
         let stamp = StoreTime.string(from: time)
         try await exclusive {
             let writeReply: @Sendable (Database) throws -> Void = { db in
+                try AskStore.requireMeetingInputs(id, db)
                 guard
                     let chat = try String.fetchOne(
                         db,
@@ -379,6 +424,12 @@ extension LocalStore {
     public func observeAskSources(_ sources: [AskSourceRecord]) throws -> AsyncThrowingStream<[AskSourceRecord], Error>
     {
         try observeAsk { db in try sources.map { try AskStore.checkedSource(db, $0) } }
+    }
+
+    public func observeErasedAskMeetingReplies() throws -> AsyncThrowingStream<Set<String>, Error> {
+        try observeAsk { db in
+            try String.fetchSet(db, sql: "SELECT id FROM ask_reply WHERE meeting_inputs_erased = 1")
+        }
     }
 
     /// Read the thread and its source cards from the same snapshot, then follow committed changes.
@@ -992,6 +1043,23 @@ enum AskJournal {
 
 /// Ask's statements, run inside a caller's transaction.
 enum AskStore {
+    static func requireMeetingInputs(_ replyID: String, _ db: Database) throws {
+        if try Bool.fetchOne(
+            db, sql: "SELECT meeting_inputs_erased FROM ask_reply WHERE id = ?",
+            arguments: [replyID]) == true
+        {
+            throw AskMeetingInputError.erased
+        }
+    }
+
+    static func copyMeetingInputs(_ db: Database, from original: String, to copy: String) throws {
+        try db.execute(
+            sql: """
+                INSERT OR IGNORE INTO ask_reply_meeting_input
+                SELECT ?, meeting_id, generation FROM ask_reply_meeting_input WHERE reply_id = ?
+                """, arguments: [copy, original])
+    }
+
     static let directoryName = "Attachments"
 
     static func blob(_ row: Row) -> AskBlob {
@@ -1148,12 +1216,13 @@ enum AskStore {
             sql: """
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, failure)
+                  evidence_passages, evidence_items, failure, meeting_inputs_erased)
                 SELECT ?, ?, text,
                   CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
                   started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
                   model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items,
-                  CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END
+                  CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END,
+                  meeting_inputs_erased
                 FROM ask_reply WHERE id = ?
                 """,
             arguments: [copyID, toVersionID, branchedAt, replyID])
@@ -1167,6 +1236,7 @@ enum AskStore {
                 FROM ask_source WHERE reply_id = ?
                 """,
             arguments: [copyID, replyID])
+        try copyMeetingInputs(db, from: replyID, to: copyID)
     }
 
     /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references

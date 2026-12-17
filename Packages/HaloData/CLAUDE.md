@@ -139,3 +139,6 @@ The internal redaction path increments a meeting's generation and stores a half-
 
 ### Ask meeting citations (v17-ask-meeting-sources)
 Ask reads the meeting title, captions and redaction generation in one snapshot. Copies of excerpts carry that generation through source checks, reply publication and branching. Redaction clears saved excerpts, dates and offsets from older generations. Upgrading a library that already redacted a meeting clears its legacy excerpts and queues a WAL truncate. Generated reply text still needs dependency tracking for uncited passages and inherited turns.
+
+### Ask meeting reply inputs (v18-ask-meeting-lineage)
+Before generation starts, Ask records the meeting generations admitted by the prompt and copies the inputs of earlier replies admitted into its context. A branch copies the same inputs. Redaction or meeting deletion clears affected generated words and their search entries, preserves the user's questions and prevents later writes to those replies. The observation of erased reply IDs lets the app retire matching previews, unsaved answers and session-only answers. Upgrade recovers explicit older citations. Older generated answers that used uncited or inherited meeting material can have incomplete provenance.

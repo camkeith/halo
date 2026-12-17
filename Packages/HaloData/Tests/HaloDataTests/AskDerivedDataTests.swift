@@ -146,15 +146,19 @@ import Testing
         try await old.replaceSegments(
             meetingID: meeting, track: .me, with: [.init(startMs: 20, endMs: 40, text: secret)],
             engine: "test", ms: 1)
-        let thread = try await askChat(old, text: "Saved before upgrade")
+        let thread = AskThread.start(text: "Saved before upgrade", lookIn: askScope(), at: askEpoch)
         let version = try #require(thread.selectedPath().first)
-        let reply = try #require(version.reply)
+        try await old.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
+        let reply = try await old.beginReply(versionID: version.id, at: askEpoch)
         try await old.withWrite { db in
+            try db.execute(
+                sql: "UPDATE ask_reply SET state = 'done', text = ? WHERE id = ?",
+                arguments: [secret, reply])
             try db.execute(
                 sql: """
                     INSERT INTO ask_source (reply_id, number, kind, item_id, excerpt, span_start, span_end)
                     VALUES (?, 1, 'meeting', ?, ?, 0, 20), (?, 2, 'meeting', ?, 'Unrelated', 0, 9)
-                    """, arguments: [reply.id, meeting, secret, reply.id, other])
+                    """, arguments: [reply, meeting, secret, reply, other])
         }
         let selected = try #require(try await old.meetingSegments(id: meeting).first)
         try await old.redactMeetingSegment(meetingID: meeting, segmentID: selected.id)
@@ -166,6 +170,7 @@ import Testing
         #expect(entries.map(\.excerptRemoved) == [true, false])
         #expect(entries.first?.excerpt == nil && entries.first?.spanStart == nil && entries.first?.spanEnd == nil)
         #expect(entries.last?.excerpt == "Unrelated")
+        #expect(try await upgraded.conversation(id: thread.id)?.selectedPath().first?.reply?.text == "")
         let branch = try await upgraded.branchConversation(throughVersionID: version.id, at: askEpoch)
         #expect(!contains(Data(secret.utf8), in: try await decryptedPages(upgraded)))
         await upgraded.close()
