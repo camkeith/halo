@@ -24,6 +24,8 @@ import Testing
         let ids: Set<String> = [first.id, second.id]
         let both = try await store.graphAliases(for: ids, scope: scope, time: .during(nil))
         #expect(both.count == 2 && both.contains(one) && both.contains(two))
+        let narrowed = try await store.graphAliases(for: [second.id], scope: scope, time: .during(nil))
+        #expect(narrowed == [two])
         let denied = GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: false)
         let hidden = try await store.graphAliases(for: ids, scope: denied, time: .during(nil))
         #expect(hidden.isEmpty)

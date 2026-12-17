@@ -47,9 +47,20 @@ extension LocalStore {
         guard let presentation = await graphPresentationFence.presentationID else { throw StoreError.conflict }
         let generation = try await vaultExportGeneration()
         let aliases = try await read { db -> [GraphOwnerAlias] in
-            guard try db.tableExists("graph_alias_revision") else { return [] }
+            guard try db.tableExists("graph_alias_revision"),
+                try Int.fetchOne(db, sql: "SELECT 1 FROM graph_alias_revision LIMIT 1") != nil
+            else { return [] }
+            let keys = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+            // Only resolve identity state for scoped nodes that have alias history.
+            let candidates = try String.fetchCursor(
+                db,
+                sql: """
+                    SELECT e.node_key FROM entity e WHERE e.node_key IN (SELECT value FROM json_each(?))
+                        AND EXISTS (SELECT 1 FROM graph_alias_revision a WHERE a.entity_id=e.id)
+                    ORDER BY e.node_key
+                    """, arguments: [keys])
             var result = [GraphOwnerAlias]()
-            for id in ids.sorted() {
+            while let id = try candidates.next() {
                 try Task.checkCancellation()
                 guard let owner = try GraphIdentityJournal.visibleOwner(db, nodeKey: id, asOf: instant),
                     let node = try GraphNeighborReader.node(db, id: id, scope: scope, time: time),

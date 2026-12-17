@@ -40,7 +40,7 @@ struct GraphSectionRoot: View {
         self.settings = settings
         self.library = library
         self.store = store
-        _model = State(initialValue: GraphSectionModel(store: store, reader: reader))
+        _model = State(initialValue: GraphSectionModel(store: store, reader: reader, admission: admission))
     }
 
     private struct Attempt: Equatable {
@@ -235,6 +235,7 @@ final class GraphSectionModel {
         let scope: GraphEvidenceScope
         let snapshot: GraphSnapshot
         let nodes: [GraphNodeSummary]
+        let aliases: [String: [String]]
         let activity: GraphActivityTimeline
     }
 
@@ -246,13 +247,15 @@ final class GraphSectionModel {
 
     private let store: LocalStore
     private let reader: GraphStore
+    private let admission: GraphCanvasAdmission?
     private var request: Request?
     private var observation = UUID()
     private var phase: Phase = .loading
 
-    init(store: LocalStore, reader: GraphStore) {
+    init(store: LocalStore, reader: GraphStore, admission: GraphCanvasAdmission? = nil) {
         self.store = store
         self.reader = reader
+        self.admission = admission
     }
 
     func phase(for request: Request) -> Phase { request == self.request ? phase : .loading }
@@ -333,10 +336,23 @@ final class GraphSectionModel {
                 let snapshot = try await reader.load(scope: sources.scope, time: request.time)
                 guard snapshot.generation == sources.generation else { continue }
                 let nodes = await Self.sorted(snapshot.nodes)
+                var aliases = [String: [String]]()
+                if sources.scope.ownerIdentities {
+                    let ids = await Self.ownerIDs(in: nodes)
+                    if !ids.isEmpty {
+                        try await admission?.wait()
+                        let confirmed = try await store.graphAliases(for: ids, scope: sources.scope, time: request.time)
+                        for alias in confirmed {
+                            aliases[alias.ownerID, default: []].append(alias.spelling)
+                        }
+                    }
+                }
                 let activity = try await GraphActivityTimeline.build(snapshot: snapshot, calendar: request.calendar)
                 try Task.checkCancellation()
                 guard try await store.vaultExportGeneration() == sources.generation else { continue }
-                return .ready(Content(scope: sources.scope, snapshot: snapshot, nodes: nodes, activity: activity))
+                return .ready(
+                    Content(
+                        scope: sources.scope, snapshot: snapshot, nodes: nodes, aliases: aliases, activity: activity))
             } catch StoreError.conflict {
                 continue
             } catch GraphSourceScopeError.invalidQuery(let problems) {
@@ -346,6 +362,10 @@ final class GraphSectionModel {
             }
         }
         return .failed
+    }
+
+    @concurrent nonisolated static func ownerIDs(in nodes: [GraphNodeSummary]) async -> Set<String> {
+        Set(nodes.lazy.filter { $0.kind == .person || $0.kind == .organization }.map(\.id))
     }
 
     @concurrent private nonisolated static func sorted(_ nodes: [GraphNodeSummary]) async -> [GraphNodeSummary] {

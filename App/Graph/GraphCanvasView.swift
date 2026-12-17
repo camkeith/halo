@@ -980,16 +980,20 @@ nonisolated struct GraphFind: Equatable, Sendable {
     }
 
     @concurrent func matches(
-        in nodes: [GraphNodeSummary], admit: @MainActor @Sendable () async throws -> Void
+        in nodes: [GraphNodeSummary], aliases: [String: [String]] = [:],
+        admit: @MainActor @Sendable () async throws -> Void
     ) async throws -> [GraphNodeSummary] {
         guard !query.isEmpty else { return [] }
+        func containsQuery(_ name: String) -> Bool {
+            name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
         var matches = [GraphNodeSummary]()
         for (index, node) in nodes.enumerated() {
             if index.isMultiple(of: 128) {
                 try Task.checkCancellation()
                 try await admit()
             }
-            if node.title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
+            if containsQuery(node.title) || aliases[node.id]?.contains(where: containsQuery) == true {
                 matches.append(node)
             }
         }
@@ -1066,7 +1070,7 @@ struct GraphBrowser: View {
             guard accepts(request), found?.request != request else { return }
             guard
                 let matches = try? await request.matches(
-                    in: result.nodes,
+                    in: result.nodes, aliases: result.aliases,
                     admit: {
                         try await admission?.wait()
                     }), !Task.isCancelled, accepts(request)
