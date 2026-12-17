@@ -5,21 +5,24 @@ import HaloCore
 
 public struct GraphEvidenceLocation: Equatable, Sendable {
     public enum Source: Equatable, Sendable {
-        public enum Kind: Equatable, Sendable { case note, meeting }
+        public enum Kind: Equatable, Sendable { case note, meeting, owner }
 
         case note(id: String, version: String, range: Range<Int>)
         case meeting(id: String, revision: Int, block: String, range: Range<Int>)
+        case owner(relationshipID: String, revision: String)
 
         var kind: Kind {
             switch self {
             case .note: .note
             case .meeting: .meeting
+            case .owner: .owner
             }
         }
 
-        fileprivate var range: Range<Int> {
+        fileprivate var range: Range<Int>? {
             switch self {
             case .note(_, _, let range), .meeting(_, _, _, let range): range
+            case .owner: nil
             }
         }
     }
@@ -39,7 +42,7 @@ public struct GraphCitedSource: Equatable, Sendable {
     public let text: String
 
     /// UTF-16 offsets into text.
-    public var range: Range<Int> { location.source.range }
+    public let range: Range<Int>
 }
 
 extension LocalStore {
@@ -49,8 +52,8 @@ extension LocalStore {
         try observeLibrary { db in try GraphEvidenceReader.citedSource(db, id: id, scope: scope, time: time) }
     }
 
-    /// Open a live or retained citation from its current lineage. The returned anchor refers to the exact
-    /// retained note or final transcript block. The read does not expose copied text or addresses.
+    /// Resolve an exact note version, final transcript block or structured owner assertion.
+    /// Only text-backed evidence may be opened as a cited source.
     public func graphEvidence(id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) async throws
         -> GraphEvidenceLocation?
     {
@@ -85,9 +88,12 @@ enum GraphEvidenceReader {
     static func citedSource(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) throws
         -> GraphCitedSource?
     {
-        guard let (location, anchor) = try resolveEvidence(db, id: id, scope: scope, time: time) else { return nil }
+        guard let (location, anchor) = try resolveEvidence(db, id: id, scope: scope, time: time),
+            let anchor, let range = location.source.range
+        else { return nil }
         let title: String?
         switch location.source {
+        case .owner: return nil
         case .note(let noteID, _, _):
             let current = try String.fetchOne(db, sql: "SELECT title FROM note WHERE id=?", arguments: [noteID])
             title = try titleAt(db, current: current, noteID: noteID, at: anchor.start)
@@ -100,11 +106,12 @@ enum GraphEvidenceReader {
                 || title.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
                 ? nil : String(title.prefix(160))
         }
-        return GraphCitedSource(location: location, title: safeTitle, date: anchor.start, text: anchor.text)
+        return GraphCitedSource(
+            location: location, title: safeTitle, date: anchor.start, text: anchor.text, range: range)
     }
 
     private static func resolveEvidence(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
-        throws -> (location: GraphEvidenceLocation, anchor: Resolved)?
+        throws -> (location: GraphEvidenceLocation, anchor: Resolved?)?
     {
         let hasLineage = try db.tableExists("graph_edge_lineage")
         let evidence =
@@ -113,6 +120,7 @@ enum GraphEvidenceReader {
                 db,
                 sql: """
                     SELECT ev.span_start, ev.span_end, ev.taint, ev.quote_hash, e.layer, e.status, e.scope_key,
+                           ev.episode_kind, e.id AS edge_id,
                            e.valid_from,e.valid_to,e.recorded_at,link.lineage_id,lineage.primary_member
                     FROM edge_evidence ev JOIN edge e ON e.id=ev.edge_id
                     JOIN graph_edge_lineage link ON link.evidence_id=ev.id
@@ -121,6 +129,27 @@ enum GraphEvidenceReader {
                     """, arguments: [id])
             : nil
         guard let evidence else { return try authoredLocation(db, id: id, scope: scope, time: time) }
+        if evidence["episode_kind"] as String == "owner_assertion" {
+            // The journal validates the unique evidence row, original edit, both dependencies,
+            // current visibility and the latest relationship revision in this same read.
+            guard scope.ownerIdentities, scope.relationScopes.contains("owner"),
+                let assertion = try GraphRelationshipJournal.current(db, id: evidence["edge_id"]),
+                let recorded = graphDate(evidence["recorded_at"])
+            else { return nil }
+            let validity = GraphEvidenceTime.interval(start: assertion.start.instant, end: assertion.end?.instant)
+            guard time.includes(validity) else { return nil }
+            if case .asOf(let instant) = time {
+                guard try GraphIdentityJournal.visibleOwner(db, nodeKey: assertion.personID, asOf: instant) != nil,
+                    try GraphIdentityJournal.visibleOwner(db, nodeKey: assertion.companyID, asOf: instant) != nil
+                else { return nil }
+            }
+            return (
+                GraphEvidenceLocation(
+                    source: .owner(relationshipID: assertion.id, revision: assertion.revision),
+                    time: validity, observedAt: recorded, taint: .firstParty),
+                nil
+            )
+        }
         let status: String = evidence["status"]
         let from: String? = evidence["valid_from"]
         let to: String? = evidence["valid_to"]
@@ -206,7 +235,7 @@ enum GraphEvidenceReader {
 
     /// Notes writes exact occurrences before v23 existed. Only its authored links use these version-only receipts.
     private static func authoredLocation(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
-        throws -> (location: GraphEvidenceLocation, anchor: Resolved)?
+        throws -> (location: GraphEvidenceLocation, anchor: Resolved?)?
     {
         guard
             let row = try Row.fetchOne(

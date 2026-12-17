@@ -52,24 +52,22 @@ struct GraphOwnerTimelineView: View {
             }
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(timeline.rows, id: \.evidenceID) { row in
-                    Button {
-                        if let route = timeline.citation(for: row.evidenceID) { open(route) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                            Text(relationLabel(row))
-                                .haloTextStyle(HaloTokens.Typography.body)
-                            Text(dateLabel(row))
-                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                    if row.evidenceKind == .owner {
+                        relationship(row)
+                            .accessibilityElement(children: .combine)
+                    } else {
+                        Button {
+                            guard access?.isCurrent != false else { return }
+                            if let route = timeline.citation(for: row.evidenceID) { open(route) }
+                        } label: {
+                            relationship(row)
                         }
-                        .padding(.vertical, HaloTokens.Spacing.sm)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(relationLabel(row))
+                        .accessibilityValue(dateLabel(row))
+                        .accessibilityIdentifier("graph.timeline.evidence.\(row.evidenceID)")
+                        .accessibilityHint("Opens the cited source")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(relationLabel(row))
-                    .accessibilityValue(dateLabel(row))
-                    .accessibilityIdentifier("graph.timeline.evidence.\(row.evidenceID)")
-                    .accessibilityHint("Opens the cited source")
                     Divider()
                 }
             }
@@ -90,6 +88,22 @@ struct GraphOwnerTimelineView: View {
             await timeline.load(request, from: store, identityID: identityID)
         }
         .onDisappear { timeline.suspend() }
+    }
+
+    private func relationship(_ row: GraphNeighbor) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            Text(relationLabel(row))
+                .haloTextStyle(HaloTokens.Typography.body)
+            Text(dateLabel(row))
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            if row.evidenceKind == .owner {
+                Text("Added in People")
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+        }
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func relationLabel(_ row: GraphNeighbor) -> String {
@@ -187,7 +201,7 @@ struct GraphTimelineDateFilter: View {
 @Observable
 final class GraphOwnerTimelineModel {
     /// People timelines may cite retained Notes and finalized Meetings in the local library.
-    static let scope = GraphEvidenceScope(notes: .all, meetings: .all, ownerIdentities: true)
+    static let scope = GraphEvidenceScope(notes: .all, meetings: .all, relationScopes: ["owner"], ownerIdentities: true)
 
     private let readScope: GraphEvidenceScope
     private(set) var time: GraphTimeFilter
@@ -228,7 +242,7 @@ final class GraphOwnerTimelineModel {
     }
 
     func citation(for evidenceID: String) -> LibraryRoute? {
-        guard rows.contains(where: { $0.evidenceID == evidenceID }) else { return nil }
+        guard rows.contains(where: { $0.evidenceID == evidenceID && $0.evidenceKind != .owner }) else { return nil }
         return .graphCitation(evidenceID: evidenceID, scope: readScope, time: time)
     }
 

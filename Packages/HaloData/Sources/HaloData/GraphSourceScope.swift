@@ -44,7 +44,10 @@ extension LocalStore {
         guard try await vaultExportGeneration() == generation else { throw StoreError.conflict }
         try Task.checkCancellation()
         return GraphSourceScope(
-            scope: GraphEvidenceScope(notes: notes, meetings: meetings, ownerIdentities: ownerIdentities),
+            scope: GraphEvidenceScope(
+                notes: notes, meetings: meetings,
+                relationScopes: ownerIdentities && !hasQuery && tagPaths.isEmpty ? ["owner"] : [],
+                ownerIdentities: ownerIdentities),
             generation: generation)
     }
 

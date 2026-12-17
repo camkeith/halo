@@ -15,6 +15,7 @@ nonisolated struct GraphActivityTimeline: Sendable {
         for (i, proof) in snapshot.proofs.enumerated() {
             if i.isMultiple(of: 1024) { try Task.checkCancellation() }
             if let cutoff, proof.observedAt > cutoff { continue }
+            if proof.source == .owner { continue }
             earliest = min(earliest ?? proof.observedAt, proof.observedAt)
             latest = max(latest ?? proof.observedAt, proof.observedAt)
         }
@@ -33,6 +34,7 @@ nonisolated struct GraphActivityTimeline: Sendable {
             guard let day = calendar.dateComponents([.day], from: first, to: date).day else { continue }
             let bin = day / daysPerBucket
             switch proof.source {
+            case .owner: continue
             case .note: counts[bin, default: (0, 0)].notes += 1
             case .meeting: counts[bin, default: (0, 0)].meetings += 1
             }
