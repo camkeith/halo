@@ -123,6 +123,43 @@ import Testing
         #expect(!parse("What is the change in the Juniper plan?").includesEarlierVersions)
     }
 
+    @Test func asOfResolvesAnExactInstantSeparatelyFromTheEvidenceWindow() {
+        let expected = date(2026, 12, 6, 15).addingTimeInterval(7 * 60)
+        let query = parse("Juniper from last week as of yesterday at 3:07 PM?")
+        #expect(query.snapshot == .at(expected))
+        #expect(query.terms.map(\.text) == ["juniper"])
+        #expect(query.beforeDay == "2026-12-06")
+
+        let prefixed = parse("As of December 6, 2026 at 3:07 PM, what about Juniper?")
+        #expect(prefixed.snapshot == .at(expected))
+        #expect(prefixed.terms.map(\.text) == ["juniper"])
+        #expect(prefixed.range == nil)
+
+        let quoted = parse("Find \"as of yesterday\"")
+        #expect(quoted.snapshot == nil)
+        #expect(quoted.terms == [.init(text: "as of yesterday", isPhrase: true)])
+    }
+
+    @Test func asOfResolvesDayPrecisionAndRejectsUnresolvedEventReferences() {
+        let january = date(2027, 1, 1, 0)
+        #expect(parse("As of yesterday", now: january).snapshot == .at(january.addingTimeInterval(-0.001)))
+        #expect(!parse("As of yesterday", now: january).isEmpty)
+        #expect(parse("Juniper as of today", now: monday).snapshot == .at(monday))
+
+        // The day ends in the new offset after the fall-back transition.
+        let afterFallBack = date(2026, 11, 2, 0)
+        #expect(
+            parse("Juniper as of yesterday", now: afterFallBack).snapshot
+                == .at(afterFallBack.addingTimeInterval(-0.001)))
+        #expect(parse("Juniper as of the recurring planning meeting").snapshot == .needsDate)
+        #expect(parse("Juniper as of February 30").snapshot == .needsDate)
+        #expect(parse("Juniper as of 2026-02-30T10:00:00Z").snapshot == .needsDate)
+        #expect(
+            parse("Juniper as of 2026-12-06T15:07:00.999-05:00").snapshot
+                == .at(date(2026, 12, 6, 15).addingTimeInterval(7 * 60 + 0.999)))
+        #expect(parse("Juniper as of").snapshot == .needsDate)
+    }
+
     @Test func nothingToSearch() {
         let query = parse("what is it?")
         #expect(query.isEmpty)

@@ -16,6 +16,11 @@ public struct AskQuery: Equatable, Sendable {
         }
     }
 
+    public enum Snapshot: Equatable, Sendable {
+        case at(Date)
+        case needsDate
+    }
+
     /// Alternatives: an item matches when any term does, and BM25 ranks items with more and exact terms first.
     public var terms: [Term]
     /// The exact range a relative date named, nil when the question named none.
@@ -25,22 +30,25 @@ public struct AskQuery: Equatable, Sendable {
     /// SearchQuery's `before:` day (exclusive, `YYYY-MM-DD`) covering `range`.
     public var beforeDay: String?
     public var includesEarlierVersions: Bool
+    /// An As of request is independent of a window on when evidence was written or spoken.
+    public var snapshot: Snapshot?
 
     public init(
         terms: [Term], range: DateInterval? = nil, afterDay: String? = nil, beforeDay: String? = nil,
-        includesEarlierVersions: Bool = false
+        includesEarlierVersions: Bool = false, snapshot: Snapshot? = nil
     ) {
         self.terms = terms
         self.range = range
         self.afterDay = afterDay
         self.beforeDay = beforeDay
         self.includesEarlierVersions = includesEarlierVersions
+        self.snapshot = snapshot
     }
 
     /// A date and no words: read the items in the range instead of searching (D8 step 3).
     public var dateOnly: Bool { range != nil && terms.isEmpty }
-    /// Neither words nor a date: nothing to search for.
-    public var isEmpty: Bool { range == nil && terms.isEmpty }
+    /// Neither words nor a time restriction: nothing to search for.
+    public var isEmpty: Bool { range == nil && snapshot == nil && terms.isEmpty }
 }
 
 /// Question to evidence search (D8): relative dates first, then content words with suffix stems as prefixes.
@@ -54,7 +62,8 @@ public enum AskQueryTerms {
 
     public static func parse(_ question: String, now: Date, calendar: Calendar) -> AskQuery {
         var phrases: [String] = []
-        let unquoted = extractPhrases(question, into: &phrases)
+        var unquoted = extractPhrases(question, into: &phrases)
+        let snapshot = takeSnapshot(&unquoted, now: now, calendar: calendar)
         var words = tokens(unquoted)
         let includesEarlierVersions = takeHistoryCues(&words)
         let range = takeDate(&words, now: now, calendar: calendar)
@@ -63,7 +72,8 @@ public enum AskQueryTerms {
             guard !terms.contains(where: { $0.text == word }) else { continue }
             terms.append(AskQuery.Term(text: word, prefix: word.count >= prefixLetters ? stem(word) : nil))
         }
-        var query = AskQuery(terms: terms, range: range, includesEarlierVersions: includesEarlierVersions)
+        var query = AskQuery(
+            terms: terms, range: range, includesEarlierVersions: includesEarlierVersions, snapshot: snapshot)
         if let range {
             query.afterDay = day(range.start, calendar)
             var end = calendar.startOfDay(for: range.end)
@@ -116,6 +126,53 @@ public enum AskQueryTerms {
     }
 
     // MARK: - Retained versions
+
+    private static func takeSnapshot(_ text: inout String, now: Date, calendar: Calendar) -> AskQuery.Snapshot? {
+        guard let marker = text.range(of: #"(?i)\bas\s+of\b"#, options: .regularExpression) else { return nil }
+        let prefix = String(text[..<marker.lowerBound])
+        let suffix = text[marker.upperBound...]
+        let resolver = DateResolver(calendar: calendar)
+
+        // Try the whole suffix first, then a comma-delimited date before the rest of a question.
+        let limit = suffix.index(suffix.startIndex, offsetBy: 256, limitedBy: suffix.endIndex) ?? suffix.endIndex
+        let ends =
+            (limit == suffix.endIndex ? [limit] : [])
+            + suffix[..<limit].indices.reversed().filter {
+                suffix[$0] == ","
+            }
+        for boundary in ends {
+            let phrase = suffix[..<boundary].trimmingCharacters(
+                in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "?!."))
+            )
+            guard let date = snapshotDate(phrase, now: now, resolver: resolver) else { continue }
+            text = prefix
+            if boundary != suffix.endIndex { text += " " + suffix[suffix.index(after: boundary)...] }
+            return .at(date)
+        }
+        return .needsDate
+    }
+
+    private static func snapshotDate(_ phrase: String, now: Date, resolver: DateResolver) -> Date? {
+        if phrase.lowercased() == "now" { return now }
+        let timestamp = #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$"#
+        if phrase.range(of: timestamp, options: .regularExpression) != nil {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.isLenient = false
+            formatter.dateFormat =
+                phrase.contains(".") ? "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX" : "yyyy-MM-dd'T'HH:mm:ssXXXXX"
+            guard let date = formatter.date(from: phrase) else { return nil }
+            let milliseconds = (date.timeIntervalSinceReferenceDate * 1_000).rounded()
+            return Date(timeIntervalSinceReferenceDate: milliseconds / 1_000)
+        }
+        let resolution = resolver.resolve(phrase, now: now, preference: .recent)
+        if let resolution, resolution.hasDay, resolution.hasTime { return resolution.date }
+
+        // A named day or period without a clock time means its end, or now if it is still in progress.
+        guard let range = resolver.resolveRange(phrase, now: now, preference: .recent) else { return nil }
+        let lastInstant = range.end.addingTimeInterval(-0.001)
+        return now >= range.start ? min(now, lastInstant) : lastInstant
+    }
 
     private static let historyCues = [
         ["include", "earlier", "versions"],

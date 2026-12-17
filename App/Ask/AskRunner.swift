@@ -895,6 +895,7 @@ actor AskRunner: AskQuitWork {
         var firstToken: Int?
         var finalText: String?
         var groundedReply: SessionWebReply?
+        let noSnapshotPassages = "I couldn’t find indexed passages for that time in the selected notes and meetings."
         let liveWeb = runs[chatID]?.liveWeb
         var liveSources: [LiveWebSource] = []
         var sourceWatch: Task<Void, Never>?
@@ -928,13 +929,28 @@ actor AskRunner: AskQuitWork {
             runs[chatID]?.preview.evidenceLine = result.evidenceLine
             try await store.setReplyEvidence(id: replyID, evidence: evidence)
             publishPreview(in: chatID)
-            await collectWebSources(in: chatID)
-            if let liveWeb { liveSources = await collectLiveWebSources(liveWeb, in: chatID) }
+            if result.snapshot == nil {
+                await collectWebSources(in: chatID)
+                if let liveWeb { liveSources = await collectLiveWebSources(liveWeb, in: chatID) }
+            } else {
+                cancelWebSearch(in: chatID, versionID: version.id)
+            }
             try Task.checkCancellation()
-            if let model = run.model {
-                let system = AskPrompt.systemText(
+            if result.snapshot == .needsDate {
+                state = .searchOnly
+                finalText = "What date or time should I use? Try “as of December 7 at 3:07 PM.”"
+            } else if result.snapshot != nil && result.passages.isEmpty {
+                state = .searchOnly
+                finalText = noSnapshotPassages
+            } else if let model = run.model {
+                var system = AskPrompt.systemText(
                     now: version.sentAt, locale: .current, timeZone: calendar.timeZone)
-                let earlier = Array(thread.selectedPath().prefix { $0.id != version.id })
+                if result.snapshot != nil {
+                    system += "\nThe passages are from the requested instant. Use only those passages as evidence."
+                }
+                let earlier =
+                    result.snapshot == nil
+                    ? Array(thread.selectedPath().prefix { $0.id != version.id }) : []
                 let turns = Self.earlierTurns(earlier)
                 func prompt(_ passages: [AskPrompt.Passage]) -> AskPrompt.Result {
                     AskPrompt.build(
@@ -986,7 +1002,12 @@ actor AskRunner: AskQuitWork {
                                 kinds: evidence.kinds.compactMap(AskScope.Kind.init(rawValue:)),
                                 passages: evidence.passages, items: evidence.items)
                         }
-                        if case .ready(let messages, let passageNumbers, let droppedTurns) = prompt(passages) {
+                        if result.snapshot != nil && passages.isEmpty {
+                            state = .searchOnly
+                            finalText = noSnapshotPassages
+                        } else if case .ready(let messages, let passageNumbers, let droppedTurns) = prompt(passages),
+                            result.snapshot == nil || !passageNumbers.isEmpty
+                        {
                             let numbers = Dictionary(
                                 uniqueKeysWithValues: zip(surviving.map(\.number), passageNumbers))
                             allowedSources = Self.renumberedSources(sources, using: numbers)

@@ -11,6 +11,7 @@ nonisolated struct AskRetriever: Sendable {
         var attachments: [AskPrompt.AttachmentChunk] = []
         var evidence: AskEvidenceRecord
         var evidenceLine: String
+        var snapshot: AskQuery.Snapshot?
     }
 
     let store: LocalStore
@@ -48,12 +49,14 @@ nonisolated struct AskRetriever: Sendable {
         let query = AskQueryTerms.parse(question, now: now, calendar: calendar)
         var kinds = Set(scope.orderedKinds)
         if scope.shipped.contains(.notes), !scope.items.isEmpty { kinds.insert(.notes) }
+        if query.snapshot != nil { kinds.formIntersection([.notes, .meetings]) }
         let ordered = AskScope.Kind.displayOrder.filter(kinds.contains)
         var result = Result(
-            attachments: Self.attachmentChunks(attachments, terms: query.terms, budget: attachmentBudget),
+            attachments: query.snapshot == nil
+                ? Self.attachmentChunks(attachments, terms: query.terms, budget: attachmentBudget) : [],
             evidence: AskEvidenceRecord(kinds: ordered.map(\.rawValue), passages: 0, items: 0),
-            evidenceLine: AskPassages.noWordsLine)
-        guard !query.isEmpty else { return result }
+            evidenceLine: AskPassages.noWordsLine, snapshot: query.snapshot)
+        guard !query.isEmpty, query.snapshot != .needsDate else { return result }
 
         let time = AskTimeFormat(locale: locale, calendar: calendar)
         var items: Set<Item> = []
@@ -72,16 +75,18 @@ nonisolated struct AskRetriever: Sendable {
         }
         let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
         items.formUnion(indexed)
-        var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
-            .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
-        if query.range != nil {
-            for kind: SearchScope in [.note, .meeting] {
-                let covered = try await store.completeRetrievalSources(
-                    kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
-                hits.removeAll { $0.kind == kind && covered.contains($0.id) }
+        if query.snapshot == nil {
+            var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
+                .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
+            if query.range != nil {
+                for kind: SearchScope in [.note, .meeting] {
+                    let covered = try await store.completeRetrievalSources(
+                        kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
+                    hits.removeAll { $0.kind == kind && covered.contains($0.id) }
+                }
             }
+            try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
         }
-        try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
         result.evidence.passages = result.passages.count
         result.evidence.items = items.count
         result.evidenceLine = AskPassages.evidenceLine(
@@ -153,9 +158,11 @@ nonisolated struct AskRetriever: Sendable {
         }
         let meetings = scope.kinds.contains(.meetings)
         guard notes != .none || meetings, result.passages.count < passageLimit else { return [] }
-        let request = RetrievalLexicalQuery(
-            query: query, notes: notes, meetings: meetings,
-            history: query.includesEarlierVersions ? .includeEarlier : .current)
+        let history: RetrievalLexicalQuery.History =
+            if case .at(let date) = query.snapshot { .asOf(date) } else {
+                query.includesEarlierVersions ? .includeEarlier : .current
+            }
+        let request = RetrievalLexicalQuery(query: query, notes: notes, meetings: meetings, history: history)
         var cursor: RetrievalLexicalCursor?
         var count: [Item: Int] = [:]
         var tokens = tier == .gigabytes48 ? 1_500 : 1_000
