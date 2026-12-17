@@ -122,7 +122,7 @@ enum TaintRuns {
         }
     }
 
-    private static func decode(_ json: String) throws -> [TaintRun] {
+    static func decode(_ json: String) throws -> [TaintRun] {
         guard let data = json.data(using: .utf8) else { throw StoreError.invalidJournal }
         let stored: [StoredRun]
         do {

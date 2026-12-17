@@ -176,7 +176,7 @@ private struct RetrievalEntry: Sendable {
         case .note(let note, let validUntil):
             let piece = note.pieces[ordinal]
             guard let observed = StoreTime.date(from: piece.firstWrittenAt) else { throw StoreError.invalidJournal }
-            let observedAt = stamp(observed)
+            let observedAt = StoreTime.retrievalStamp(from: observed)
             return Self(
                 ordinal: ordinal, body: piece.text, taint: piece.taint.rawValue, observedAt: observedAt,
                 validFrom: note.createdAt, validUntil: validUntil,
@@ -197,23 +197,13 @@ private struct RetrievalEntry: Sendable {
                 return Span(
                     windowStart: part.windowRange.lowerBound, sourceRange: part.blockRange,
                     block: part.blockID, track: window.track.rawValue, provenance: Data(part.taint.rawValue.utf8),
-                    start: stamp(start), end: end.map(stamp))
+                    start: StoreTime.retrievalStamp(from: start), end: end.map { StoreTime.retrievalStamp(from: $0) })
             }
             guard let first = spans.first else { throw StoreError.invalidJournal }
             return Self(
                 ordinal: ordinal, body: window.text, taint: window.taint.rawValue, observedAt: first.start,
                 validFrom: StoreTime.string(from: meeting.startedAt), validUntil: nil, spans: spans)
         }
-    }
-
-    // All observation and span timestamps use millisecond UTC, even whole seconds. Note validity bounds use the
-    // whole-second format of note_version.created_at so v22's interval-close trigger keeps its exact ordering.
-    private static func stamp(_ date: Date) -> String {
-        let epochMillis = (date.timeIntervalSince1970 * 1_000).rounded()
-        let second = floor(epochMillis / 1_000)
-        let fraction = Int(epochMillis - second * 1_000)
-        let prefix = Date(timeIntervalSince1970: second).formatted(Date.ISO8601FormatStyle()).dropLast()
-        return prefix + "." + String(format: "%03d", fraction) + "Z"
     }
 
     func insert(_ db: Database, source: RetrievalIndexSnapshot.Source) throws {

@@ -22,6 +22,28 @@ enum StoreTime {
         try? parser.parse(string)
     }
 
+    /// Retrieval observations and spans compare fixed-width, millisecond UTC strings.
+    static func retrievalStamp(from date: Date, rounding: FloatingPointRoundingRule = .toNearestOrAwayFromZero)
+        -> String
+    {
+        let nearest = (date.timeIntervalSinceReferenceDate * 1_000).rounded()
+        let instant = Date(timeIntervalSinceReferenceDate: nearest / 1_000)
+        let milliseconds: Double
+        switch rounding {
+        case .up: milliseconds = instant < date ? nearest + 1 : nearest
+        case .down: milliseconds = instant > date ? nearest - 1 : nearest
+        default: milliseconds = nearest
+        }
+        let second = floor(milliseconds / 1_000)
+        let fraction = Int(milliseconds - second * 1_000)
+        let prefix = Date(timeIntervalSinceReferenceDate: second).formatted(parser).dropLast()
+        return prefix + "." + String(format: "%03d", fraction) + "Z"
+    }
+
+    static func retrievalDate(from stamp: String) -> Date? {
+        try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(stamp)
+    }
+
     /// `yyyy-MM-dd'T'HH:mm:ss'Z'` in UTC, the form `string(from:)` writes.
     private static let parser = Date.ISO8601FormatStyle()
 
