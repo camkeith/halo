@@ -30,11 +30,13 @@ import Testing
         let timeline = try await GraphActivityTimeline.build(snapshot: snapshot, calendar: .current)
         #expect(timeline.buckets.isEmpty)
 
-        #expect(model.canEndWorkplace(row))
+        #expect(model.canEditWorkplace(row, action: .end))
+        #expect(model.canEditWorkplace(row, action: .remove))
         model.apply(.asOf(start))
         await model.load(model.request, from: store, identityID: person.id)
         let historicalRow = try #require(model.rows.first)
-        #expect(!model.canEndWorkplace(historicalRow))
+        #expect(!model.canEditWorkplace(historicalRow, action: .end))
+        #expect(!model.canEditWorkplace(historicalRow, action: .remove))
 
         let end = start.addingTimeInterval(60)
         let requestBeforeEnd = model.request
@@ -47,6 +49,7 @@ import Testing
         await model.load(model.request, from: store, identityID: person.id)
         let endedRow = try #require(model.rows.first)
         #expect(endedRow.status == .ended)
-        #expect(!model.canEndWorkplace(endedRow))
+        #expect(!model.canEditWorkplace(endedRow, action: .end))
+        #expect(model.canEditWorkplace(endedRow, action: .remove))
     }
 }

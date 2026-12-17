@@ -11,7 +11,8 @@ import Testing
     @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct GraphTransientWithdrawalTests {
         enum Panel: Sendable { case rename, dates }
 
-        @Test(.timeLimit(.minutes(1))) func endWorkplaceSheetCommitsTheDefaultUntilDay() async throws {
+        @Test(.timeLimit(.minutes(1)), arguments: [GraphWorkplaceAction.end, .remove])
+        func workplaceSheetCommitsTheSelectedAction(_ action: GraphWorkplaceAction) async throws {
             let fixture = try await LibraryTestStore()
             defer { fixture.remove() }
             let store = fixture.store
@@ -48,8 +49,9 @@ import Testing
                 return nil
             }
 
-            try await waitUntil { button("End Workplace…", in: [identifier]) != nil }
-            let open = try #require(button("End Workplace…", in: [identifier]))
+            let actionLabel = "\(action.title)…"
+            try await waitUntil { button(actionLabel, in: [identifier]) != nil }
+            let open = try #require(button(actionLabel, in: [identifier]))
             // The sheet captures Date() when mounted. Bracket that instant in case midnight passes.
             let before = calendar.startOfDay(for: Date())
             try #require(AXUIElementPerformAction(open, kAXPressAction as CFString) == .success)
@@ -57,24 +59,32 @@ import Testing
             let sheet = try #require(owner.attachedSheet)
             try #require(sheet.sheetParent === owner)
             sheet.setAccessibilityIdentifier(childID)
-            try await waitUntil { button("End Workplace", in: [childID, identifier]) != nil }
-            let confirm = try #require(button("End Workplace", in: [childID, identifier]))
+            try await waitUntil { button(action.title, in: [childID, identifier]) != nil }
+            let confirm = try #require(button(action.title, in: [childID, identifier]))
             let after = calendar.startOfDay(for: Date())
             try #require(AXUIElementPerformAction(confirm, kAXPressAction as CFString) == .success)
+            let completionLabel = action == .end ? "Ended" : "No matching relationships."
             try await waitUntil {
                 owner.attachedSheet == nil
                     && AXFrames.read(windowIdentifier: identifier).contains {
-                        $0.label.contains("Ended")
+                        $0.label.contains(completionLabel)
                     }
             }
-            #expect(button("End Workplace…", in: [identifier]) == nil)
+            #expect(button(actionLabel, in: [identifier]) == nil)
             let scope = GraphOwnerTimelineModel.scope
             let rows = try await store.graphViewProjection(scope: scope, time: .during(nil)).rows
-            let row = try #require(rows.first { $0.id == edit.relationship.id })
-            #expect(row.status == .ended)
-            #expect(row.time == .interval(start: start, end: before) || row.time == .interval(start: start, end: after))
-            #expect(
-                try await store.workplaceEndTarget(evidenceID: row.evidenceID, scope: scope, time: .during(nil)) == nil)
+            switch action {
+            case .end:
+                let row = try #require(rows.first { $0.id == edit.relationship.id })
+                #expect(row.status == .ended)
+                #expect(
+                    row.time == .interval(start: start, end: before) || row.time == .interval(start: start, end: after))
+                #expect(
+                    try await store.workplaceTarget(
+                        evidenceID: row.evidenceID, scope: scope, time: .during(nil), action: .end) == nil)
+            case .remove:
+                #expect(rows.isEmpty)
+            }
         }
 
         @Test(.timeLimit(.minutes(1))) func peopleTrashWithdrawsNamesAndConfirmationBeforeErasure() async throws {

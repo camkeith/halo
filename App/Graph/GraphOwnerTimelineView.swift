@@ -9,7 +9,7 @@ struct GraphOwnerTimelineView: View {
     let identityID: String
     let usesSharedDates: Bool
     let onDateChange: (GraphTimeFilter) -> Void
-    let endWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter) -> Void)?
+    let editWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter, GraphWorkplaceAction) -> Void)?
     let open: (LibraryRoute) -> Void
 
     @Environment(\.graphPresentationAccess) private var access
@@ -21,14 +21,14 @@ struct GraphOwnerTimelineView: View {
         store: LocalStore, identityID: String, scope: GraphEvidenceScope = GraphOwnerTimelineModel.scope,
         time: GraphTimeFilter = .during(nil), usesSharedDates: Bool = false,
         onDateChange: @escaping (GraphTimeFilter) -> Void = { _ in },
-        endWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter) -> Void)? = nil,
+        editWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter, GraphWorkplaceAction) -> Void)? = nil,
         open: @escaping (LibraryRoute) -> Void
     ) {
         self.store = store
         self.identityID = identityID
         self.usesSharedDates = usesSharedDates
         self.onDateChange = onDateChange
-        self.endWorkplace = endWorkplace
+        self.editWorkplace = editWorkplace
         self.open = open
         _timeline = State(initialValue: GraphOwnerTimelineModel(scope: scope, time: time))
     }
@@ -60,10 +60,14 @@ struct GraphOwnerTimelineView: View {
                         HStack {
                             relationship(row)
                                 .accessibilityElement(children: .combine)
-                            if let endWorkplace, timeline.canEndWorkplace(row) {
-                                Button("End Workplace…") {
-                                    guard access?.isCurrent != false else { return }
-                                    endWorkplace(row.evidenceID, timeline.readScope, timeline.time)
+                            if let editWorkplace {
+                                ForEach([GraphWorkplaceAction.end, .remove], id: \.self) { action in
+                                    if timeline.canEditWorkplace(row, action: action) {
+                                        Button("\(action.title)…") {
+                                            guard access?.isCurrent != false else { return }
+                                            editWorkplace(row.evidenceID, timeline.readScope, timeline.time, action)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -136,6 +140,15 @@ struct GraphOwnerTimelineView: View {
         case .accepted: return text
         case .ended: return "\(text) · Ended"
         case .superseded: return "\(text) · Superseded"
+        }
+    }
+}
+
+extension GraphWorkplaceAction {
+    var title: String {
+        switch self {
+        case .end: "End Workplace"
+        case .remove: "Remove Workplace"
         }
     }
 }
@@ -258,8 +271,9 @@ final class GraphOwnerTimelineModel {
         return .graphCitation(evidenceID: evidenceID, scope: readScope, time: time)
     }
 
-    func canEndWorkplace(_ row: GraphNeighbor) -> Bool {
-        time == .during(nil) && row.evidenceKind == .owner && row.predicate == .worksAt && row.status == .accepted
+    func canEditWorkplace(_ row: GraphNeighbor, action: GraphWorkplaceAction) -> Bool {
+        guard time == .during(nil), row.evidenceKind == .owner, row.predicate == .worksAt else { return false }
+        return row.status == .accepted || (action == .remove && row.status == .ended)
     }
 
     func suspend() {

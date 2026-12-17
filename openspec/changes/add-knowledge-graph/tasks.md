@@ -62,6 +62,8 @@ verify_hosted_suites() {
 
   - People now offers End Workplace for an active owner assertion in All time. The sheet saves the displayed day or minute and rechecks the relationship and both endpoints under their captured revisions. All 16 focused signed tests passed in `GraphOwnerViewTests`, `GraphOwnerRelationshipReadTests` (app and data), `GraphTransientWithdrawalTests` and `GraphRelationshipJournalTests`, with no skips. A subsequent signed window test pressed both native buttons, verified the exact day committed, and confirmed that the ended row no longer offers End Workplace. Broader relationship and review tasks still need qualification.
 
+  - The Remove Workplace implementation offers a protected confirmation for an active or ended owner assertion in All time. The journal rechecks all three revisions, records the hidden state with the dates intact, and withdraws the assertion from current and historical projections. The focused regressions cover stale edits, exact-date End, native Remove, Undo and Redo, competing intervals and endpoint deletion. Swift parsing and strict formatting passed. Run the signed app and HaloData suites before integrating this change.
+
 ## 4. Read consumers and owner surfaces
 
 - [ ] 4.1 Implement graph tool readers, explicit PPR, snapshot projection, state cards and relative-event hook with 18's actual APIs; no default PPR or layer B rank changes. Verify: `swift test --package-path Packages/HaloData --filter 'GraphReadToolTests|GraphStateCardTests' && make brain-check` passes acceptance, time/scope filtering before traversal, limits, budget, stale cursors, no raw email and untouched baseline rank. Automatic conditioning waits on O5 and `make brain-synthetic` passing shared G1/G2; otherwise verify it is off.

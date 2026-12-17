@@ -141,6 +141,42 @@ import Testing
         }
     }
 
+    @Test func removalChecksBothEndpointsAndUndoCannotOverlapAReplacement() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Pat", at: now).identity
+        let company = try await store.createGraphIdentity(kind: .company, displayName: "Oak", at: now).identity
+        let original = try await store.createWorksAt(person: person, company: company, start: bound(0), at: now)
+            .relationship
+        let stale = GraphWorkplaceTarget(relationship: original, person: person, company: company)
+        let renamed = try #require(
+            try await store.renameGraphIdentity(
+                id: person.id, expectedRevision: person.revision, to: "Pat Lee", at: now)
+        ).identity
+        await #expect(throws: StoreError.conflict) { try await store.removeWorksAt(stale, at: now) }
+        let target = GraphWorkplaceTarget(relationship: original, person: renamed, company: company)
+        let updated = try #require(
+            try await store.renameGraphIdentity(
+                id: company.id, expectedRevision: company.revision, to: "Elm", at: now)
+        ).identity
+        await #expect(throws: StoreError.conflict) { try await store.removeWorksAt(target, at: now) }
+        let fresh = GraphWorkplaceTarget(relationship: original, person: renamed, company: updated)
+        let removed = try await store.removeWorksAt(fresh, at: now)
+        await #expect(throws: StoreError.conflict) { try await store.removeWorksAt(fresh, at: now) }
+        let replacement = try await store.createWorksAt(person: renamed, company: updated, start: bound(1), at: now)
+        await #expect(throws: StoreError.conflict) {
+            try await store.undoChangeSet(id: removed.changeSetID, at: now)
+        }
+        #expect(try await current(store, original.id) == nil)
+        #expect(try await current(store, replacement.relationship.id) == replacement.relationship)
+        let trash = try await store.trashGraphIdentity(id: updated.id, expectedRevision: updated.revision, at: now)
+        try await store.deleteGraphIdentityNow(id: updated.id, expectedRevision: trash.identity.revision)
+        let undo = try await store.undoChangeSet(id: removed.changeSetID, at: now)
+        #expect(undo.state == .tombstone)
+    }
+
     @Test func stackedUndoRedoAndEndpointErasureRetireEveryRelationshipVersion() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

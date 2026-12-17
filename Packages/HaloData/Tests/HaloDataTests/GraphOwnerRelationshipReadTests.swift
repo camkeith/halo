@@ -25,16 +25,65 @@ import Testing
             try await store.renameGraphIdentity(
                 id: person.id, expectedRevision: person.revision, to: "Taylor Lee", at: start.addingTimeInterval(1)))
         let target = try #require(
-            try await store.workplaceEndTarget(evidenceID: proof, scope: scope, time: .during(nil)))
+            try await store.workplaceTarget(evidenceID: proof, scope: scope, time: .during(nil), action: .end))
         #expect(target.id == relationship.id && target.relationship == relationship)
         #expect(target.person == rename.identity && target.company == company)
         for time in [GraphTimeFilter.asOf(start), .during(DateInterval(start: start, duration: 10))] {
             #expect(try await store.graphEvidence(id: proof, scope: scope, time: time) != nil)
-            #expect(try await store.workplaceEndTarget(evidenceID: proof, scope: scope, time: time) == nil)
+            #expect(try await store.workplaceTarget(evidenceID: proof, scope: scope, time: time, action: .end) == nil)
         }
         _ = try await store.trashGraphIdentity(
             id: company.id, expectedRevision: company.revision, at: start.addingTimeInterval(2))
-        #expect(try await store.workplaceEndTarget(evidenceID: proof, scope: scope, time: .during(nil)) == nil)
+        #expect(
+            try await store.workplaceTarget(evidenceID: proof, scope: scope, time: .during(nil), action: .end) == nil)
+    }
+
+    @Test func removingEndedWorkplaceWithdrawsEvenHistoricalProofAndUndoRestoresIt() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Taylor", at: start).identity
+        let company = try await store.createGraphIdentity(kind: .company, displayName: "Fir", at: start).identity
+        let created = try await store.createWorksAt(
+            person: person, company: company, start: .init(instant: start, zone: "UTC", precision: .instant), at: start
+        ).relationship
+        let rows = try await store.graphViewProjection(scope: scope, time: .during(nil)).rows
+        let proof = try #require(rows.first?.evidenceID)
+        let stale = try #require(
+            try await store.workplaceTarget(
+                evidenceID: proof, scope: scope, time: .during(nil), action: .remove))
+        let later = start.addingTimeInterval(60)
+        let ended = try await store.endWorksAt(
+            id: created.id, expectedRevision: created.revision, person: person, company: company,
+            end: .init(instant: later, zone: "UTC", precision: .instant, phrase: "one minute later"), at: later
+        ).relationship
+        await #expect(throws: StoreError.conflict) { try await store.removeWorksAt(stale, at: later) }
+        #expect(
+            try await store.workplaceTarget(evidenceID: proof, scope: scope, time: .asOf(start), action: .remove) == nil
+        )
+        let target = try #require(
+            try await store.workplaceTarget(
+                evidenceID: proof, scope: scope, time: .during(nil), action: .remove))
+        #expect(target.relationship == ended)
+        let prior = await store.graphPresentationFence.presentationID
+        let removed = try await store.removeWorksAt(target, at: later)
+        let next = await store.graphPresentationFence.presentationID
+        #expect(next != nil && next != prior)
+        #expect(removed.relationship.id == ended.id && removed.relationship.revision != ended.revision)
+        #expect(removed.relationship.start == ended.start && removed.relationship.end == ended.end)
+        #expect(try await store.changeMessage(id: removed.changeSetID) == "Removed a workplace")
+        for time in [GraphTimeFilter.during(nil), .asOf(start), .during(DateInterval(start: start, end: later))] {
+            #expect(try await store.graphEvidence(id: proof, scope: scope, time: time) == nil)
+            #expect(try await store.graphViewProjection(scope: scope, time: time).rows.isEmpty)
+        }
+        let undo = try await store.undoChangeSet(id: removed.changeSetID, at: later)
+        let restored = try await store.workplaceTarget(
+            evidenceID: proof, scope: scope, time: .during(nil), action: .remove)
+        #expect(restored == target)
+        let redo = try #require(undo.recordedChangeSetID)
+        _ = try await store.undoChangeSet(id: redo, at: later)
+        #expect(try await store.graphEvidence(id: proof, scope: scope, time: .asOf(start)) == nil)
     }
 
     @Test func bothEndpointsUseStatedValidityAndNeverOfferText() async throws {
@@ -69,7 +118,8 @@ import Testing
             end: .init(instant: to, zone: "UTC", precision: .instant), at: to.addingTimeInterval(1)
         ).relationship
         #expect(
-            try await store.workplaceEndTarget(evidenceID: proof.evidenceID, scope: scope, time: .during(nil)) == nil)
+            try await store.workplaceTarget(
+                evidenceID: proof.evidenceID, scope: scope, time: .during(nil), action: .end) == nil)
         let historical = try await store.graphViewProjection(scope: scope, time: .asOf(from))
         let row = try #require(historical.rows.first)
         #expect(row.evidenceID == proof.evidenceID && row.status == .ended)
@@ -127,7 +177,11 @@ import Testing
         for restricted in denied {
             #expect(try await store.graphViewProjection(scope: restricted, time: .during(nil)).rows.isEmpty)
             #expect(try await store.graphEvidence(id: proof, scope: restricted, time: .during(nil)) == nil)
-            #expect(try await store.workplaceEndTarget(evidenceID: proof, scope: restricted, time: .during(nil)) == nil)
+            for action in [GraphWorkplaceAction.end, .remove] {
+                #expect(
+                    try await store.workplaceTarget(
+                        evidenceID: proof, scope: restricted, time: .during(nil), action: action) == nil)
+            }
         }
         _ = try await store.undoChangeSet(id: edit.changeSetID, at: start.addingTimeInterval(2))
         #expect(try await store.graphViewProjection(scope: unrestricted, time: .during(nil)).rows.isEmpty)

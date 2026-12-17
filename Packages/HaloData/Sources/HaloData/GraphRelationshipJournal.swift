@@ -49,7 +49,12 @@ public struct GraphRelationshipEdit: Equatable, Sendable {
     public let changeSetID: String
 }
 
-public struct GraphWorkplaceEndTarget: Identifiable, Equatable, Sendable {
+public enum GraphWorkplaceAction: Hashable, Sendable {
+    case end
+    case remove
+}
+
+public struct GraphWorkplaceTarget: Identifiable, Equatable, Sendable {
     public let relationship: GraphOwnerRelationship
     public let person: GraphOwnerIdentity
     public let company: GraphOwnerIdentity
@@ -57,24 +62,26 @@ public struct GraphWorkplaceEndTarget: Identifiable, Equatable, Sendable {
 }
 
 extension LocalStore {
-    /// Only All time may offer End. Capture all three revisions in the proof's read transaction.
-    public func workplaceEndTarget(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter) async throws
-        -> GraphWorkplaceEndTarget?
+    /// Only All time may offer workplace edits. Capture all three revisions in the proof's read transaction.
+    public func workplaceTarget(
+        evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter, action: GraphWorkplaceAction
+    ) async throws
+        -> GraphWorkplaceTarget?
     {
         try Task.checkCancellation()
         guard case .during(nil) = time, let presentation = await graphPresentationFence.presentationID else {
             return nil
         }
         let generation = try await vaultExportGeneration()
-        let target = try await read { db -> GraphWorkplaceEndTarget? in
+        let target = try await read { db -> GraphWorkplaceTarget? in
             guard let proof = try GraphEvidenceReader.location(db, id: evidenceID, scope: scope, time: time),
                 case .owner(let id, let revision) = proof.source,
                 let relationship = try GraphRelationshipJournal.current(db, id: id),
-                relationship.revision == revision, relationship.end == nil,
+                relationship.revision == revision, action == .remove || relationship.end == nil,
                 let person = try GraphIdentityJournal.visibleOwner(db, nodeKey: relationship.personID, asOf: nil),
                 let company = try GraphIdentityJournal.visibleOwner(db, nodeKey: relationship.companyID, asOf: nil)
             else { return nil }
-            return GraphWorkplaceEndTarget(relationship: relationship, person: person, company: company)
+            return GraphWorkplaceTarget(relationship: relationship, person: person, company: company)
         }
         try Task.checkCancellation()
         guard let target, try await vaultExportGeneration() == generation,
@@ -92,6 +99,14 @@ extension LocalStore {
                 try GraphRelationshipJournal.create(
                     db, person: person, company: company, start: start.validated(),
                     stamp: StoreTime.retrievalStamp(from: time))
+            }
+        }
+    }
+
+    public func removeWorksAt(_ target: GraphWorkplaceTarget, at time: Date) async throws -> GraphRelationshipEdit {
+        try await exclusiveWithGraphWithdrawal {
+            try await self.write { db in
+                try GraphRelationshipJournal.remove(db, target: target, stamp: StoreTime.retrievalStamp(from: time))
             }
         }
     }
@@ -159,6 +174,20 @@ enum GraphRelationshipJournal {
                 """, arguments: [evidence, id, stamp])
         try db.execute(sql: "INSERT INTO graph_edge_lineage VALUES (?,?)", arguments: [evidence, lineage])
         return GraphRelationshipEdit(relationship: relation, changeSetID: set)
+    }
+
+    static func remove(_ db: Database, target: GraphWorkplaceTarget, stamp: String) throws -> GraphRelationshipEdit {
+        guard let entry = try load(db, id: target.id, person: target.person, company: target.company, stamp: stamp),
+            !entry.state.hidden, entry.stamp <= stamp, entry.state.relationship == target.relationship
+        else { throw StoreError.conflict }
+        let old = entry.state.relationship
+        let next = GraphOwnerRelationship(
+            id: old.id, revision: LocalStore.newID(), personID: old.personID, companyID: old.companyID,
+            start: old.start, end: old.end)
+        let set = try apply(
+            db, before: entry.state, after: State(relationship: next, hidden: true),
+            message: "graph.relationship.remove", stamp: stamp)
+        return GraphRelationshipEdit(relationship: next, changeSetID: set)
     }
 
     static func end(
