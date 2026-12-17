@@ -44,7 +44,8 @@ import Testing
         let store = fixture.store
         await store.setNoteIndexer(NoteIndexAdapter())
         let start = Date(timeIntervalSince1970: 1_800_000_000)
-        let folder = try await store.createFolder(name: "Plans", parentID: nil, at: start)
+        try await store.createFolder(name: "Plans", parentID: nil, at: start)
+        let folder = try #require(try await store.folders().first).id
         let plan = try await store.createNote(title: "Planning", body: "Status", folderID: folder, at: start)
         let journal = try await store.createNote(
             title: "Journal", body: "Status [[Planning]]", folderID: folder, at: start)
