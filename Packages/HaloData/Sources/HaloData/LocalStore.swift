@@ -2128,7 +2128,6 @@ public actor LocalStore {
             let journal = existingJournal
         #endif
         if let journal {
-            try preparePendingAudio()
             try await replayDictationJournal(journal)
         } else if includesAsk {
             let pending = try await read { db in

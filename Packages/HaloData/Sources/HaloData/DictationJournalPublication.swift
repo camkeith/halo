@@ -166,16 +166,22 @@ extension LocalStore {
     /// Called under the primary gate before accepting journal work or repairing paths.
     /// Stale recording rows move intact and are then handled by the ordinary recovery pass.
     func replayDictationJournal(_ journal: DictationJournalDatabase) async throws {
+        // Backups can omit the entire protected audio directory. Preserve that evidence until
+        // all receipts drain so a retry after termination can make the same decision.
+        let pendingAudioOmitted = try !audioDirectoryExists(pendingAudioURL)
         let ids = try await journal.read { try String.fetchAll($0, sql: "SELECT id FROM dictation ORDER BY rowid") }
         for id in ids {
             let snapshot = try await journal.read { try JournalSnapshot($0, id: id, reopening: true) }
-            try await transfer(snapshot, id: id, journal: journal)
+            try await transfer(snapshot, id: id, journal: journal, pendingAudioOmitted: pendingAudioOmitted)
         }
         // A process may have died between durable journal retirement and receipt removal.
-        try await finishRemainingPublications()
+        try await finishRemainingPublications(pendingAudioOmitted: pendingAudioOmitted)
+        try preparePendingAudio()
     }
 
-    private func finishRemainingPublications(ids: Set<String>? = nil, recordingID: String? = nil) async throws {
+    private func finishRemainingPublications(
+        ids: Set<String>? = nil, recordingID: String? = nil, pendingAudioOmitted: Bool = false
+    ) async throws {
         let remaining = try await read { db in
             try Row.fetchAll(db, sql: "SELECT dictation_id, recording_id FROM dictation_publication").compactMap {
                 row -> String? in
@@ -186,12 +192,14 @@ extension LocalStore {
             }
         }
         for id in remaining {
-            try await finishPublication(id: id)
+            try await finishPublication(id: id, pendingAudioOmitted: pendingAudioOmitted)
             publishingDictations.remove(id)
         }
     }
 
-    private func transfer(_ snapshot: JournalSnapshot?, id: String, journal: DictationJournalDatabase) async throws {
+    private func transfer(
+        _ snapshot: JournalSnapshot?, id: String, journal: DictationJournalDatabase, pendingAudioOmitted: Bool = false
+    ) async throws {
         #if DEBUG
             let probe = publicationProbe
         #endif
@@ -224,7 +232,7 @@ extension LocalStore {
                 try probe?(.afterRetirement)
             #endif
         }
-        try await finishPublication(id: id)
+        try await finishPublication(id: id, pendingAudioOmitted: pendingAudioOmitted)
         #if DEBUG
             try probe?(.afterReceipt)
         #endif
@@ -247,8 +255,7 @@ extension LocalStore {
             guard errno == ENOENT else { throw StoreError.fileSystem }
             return false
         }
-        let pendingAudioExists = try exists(pendingAudioURL.path)
-        if pendingAudioExists { try checkAudioDirectory(pendingAudioURL) }
+        let pendingAudioExists = try audioDirectoryExists(pendingAudioURL)
         let database = root.appending(path: DictationJournalDatabase.filename).path
         if try exists(database) { return true }
         for suffix in ["-journal", "-wal", "-shm"] where try exists(database + suffix) {
@@ -262,15 +269,19 @@ extension LocalStore {
 
     func preparePendingAudio() throws {
         if mkdir(pendingAudioURL.path, 0o700) != 0, errno != EEXIST { throw StoreError.fileSystem }
-        try checkAudioDirectory(pendingAudioURL)
+        guard try audioDirectoryExists(pendingAudioURL) else { throw StoreError.invalidPath }
         try protect(pendingAudioURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
     }
 
-    private func checkAudioDirectory(_ url: URL) throws {
+    private func audioDirectoryExists(_ url: URL) throws -> Bool {
         var info = stat()
-        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
-            info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700
+        if lstat(url.path, &info) != 0 {
+            guard errno == ENOENT else { throw StoreError.fileSystem }
+            return false
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700
         else { throw StoreError.invalidPath }
+        return true
     }
 
     private func hasPublicationAudio(_ url: URL, recording: UUID) throws -> Bool {
@@ -293,7 +304,7 @@ extension LocalStore {
 
     /// Older versions sweep Audio and Staging on open. Keep the file outside both until
     /// the primary row exists. After rename even an old open repairs that row by UUID.
-    private func finishPublication(id: String) async throws {
+    private func finishPublication(id: String, pendingAudioOmitted: Bool) async throws {
         let item = try await read { db -> (String, String)? in
             guard
                 let row = try Row.fetchOne(
@@ -313,8 +324,9 @@ extension LocalStore {
             let pending = "PendingDictationAudio/\(recording).haloaudio"
             let final = "Audio/\(recording).haloaudio"
             guard path == pending || path == final else { throw StoreError.invalidPath }
-            try checkAudioDirectory(pendingAudioURL)
-            try checkAudioDirectory(audioURL)
+            let hasPendingDirectory = try audioDirectoryExists(pendingAudioURL)
+            guard hasPendingDirectory != pendingAudioOmitted, try audioDirectoryExists(audioURL)
+            else { throw StoreError.invalidPath }
             let source = try fileURL(pending)
             let destination = try fileURL(final)
             let moved = try hasPublicationAudio(destination, recording: uuid)
@@ -327,9 +339,24 @@ extension LocalStore {
                     try publicationProbe?(.afterRename)
                 #endif
             } else if !moved {
-                throw StoreError.invalidAudio
+                guard pendingAudioOmitted else { throw StoreError.invalidAudio }
+                // The journal copy is durably retired. Retain only a stored transcript,
+                // clearing the missing recording's key and completing its exact receipt.
+                try await durableWrite { db in
+                    try db.execute(
+                        sql: "DELETE FROM recording WHERE id = ? AND subject_id = ? AND relative_path = ?",
+                        arguments: [recording, id, path])
+                    guard db.changesCount == 1 else { throw StoreError.invalidJournal }
+                    try db.execute(sql: "DELETE FROM dictation WHERE id = ? AND state != 'done'", arguments: [id])
+                    try db.execute(
+                        sql: "DELETE FROM dictation_publication WHERE dictation_id = ? AND recording_id = ?",
+                        arguments: [id, recording])
+                    guard db.changesCount == 1 else { throw StoreError.invalidJournal }
+                }
+                return
             }
-            for directory in [audioURL, pendingAudioURL] {
+            let directories = pendingAudioOmitted ? [audioURL] : [audioURL, pendingAudioURL]
+            for directory in directories {
                 let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard fd >= 0 else { throw StoreError.fileSystem }
                 defer { _ = Darwin.close(fd) }

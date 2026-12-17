@@ -229,6 +229,83 @@
             #expect(FileManager.default.fileExists(atPath: source.path))
         }
 
+        enum BackupPhase: CaseIterable, Sendable { case pending, interruptedRestore, publishedPath }
+
+        @Test(arguments: BackupPhase.allCases)
+        func aBackupWithoutAudioRestoresThePendingTranscript(phase: BackupPhase) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            if phase == .publishedPath {
+                await store.observePublication { if $0 == .afterPathCommit { throw StoreError.diskFull } }
+                await #expect(throws: StoreError.diskFull) { try await store.publishDictation(id: id) }
+            }
+            let interrupted = UUID()
+            try await beginJournal(store, id: interrupted)
+            try await appendInChunks(store, id: interrupted, samples: sineSamples(16_000))
+            let secret = try #require(await fixture.keys.recoverySecret())
+            let copied = fixture.support.appending(path: "copied")
+            await store.close()
+            let files = FileManager.default
+            try files.copyItem(at: fixture.root, to: copied)
+            for directory in ["Audio", "Staging", "PendingDictationAudio"] {
+                try files.removeItem(at: copied.appending(path: directory))
+            }
+            let keys = MemoryKeyStore()
+            let restored = LocalStore(root: copied, keys: keys)
+            await #expect(throws: StoreError.recoveryRequired) { try await restored.open() }
+            if phase == .interruptedRestore {
+                await restored.observePublication { if $0 == .afterRetirement { throw StoreError.diskFull } }
+                await #expect(throws: StoreError.diskFull) { try await restored.unlock(secret: secret) }
+                #expect(!files.fileExists(atPath: copied.appending(path: "PendingDictationAudio").path))
+                await restored.observePublication(nil)
+                try await restored.open()
+                try await restored.confirmVaultRecovery(key: RecoverySecret.text(from: secret))
+            } else {
+                try await restored.unlock(secret: secret)
+            }
+            #expect(try await restored.vaultRecoveryStatus() == .confirmed)
+            for reopen in [false, true] {
+                if reopen { try await restored.open() }
+                let row = try #require(try await restored.dictation(id: id))
+                #expect(row.createdAt == at && row.cleanedText == "Siobhan peregrine" && row.outcome == .inserted)
+                #expect(row.recordingID == nil && row.replacements == [replacement])
+                #expect(try await restored.dictationSummary(id: id)?.fieldGroupID == group)
+                #expect(try await restored.search(.dictation, query: "peregrine") == [id])
+                #expect(try await restored.dictation(id: LocalStore.key(interrupted)) == nil)
+                try await restored.withDatabase { db throws -> Void in
+                    #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation_publication") == 0)
+                    #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM recording") == 0)
+                }
+                await restored.close()
+            }
+            let directory = phase == .publishedPath ? "Audio" : "PendingDictationAudio"
+            let source = fixture.root.appending(path: "\(directory)/\(recording).haloaudio")
+            #expect(files.fileExists(atPath: source.path))
+        }
+
+        @Test func aMissingFileInAnIncludedAudioDirectoryRequiresACompleteCopy() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let secret = try #require(await fixture.keys.recoverySecret())
+            let copied = fixture.support.appending(path: "copied")
+            await store.close()
+            let files = FileManager.default
+            try files.copyItem(at: fixture.root, to: copied)
+            let path = "PendingDictationAudio/\(recording).haloaudio"
+            let missing = copied.appending(path: path)
+            try files.removeItem(at: missing)
+            let restored = LocalStore(root: copied, keys: MemoryKeyStore())
+            await #expect(throws: StoreError.invalidAudio) { try await restored.unlock(secret: secret) }
+            try files.copyItem(at: fixture.root.appending(path: path), to: missing)
+            try await restored.unlock(secret: secret)
+            try await verify(restored, recording: recording)
+            await restored.close()
+        }
+
         enum RecoveryFault: CaseIterable, Sendable {
             case wrongSecret, wrongAudioKey, wrongJournalKey, plaintext, missing
         }
