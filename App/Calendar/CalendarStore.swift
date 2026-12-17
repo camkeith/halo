@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import HaloCore
+import HaloData
 
 /// A calendar the user hid, matched by identifier, or by its account and title after a full sync changed the
 /// identifier (review E12).
@@ -187,6 +188,10 @@ actor CalendarStore {
     }
 
     nonisolated static let graphRecordLimit = 512
+
+    func graphPage(using permit: CalendarGraphReadPermit) throws -> [CalendarGraphInvitation] {
+        try graphPage(in: permit.interval, scope: permit.scope) { try permit.check() }
+    }
 
     /// The caller freezes the authorized history window and supplies a live grant and recovery check for
     /// this exact scope and interval. Retry a dense page with shorter intervals, never a truncated result.

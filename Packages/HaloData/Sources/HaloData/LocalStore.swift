@@ -258,6 +258,7 @@ public actor LocalStore {
     private var journalHandlerReady = false
     /// Parses bodies for the index (add-notes-editor D6). Nil in store unit tests: body writes leave `indexed_at` NULL.
     var noteIndexer: (any NoteIndexing)?
+    let calendarGraphReadGate = CalendarGraphReadGate()
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationOwner: StaticString?
     private var vaultAdmitsJournal = false
@@ -334,6 +335,7 @@ public actor LocalStore {
     }
 
     isolated deinit {
+        calendarGraphReadGate.invalidate()
         if relocationWriterLease != nil { closeStorage() }
     }
 
@@ -383,6 +385,7 @@ public actor LocalStore {
 
     /// Stops the store observations and waits for their queued reads, then closes the library (issue #220).
     private func closeStorageAfterObservations() async {
+        calendarGraphReadGate.invalidate()
         closingPool = true
         if dictationJournalDatabase != nil { await drainVaultJournal() }
         await withGraphPresentationWithdrawal {
@@ -526,6 +529,7 @@ public actor LocalStore {
             guard verified.database == databaseKey, verified.audio == audioKey else { throw StoreError.wrongKey }
             // An interruption here leaves the old envelope active. After the atomic replacement, the new pending
             // key opens the new envelope and can be shown again until the owner confirms it.
+            self.calendarGraphReadGate.invalidate()
             try await keys.saveRecoverySecret(secret)
             try self.writePrivate(replacement, to: self.recoveryURL)
             return RecoverySecret.text(from: secret)

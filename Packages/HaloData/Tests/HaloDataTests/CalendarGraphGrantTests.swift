@@ -61,7 +61,11 @@ import Testing
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let original = try await initial.grantCalendarGraphAccess(scopes: [work], endingAt: date, calendar: .current)
         let page = DateInterval(start: date.addingTimeInterval(-60), end: date)
+        let oldPermit = try await initial.admitCalendarGraphPage(
+            revision: original.revision, scope: work, interval: page)
+        try oldPermit.check()
         await initial.close()
+        #expect(throws: CalendarGraphGrantError.notGranted) { try oldPermit.check() }
 
         let store = LocalStore(root: fixture.root, keys: fixture.keys, requiresNotesRecovery: true)
         try await store.open()
@@ -79,10 +83,13 @@ import Testing
         await #expect(throws: CalendarGraphGrantError.notGranted) {
             try await store.admitCalendarGraphPage(revision: original.revision, scope: work, interval: page)
         }
+        let permit = try await store.admitCalendarGraphPage(revision: replacement.revision, scope: work, interval: page)
         await #expect(throws: StoreError.conflict) {
             try await store.revokeCalendarGraphAccess(revision: original.revision)
         }
-        try await store.admitCalendarGraphPage(revision: replacement.revision, scope: work, interval: page)
+        try permit.check()
+        #expect(try await store.revokeCalendarGraphAccess(revision: replacement.revision))
+        #expect(throws: CalendarGraphGrantError.notGranted) { try permit.check() }
     }
 
     @Test func populatedV29UpgradeStartsWithoutConsentAndPreservesExistingData() async throws {

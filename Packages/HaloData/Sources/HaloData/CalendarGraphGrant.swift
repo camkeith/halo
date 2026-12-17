@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import HaloCore
+import Synchronization
 
 /// Consent for this set of calendars and one frozen history window in the encrypted library.
 public struct CalendarGraphGrant: Equatable, Sendable {
@@ -36,6 +37,29 @@ public struct CalendarGraphGrant: Equatable, Sendable {
 public enum CalendarGraphGrantError: Error, Equatable, Sendable {
     case invalidSelection
     case notGranted
+}
+
+/// The broker can check an admitted page between EventKit reads on its own queue.
+public struct CalendarGraphReadPermit: Sendable {
+    public let scope: CalendarGraphScope
+    public let interval: DateInterval
+    fileprivate let gate: CalendarGraphReadGate
+    fileprivate let generation: UUID
+
+    public func check() throws {
+        try Task.checkCancellation()
+        guard gate.current == generation else { throw CalendarGraphGrantError.notGranted }
+    }
+}
+
+final class CalendarGraphReadGate: Sendable {
+    private let value = Mutex(UUID())
+
+    var current: UUID { value.withLock { $0 } }
+
+    func invalidate() {
+        value.withLock { $0 = UUID() }
+    }
 }
 
 extension LocalStore {
@@ -76,26 +100,42 @@ extension LocalStore {
     }
 
     /// Validate a page against the recovery confirmation and grant in the same encrypted read.
-    public func admitCalendarGraphPage(revision: UUID, scope: CalendarGraphScope, interval: DateInterval) async throws {
-        try await readForNotesWrite { db in
-            guard let grant = try CalendarGraphGrant.read(db), grant.revision == revision,
-                grant.scopes.contains(scope), interval.start >= grant.interval.start,
-                interval.end <= grant.interval.end, interval.duration > 0
-            else { throw CalendarGraphGrantError.notGranted }
+    @discardableResult public func admitCalendarGraphPage(
+        revision: UUID, scope: CalendarGraphScope, interval: DateInterval
+    ) async throws -> CalendarGraphReadPermit {
+        try await exclusive {
+            try await self.readForNotesWrite { db in
+                guard let grant = try CalendarGraphGrant.read(db), grant.revision == revision,
+                    grant.scopes.contains(scope), interval.start >= grant.interval.start,
+                    interval.end <= grant.interval.end, interval.duration > 0
+                else { throw CalendarGraphGrantError.notGranted }
+            }
+            try Task.checkCancellation()
+            return CalendarGraphReadPermit(
+                scope: scope, interval: interval, gate: self.calendarGraphReadGate,
+                generation: self.calendarGraphReadGate.current)
         }
     }
 
     /// An unlocked library can revoke consent even if recovery verification is pending.
     @discardableResult public func revokeCalendarGraphAccess(revision: UUID) async throws -> Bool {
-        try await exclusiveWithGraphWithdrawal {
-            let removed = try await self.write { db in
-                guard let current = try CalendarGraphGrant.read(db) else { return false }
-                guard current.revision == revision else { throw StoreError.conflict }
-                try db.execute(sql: "DELETE FROM calendar_graph_grant WHERE id = 1")
-                return true
+        try await exclusive {
+            guard let current = try await self.read(CalendarGraphGrant.read) else {
+                try await self.requireFullTruncate()
+                return false
             }
-            try await self.requireFullTruncate()
-            return removed
+            guard current.revision == revision else { throw StoreError.conflict }
+            self.calendarGraphReadGate.invalidate()
+            try await self.withGraphPresentationWithdrawal {
+                try await self.write { db in
+                    try db.execute(
+                        sql: "DELETE FROM calendar_graph_grant WHERE id = 1 AND revision = ?",
+                        arguments: [revision.uuidString])
+                    guard db.changesCount == 1 else { throw StoreError.conflict }
+                }
+                try await self.requireFullTruncate()
+            }
+            return true
         }
     }
 }

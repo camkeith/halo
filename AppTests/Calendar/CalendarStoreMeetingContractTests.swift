@@ -1,5 +1,7 @@
+import Dispatch
 import Foundation
 import HaloCore
+import HaloData
 import Testing
 
 @testable import Halo
@@ -224,6 +226,32 @@ import Testing
             try await store.graphPage(in: interval, scope: scope) {}
         }
         #expect(backend.counters.withLock { $0.graphInvitationReads == 2 })
+    }
+
+    @MainActor @Test func durableRevocationStopsAnAdmittedProviderPage() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let library = fixture.store
+        let grant = try await library.grantCalendarGraphAccess(
+            scopes: [scope], endingAt: interval.end, calendar: .current)
+        let permit = try await library.admitCalendarGraphPage(
+            revision: grant.revision, scope: scope, interval: interval)
+        let backend = FakeCalendarBackend()
+        backend.database.add(invitation("first"), invitation("second"))
+        let resume = DispatchSemaphore(value: 0)
+        defer { resume.signal() }
+        backend.counters.withLock { $0.afterGraphInvitation = { _ = resume.wait(timeout: .now() + .seconds(10)) } }
+        let store = CalendarStore(backend: backend)
+        let read = Task { try await store.graphPage(using: permit) }
+        defer { read.cancel() }
+        try await waitUntil { backend.counters.withLock { $0.graphInvitationReads == 1 } }
+        try #require(backend.counters.withLock { $0.graphInvitationReads == 1 })
+        #expect(try await library.revokeCalendarGraphAccess(revision: grant.revision))
+        backend.counters.withLock { $0.afterGraphInvitation = nil }
+        resume.signal()
+        await #expect(throws: CalendarGraphGrantError.notGranted) { try await read.value }
+        #expect(backend.counters.withLock { $0.graphInvitationReads == 1 })
+        #expect(try await library.calendarGraphGrant() == nil)
     }
 
     @Test func cancellationStopsGraphReads() async {
