@@ -145,3 +145,6 @@ Before generation starts, Ask records the meeting generations admitted by the pr
 
 ### Direct Ask citation writes (v19-ask-meeting-citation-writes)
 Every saved meeting citation binds its reply to the cited generation inside the write transaction. A missing or superseded source clears the excerpt and generated words. An erased reply also rejects a raw write that would bring back nonempty text. When the erasure observation closes, Ask clears in-memory generated answers and reattaches the observation on the next admission.
+
+### Context retrieval (v20-context-retrieval)
+The Ask-enabled migration adds empty tables for dated chunks, source spans, current vectors, and pending work. Full-text entries use FTS5 secure deletion in the same SQLCipher database. The migration runs in one transaction and leaves existing notes, meetings, and Ask replies in place. Source lifecycle hooks and backfill must be wired before the app stores passages or serves results. To roll back behavior, disable the retrieval worker and readers. To downgrade the database schema, restore an encrypted backup taken before the upgrade.

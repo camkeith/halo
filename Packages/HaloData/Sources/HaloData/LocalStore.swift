@@ -2178,6 +2178,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let retrieval = try migrationSQL(name: "v20-context-retrieval")
         let askMeetingWrites = try migrationSQL(name: "v19-ask-meeting-citation-writes")
         let askMeetingLineage = try migrationSQL(name: "v18-ask-meeting-lineage")
         let askMeetingSources = try migrationSQL(name: "v17-ask-meeting-sources")
@@ -2199,6 +2200,7 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let retrievalDigest = SHA256.hash(data: Data(retrieval.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingWritesDigest = SHA256.hash(data: Data(askMeetingWrites.utf8)).map { String(format: "%02x", $0) }
             .joined()
         let lineageDigest = SHA256.hash(data: Data(askMeetingLineage.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2218,6 +2220,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            retrievalDigest == "07ba3a86ec318bd32300dc0b87084ec940d1c4598462e94678d3495d357ff385",
             meetingWritesDigest == "c12d5144a42dd6fa8dee9d51c7a75c4dd0ddeb8edbbcc7f32c31e344a7b4f074",
             lineageDigest == "07cc141ea0e054ebb233598e4992cbe4674cd85ed800800170a8fb6d53f5c2d7",
             askSourcesDigest == "a9661e060adbd52fa953482c910a32f48f6e7dfda37b082554525b5a165e045a",
@@ -2346,6 +2349,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v19-ask-meeting-citation-writes") { db in
                 try db.execute(sql: askMeetingWrites)
+            }
+            migrator.registerMigration("v20-context-retrieval") { db in
+                try db.execute(sql: retrieval)
             }
         }
         return migrator
