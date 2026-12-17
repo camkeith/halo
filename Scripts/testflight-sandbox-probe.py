@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Run a local Apple Development-signed sandbox comparison. No permissions are requested."""
 
+import argparse
 import json
 import plistlib
 import re
@@ -104,6 +105,12 @@ def compare(root, app, peer, entitlements, role):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--require-fixture-insertion", action="store_true",
+        help="Fail unless the separate synthetic text fixture receives the sample in both variants.",
+    )
+    args = parser.parse_args()
     identity = signing_identity()
     with tempfile.TemporaryDirectory(prefix="halo-testflight-probe-") as temporary:
         root = Path(temporary).resolve()
@@ -119,6 +126,10 @@ def main():
         print(json.dumps(results, indent=2, sort_keys=True))
         if not results["control"]["outside_scratch_write"] or results["sandbox"]["outside_scratch_write"]:
             raise RuntimeError("The scratch write did not distinguish the control and sandbox.")
+        if args.require_fixture_insertion:
+            for role, receipt in results.items():
+                if receipt.get("fixture_received_sample") is not True:
+                    raise RuntimeError(f"The text fixture did not receive the sample from the {role} probe.")
 
 
 if __name__ == "__main__":
