@@ -1174,8 +1174,10 @@ public actor LocalStore {
     func purgeNoteVersions(noteID: String) async throws {
         try await exclusive {
             try await self.write { db in
+                try GraphLifecycle.removeNote(db, id: noteID, keepingCurrent: false)
                 try db.execute(sql: "DELETE FROM note_version WHERE note_id = ?", arguments: [noteID])
             }
+            try await self.requireFullTruncate()
         }
     }
 

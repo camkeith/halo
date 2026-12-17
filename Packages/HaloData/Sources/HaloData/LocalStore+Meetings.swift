@@ -303,18 +303,22 @@ extension LocalStore {
                         WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
                         """, arguments: [id])
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                var erasedGraph = false
                 for track in MeetingTrack.allCases {
                     guard let transcript = tracks[track] else { continue }
                     let drafts = transcript.segments.map {
                         MeetingSegmentDraft(
                             startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
                     }
-                    try Self.replaceTrackSegments(
+                    if try Self.replaceTrackSegments(
                         db, meetingID: id, track: track, drafts: drafts, engine: transcript.engine.rawValue,
                         ms: transcript.decodeMilliseconds, redactionGeneration: redactionGeneration)
+                    {
+                        erasedGraph = true
+                    }
                 }
-                let erased = try indexed && !Self.hasMeetingChunks(db, id)
-                return (try Self.audioDue(db, meetingID: id, at: stamp), erased)
+                let erasedIndex = try indexed && !Self.hasMeetingChunks(db, id)
+                return (try Self.audioDue(db, meetingID: id, at: stamp), erasedIndex || erasedGraph)
             }
             if erased { try await self.requireFullTruncate() }
             if due {
@@ -339,10 +343,10 @@ extension LocalStore {
             let erased = try await self.write { db in
                 let indexed = try Self.hasMeetingChunks(db, meetingID)
                 try Self.checkMeetingRedaction(db, meeting: meetingID, generation: redactionGeneration)
-                try Self.replaceTrackSegments(
+                let erasedGraph = try Self.replaceTrackSegments(
                     db, meetingID: meetingID, track: track, drafts: segments, engine: engine, ms: ms,
                     redactionGeneration: redactionGeneration)
-                return try indexed && !Self.hasMeetingChunks(db, meetingID)
+                return try erasedGraph || (indexed && !Self.hasMeetingChunks(db, meetingID))
             }
             if erased { try await self.requireFullTruncate() }
         }
@@ -357,7 +361,7 @@ extension LocalStore {
     private static func replaceTrackSegments(
         _ db: Database, meetingID: String, track: MeetingTrack, drafts: [MeetingSegmentDraft], engine: String, ms: Int,
         redactionGeneration: Int
-    ) throws {
+    ) throws -> Bool {
         let segments = try captionsOutsideRedactions(
             db, meeting: meetingID, generation: redactionGeneration, drafts: drafts)
         let inPerson = try Self.inPerson(db, meetingID: meetingID)
@@ -386,7 +390,9 @@ extension LocalStore {
                     && (row["taint"] as String) == segmentTaint(segment).rawValue
                     && (row["text"] as String).utf8.elementsEqual(segment.text.utf8)
             }
+        var erasedGraph = false
         if !unchanged {
+            erasedGraph = try GraphLifecycle.removeMeeting(db, id: meetingID, track: track.rawValue)
             if try db.columns(in: "meeting").contains(where: { $0.name == "retrieval_revision" }) {
                 try db.execute(
                     sql: "UPDATE meeting SET retrieval_revision = retrieval_revision + 1 WHERE id = ?",
@@ -405,6 +411,7 @@ extension LocalStore {
         try db.execute(
             sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
             arguments: [engine, ms, meetingID])
+        return erasedGraph
     }
 
     // MARK: Journaled fields

@@ -180,6 +180,7 @@ extension LocalStore {
         _ db: Database, meeting: String, span: Range<Int>, replacements: [RedactionReplacement]
     ) throws {
         let arguments: StatementArguments = [meeting, span.upperBound, span.lowerBound]
+        try GraphLifecycle.redactMeeting(db, id: meeting, span: span)
         try db.execute(
             sql: "UPDATE meeting SET redaction_generation = redaction_generation + 1 WHERE id = ?",
             arguments: [meeting])

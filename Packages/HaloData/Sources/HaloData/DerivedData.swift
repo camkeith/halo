@@ -20,6 +20,7 @@ struct JournalDerivedData: DerivedDataHandler {
     let kind = "journal"
 
     func apply(event: DerivedDataEvent, noteID: String, db: Database) throws {
+        try GraphLifecycle.removeNote(db, id: noteID, keepingCurrent: event == .removeHistory)
         switch event {
         case .purge:
             try db.execute(sql: "DELETE FROM note_version WHERE note_id = ?", arguments: [noteID])

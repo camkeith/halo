@@ -139,7 +139,7 @@ enum NoteGraph {
     // MARK: Edges
 
     /// Other producers share layer A and may also use a note as an endpoint.
-    private static let authoredLink = """
+    static let authoredLink = """
         edge.layer = 'A' AND edge.src_key GLOB 'note:?*'
           AND (edge.type IN ('LINKS_TO', 'EMBEDS') OR edge.type GLOB 'PROPERTY:?*')
         """
@@ -377,7 +377,6 @@ enum NoteGraph {
     /// edge. `noteID` limits it to that note's edges; nil covers the library (after thinning).
     static func dropStaleEvidence(_ db: Database, noteID: String?) throws {
         let touched = try noteID.map { try referencedAttachments(db, noteID: $0) }
-        let scope = noteID == nil ? "" : "AND edge_id IN (SELECT id FROM edge WHERE src_key = :source)"
         let edgeScope = noteID == nil ? "" : "AND src_key = :source"
         let arguments: StatementArguments = noteID.map { ["source": noteKey($0)] } ?? [:]
         try db.execute(
@@ -385,13 +384,13 @@ enum NoteGraph {
                 DELETE FROM edge_evidence
                 WHERE episode_kind = 'note_version'
                   AND NOT EXISTS (SELECT 1 FROM note_version WHERE note_version.id = edge_evidence.episode_id)
-                  \(scope)
+                  AND edge_id IN (SELECT id FROM edge WHERE \(authoredLink) \(edgeScope))
                 """,
             arguments: arguments)
         try db.execute(
             sql: """
                 DELETE FROM edge
-                WHERE layer = 'A' AND expired_at IS NOT NULL
+                WHERE \(authoredLink) AND expired_at IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM edge_evidence WHERE edge_evidence.edge_id = edge.id)
                   \(edgeScope)
                 """,
@@ -503,9 +502,10 @@ enum NoteGraph {
     static func purge(_ db: Database, noteID: String) throws {
         let node = noteKey(noteID)
         try db.execute(
-            sql: "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edge WHERE src_key = ?)",
+            sql:
+                "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edge WHERE src_key = ? AND \(authoredLink))",
             arguments: [node])
-        try db.execute(sql: "DELETE FROM edge WHERE src_key = ?", arguments: [node])
+        try db.execute(sql: "DELETE FROM edge WHERE src_key = ? AND \(authoredLink)", arguments: [node])
         for id in try String.fetchAll(db, sql: "SELECT id FROM attachment WHERE note_id = ?", arguments: [noteID]) {
             try deleteAttachmentRow(db, id: id)
         }
@@ -518,10 +518,14 @@ enum NoteGraph {
         try pruneTags(db)
     }
 
-    /// Points every edge into `node` at a ghost built from the edge's stored link text, then deletes the node.
+    /// Points authored links at a ghost built from their stored link text, then deletes the node.
     private static func orphan(_ db: Database, node: String) throws {
+        try GraphLifecycle.removeNoteEndpoint(db, key: node)
         let incoming = try Row.fetchAll(
-            db, sql: "SELECT id, dst_text, dst_text_key, recorded_at FROM edge WHERE dst_key = ?", arguments: [node])
+            db,
+            sql: """
+                SELECT id, dst_text, dst_text_key, recorded_at FROM edge WHERE dst_key = ? AND \(authoredLink)
+                """, arguments: [node])
         for row in incoming {
             let id: String = row["id"]
             let text: String = row["dst_text"] ?? ""

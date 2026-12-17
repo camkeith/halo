@@ -30,10 +30,13 @@ enum HistoryThinning {
         let cutoff30 = StoreTime.string(from: date.addingTimeInterval(-30 * day))
         let before = try count(db, "SELECT COUNT(*) FROM note_version")
         // Arguments: young cutoff, hourly cutoff, daily cutoff, pin instant.
-        try db.execute(sql: horizonDeleteSQL, arguments: [cutoff24, cutoff30, cutoff30, instant])
+        let horizonArguments: StatementArguments = [cutoff24, cutoff30, cutoff30, instant]
+        try GraphLifecycle.removeNoteVersions(db, matching: horizonVictimsSQL, arguments: horizonArguments)
+        try db.execute(sql: "DELETE FROM note_version WHERE id IN (\(horizonVictimsSQL))", arguments: horizonArguments)
         var dropped = before - (try count(db, "SELECT COUNT(*) FROM note_version"))
         while try referencedBytes(db) > capBytes {
             guard let victim = try String.fetchOne(db, sql: victimSQL, arguments: [instant]) else { break }
+            try GraphLifecycle.removeNoteVersions(db, matching: "SELECT ?", arguments: [victim])
             try db.execute(sql: "DELETE FROM note_version WHERE id = ?", arguments: [victim])
             dropped += 1
         }
@@ -76,8 +79,8 @@ enum HistoryThinning {
         return try SectionManifest.body(db, versionID: versionID)
     }
 
-    private static let horizonDeleteSQL = """
-        DELETE FROM note_version
+    private static let horizonVictimsSQL = """
+        SELECT id FROM note_version
         WHERE NOT (
           id IN (SELECT current_version_id FROM note WHERE current_version_id IS NOT NULL)
           OR created_at > ?
