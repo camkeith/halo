@@ -65,7 +65,7 @@ public struct GraphNeighbor: Equatable, Sendable {
         case scheduledFor = "SCHEDULED_FOR"
         case reportsTo = "REPORTS_TO"
 
-        fileprivate init?(stored: String) {
+        init?(stored: String) {
             self.init(rawValue: stored.hasPrefix("PROPERTY:") ? "PROPERTY" : stored)
         }
     }
@@ -129,7 +129,7 @@ extension LocalStore {
     }
 }
 
-private enum GraphNeighborReader {
+enum GraphNeighborReader {
     struct Position: Sendable {
         let edge: String
         /// Nil when the edge was returned or has no remaining evidence.

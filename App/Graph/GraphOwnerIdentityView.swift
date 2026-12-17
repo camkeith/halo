@@ -50,6 +50,9 @@ struct GraphOwnerIdentityView: View {
                         Button("Rename…") {
                             rename = GraphIdentityNameEdit(kind: identity.kind, existing: identity)
                         }
+                        GraphOwnerTimelineView(store: store, identityID: identity.id) { route in
+                            library.state.open(route)
+                        }
                     }
                     .padding(HaloTokens.Spacing.xl2)
                     .frame(maxWidth: .infinity, alignment: .leading)
