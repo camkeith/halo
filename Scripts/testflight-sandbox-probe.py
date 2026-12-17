@@ -2,6 +2,7 @@
 """Run a local Apple Development-signed sandbox comparison. No permissions are requested."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import plistlib
 import re
@@ -77,29 +78,51 @@ def events(path):
             continue
 
 
-def wait_for_event(path, event, deadline):
+def wait_for_event(path, event, deadline, earliest_uptime=None):
     while time.monotonic() < deadline:
         for record in events(path):
-            if record.get("event") == event:
+            if record.get("event") != event:
+                continue
+            if earliest_uptime is None or record.get("uptime", -1) >= earliest_uptime:
                 return record
         time.sleep(0.05)
     return None
 
 
-def compare(root, app, peer, entitlements, role):
+def compare(root, app, peer, entitlements, role, physical=False):
     peer_log = root / f"{role}-peer.jsonl"
     launch(peer, peer_log, "peer")
     ready = wait_for_event(peer_log, "ready", time.monotonic() + 8)
     if ready is None:
         raise RuntimeError("The local synthetic text fixture did not launch.")
     output = root / f"{role}.jsonl"
-    launch(app, output, "probe", str(ready["pid"]), str(root / f"{role}-outside-test"), wait=True)
-    receipts = list(events(output))
+    probe_args = ("probe", str(ready["pid"]), str(root / f"{role}-outside-test"))
+    if physical:
+        output.touch()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            running = executor.submit(launch, app, output, *probe_args, "physical", wait=True)
+            while not running.done():
+                shortcut = wait_for_event(output, "physical_hotkey_ready", time.monotonic() + 0.1)
+                if shortcut is not None:
+                    print(
+                        f'For the {role} probe, keep Halo Sandbox Test frontmost and press '
+                        f'{shortcut["chord"]} within {shortcut["timeout_seconds"]:g} seconds '
+                        f'(US keyboard position).',
+                        file=sys.stderr, flush=True,
+                    )
+                    break
+            running.result()
+    else:
+        launch(app, output, *probe_args, wait=True)
+    receipts = [record for record in events(output) if "event" not in record]
     if len(receipts) != 1:
         raise RuntimeError(f"The {role} probe did not return exactly one result.")
     receipt = receipts[0]
     elapsed = receipt.pop("uptime") - ready["uptime"]
-    received = wait_for_event(peer_log, "sample_received", time.monotonic() + 1) is not None
+    callback_uptime = receipt.get("physical_hotkey_callback_uptime")
+    received = (not physical or callback_uptime is not None) and wait_for_event(
+        peer_log, "sample_received", time.monotonic() + 1, earliest_uptime=callback_uptime,
+    ) is not None
     return {"signed_entitlements": entitlements, "fixture_received_sample": received,
             "fixture_elapsed_at_lookup_seconds": round(elapsed, 3), **receipt}
 
@@ -109,6 +132,10 @@ def main():
     parser.add_argument(
         "--require-fixture-insertion", action="store_true",
         help="Fail unless the separate synthetic text fixture receives the sample in both variants.",
+    )
+    parser.add_argument(
+        "--require-physical-hotkey-insertion", action="store_true",
+        help="Wait for a physical shortcut press and require callback delivery and fixture insertion in both variants.",
     )
     args = parser.parse_args()
     identity = signing_identity()
@@ -122,12 +149,14 @@ def main():
         results = {}
         for role, sandbox in (("control", False), ("sandbox", True)):
             app, signed = build_app(root, binary, identity, role, sandbox)
-            results[role] = compare(root, app, peer, signed, role)
+            results[role] = compare(root, app, peer, signed, role, physical=args.require_physical_hotkey_insertion)
         print(json.dumps(results, indent=2, sort_keys=True))
         if not results["control"]["outside_scratch_write"] or results["sandbox"]["outside_scratch_write"]:
             raise RuntimeError("The scratch write did not distinguish the control and sandbox.")
-        if args.require_fixture_insertion:
-            for role, receipt in results.items():
+        for role, receipt in results.items():
+            if args.require_physical_hotkey_insertion and receipt.get("physical_hotkey_delivered") is not True:
+                raise RuntimeError(f"The Carbon handler did not receive the physical shortcut in the {role} probe.")
+            if args.require_fixture_insertion or args.require_physical_hotkey_insertion:
                 if receipt.get("fixture_received_sample") is not True:
                     raise RuntimeError(f"The text fixture did not receive the sample from the {role} probe.")
 
