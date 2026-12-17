@@ -81,19 +81,36 @@ extension LocalStore {
         }
     #endif
 
+    /// A nil job means the ordinary store already committed on its primary writer. Capture
+    /// this journal's identity so a delayed task cannot publish across a close and reopen.
+    public func historyPublication(id: String) -> (@Sendable () async throws -> Bool)? {
+        guard let journal = dictationJournalDatabase else { return nil }
+        return { try await self.publishDictation(id: id, expected: journal) }
+    }
+
     /// Acquire the primary gate first. Only the claim uses the journal FIFO, so a different
     /// session can begin even while the primary commit or checkpoint is blocked.
-    func publishDictation(id: String) async throws {
+    @discardableResult func publishDictation(
+        id: String, expected: DictationJournalDatabase? = nil
+    ) async throws -> Bool {
         try await exclusive {
-            guard let journal = self.dictationJournalDatabase else { throw StoreError.notOpen }
+            guard let journal = self.dictationJournalDatabase, expected == nil || journal === expected else {
+                throw StoreError.notOpen
+            }
             let snapshot = try await self.journalExclusive("claim") {
                 let snapshot = try await journal.read { try JournalSnapshot($0, id: id, reopening: false) }
                 if snapshot != nil { self.publishingDictations.insert(id) }
                 return snapshot
             }
-            guard snapshot != nil || self.publishingDictations.contains(id) else { return }
-            try await self.transfer(snapshot, id: id, journal: journal)
-            self.publishingDictations.remove(id)
+            if snapshot != nil || self.publishingDictations.contains(id) {
+                try await self.transfer(snapshot, id: id, journal: journal)
+                self.publishingDictations.remove(id)
+            }
+            return try await self.read { db in
+                try String.fetchOne(
+                    db, sql: "SELECT id FROM dictation WHERE id = ? AND state != 'recording' AND trashed_at IS NULL",
+                    arguments: [id]) != nil
+            }
         }
     }
 
@@ -123,12 +140,20 @@ extension LocalStore {
             #if DEBUG
                 try probe?(.afterCommit)
             #endif
-            try await journal.write { db in
-                try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id])
-                guard db.changesCount == 1 else { throw StoreError.invalidJournal }
-                #if DEBUG
-                    try probe?(.beforeRetirement)
-                #endif
+            func retire() async throws {
+                try await journal.write { db in
+                    try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id])
+                    guard db.changesCount == 1 else { throw StoreError.invalidJournal }
+                    #if DEBUG
+                        try probe?(.beforeRetirement)
+                    #endif
+                }
+            }
+            if dictationJournalDatabase === journal {
+                try await journalExclusive("retire", retire)
+            } else {
+                // Startup has exclusive access and has not yet admitted any journal callers.
+                try await retire()
             }
             #if DEBUG
                 try probe?(.afterRetirement)

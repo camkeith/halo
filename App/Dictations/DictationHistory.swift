@@ -11,13 +11,12 @@ protocol DictationHistoryStore: Sendable {
         id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
         expiresAt: Date?, audioExpiresAt: Date?, timeZone: TimeZone) async throws
     func appendJournal(id: UUID, samples: [Float]) async throws
-    func finishDictationJournal(id: UUID, text: DictationTextFields) async throws
+    func finishDictationJournal(id: UUID, text: DictationTextFields, discardAudio: Bool) async throws
     func markUntranscribed(id: UUID) async throws
-    func dictation(id: String) async throws -> DictationRecord?
-    func readSamples(recordingID: String) async throws -> [Float]
+    func historyDictation(id: String, verifyingRetryAudio: Bool) async throws -> DictationRecord?
+    func historyPublication(id: String) async -> (@Sendable () async throws -> Bool)?
     func discardDictation(id: UUID) async throws
     func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID?) async throws
-    func runRetention(at instant: Date) async throws
 }
 
 extension LocalStore: DictationHistoryStore {}
@@ -76,6 +75,7 @@ actor DictationHistory {
     /// Mirrors `store != nil` for `isKeeping` on the main actor.
     private let attached = Mutex(false)
     private var store: (any DictationHistoryStore)?
+    private var attachment = UUID()
     private var sessions: [UUID: Session] = [:]
     private var subscribers: [UUID: AsyncStream<DictationHistoryChange>.Continuation] = [:]
 
@@ -117,6 +117,7 @@ actor DictationHistory {
     /// The open library, or nil when it is closed or locked. Sessions that began without a store stay dropped.
     func attach(_ store: (any DictationHistoryStore)?) {
         self.store = store
+        attachment = UUID()
         attached.withLock { $0 = store != nil }
     }
 
@@ -129,7 +130,7 @@ actor DictationHistory {
     func hasCommittedTranscript(session: UUID) async -> Bool {
         await flush()
         guard !Task.isCancelled, let store,
-            let record = try? await store.dictation(id: Self.key(session))
+            let record = try? await store.historyDictation(id: Self.key(session), verifyingRetryAudio: false)
         else { return false }
         return record.state == .done
     }
@@ -139,12 +140,8 @@ actor DictationHistory {
         guard await isKeeping, !Task.isCancelled else { return false }
         // The controller enqueues the terminal journal event before it publishes the settled signal.
         await flush()
-        guard !Task.isCancelled, let store, let record = try? await store.dictation(id: Self.key(session)),
-            record.state == .untranscribed, record.hasAudio, !record.audioUnreadable,
-            let recordingID = record.recordingID,
-            let samples = try? await store.readSamples(recordingID: recordingID)
-        else { return false }
-        return !samples.isEmpty
+        guard !Task.isCancelled, let store else { return false }
+        return (try? await store.historyDictation(id: Self.key(session), verifyingRetryAudio: true)) != nil
     }
 
     /// The changes from now on, in order, until the stream is dropped.
@@ -210,9 +207,12 @@ actor DictationHistory {
         case .settled(let id, let outcome, let group):
             await settle(id, outcome: outcome, fieldGroupID: group)
         case .untranscribed(let id):
+            // Don't keep still allows a failed transcription its 24-hour recovery window.
             guard sessions.removeValue(forKey: id) != nil, let store else { return }
+            let current = attachment
+            let job = await store.historyPublication(id: Self.key(id))
             if await run("history journal failed", { try await store.markUntranscribed(id: id) }) {
-                post(.changed(id: Self.key(id)))
+                publish(id, job: job, attachment: current)
             }
         case .discarded(let id):
             await discard(id, reason: "ended")
@@ -263,16 +263,29 @@ actor DictationHistory {
             replacements: Self.stored(text.replacements), speechMilliseconds: transcript.speechMilliseconds,
             wordCount: SpeakingWords.count(transcript.text, language: transcript.language))
         do {
-            try await store.finishDictationJournal(id: id, text: fields)
+            try await store.finishDictationJournal(id: id, text: fields, discardAudio: session.windows.untilTranscribed)
         } catch {
             HaloLog.app.notice("history journal failed reason=\(Self.reason(error), privacy: .public)")
             // The bar may already have said "Saved to Dictations"; say that it was not (QA RES-2).
             post(.notSaved(id: Self.key(id), diskFull: StoreError.isDiskFull(error)))
             return
         }
-        // "Until transcribed": the audio's window ended when the dictation began, so the sweep shreds it now.
-        if session.windows.untilTranscribed {
-            _ = await run("retention failed", { try await store.runRetention(at: Date()) })
+    }
+
+    /// Independent journal commits satisfy the History barrier immediately. The subscriber
+    /// change follows primary publication without keeping the next dictation behind Vault.
+    private func publish(_ id: UUID, job: (@Sendable () async throws -> Bool)?, attachment current: UUID) {
+        let key = Self.key(id)
+        guard let job else {
+            if attachment == current { post(.changed(id: key)) }
+            return
+        }
+        Task {
+            do {
+                if try await job(), attachment == current { post(.changed(id: key)) }
+            } catch {
+                HaloLog.app.notice("history journal failed reason=\(Self.reason(error), privacy: .public)")
+            }
         }
     }
 
@@ -290,9 +303,11 @@ actor DictationHistory {
         sessions[id] = nil
         guard let store else { return }
         let code = Self.outcomeCode(outcome)
+        let current = attachment
+        let job = await store.historyPublication(id: Self.key(id))
         _ = await run(
             "history journal failed", { try await store.setDictationOutcome(id: id, code, fieldGroupID: fieldGroupID) })
-        post(.changed(id: Self.key(id)))
+        publish(id, job: job, attachment: current)
     }
 
     private func discard(_ id: UUID, reason: String) async {

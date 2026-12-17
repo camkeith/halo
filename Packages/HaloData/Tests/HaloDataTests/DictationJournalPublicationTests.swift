@@ -36,7 +36,7 @@
             return recording
         }
 
-        private func verify(_ store: LocalStore, recording: String) async throws {
+        private func verify(_ store: LocalStore, recording: String, pending: Int = 0) async throws {
             let row = try #require(try await store.dictation(id: id))
             #expect(row.id == id && row.recordingID == recording && row.createdAt == at)
             #expect(row.state == .done && row.outcome == .inserted && !row.recovered)
@@ -57,9 +57,60 @@
             let journal = try #require(await store.dictationJournalDatabase)
             try await journal.read { db throws -> Void in
                 for table in ["dictation", "recording", "dictation_replacement"] {
-                    #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") == 0)
+                    let expected = table == "dictation" ? pending : 0
+                    #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") == expected)
                 }
             }
+        }
+
+        @Test func committedDeletionHidesRetainedJournalCopyAndOldJobCannotCrossReopen() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            _ = try await stage(store)
+            let job = try #require(await store.historyPublication(id: id))
+            await store.observePublication { if $0 == .afterCommit { throw StoreError.diskFull } }
+            await #expect(throws: StoreError.diskFull) { try await job() }
+            try await store.deleteDictation(id: id)
+            #expect(try await store.historyDictation(id: id, verifyingRetryAudio: false) == nil)
+            await store.observePublication(nil)
+            await store.close()
+            try await store.openJournalFixture()
+            await #expect(throws: StoreError.notOpen) { try await job() }
+            #expect(try await store.historyDictation(id: id, verifyingRetryAudio: false) == nil)
+            await store.close()
+        }
+
+        @Test func exportFencesSettledSessionsAndInvalidatesSubsequentPromotion() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let pending = UUID()
+            try await beginJournal(store, id: pending)
+            try await store.finishDictationJournal(id: pending, text: textFields("pending"))
+            try await store.prepareVaultDictationExport()
+            try await verify(store, recording: recording, pending: 1)
+            let generation = try await store.vaultExportGeneration()
+            #expect(try await store.vaultDictationExportExpiry(at: at) != nil)
+            let page = try await store.vaultDictationExportPage(at: at)
+            #expect(page.map(\.id) == [id] && page.first?.text == "Siobhan peregrine")
+            try await store.setDictationOutcome(id: pending, .inserted)
+            try await store.publishDictation(id: LocalStore.key(pending))
+            await #expect(throws: VaultExportError.invalidated) {
+                try await store.publishVaultExport(generation: generation) { Issue.record("Published stale bytes") }
+            }
+            let thread = AskThread.start(text: "what did I say", lookIn: askScope(), at: at)
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: at)
+            let reply = try await store.beginReply(versionID: version.id, at: at)
+            let source = AskSourceRecord(number: 1, kind: "dictation", itemID: id, excerpt: page.first?.text)
+            try await store.finishReply(
+                id: reply, state: .done, text: "[1]", modelID: nil, durationMs: 1,
+                sources: [source], at: at)
+            let details = try await store.replyDetails(conversationID: thread.id)
+            #expect(details[version.id]?.sources.first?.excerpt == "Siobhan peregrine")
+            await store.close()
         }
 
         @Test func retryAndDiscardPublishedSession() async throws {

@@ -1874,8 +1874,8 @@ public actor LocalStore {
         return id
     }
 
-    func readSamplesNow(recordingID: String) async throws -> [Float] {
-        try await withRecordingFile(recordingID: recordingID) { url, fileKey, context in
+    func readSamplesNow(recordingID: String, journal: DictationJournalDatabase? = nil) async throws -> [Float] {
+        try await withRecordingFile(recordingID: recordingID, journal: journal) { url, fileKey, context in
             try AudioFile.readSamples(from: url, fileKey: fileKey, context: context)
         }
     }
@@ -1883,10 +1883,11 @@ public actor LocalStore {
     /// Runs `body` with the recording's file, its unwrapped file key, whose bytes are reset afterwards, and the read
     /// context its subject needs (a meeting track's 16-bit frames, add-meeting-capture D6).
     private func withRecordingFile<T>(
-        recordingID: String, _ body: (URL, SymmetricKey, AudioFile.ReadContext) throws -> T
+        recordingID: String, journal: DictationJournalDatabase? = nil,
+        _ body: (URL, SymmetricKey, AudioFile.ReadContext) throws -> T
     ) async throws -> T {
         guard let audioKey else { throw StoreError.notOpen }
-        let row = try await read { db -> (path: String, wrapped: Data, subject: String)? in
+        @Sendable func lookup(_ db: Database) throws -> (path: String, wrapped: Data, subject: String)? {
             guard
                 let fetched = try Row.fetchOne(
                     db, sql: "SELECT relative_path, wrapped_file_key, subject_kind FROM recording WHERE id = ?",
@@ -1896,6 +1897,8 @@ public actor LocalStore {
             let wrapped: Data = fetched["wrapped_file_key"]
             return (path, wrapped, fetched["subject_kind"])
         }
+        let row: (path: String, wrapped: Data, subject: String)?
+        if let journal { row = try await journal.read(lookup) } else { row = try await read(lookup) }
         guard let row else { throw StoreError.invalidAudio }
         var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
         defer { fileKey.resetBytes(in: 0..<fileKey.count) }
@@ -2620,7 +2623,7 @@ public actor LocalStore {
         }
 
         /// Opt in before the first session.
-        func enableIndependentJournalForTesting() async throws {
+        public func enableIndependentJournalForTesting() async throws {
             try await exclusive {
                 let path = self.root.appending(path: DictationJournalDatabase.filename).path
                 guard self.keys is MemoryKeyStore, self.migrationTarget == nil, self.includesAsk,

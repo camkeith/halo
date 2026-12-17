@@ -37,6 +37,7 @@ nonisolated enum VaultExchange {
         let target = try VaultPublication(
             store: store, root: root, visible: selection.folderName, kind: selection.kind)
         try await target.recover(waitForWork: waitForWork)
+        if selection == .everything { try await store.prepareVaultDictationExport() }
         let generation = try await store.vaultExportGeneration()
         let expiresAt = selection == .everything ? try await store.vaultDictationExportExpiry(at: time) : nil
         let staging = try root.makeStaging()

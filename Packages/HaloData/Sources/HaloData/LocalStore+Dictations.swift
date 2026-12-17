@@ -74,9 +74,9 @@ extension LocalStore {
     /// Seals the last frame, moves the file to `Audio/` and stores the text with state `done`, in one durable
     /// commit. A journal with no audio (none captured, or a failed write) keeps the text without audio; after a
     /// failed write its file is unlinked before the commit, so the words have the audio's space.
-    public func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
+    public func finishDictationJournal(id: UUID, text: DictationTextFields, discardAudio: Bool = false) async throws {
         try await journalExclusive("finish") {
-            try await self.finishJournalNow(id: Self.key(id), text: text)
+            try await self.finishJournalNow(id: Self.key(id), text: text, discardAudio: discardAudio)
         }
     }
 
@@ -260,23 +260,80 @@ extension LocalStore {
     /// One dictation with every field, or nil when it does not exist.
     public func dictation(id: String) async throws -> DictationRecord? {
         try await exclusive {
-            try await self.read { db in
-                guard let row = try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
-                else { return nil }
-                let recording = try Row.fetchOne(
-                    db,
-                    sql: """
-                        SELECT id, audio_expires_at, frame_count FROM recording
-                        WHERE subject_kind = 'dictation' AND subject_id = ?
-                        ORDER BY created_at DESC, id DESC LIMIT 1
-                        """,
-                    arguments: [id]
-                ).map {
-                    RecordingInfo(id: $0["id"], audioExpiresAt: $0["audio_expires_at"], frameCount: $0["frame_count"])
+            try await self.read { try Self.dictationRecord($0, id: id) }
+        }
+    }
+
+    private static func dictationRecord(_ db: Database, id: String) throws -> DictationRecord? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
+        else { return nil }
+        let recording = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT id, audio_expires_at, frame_count FROM recording
+                WHERE subject_kind = 'dictation' AND subject_id = ?
+                ORDER BY created_at DESC, id DESC LIMIT 1
+                """,
+            arguments: [id]
+        ).map {
+            RecordingInfo(id: $0["id"], audioExpiresAt: $0["audio_expires_at"], frameCount: $0["frame_count"])
+        }
+        return try Self.record(row, recording: recording, replacements: Self.replacements(db, id: id))
+    }
+
+    /// A History barrier needs the exact session even while Vault holds the primary gate. The
+    /// journal FIFO excludes discard, claim and side retirement. A committed receipt makes the
+    /// library authoritative even if its row was subsequently removed.
+    public func historyDictation(id: String, verifyingRetryAudio: Bool) async throws -> DictationRecord? {
+        if let journal = dictationJournalDatabase {
+            return try await journalExclusive("historyRead") {
+                let pending = try await journal.read { try Self.dictationRecord($0, id: id) }
+                var useJournal = pending != nil
+                if useJournal, self.publishingDictations.contains(id) {
+                    useJournal = try await self.read { db in
+                        try String.fetchOne(
+                            db, sql: "SELECT recording_id FROM dictation_publication WHERE dictation_id = ?",
+                            arguments: [id]) == nil
+                    }
                 }
-                return try Self.record(row, recording: recording, replacements: Self.replacements(db, id: id))
+                if useJournal {
+                    return try await self.checkedHistoryRecord(
+                        pending, journal: journal, verifyingRetryAudio: verifyingRetryAudio)
+                }
+                let record = try await self.read { try Self.visibleHistoryRecord($0, id: id) }
+                let checked = try await self.checkedHistoryRecord(
+                    record, journal: nil, verifyingRetryAudio: verifyingRetryAudio)
+                if verifyingRetryAudio, let checked {
+                    // Primary deletion and audio expiry can commit while the file is being authenticated.
+                    let current = try await self.read { try Self.visibleHistoryRecord($0, id: id) }
+                    guard current == checked else { return nil }
+                }
+                return checked
             }
         }
+        return try await exclusive {
+            let record = try await self.read { try Self.dictationRecord($0, id: id) }
+            return try await self.checkedHistoryRecord(record, journal: nil, verifyingRetryAudio: verifyingRetryAudio)
+        }
+    }
+
+    private static func visibleHistoryRecord(_ db: Database, id: String) throws -> DictationRecord? {
+        guard
+            try String.fetchOne(
+                db, sql: "SELECT id FROM dictation WHERE id = ? AND trashed_at IS NULL", arguments: [id]) != nil
+        else { return nil }
+        return try dictationRecord(db, id: id)
+    }
+
+    private func checkedHistoryRecord(
+        _ record: DictationRecord?, journal: DictationJournalDatabase?, verifyingRetryAudio: Bool
+    ) async throws -> DictationRecord? {
+        guard verifyingRetryAudio else { return record }
+        guard let record, record.state == .untranscribed, record.hasAudio, !record.audioUnreadable,
+            let recordingID = record.recordingID,
+            try await !readSamplesNow(recordingID: recordingID, journal: journal).isEmpty
+        else { return nil }
+        return record
     }
 
     /// Recovered dictations still waiting for text whose audio can be read, oldest first. A dictation the owner moved
@@ -890,7 +947,7 @@ extension LocalStore {
         return failure
     }
 
-    private func finishJournalNow(id: String, text: DictationTextFields) async throws {
+    private func finishJournalNow(id: String, text: DictationTextFields, discardAudio: Bool) async throws {
         let end = try endJournal(id)
         if case .failed(_, let relativePath, _) = end {
             // A failed write is mostly a full disk: give the audio's space back before the words' commit, so they
@@ -910,8 +967,15 @@ extension LocalStore {
             fields.engine, fields.language, fields.audioMilliseconds, fields.decodeMilliseconds, id,
         ]
         let finished = fields
+        // Until Transcribed retires this wrapped key in the very commit that makes the text durable.
+        let retained: JournalEnd
+        if discardAudio, case .audio(let recordingID, _, _, let path, _) = end {
+            retained = .noAudio(recordingID: recordingID, relativePath: path)
+        } else {
+            retained = end
+        }
         try await journalWrite(database: dictationJournalDatabase) { db in
-            try Self.storeEnd(db, end)
+            try Self.storeEnd(db, retained)
             // A test can finish a journal in a store stopped before v8-speech-timing.
             let hasTiming = try db.columns(in: "dictation").contains { $0.name == "speech_ms" }
             if hasTiming {
@@ -937,8 +1001,8 @@ extension LocalStore {
             }
             try Self.storeReplacements(db, id: id, finished.replacements)
         }
-        try await settleNoAudio(end, database: dictationJournalDatabase)
-        if case .audio(_, let frames, _, _, _) = end {
+        try await settleNoAudio(retained, database: dictationJournalDatabase)
+        if case .audio(_, let frames, _, _, _) = retained {
             HaloLog.store.notice("history journal finish frames=\(frames, privacy: .public)")
         }
     }

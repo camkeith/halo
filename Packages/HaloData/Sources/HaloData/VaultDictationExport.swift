@@ -16,6 +16,26 @@ extension LocalStore {
     private static let vaultDictationScope =
         "d.id > ? AND d.state = 'done' AND d.trashed_at IS NULL AND d.expires_at > ?"
 
+    /// Take a finite snapshot before the export generation. A session awaiting its outcome
+    /// may still be discarded for a secure field, so never export it before settlement.
+    public func prepareVaultDictationExport() async throws {
+        guard let journal = dictationJournalDatabase else { return }
+        let ids = try await journalExclusive("exportFence") {
+            try await journal.read { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id FROM dictation WHERE state = 'untranscribed'
+                        OR (state = 'done' AND outcome IS NOT NULL) ORDER BY rowid
+                        """)
+            }
+        }
+        for id in ids {
+            try Task.checkCancellation()
+            try await publishDictation(id: id, expected: journal)
+        }
+    }
+
     /// Time alone can invalidate a snapshot before the next retention sweep.
     public func vaultDictationExportExpiry(at time: Date) async throws -> Date? {
         try await read { db in

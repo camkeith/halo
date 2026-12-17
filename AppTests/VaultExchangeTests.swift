@@ -7,6 +7,36 @@ import Testing
 @testable import Halo
 
 @Suite struct VaultExchangeTests {
+    #if DEBUG
+        @Test func everythingIncludesSettledJournalAndExcludesUnsettledText() async throws {
+            try await withVault { selected, library, store in
+                try await store.enableIndependentJournalForTesting()
+                let settled = UUID()
+                let pending = UUID()
+                let time = Date()
+                for id in [settled, pending] {
+                    try await store.beginDictationJournal(
+                        id: id, createdAt: time, language: "en", mode: nil, appName: nil, bundleID: nil,
+                        expiresAt: nil, audioExpiresAt: nil)
+                    try await store.finishDictationJournal(
+                        id: id,
+                        text: DictationTextFields(
+                            rawText: "raw", cleanedText: id == settled ? "shown" : "pending",
+                            engine: nil, language: "en", audioMilliseconds: nil, decodeMilliseconds: nil))
+                }
+                try await store.setDictationOutcome(id: settled, .inserted)
+                let output = try await VaultExchange.export(
+                    .everything, from: store, into: selected, protecting: [library], at: time,
+                    waitForWork: {}, waitForHistory: {})
+                let data = try Data(contentsOf: output.appending(path: "dictations.jsonl"))
+                let row = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                #expect(row["id"] as? String == settled.uuidString.lowercased())
+                #expect(row["text"] as? String == "shown")
+                try await store.discardDictation(id: pending)
+            }
+        }
+    #endif
+
     @Test func managedReexportRetiresPurgedNotesAndOldGitHistory() async throws {
         try await withVault { selected, library, store in
             let time = Date(timeIntervalSince1970: 1_800_000_000)
