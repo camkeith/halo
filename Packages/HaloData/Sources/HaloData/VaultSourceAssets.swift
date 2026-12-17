@@ -69,8 +69,7 @@ extension LocalStore {
         try await exclusive {
             try Task.checkCancellation()
             guard self.vaultAssetStages.contains(prepared.stage) else { throw StoreError.notOpen }
-            try await self.requireNotesWriteAccess()
-            let alreadyCommitted = try await self.read { db in
+            let alreadyCommitted = try await self.readForNotesWrite { db in
                 try Self.checkVaultAssetOwner(db, asset: asset, count: bytes.count, digest: prepared.digest)
             }
             if alreadyCommitted { return }
