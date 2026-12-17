@@ -234,6 +234,7 @@ public actor LocalStore {
     var publishingDictations = Set<String>()
     #if DEBUG
         private var independentJournalFixture = false
+        private var beforeDictationJournalPublish: (@Sendable (URL) throws -> Void)?
         var publicationProbe: (@Sendable (PublicationStep) throws -> Void)?
     #endif
     private(set) var dictationJournalDatabase: DictationJournalDatabase?
@@ -333,7 +334,7 @@ public actor LocalStore {
     }
 
     isolated deinit {
-        if requiresRelocationWriterLease { closeStorage() }
+        if relocationWriterLease != nil { closeStorage() }
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
@@ -348,7 +349,7 @@ public actor LocalStore {
             } catch let error as StoreError {
                 HaloLog.store.notice("store open failed reason=\(error.reason, privacy: .public)")
                 throw error
-            } catch let error as POSIXError where self.requiresRelocationWriterLease && error.code == .EWOULDBLOCK {
+            } catch let error as POSIXError where error.code == .EWOULDBLOCK {
                 HaloLog.store.notice("store open failed reason=relocationBusy")
                 throw error
             } catch {
@@ -359,7 +360,8 @@ public actor LocalStore {
     }
 
     private func openWithWriterLease(_ load: () async throws -> Void) async throws {
-        if requiresRelocationWriterLease {
+        let needsLease = try requiresRelocationWriterLease || (migrationTarget == nil && hasDictationJournal())
+        if needsLease {
             if createsDictationJournal {
                 // First launch needs a root to lease. All database preparation follows the lock.
                 try fileManager.createDirectory(
@@ -372,7 +374,7 @@ public actor LocalStore {
         } catch {
             await closeStorageAfterObservations()
             // Only the directory lock acquisition can report relocation contention.
-            if requiresRelocationWriterLease, (error as? POSIXError)?.code == .EWOULDBLOCK {
+            if needsLease, (error as? POSIXError)?.code == .EWOULDBLOCK {
                 throw StoreError.fileSystem
             }
             throw error
@@ -2095,10 +2097,9 @@ public actor LocalStore {
 
     private func existingDictationJournal(databaseKey: Data, audioKey: Data) throws -> DictationJournalDatabase? {
         guard migrationTarget == nil, try hasDictationJournal() else { return nil }
-        guard includesAsk else { throw StoreError.invalidJournal }
+        guard includesAsk, let lease = relocationWriterLease else { throw StoreError.invalidJournal }
         return try DictationJournalDatabase(
-            root: root, databaseKey: databaseKey, lease: relocationWriterLease,
-            allowCreate: false, verifyingAudioKey: audioKey)
+            root: root, databaseKey: databaseKey, lease: lease, allowCreate: false, verifyingAudioKey: audioKey)
     }
 
     private func openWithKeys(
@@ -2112,7 +2113,7 @@ public actor LocalStore {
         try migrate()
         // Committed admission checks its pinned header before SQLite takes its file locks.
         if self.keys != nil, try headerIsPlaintext() {
-            if !requiresRelocationWriterLease { pool = nil }
+            if relocationWriterLease == nil { pool = nil }
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
@@ -2148,7 +2149,7 @@ public actor LocalStore {
             #endif
             if createJournal {
                 try preparePendingAudio()
-                journal = try DictationJournalDatabase(root: root, databaseKey: keyDB, lease: relocationWriterLease)
+                journal = try createDictationJournal(databaseKey: keyDB)
             } else {
                 journal = nil
             }
@@ -2198,12 +2199,33 @@ public actor LocalStore {
         HaloLog.store.notice("meeting recovered count=\(self.lastMeetingRecoveryCount, privacy: .public)")
     }
 
+    private func createDictationJournal(databaseKey: Data) throws -> DictationJournalDatabase {
+        let bootstrap = exportsURL.appending(path: "journal-bootstrap-\(UUID())", directoryHint: .isDirectory)
+        guard mkdir(bootstrap.path, 0o700) == 0 else { throw StoreError.fileSystem }
+        defer { try? fileManager.removeItem(at: bootstrap) }
+        try DictationJournalDatabase(root: bootstrap, databaseKey: databaseKey, lease: relocationWriterLease).close()
+        let filename = DictationJournalDatabase.filename
+        let staged = bootstrap.appending(path: filename)
+        let destination = root.appending(path: filename)
+        #if DEBUG
+            try beforeDictationJournalPublish?(staged)
+        #endif
+        guard renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw StoreError.fileSystem }
+        for directory in [root, bootstrap] {
+            let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw StoreError.fileSystem }
+            defer { _ = Darwin.close(fd) }
+            guard fsync(fd) == 0 else { throw StoreError.fileSystem }
+        }
+        return try DictationJournalDatabase(
+            root: root, databaseKey: databaseKey, lease: relocationWriterLease, allowCreate: false)
+    }
+
     private func openPool(key: Data, databaseExisted: Bool) throws {
         var configuration = Configuration()
         configuration.maximumReaderCount = Self.readerCount
         configuration.busyMode = .immediateError
-        if requiresRelocationWriterLease {
-            let lease = relocationWriterLease
+        if let lease = relocationWriterLease {
             configuration.prepareDatabase { [weak lease] db in
                 // A retained pool can otherwise create a new snapshot after close.
                 guard let lease else { throw StoreError.notOpen }
@@ -2669,6 +2691,10 @@ public actor LocalStore {
             }
             independentJournalFixture = true
             try await open()
+        }
+
+        func observeDictationJournalBootstrap(_ probe: (@Sendable (URL) throws -> Void)?) {
+            beforeDictationJournalPublish = probe
         }
 
         /// Opt in before the first session.

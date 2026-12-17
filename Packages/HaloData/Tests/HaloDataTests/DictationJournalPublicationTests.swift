@@ -210,14 +210,14 @@
             let fixture = StoreFixture()
             defer { fixture.remove() }
             let store = LocalStore(root: fixture.root, keys: fixture.keys, independentDictationJournal: true)
-            let second = LocalStore(root: fixture.root, keys: fixture.keys, independentDictationJournal: true)
+            let second = fixture.store()
             try await store.open()
             let journal = try #require(await store.dictationJournalDatabase)
             #expect(await store.holdsWriterLease)
-            await #expect(throws: POSIXError(.EWOULDBLOCK)) { try await second.open() }
             let audio = sineSamples(16_000)
             try await beginJournal(store, id: session)
             try await appendInChunks(store, id: session, samples: audio)
+            await #expect(throws: POSIXError(.EWOULDBLOCK)) { try await second.open() }
             try await store.finishDictationJournal(id: session, text: textFields("ordinary journal"))
             try await store.setDictationOutcome(id: session, .inserted)
             let recording = try await journal.read { db in
@@ -229,9 +229,47 @@
             await store.close()
 
             try await second.open()
+            #expect(await second.holdsWriterLease)
             #expect(try await second.search(.dictation, query: "ordinary") == [id])
             #expect(try await second.readSamples(recordingID: recording) == audio)
             await second.close()
+        }
+
+        @Test func interruptedFirstJournalCreationLeavesTheExistingLibraryOpenable() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let prior = fixture.store()
+            try await prior.open()
+            let kept = try await prior.insertDictation(
+                rawText: "before upgrade", cleanedText: nil, bundleID: nil, createdAt: at)
+            await prior.close()
+
+            let store = LocalStore(root: fixture.root, keys: fixture.keys, independentDictationJournal: true)
+            let name = DictationJournalDatabase.filename
+            let final = fixture.root.appending(path: name)
+            await store.observeDictationJournalBootstrap { candidate in
+                #expect(!FileManager.default.fileExists(atPath: final.path))
+                #expect(
+                    candidate.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "Exports.tmp"
+                )
+                #expect(try Data(contentsOf: candidate).count > 0)
+                throw StoreError.diskFull
+            }
+            await #expect(throws: StoreError.diskFull) { try await store.open() }
+            #expect(!FileManager.default.fileExists(atPath: final.path))
+
+            let partial = fixture.root.appending(
+                path: "Exports.tmp/journal-bootstrap-abandoned", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: false)
+            try Data().write(to: partial.appending(path: name))
+            await store.observeDictationJournalBootstrap(nil)
+            try await store.open()
+            let journal = try #require(await store.dictationJournalDatabase)
+            #expect(try await journal.read { try Int.fetchOne($0, sql: "PRAGMA user_version") } == 2)
+            #expect(try await store.dictationRawText(id: kept) == "before upgrade")
+            #expect(FileManager.default.fileExists(atPath: final.path))
+            #expect(!FileManager.default.fileExists(atPath: partial.path))
+            await store.close()
         }
 
         @Test func aRecoveryKeyRestoresPendingAudioWithAnEmptyKeychain() async throws {
