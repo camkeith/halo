@@ -13,6 +13,7 @@ protocol DictationsStore: Sendable {
     func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary]
     func dictationSummary(id: String) async throws -> DictationSummary?
     func dictation(id: String) async throws -> DictationRecord?
+    func historyPublication(id: String) async -> (@Sendable () async throws -> Bool)?
     func readSamples(recordingID: String) async throws -> [Float]
     /// The recording decrypted into one zeroable buffer (add-transcript-player D9).
     func readSampleBuffer(recordingID: String) async throws -> DecryptedSamples
@@ -43,6 +44,8 @@ enum DictationsTrashOutcome: Equatable {
 extension LocalStore: DictationsStore {}
 
 extension DictationsStore {
+    func historyPublication(id: String) async -> (@Sendable () async throws -> Bool)? { nil }
+
     /// Stores without a zeroable reader (test fakes) copy the samples once.
     func readSampleBuffer(recordingID: String) async throws -> DecryptedSamples {
         DecryptedSamples(copying: try await readSamples(recordingID: recordingID))
@@ -138,6 +141,7 @@ extension DictationsStore {
     /// The window's undo manager, for "Undo Retry" (D9). Set by the host.
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored private var store: (any DictationsStore)?
+    @ObservationIgnored private var storeAttachment = UUID()
     @ObservationIgnored private var attached = false
     @ObservationIgnored private let retry: DictationRetry
     @ObservationIgnored let player: TranscriptPlayer
@@ -194,6 +198,7 @@ extension DictationsStore {
     /// The open library, or nil when it could not be opened (the locked state, R3). Loads the first pages.
     func attach(_ store: (any DictationsStore)?) async {
         self.store = store
+        storeAttachment = UUID()
         attached = true
         await reload()
     }
@@ -861,8 +866,16 @@ extension DictationsStore {
     /// The notice's in-place Retry (improve-notch-island D10, D16): the same history pass with dictation's engine,
     /// silent here because `NoticeCenter` announces its result. The stored dictation on success, nil on failure.
     func retryInPlace(id: String) async -> DictationRecord? {
-        guard let fields = await runTranscription(id: id, engine: nil, announces: false),
-            transcriptions[id] == nil, let store, let record = try? await store.dictation(id: id),
+        guard let store, !isRunning(id) else { return nil }
+        let attachment = storeAttachment
+        // The notice can authenticate pending audio before it is visible in the library.
+        if let publish = await store.historyPublication(id: id), (try? await publish()) != true {
+            return nil
+        }
+        guard attachment == storeAttachment,
+            let fields = await runTranscription(id: id, engine: nil, announces: false),
+            attachment == storeAttachment, transcriptions[id] == nil,
+            let record = try? await store.dictation(id: id), attachment == storeAttachment,
             transcriptions[id] == nil, record.state == .done, !record.aiEditUndone, record.correctedText == nil,
             record.rawText == fields.rawText, record.cleanedText == (fields.cleanedText ?? fields.rawText),
             record.engine == fields.engine, record.language == fields.language,

@@ -550,6 +550,27 @@ import Testing
         #expect(stored.engine == SpeechEngineID.appleSpeech.rawValue)
     }
 
+    #if DEBUG
+        @Test func inPlaceRetryPublishesPendingAudioBeforeTranscribing() async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            try await fixture.store.enableIndependentJournalForTesting()
+            let id = try await untranscribed(fixture.store)
+            #expect(try await fixture.store.dictation(id: id) == nil)
+            let pending = try #require(try await fixture.store.historyDictation(id: id, verifyingRetryAudio: true))
+            let model = await makeModel(
+                fixture.store, speech: ScriptedSpeech([.success("the recovered words")]).transcriber)
+
+            let retried = try #require(await model.retryInPlace(id: id))
+            #expect(retried.id == pending.id)
+            #expect(retried.recordingID == pending.recordingID)
+            #expect(retried.state == .done)
+            #expect(retried.rawText == "the recovered words")
+            #expect(try await fixture.store.search(.dictation, query: "recovered") == [id])
+            await fixture.store.close()
+        }
+    #endif
+
     @Test(arguments: [true, false]) func inPlaceRetryReturnsOnlyItsOwnCommit(firstPassWins: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
