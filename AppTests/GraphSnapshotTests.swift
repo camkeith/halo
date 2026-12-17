@@ -5,7 +5,7 @@ import Testing
 @testable import Halo
 @testable import HaloData
 
-@Suite @MainActor struct GraphSnapshotTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor struct GraphSnapshotTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let all = GraphEvidenceScope(notes: .all, meetings: .all)
 
@@ -72,12 +72,14 @@ import Testing
         _ = try await store.createNote(title: "Plan", body: "Outline", at: start)
         let source = try await store.createNote(title: "Journal", body: "[[Plan]]", at: start)
         let graph = GraphStore(store: store)
+        _ = try await graph.load(scope: all, time: .asOf(start))
         let removedAt = start.addingTimeInterval(60)
         await #expect(throws: StoreError.conflict) {
             try await graph.load(scope: all, time: .during(nil)) {
                 _ = try await store.trashNote(id: source, at: removedAt)
             }
         }
+        try await waitForGraphState { !(await graph.hasResidentSnapshot) }
         #expect(try await graph.load(scope: all, time: .during(nil)).edges.isEmpty)
     }
 
@@ -96,5 +98,162 @@ import Testing
         }
         await #expect(throws: CancellationError.self) { try await cancelled.value }
         #expect(try await graph.load(scope: scope, time: .during(nil)).nodes.isEmpty)
+    }
+
+    @Test func identicalReadsShareABuildAndReuseTheResidentSnapshot() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let graph = GraphStore(store: fixture.store)
+        let scope = all
+        let pause = BuildPause()
+        let (joins, join) = AsyncStream<Void>.makeStream()
+        defer { join.finish() }
+        let first = Task {
+            try await graph.load(scope: scope, time: .during(nil)) { await pause.suspend() }
+        }
+        await pause.waitForArrival()
+        let second = Task {
+            try await graph.load(
+                scope: scope, time: .during(nil),
+                beforeValidation: {
+                    Issue.record("A matching request started another build")
+                    join.finish()
+                },
+                didJoin: { join.yield(()) })
+        }
+        var events = joins.makeAsyncIterator()
+        let joined = await events.next() != nil
+        first.cancel()
+        await pause.release()
+        #expect(joined)
+        await #expect(throws: CancellationError.self) { try await first.value }
+        let snapshot = try await second.value
+        #expect(await graph.hasResidentSnapshot)
+        let cached = try await graph.load(scope: scope, time: .during(nil)) {
+            Issue.record("An unchanged resident request rebuilt")
+        }
+        #expect(cached.generation == snapshot.generation)
+    }
+
+    @Test func residentMatchingIncludesScopeAndTime() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let target = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        _ = try await store.createNote(title: "Journal", body: "[[Plan]]", at: start)
+        let graph = GraphStore(store: store)
+        #expect(try await graph.load(scope: all, time: .during(nil)).edges.count == 1)
+        let limited = GraphEvidenceScope(notes: .only([target]), meetings: .all)
+        #expect(try await graph.load(scope: limited, time: .during(nil)).edges.isEmpty)
+        let before = GraphTimeFilter.asOf(start.addingTimeInterval(-1))
+        let historical = try await graph.load(scope: limited, time: before)
+        #expect(historical.time == before)
+        #expect(historical.edges.isEmpty)
+        #expect(try await graph.load(scope: all, time: .during(nil)).edges.count == 1)
+    }
+
+    @Test func trashAndCloseEvictTheResidentAndReopenStartsObservationAgain() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        _ = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        let source = try await store.createNote(title: "Journal", body: "[[Plan]]", at: start)
+        let graph = GraphStore(store: store)
+        let original = try await graph.load(scope: all, time: .during(nil))
+        #expect(original.edges.count == 1)
+        #expect(await graph.hasResidentSnapshot)
+
+        _ = try await store.trashNote(id: source, at: start.addingTimeInterval(60))
+        try await waitForGraphState { !(await graph.hasResidentSnapshot) }
+        #expect(try await graph.load(scope: all, time: .during(nil)).edges.isEmpty)
+        #expect(await graph.hasResidentSnapshot)
+
+        await store.close()
+        try await waitForGraphState { !(await graph.hasResidentSnapshot) }
+        await #expect(throws: StoreError.notOpen) {
+            try await graph.load(scope: all, time: .during(nil))
+        }
+
+        try await store.open()
+        let reopened = try await graph.load(scope: all, time: .during(nil))
+        #expect(reopened.generation != original.generation)
+        #expect(reopened.edges.isEmpty)
+        #expect(await graph.hasResidentSnapshot)
+        _ = try await store.createNote(title: "Reopened", at: start)
+        try await waitForGraphState { !(await graph.hasResidentSnapshot) }
+    }
+
+    @Test func lateCancelledBuildCannotRemoveTheReplacementFlight() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let graph = GraphStore(store: fixture.store)
+        let scope = all
+        let oldPause = BuildPause()
+        let old = Task {
+            try await graph.load(scope: scope, time: .during(nil)) { await oldPause.suspend() }
+        }
+        await oldPause.waitForArrival()
+        await graph.invalidate()
+        let newPause = BuildPause()
+        let replacement = Task {
+            try await graph.load(scope: scope, time: .during(nil)) { await newPause.suspend() }
+        }
+        await newPause.waitForArrival()
+        await oldPause.release()
+        await #expect(throws: StoreError.conflict) { try await old.value }
+
+        let (joins, join) = AsyncStream<Void>.makeStream()
+        defer { join.finish() }
+        let existing = Task {
+            try await graph.load(
+                scope: scope, time: .during(nil),
+                beforeValidation: {
+                    Issue.record("Late completion removed the replacement flight")
+                    join.finish()
+                },
+                didJoin: { join.yield(()) })
+        }
+        var events = joins.makeAsyncIterator()
+        let joined = await events.next() != nil
+        await newPause.release()
+        #expect(joined)
+        let snapshot = try await replacement.value
+        #expect(try await existing.value.generation == snapshot.generation)
+    }
+
+    private func waitForGraphState(_ predicate: () async -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if await predicate() { return }
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        try #require(await predicate(), "Graph observation did not advance")
+    }
+
+    private actor BuildPause {
+        private var paused: CheckedContinuation<Void, Never>?
+        private var arriving: CheckedContinuation<Void, Never>?
+
+        func suspend() async {
+            await withCheckedContinuation { continuation in
+                paused = continuation
+                arriving?.resume()
+                arriving = nil
+            }
+        }
+
+        func waitForArrival() async {
+            if paused == nil {
+                await withCheckedContinuation { arriving = $0 }
+            }
+        }
+
+        func release() {
+            paused?.resume()
+            paused = nil
+        }
     }
 }

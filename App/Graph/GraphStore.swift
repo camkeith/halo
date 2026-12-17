@@ -132,44 +132,180 @@ nonisolated struct GraphSnapshot: Sendable {
 }
 
 actor GraphStore {
+    private struct Key: Equatable, Sendable {
+        let scope: GraphEvidenceScope
+        let time: GraphTimeFilter
+    }
+
+    private struct Flight: Sendable {
+        let key: Key
+        let id: UUID
+        let task: Task<GraphSnapshot, Error>
+    }
+
     private let store: LocalStore
     private var revision = UUID()
+    private var resident: (key: Key, id: UUID, snapshot: GraphSnapshot)?
+    private var flights: [Flight] = []
+    private var observer: (id: UUID, task: Task<Void, Never>)?
+    private var observationReady = false
+    private var observationWaiters: [CheckedContinuation<Void, Error>] = []
 
     init(store: LocalStore) {
         self.store = store
     }
 
+    deinit {
+        observer?.task.cancel()
+        for flight in flights { flight.task.cancel() }
+    }
+
     func invalidate() {
         revision = UUID()
+        resident = nil
+        for flight in flights { flight.task.cancel() }
+        flights.removeAll()
     }
 
     func load(
         scope: GraphEvidenceScope, time: GraphTimeFilter,
-        beforeValidation: (@Sendable () async throws -> Void)? = nil
+        beforeValidation: (@Sendable () async throws -> Void)? = nil,
+        didJoin: (@Sendable () -> Void)? = nil
     ) async throws -> GraphSnapshot {
         let request = revision
+        try Task.checkCancellation()
+        try await waitForObservation()
         try check(request)
-        var builder = GraphSnapshot.Builder()
-        var page = try await store.graphViewProjection(scope: scope, time: time)
-        let generation = page.generation
-        while true {
+        let key = Key(scope: scope, time: time)
+        if let cached = resident, cached.key == key {
+            let current = try await store.vaultExportGeneration()
             try check(request)
-            guard page.generation == generation else { throw StoreError.conflict }
-            builder.append(page.rows)
-            guard let next = page.next else { break }
-            page = try await store.graphViewProjection(scope: scope, time: time, after: next)
+            if cached.snapshot.generation == current { return cached.snapshot }
+            if resident?.id == cached.id { resident = nil }
         }
-        let snapshot = try builder.finish(generation: generation, time: time)
-        try await beforeValidation?()
+
+        let flight: Flight
+        if let existing = flights.first(where: { $0.key == key }) {
+            didJoin?()
+            flight = existing
+        } else {
+            flight = startBuild(key, revision: request, beforeValidation: beforeValidation)
+        }
+        let snapshot: GraphSnapshot
+        do {
+            snapshot = try await flight.task.value
+        } catch {
+            try check(request)
+            throw error
+        }
         try check(request)
         let latest = try await store.vaultExportGeneration()
         try check(request)
-        guard latest == generation else { throw StoreError.conflict }
+        guard latest == snapshot.generation else {
+            if resident?.id == flight.id { resident = nil }
+            throw StoreError.conflict
+        }
         return snapshot
+    }
+
+    private func startBuild(
+        _ key: Key, revision request: UUID, beforeValidation: (@Sendable () async throws -> Void)?
+    ) -> Flight {
+        let id = UUID()
+        let task = Task.detached(priority: .utility) { [weak self, store] in
+            do {
+                let snapshot = try await Self.build(store: store, key: key)
+                try await beforeValidation?()
+                guard let self else { throw CancellationError() }
+                try await self.publish(snapshot, key: key, id: id, revision: request)
+                return snapshot
+            } catch {
+                await self?.removeFlight(id)
+                throw error
+            }
+        }
+        let flight = Flight(key: key, id: id, task: task)
+        flights.append(flight)
+        return flight
+    }
+
+    private func publish(_ snapshot: GraphSnapshot, key: Key, id: UUID, revision request: UUID) async throws {
+        try check(request)
+        let latest = try await store.vaultExportGeneration()
+        try check(request)
+        guard latest == snapshot.generation else { throw StoreError.conflict }
+        resident = (key, id, snapshot)
+        removeFlight(id)
+    }
+
+    private func removeFlight(_ id: UUID) {
+        flights.removeAll { $0.id == id }
+    }
+
+    private nonisolated static func build(store: LocalStore, key: Key) async throws -> GraphSnapshot {
+        var builder = GraphSnapshot.Builder()
+        var page = try await store.graphViewProjection(scope: key.scope, time: key.time)
+        let generation = page.generation
+        while true {
+            try Task.checkCancellation()
+            guard page.generation == generation else { throw StoreError.conflict }
+            builder.append(page.rows)
+            guard let next = page.next else { break }
+            page = try await store.graphViewProjection(scope: key.scope, time: key.time, after: next)
+        }
+        return try builder.finish(generation: generation, time: key.time)
+    }
+
+    private func waitForObservation() async throws {
+        guard !observationReady else { return }
+        if observer == nil {
+            let id = UUID()
+            let task = Task.detached(priority: .utility) { [weak self, store] in
+                do {
+                    let changes = try await store.observeGraphTimelineChanges()
+                    var iterator = changes.makeAsyncIterator()
+                    guard try await iterator.next() != nil else { throw StoreError.notOpen }
+                    await self?.observationStarted(id)
+                    while try await iterator.next() != nil {
+                        await self?.observationChanged(id)
+                    }
+                    await self?.observationEnded(id, error: StoreError.notOpen)
+                } catch {
+                    await self?.observationEnded(id, error: error)
+                }
+            }
+            observer = (id, task)
+        }
+        try await withCheckedThrowingContinuation { observationWaiters.append($0) }
+    }
+
+    private func observationStarted(_ id: UUID) {
+        guard observer?.id == id else { return }
+        observationReady = true
+        let waiters = observationWaiters
+        observationWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+
+    private func observationChanged(_ id: UUID) {
+        guard observer?.id == id else { return }
+        invalidate()
+    }
+
+    private func observationEnded(_ id: UUID, error: Error) {
+        guard observer?.id == id else { return }
+        observer = nil
+        observationReady = false
+        invalidate()
+        let waiters = observationWaiters
+        observationWaiters.removeAll()
+        for waiter in waiters { waiter.resume(throwing: error) }
     }
 
     private func check(_ request: UUID) throws {
         try Task.checkCancellation()
         guard request == revision else { throw StoreError.conflict }
     }
+
+    var hasResidentSnapshot: Bool { resident != nil }
 }
