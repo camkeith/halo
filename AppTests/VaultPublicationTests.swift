@@ -8,7 +8,7 @@ import Testing
 @Suite nonisolated struct VaultPublicationTests {
     private enum Stop: Error { case interrupted }
 
-    private struct Fixture {
+    fileprivate struct Fixture {
         let base: URL
         let store: LocalStore
         let root: VaultRoot
@@ -30,8 +30,8 @@ import Testing
             }
         }
 
-        func stage(_ name: String) throws -> VaultRoot.Staging {
-            let stage = try root.makeStaging()
+        func stage(_ name: String, in destination: VaultRoot? = nil) throws -> VaultRoot.Staging {
+            let stage = try (destination ?? root).makeStaging()
             try VaultSnapshotWriter.write([("Work/\(name).md", Data(name.utf8))], into: stage.root)
             return stage
         }
@@ -289,5 +289,135 @@ import Testing
         try f.verify("Before")
         try await f.publish("Next")
         await f.store.close()
+    }
+}
+
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["HALO_VAULT_VOLUME_TESTS"] == "1"))
+nonisolated struct VaultVolumePublicationTests {
+    @Test func disconnectAfterPreparePreservesBothDestinations() async throws {
+        let f = try await VaultPublicationTests.Fixture()
+        defer { f.remove() }
+        let disk = try DiskImage(in: f.base, filesystem: "APFS")
+        try disk.attach()
+        defer { try? disk.detach() }
+        let library = f.base.appending(path: "Library")
+        let root = try VaultRoot(picked: disk.mount, protecting: [library])
+        let oldStamp = try root.directoryStamp()
+        let output = disk.mount.appending(path: "Vault")
+        let oldStage = try f.stage("Before", in: root)
+        let initial = try VaultPublication(store: f.store, root: root, visible: "Vault", kind: .markdown)
+        try await initial.publish(stage: oldStage, generation: f.store.vaultExportGeneration())
+        let foreign = disk.mount.appending(path: "Foreign")
+        try Data([17]).write(to: foreign)
+        let stage = try f.stage("After", in: root)
+        let target = try VaultPublication(store: f.store, root: root, visible: "Vault", kind: .markdown) { step in
+            if step == .prepared {
+                try disk.detach()
+                try FileManager.default.createDirectory(at: disk.mount, withIntermediateDirectories: true)
+                try Data([42]).write(to: foreign)
+            }
+        }
+
+        await #expect(throws: VaultPathError.io) {
+            try await target.publish(stage: stage, generation: f.store.vaultExportGeneration())
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: disk.mount.path) == ["Foreign"])
+        #expect(try Data(contentsOf: foreign) == Data([42]))
+        try FileManager.default.removeItem(at: foreign)
+
+        try disk.attach()
+        let repicked = try VaultRoot(picked: disk.mount, protecting: [library])
+        let recovery = try VaultPublication(store: f.store, root: repicked, visible: "Vault", kind: .markdown)
+        let sameIdentity = try repicked.directoryStamp() == oldStamp
+        if sameIdentity {
+            try await recovery.recover()
+        } else {
+            await #expect(throws: VaultExportError.receiptConflict) { try await recovery.recover() }
+        }
+        #expect(try Data(contentsOf: output.appending(path: "Work/Before.md")) == Data("Before".utf8))
+        #expect(!FileManager.default.fileExists(atPath: output.appending(path: "Work/After.md").path))
+        #expect(try Data(contentsOf: foreign) == Data([17]))
+        #expect(FileManager.default.fileExists(atPath: disk.mount.appending(path: stage.name).path) != sameIdentity)
+        await f.store.close()
+    }
+
+    @Test func hfsWithoutAtomicReplacementPreservesThePriorExport() async throws {
+        let f = try await VaultPublicationTests.Fixture()
+        defer { f.remove() }
+        let disk = try DiskImage(in: f.base, filesystem: "HFS+")
+        try disk.attach()
+        defer { try? disk.detach() }
+        let root = try VaultRoot(picked: disk.mount, protecting: [f.base.appending(path: "Library")])
+        let target = try VaultPublication(store: f.store, root: root, visible: "Vault", kind: .markdown)
+        let before = try f.stage("Before", in: root)
+        try await target.publish(stage: before, generation: f.store.vaultExportGeneration())
+        let after = try f.stage("After", in: root)
+        let foreign = disk.mount.appending(path: "Unrelated")
+        try Data([12]).write(to: foreign)
+
+        await #expect(throws: VaultPathError.unsupportedReplacement) {
+            try await target.publish(stage: after, generation: f.store.vaultExportGeneration())
+        }
+        try await target.recover()
+        let output = disk.mount.appending(path: "Vault/Work")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: output.path) == ["Before.md"])
+        #expect(try Data(contentsOf: output.appending(path: "Before.md")) == Data("Before".utf8))
+        #expect(!FileManager.default.fileExists(atPath: disk.mount.appending(path: after.name).path))
+        #expect(try Data(contentsOf: foreign) == Data([12]))
+        await f.store.close()
+    }
+
+    @Test func unsupportedVolumeRejectsExportBeforeWriting() async throws {
+        let f = try await VaultPublicationTests.Fixture()
+        defer { f.remove() }
+        let disk = try DiskImage(in: f.base, filesystem: "ExFAT")
+        try disk.attach()
+        defer { try? disk.detach() }
+        let marker = disk.mount.appending(path: "Keep.md")
+        try Data([71]).write(to: marker)
+        let contents = Set(try FileManager.default.contentsOfDirectory(atPath: disk.mount.path))
+
+        await #expect(throws: VaultPathError.unsupportedFilesystem) {
+            _ = try await VaultExchange.export(
+                .obsidian(includeHistory: false), from: f.store, into: disk.mount,
+                protecting: [f.base.appending(path: "Library")], at: Date(), waitForWork: {}, waitForHistory: {})
+        }
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: disk.mount.path)) == contents)
+        #expect(try Data(contentsOf: marker) == Data([71]))
+        await f.store.close()
+    }
+
+    private struct DiskImage: Sendable {
+        let mount: URL
+        private let image: URL
+
+        init(in directory: URL, filesystem: String) throws {
+            mount = directory.appending(path: "Mount", directoryHint: .isDirectory)
+            image = directory.appending(path: "fixture.sparseimage")
+            try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: false)
+            try Self.run([
+                "create", "-size", "64m", "-fs", filesystem, "-volname", "HaloVault", "-type", "SPARSE", "-o",
+                image.path,
+            ])
+        }
+
+        func attach() throws {
+            try Self.run(["attach", "-nobrowse", "-mountpoint", mount.path, image.path])
+        }
+
+        // Open directory descriptors intentionally hold the disposable image busy during the disconnect test.
+        func detach() throws {
+            try Self.run(["detach", mount.path, "-force"])
+        }
+
+        private static func run(_ arguments: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(filePath: "/usr/bin/hdiutil")
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0, "hdiutil \(arguments.first ?? "") failed")
+        }
     }
 }
