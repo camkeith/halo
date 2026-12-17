@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
+    private var retrievalBackfill: RetrievalBackfillRunner?
+    private var retrievalBackfillTask: Task<Void, Never>?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
@@ -495,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
             needsLibraryRecovery = (error as? StoreError) == .recoveryRequired
+            stopRetrievalBackfill()
             await vaultRecovery?.refresh()
             libraryModel.storeOpenFailed(outOfSpace: store.isLowOnSpace)
             notices?.storeOpened(false)
@@ -696,6 +699,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await calendarSection?.model.reloadHaloItems()
         startNotes(store)
         await startAsk(store)
+        startRetrievalBackfill(store)
+    }
+
+    private func startRetrievalBackfill(_ store: LocalStore) {
+        guard retrievalBackfillTask == nil, let resources = resourceCoordinator else { return }
+        let runner = RetrievalBackfillRunner(
+            store: store,
+            mayRun: { [weak self] in
+                guard let self else { return false }
+                switch meetings?.activity {
+                case .recording, .paused: return false
+                case .idle, .processing, nil:
+                    return VaultExchange.historyPowerAndIdleReady()
+                }
+            },
+            shouldPause: resources.shouldPause,
+            onError: { error in
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("retrieval projection failed reason=\(reason, privacy: .public)")
+            })
+        retrievalBackfill = runner
+        retrievalBackfillTask = Task(priority: .background) { [weak self] in
+            await runner.run()
+            guard let self, retrievalBackfill === runner else { return }
+            retrievalBackfill = nil
+            retrievalBackfillTask = nil
+        }
+    }
+
+    private func stopRetrievalBackfill() {
+        retrievalBackfillTask?.cancel()
+        retrievalBackfillTask = nil
+        retrievalBackfill = nil
     }
 
     /// The notes coordinator over the open library, and the launch backfill of notes never indexed (D6, D15). Runs
@@ -949,6 +985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         coordinator.willCapture = { [weak self, weak playback] in
+            self?.retrievalBackfill?.captureWillStart()
             playback?.pause()
             self?.player?.pause()
         }
@@ -1098,6 +1135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
     }
 
