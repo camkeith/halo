@@ -46,7 +46,14 @@
         }
 
         func writer(stage: StaticString, wait: LocalStore.VaultJournalWait?) {
-            let event = wait.map { WriterWait(stage: stage, cause: $0, timeMs: milliseconds(at: .now)) }
+            let event = wait.map { cause in
+                let time: ContinuousClock.Instant
+                switch cause {
+                case .storeGate(_, _, _, let queuedAt, _): time = queuedAt
+                case .databaseBusy: time = .now
+                }
+                return WriterWait(stage: stage, cause: cause, timeMs: milliseconds(at: time))
+            }
             state.withLock { state in
                 state.writerChecks += 1
                 if let event { state.writerWaits.append(event) }
