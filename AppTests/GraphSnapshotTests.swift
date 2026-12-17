@@ -64,6 +64,35 @@ import Testing
         #expect(resumed.nodes.filter { $0 }.count == 2)
     }
 
+    @Test func localRankingUsesOnlyProjectedPathsAndExcludesHubsBeforeTraversal() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let focus = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        let distant = try await store.createNote(title: "Distant", body: "Private content", at: start)
+        let hub = try await store.createNote(title: "Hub", body: "[[Distant]]", at: start)
+        let nearby = try await store.createNote(title: "Nearby", body: "[[Plan]] and [[Hub]]", at: start)
+        let target = NoteGraph.noteKey(focus)
+        let graph = GraphStore(store: store)
+
+        let wide = try await graph.localRanking(
+            focusID: target, depth: .three, excluding: [], scope: all, time: .during(nil))
+        #expect(Set(try #require(wide).nodeIDs) == Set([focus, nearby, hub, distant].map(NoteGraph.noteKey)))
+        let withoutHub = try await graph.localRanking(
+            focusID: target, depth: .three, excluding: [NoteGraph.noteKey(hub)], scope: all, time: .during(nil))
+        #expect(Set(try #require(withoutHub).nodeIDs) == Set([focus, nearby].map(NoteGraph.noteKey)))
+
+        let narrow = GraphEvidenceScope(notes: .only([focus, nearby]), meetings: .only([]))
+        let scoped = try await graph.localRanking(
+            focusID: target, depth: .three, excluding: [], scope: narrow, time: .during(nil))
+        #expect(scoped == withoutHub)
+        #expect(
+            try await graph.localRanking(
+                focusID: NoteGraph.noteKey(distant), depth: .one, excluding: [], scope: narrow, time: .during(nil))
+                == nil)
+    }
+
     @Test func changeAfterReadingFinalPageRejectsTheSnapshot() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }

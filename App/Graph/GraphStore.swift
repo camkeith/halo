@@ -2,7 +2,7 @@ import Foundation
 import HaloCore
 import HaloData
 
-nonisolated struct GraphSnapshot: Sendable {
+nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     struct Edge: Sendable {
         let id: String
         let source: Int
@@ -38,6 +38,17 @@ nonisolated struct GraphSnapshot: Sendable {
     let proofs: [Proof]
     private let offsets: [Int]
     private let incident: [Int]
+
+    func nodeID(at index: Int) -> String? {
+        nodes.indices.contains(index) ? nodes[index].id : nil
+    }
+
+    func edge(at index: Int) -> GraphLocalRank.Edge? {
+        guard edges.indices.contains(index) else { return nil }
+        let edge = edges[index]
+        return GraphLocalRank.Edge(
+            id: edge.id, source: edge.source, target: edge.target, layer: edge.layer, status: edge.status)
+    }
 
     func incidentEdges(at node: Int) -> ArraySlice<Int> {
         incident[offsets[node]..<offsets[node + 1]]
@@ -206,6 +217,28 @@ actor GraphStore {
             throw StoreError.conflict
         }
         return snapshot
+    }
+
+    /// Rank only committed scope and time. The caller supplies the projection's owner and hub exclusions.
+    func localRanking(
+        focusID: String, depth: GraphLocalRank.Depth, excluding excludedIDs: Set<String>,
+        scope: GraphEvidenceScope, time: GraphTimeFilter
+    ) async throws -> GraphLocalRank.Result? {
+        let request = revision
+        let snapshot = try await load(scope: scope, time: time)
+        let result = try await Self.rank(snapshot, focusID: focusID, depth: depth, excluding: excludedIDs)
+        try check(request)
+        let latest = try await store.vaultExportGeneration()
+        try check(request)
+        guard latest == snapshot.generation else { throw StoreError.conflict }
+        return result
+    }
+
+    @concurrent private nonisolated static func rank(
+        _ snapshot: GraphSnapshot, focusID: String, depth: GraphLocalRank.Depth, excluding excludedIDs: Set<String>
+    ) async throws -> GraphLocalRank.Result? {
+        guard let focus = snapshot.nodes.firstIndex(where: { $0.id == focusID }) else { return nil }
+        return try GraphLocalRank.rank(from: focus, depth: depth, excluding: excludedIDs, in: snapshot)
     }
 
     private func startBuild(
