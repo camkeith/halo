@@ -13,6 +13,11 @@ public struct GraphOwnerIdentity: Equatable, Sendable {
     public let revision: String
 }
 
+public struct TrashedGraphIdentity: Equatable, Sendable {
+    public let identity: GraphOwnerIdentity
+    public let trashedAt: Date
+}
+
 public struct GraphIdentityEdit: Equatable, Sendable {
     public let identity: GraphOwnerIdentity
     public let changeSetID: String
@@ -71,6 +76,26 @@ extension LocalStore {
         }
     }
 
+    public func trashedGraphIdentities() async throws -> [TrashedGraphIdentity] {
+        guard let presentation = await graphPresentationFence.presentationID else { throw StoreError.conflict }
+        let generation = try await vaultExportGeneration()
+        let rows = try await read { db in try GraphIdentityJournal.trash(db) }
+        guard try await vaultExportGeneration() == generation,
+            await graphPresentationFence.presentationID == presentation
+        else { throw StoreError.conflict }
+        try Task.checkCancellation()
+        return rows
+    }
+
+    public func deleteGraphIdentityNow(id: String, expectedRevision: String) async throws {
+        try await exclusiveWithGraphWithdrawal {
+            try await self.write { db in
+                try GraphIdentityJournal.erase(db, nodeKey: id, expected: expectedRevision)
+            }
+            try await self.requireFullTruncate()
+        }
+    }
+
     public func ownerGraphIdentity(id: String, asOf instant: Date? = nil) async throws -> GraphOwnerIdentity? {
         let generation = try await vaultExportGeneration()
         let identity = try await read { db in
@@ -94,11 +119,14 @@ enum GraphIdentityJournal {
         let name: String
         let revision: String
         let visible: Bool
+        // Undo Create also hides an identity, but only explicit Trash carries a date.
+        let trashedAt: String?
 
-        init(name: String, revision: String = LocalStore.newID(), visible: Bool = true) {
+        init(name: String, revision: String = LocalStore.newID(), visible: Bool = true, trashedAt: String? = nil) {
             self.name = name
             self.revision = revision
             self.visible = visible
+            self.trashedAt = trashedAt
         }
     }
 
@@ -107,8 +135,15 @@ enum GraphIdentityJournal {
         let key: String
         let kind: GraphOwnerIdentity.Kind
         let lineage: String
+        let member: String
         let state: State
         let stamp: String
+
+        var trashEntry: TrashedGraphIdentity? {
+            guard !state.visible, let date = state.trashedAt.flatMap({ StoreTime.retrievalDate(from: $0) })
+            else { return nil }
+            return TrashedGraphIdentity(identity: identity(state), trashedAt: date)
+        }
 
         func identity(_ state: State) -> GraphOwnerIdentity {
             GraphOwnerIdentity(id: key, kind: kind, displayName: state.name, revision: state.revision)
@@ -167,12 +202,37 @@ enum GraphIdentityJournal {
         -> GraphIdentityEdit
     {
         guard let owner = try owner(db, key: nodeKey), owner.state.visible != visible,
+            !visible || owner.trashEntry != nil,
             owner.state.revision == expected, stamp >= owner.stamp
         else { throw StoreError.conflict }
-        let next = State(name: owner.state.name, visible: visible)
+        let next = State(name: owner.state.name, visible: visible, trashedAt: visible ? nil : stamp)
         let message = visible ? "graph.identity.restore" : "graph.identity.trash"
         let set = try apply(db, owner: owner, next: next, message: message, stamp: stamp)
         return GraphIdentityEdit(identity: owner.identity(next), changeSetID: set)
+    }
+
+    static func trash(_ db: Database) throws -> [TrashedGraphIdentity] {
+        guard try db.tableExists("entity") else { return [] }
+        let keys = try String.fetchAll(
+            db,
+            sql: """
+                SELECT e.node_key FROM entity e JOIN graph_lineage l ON l.id=e.lineage_id
+                JOIN graph_membership m ON m.id=l.primary_member
+                WHERE m.kind='owner' AND m.source_id=e.id AND (
+                    SELECT r.status FROM graph_identity_revision r JOIN change_set c ON c.id=r.change_id
+                    WHERE r.entity_id=e.id AND r.lineage_id=l.id AND r.operation='status'
+                    ORDER BY c.seq DESC LIMIT 1
+                )='trashed'
+                ORDER BY e.node_key
+                """)
+        return try keys.compactMap { try owner(db, key: $0)?.trashEntry }.sorted { $0.trashedAt > $1.trashedAt }
+    }
+
+    static func erase(_ db: Database, nodeKey: String, expected: String) throws {
+        guard let owner = try owner(db, key: nodeKey), owner.trashEntry != nil,
+            owner.state.revision == expected
+        else { throw StoreError.conflict }
+        try GraphLifecycle.removeOwner(db, id: owner.id, member: owner.member)
     }
 
     static func visibleOwner(_ db: Database, nodeKey: String, asOf instant: Date?) throws -> GraphOwnerIdentity? {
@@ -216,7 +276,7 @@ enum GraphIdentityJournal {
             let row = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT e.id,e.kind,e.lineage_id,e.display_name FROM entity e
+                    SELECT e.id,e.kind,e.lineage_id,e.display_name,l.primary_member FROM entity e
                     JOIN graph_lineage l ON l.id=e.lineage_id JOIN graph_membership m ON m.id=l.primary_member
                     JOIN graph_identity_revision r ON r.change_id=m.revision AND r.entity_id=e.id AND r.lineage_id=l.id
                     JOIN change_set c ON c.id=r.change_id
@@ -232,7 +292,9 @@ enum GraphIdentityJournal {
         guard let entry = try stateRow(db, id: id, lineage: lineage, before: nil),
             let current = try state(entry), current.name == row["display_name"] as String
         else { return nil }
-        return Owner(id: id, key: key, kind: kind, lineage: lineage, state: current, stamp: entry["created_at"])
+        return Owner(
+            id: id, key: key, kind: kind, lineage: lineage, member: row["primary_member"], state: current,
+            stamp: entry["created_at"])
     }
 
     private static func stateRow(_ db: Database, id: String, lineage: String, before: String?) throws -> Row? {

@@ -77,8 +77,17 @@ enum GraphLifecycle {
         _ = try retire(db, members: "SELECT NULL WHERE 0", arguments: [], endpoint: key)
     }
 
+    static func removeOwner(_ db: Database, id: String, member: String) throws {
+        guard
+            try retire(
+                db, members: "SELECT id FROM graph_membership WHERE kind='owner' AND source_id=?",
+                arguments: [id], owner: (id, member))
+        else { throw StoreError.conflict }
+    }
+
     private static func retire(
-        _ db: Database, members query: String, arguments: StatementArguments, endpoint: String? = nil
+        _ db: Database, members query: String, arguments: StatementArguments, endpoint: String? = nil,
+        owner: (id: String, member: String)? = nil
     ) throws -> Bool {
         let members = try String.fetchAll(db, sql: query, arguments: arguments)
         guard !members.isEmpty || endpoint != nil else { return false }
@@ -95,6 +104,11 @@ enum GraphLifecycle {
         let entities = try Row.fetchAll(
             db, sql: "SELECT id,node_key FROM entity WHERE lineage_id IN (SELECT value FROM json_each(?))",
             arguments: [lineageIDs])
+        // A shared primary or dependent identity requires an explicit split before erasure.
+        if let owner {
+            guard members == [owner.member], entities.map({ $0["id"] as String }) == [owner.id]
+            else { throw StoreError.conflict }
+        }
         let entityIDs = try json(entities.map { $0["id"] as String })
         let entityNodes = try json(entities.map { $0["node_key"] as String })
         let affectedNodes = try json(entities.map { $0["node_key"] as String } + (endpoint.map { [$0] } ?? []))
