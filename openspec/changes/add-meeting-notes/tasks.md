@@ -1,0 +1,24 @@
+# Tasks
+
+## 1. Evidence
+
+- [ ] 1.1 Migrate and document block IDs and revision mappings. Extend MeetingSegmentTests for redo, split, merge, duplicate quotes, concurrent edits and reopen.
+- [ ] 1.2 Implement Redact and permanent deletion across derived stores before enabling the new citation resolver. Extend MeetingTrashTests and PurgeScanTests for crash recovery, audio, WAL, pinned versions, Ask and Undo. Document deletion limits.
+- [ ] 1.3 Route Ask and Notes through the resolver. Test old offsets, deleted sources and playback jumps on both tracks.
+
+## 2. Summaries
+
+- [ ] 2.1 Implement templates and incremental prefill. Test cancellation, tier routing and dictation priority in MeetingCoordinatorTests.
+- [ ] 2.2 Validate JSON, citations and Swift date resolution. Test DST, ambiguous owners, stale results and journal restore. Document the summary schema.
+
+## 3. Workspace
+
+- [ ] 3.1 Wire tabs, split editor and embeds. Verify recovery gating, snapshots, keyboard navigation and VoiceOver.
+- [ ] 3.2 Bind Board checkboxes to action IDs and publish tainted graph evidence. Test both edit directions, Undo, conflicts and third-party suggestions.
+- [ ] 3.3 Export Markdown and PDF. Verify Vault links round-trip and timestamps render. Document supported exports and exclusions.
+
+## 4. Acceptance
+
+- [ ] 4.1 Run G0 loads 2 (30k or more KV) and 4 (summary) separately with at least 200 paired trials per condition using the 3 and 6.5 second fixtures on M4 Max. Record synthesis section 7 latency, drain and lock results and repeat on base hardware before release.
+- [ ] 4.2 Publish G4 audit results per tier and verify acceptance remains gated below threshold.
+- [ ] 4.3 Update the README, tracked project and package guides, and canonical and bundled privacy copy where affected. Match the claims to verified app behavior and run `make docs-check`.
