@@ -165,9 +165,10 @@
                 transcribed(session, text)
             }
             let controller = makeController(defaults: defaults, history: sink)
+            target.show()
+            try await target.waitForInitialFocus()
             let events = controller.signals()
             let gate = Task { await load.gate.follow(events) }
-            target.show()
             controller.startListening()
             defer {
                 gate.cancel()
