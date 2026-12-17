@@ -191,18 +191,17 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     init(scene: GraphCanvasScene, snapshot: GraphSnapshot) async throws {
         self.scene = scene
         self.snapshot = snapshot
-        (pipelines, edgeBuffer, ranked) = try await Self.prepare(scene)
+        (pipelines, edgeBuffer, ranked) = try await Self.prepare(scene, degree: snapshot.acceptedDegrees)
     }
 
-    @concurrent private static func prepare(_ scene: GraphCanvasScene) async throws -> (Pipelines, EdgeBuffer, [Int]) {
+    @concurrent private static func prepare(
+        _ scene: GraphCanvasScene, degree: [Int]
+    ) async throws -> (Pipelines, EdgeBuffer, [Int]) {
         guard let pipelines = Pipelines.shared, !scene.nodes.isEmpty, !scene.edges.isEmpty else {
             throw Failure.unavailable
         }
-        var degree = Array(repeating: 0, count: scene.nodes.count)
         let edges = try scene.edges.enumerated().map { index, edge in
             if index.isMultiple(of: 1024) { try Task.checkCancellation() }
-            degree[edge.source] += 1
-            degree[edge.target] += 1
             return SIMD4<UInt32>(
                 UInt32(edge.source), UInt32(edge.target), edge.status == .accepted ? 0 : 1,
                 edge.layer == .mention ? 1 : 0)

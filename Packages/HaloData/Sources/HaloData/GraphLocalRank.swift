@@ -30,7 +30,7 @@ public enum GraphLocalRank {
             self.status = status
         }
 
-        fileprivate var participates: Bool {
+        public var isRankEligible: Bool {
             guard status == .accepted else { return false }
             switch layer {
             case .authored, .meeting, .owner: return true
@@ -77,7 +77,7 @@ public enum GraphLocalRank {
                     }
                     inspections += 1
                     if inspections.isMultiple(of: 32) { try Task.checkCancellation() }
-                    guard let edge = graph.edge(at: index), edge.participates, edges[edge.id] == nil,
+                    guard let edge = graph.edge(at: index), edge.isRankEligible, edges[edge.id] == nil,
                         let other = opposite(node, in: edge),
                         let id = graph.nodeID(at: other), !excludedNodeIDs.contains(id),
                         distance < depth.rawValue || reached[other] != nil

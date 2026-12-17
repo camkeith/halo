@@ -10,6 +10,10 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         let layer: GraphNeighbor.Layer
         let predicate: GraphNeighbor.Predicate
         let status: GraphNeighbor.Status
+
+        var rankEdge: GraphLocalRank.Edge {
+            GraphLocalRank.Edge(id: id, source: source, target: target, layer: layer, status: status)
+        }
     }
 
     struct Proof: Sendable {
@@ -36,6 +40,8 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     let time: GraphTimeFilter
     let nodes: [GraphNodeSummary]
     let edges: [Edge]
+    /// Accepted authored, meeting and owner edges in this scope, counted once per endpoint.
+    let acceptedDegrees: [Int]
     /// Ordered by start, then proof ID. The complete interval remains on each proof.
     let proofs: [Proof]
     private let offsets: [Int]
@@ -47,9 +53,7 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
 
     func edge(at index: Int) -> GraphLocalRank.Edge? {
         guard edges.indices.contains(index) else { return nil }
-        let edge = edges[index]
-        return GraphLocalRank.Edge(
-            id: edge.id, source: edge.source, target: edge.target, layer: edge.layer, status: edge.status)
+        return edges[index].rankEdge
     }
 
     func incidentEdges(at node: Int) -> ArraySlice<Int> {
@@ -133,10 +137,15 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
                 return (left.start, left.id) < (right.start, right.id)
             }
             var offsets = [Int](repeating: 0, count: nodes.count + 1)
+            var acceptedDegrees = [Int](repeating: 0, count: nodes.count)
             for (index, edge) in edges.enumerated() {
                 if index.isMultiple(of: 1024) { try Task.checkCancellation() }
                 offsets[edge.source + 1] += 1
                 offsets[edge.target + 1] += 1
+                if edge.rankEdge.isRankEligible {
+                    acceptedDegrees[edge.source] += 1
+                    acceptedDegrees[edge.target] += 1
+                }
             }
             for index in nodes.indices {
                 if index.isMultiple(of: 1024) { try Task.checkCancellation() }
@@ -152,8 +161,8 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
                 nextIndex[edge.target] += 1
             }
             return GraphSnapshot(
-                generation: generation, time: time, nodes: nodes, edges: edges, proofs: proofs,
-                offsets: offsets, incident: incident)
+                generation: generation, time: time, nodes: nodes, edges: edges, acceptedDegrees: acceptedDegrees,
+                proofs: proofs, offsets: offsets, incident: incident)
         }
     }
 }

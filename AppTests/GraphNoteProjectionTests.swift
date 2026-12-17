@@ -42,6 +42,10 @@ import Testing
         let mention = try #require(rows.first)
         #expect(rows.count == 1)
         #expect(mention.layer == .mention && mention.source.id == "note:\(note)")
+        let snapshot = try await GraphStore(store: store).load(scope: scope, time: .during(nil))
+        #expect(snapshot.edges.contains { $0.id == mention.id })
+        let personIndex = try #require(snapshot.nodes.firstIndex { $0.id == person.id })
+        #expect(snapshot.acceptedDegrees[personIndex] == 0)
         let anchor = try #require(
             try await store.graphEvidence(id: mention.evidenceID, scope: scope, time: .during(nil)))
         guard case .note(let source, _, let range) = anchor.source else {

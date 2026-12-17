@@ -51,6 +51,8 @@ import Testing
         #expect(snapshot.nodes[edge.target].title == "Plan")
         #expect(Array(snapshot.incidentEdges(at: edge.source)) == [authored])
         #expect(Set(snapshot.incidentEdges(at: edge.target)) == Set(snapshot.edges.indices))
+        #expect(snapshot.acceptedDegrees[edge.source] == 1)
+        #expect(snapshot.acceptedDegrees[edge.target] == 2)
         #expect(snapshot.proofs.prefix(2).allSatisfy { $0.edge == authored && $0.taint == .firstParty })
         #expect(snapshot.proofs.first?.time == .interval(start: start, end: cutoff))
         let endBoundary = snapshot.preview(.asOf(cutoff))
@@ -84,6 +86,10 @@ import Testing
         #expect(Set(try #require(withoutHub).nodeIDs) == Set([focus, nearby].map(NoteGraph.noteKey)))
 
         let narrow = GraphEvidenceScope(notes: .only([focus, nearby]), meetings: .only([]))
+        let narrowSnapshot = try await graph.load(scope: narrow, time: .during(nil))
+        #expect(narrowSnapshot.acceptedDegrees == [1, 1])
+        let beforeEvidence = try await graph.load(scope: all, time: .asOf(start.addingTimeInterval(-1)))
+        #expect(beforeEvidence.acceptedDegrees.isEmpty)
         let scoped = try await graph.localRanking(
             focusID: target, depth: .three, excluding: [], scope: narrow, time: .during(nil))
         #expect(scoped == withoutHub)
