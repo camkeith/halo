@@ -1,12 +1,37 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import HaloData
+import Synchronization
 import Testing
 
 @testable import Halo
 
 @Suite struct VaultSourceReviewTests {
+    #if DEBUG
+        @Test func reviewRechecksAdmissionBetweenScanAndPlanning() async throws {
+            try await fixture { base in
+                try Data("Note".utf8).write(to: base.appending(path: "Note.md"))
+                let root = try VaultRoot(picked: base, protecting: [])
+                let counters = Mutex((didScan: false, startedAnotherStep: false))
+                await #expect(throws: CancellationError.self) {
+                    try await VaultWorkTrace.$observer.withValue({ event in
+                        counters.withLock { state in
+                            if case .count(.scanned, _, _) = event { state.didScan = true }
+                            if case .step = event, state.didScan { state.startedAnotherStep = true }
+                        }
+                    }) {
+                        try await VaultSourceReview.prepare(in: root, taken: [], byteBudget: 256) {
+                            if counters.withLock({ $0.didScan }) { throw CancellationError() }
+                        }
+                    }
+                }
+                #expect(counters.withLock { $0.didScan && !$0.startedAnotherStep })
+            }
+        }
+    #endif
+
     @Test func reviewBindsOnlyAcceptedPayloads() async throws {
         try await fixture { base in
             let note = Data("See ![[Shot.png]].\n".utf8)

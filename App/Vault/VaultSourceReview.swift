@@ -59,6 +59,7 @@ nonisolated struct VaultSourceReview: Sendable {
         try await waitForWork()
         let inventory = try VaultWorkTrace.measure { try root.scan() }
         VaultWorkTrace.count(.scanned, by: inventory.files.count)
+        try await waitForWork()
         let plan = VaultWorkTrace.measure {
             VaultImportPlanner.plan(files: inventory.files, directories: inventory.directories)
         }
