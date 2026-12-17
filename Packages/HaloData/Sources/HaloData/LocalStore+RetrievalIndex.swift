@@ -53,6 +53,35 @@ struct RetrievalIndexSnapshot: Sendable {
 
     fileprivate let session: UUID
     fileprivate let source: Source
+
+    var sourceRevision: Int {
+        switch source {
+        case .note(let note, _): note.sourceRevision
+        case .meeting(let meeting): meeting.revision
+        }
+    }
+
+    func matches(_ db: Database) throws -> Bool {
+        try source.matches(db)
+    }
+
+    func page(offset: Int) throws -> RetrievalIndexPage {
+        guard (0...source.count).contains(offset) else { throw StoreError.invalidJournal }
+        let end = offset + min(8, source.count - offset)
+        return RetrievalIndexPage(
+            source: source, entries: try (offset..<end).map { try RetrievalEntry.make(source, ordinal: $0) },
+            next: end < source.count ? end : nil)
+    }
+}
+
+struct RetrievalIndexPage: Sendable {
+    fileprivate let source: RetrievalIndexSnapshot.Source
+    fileprivate let entries: [RetrievalEntry]
+    let next: Int?
+
+    func insert(_ db: Database) throws {
+        for entry in entries { try entry.insert(db, source: source) }
+    }
 }
 
 enum RetrievalPageResult: Equatable, Sendable {
@@ -61,10 +90,15 @@ enum RetrievalPageResult: Equatable, Sendable {
 }
 
 extension LocalStore {
-    func snapshotNoteForRetrieval(id: String, versionID: String) async throws -> RetrievalIndexSnapshot? {
+    func snapshotNoteForRetrieval(
+        id: String, versionID: String, mayProceed: @escaping @Sendable () -> Bool = { true }
+    ) async throws -> RetrievalIndexSnapshot? {
         let session = vaultExportSession
         let source = try await read { db -> RetrievalIndexSnapshot.Source? in
-            guard let note = try RetrievalNoteProjection.read(db, noteID: id, versionID: versionID) else {
+            guard
+                let note = try RetrievalNoteProjection.read(
+                    db, noteID: id, versionID: versionID, mayProceed: mayProceed)
+            else {
                 return nil
             }
             if note.isCurrent { return .note(note, validUntil: nil) }
@@ -88,9 +122,13 @@ extension LocalStore {
         return RetrievalIndexSnapshot(session: session, source: source)
     }
 
-    func snapshotMeetingForRetrieval(id: String) async throws -> RetrievalIndexSnapshot? {
+    func snapshotMeetingForRetrieval(
+        id: String, mayProceed: @escaping @Sendable () -> Bool = { true }
+    ) async throws -> RetrievalIndexSnapshot? {
         let session = vaultExportSession
-        let projection = try await read { db in try RetrievalMeetingProjection.read(db, meetingID: id) }
+        let projection = try await read { db in
+            try RetrievalMeetingProjection.read(db, meetingID: id, mayProceed: mayProceed)
+        }
         guard let projection, session == vaultExportSession else { return nil }
         return RetrievalIndexSnapshot(session: session, source: .meeting(projection))
     }
@@ -99,17 +137,14 @@ extension LocalStore {
     /// Do not hold a read transaction while preparing a page or waiting to publish.
     func publishRetrievalPage(_ snapshot: RetrievalIndexSnapshot, offset: Int = 0) async throws -> RetrievalPageResult {
         try Task.checkCancellation()
-        let source = snapshot.source
-        guard (0...source.count).contains(offset) else { throw StoreError.invalidJournal }
-        let end = min(source.count, offset + 8)
-        let page = try (offset..<end).map { try RetrievalEntry.make(source, ordinal: $0) }
+        let page = try snapshot.page(offset: offset)
         return try await exclusive {
             guard self.vaultExportSession == snapshot.session else { return .stale }
             try Task.checkCancellation()
             return try await self.write { db in
-                guard try source.matches(db) else { return .stale }
-                for entry in page { try entry.insert(db, source: source) }
-                return .published(next: end < source.count ? end : nil)
+                guard try snapshot.matches(db) else { return .stale }
+                try page.insert(db)
+                return .published(next: page.next)
             }
         }
     }

@@ -25,7 +25,9 @@ struct RetrievalNoteProjection: Sendable {
     let isCurrent: Bool
     let pieces: [Piece]
 
-    static func read(_ db: Database, noteID: String, versionID: String) throws -> Self? {
+    static func read(
+        _ db: Database, noteID: String, versionID: String, mayProceed: () -> Bool = { true }
+    ) throws -> Self? {
         guard let version = try source(db, noteID: noteID, versionID: versionID) else { return nil }
         let current: String? = version["current_version_id"]
         let runs = try TaintRuns.load(db, versionID: versionID).sorted { $0.start < $1.start }
@@ -50,6 +52,8 @@ struct RetrievalNoteProjection: Sendable {
         var offset = 0
         var runIndex = 0
         while let row = try rows.next() {
+            try Task.checkCancellation()
+            guard mayProceed() else { throw RetrievalProjectionParked() }
             let ordinal: Int = row["ordinal"]
             guard ordinal == pieces.count, let firstWrittenAt: String = row["first_written_at"] else {
                 throw StoreError.invalidJournal

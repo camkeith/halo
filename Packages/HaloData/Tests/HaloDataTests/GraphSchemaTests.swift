@@ -36,7 +36,8 @@ import Testing
         for pass in 0...2 {
             let store = fixture.store()
             try await store.open()
-            #expect(try await store.migrationIdentifiers().last == "v23-knowledge-graph")
+            let applied = try await store.migrationIdentifiers()
+            #expect(applied.suffix(2) == ["v23-knowledge-graph", "v24-retrieval-projection"])
             try await store.withWrite { db in
                 let link = "SELECT dst_key FROM edge JOIN edge_evidence ON edge.id=edge_id WHERE edge_evidence.id='ev'"
                 #expect(try String.fetchOne(db, sql: link) == "ghost:target")

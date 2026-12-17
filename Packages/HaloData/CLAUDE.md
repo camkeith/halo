@@ -154,3 +154,6 @@ Meeting revisions change with finalized text, eligibility and redaction. Note re
 
 ### Knowledge graph schema (v23-knowledge-graph)
 The Ask-enabled chain adds graph identities, their source memberships and exact evidence dependencies alongside the existing Notes link tables. The app leaves the new tables empty. Before enabling graph writes, wire note history and purge, transcript replacement and Redact, and source Forget to retire affected assertions and rederive any surviving evidence in the same transaction. The source foreign keys require that order. To downgrade the schema, restore an encrypted backup taken before the upgrade.
+
+### Retrieval projection checkpoints (v24-retrieval-projection)
+The Ask-enabled chain adds an encrypted seed cursor per source kind and a projection checkpoint per pending note or meeting. New source revisions replace their job and deletion drops it. One step scans up to 32 source IDs or commits up to eight passages with the checkpoint. The store verifies the library session, checkpoint and source revision before publication. The worker can park between source sections or transcript windows and rechecks admission inside the writer. The app coordinator must supply the live power, capture and dictation admission checks before scheduling steps.

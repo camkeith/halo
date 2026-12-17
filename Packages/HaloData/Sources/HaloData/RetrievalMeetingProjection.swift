@@ -41,7 +41,7 @@ struct RetrievalMeetingProjection: Sendable {
                 """, arguments: [meetingID, revision, redactionGeneration]) != nil
     }
 
-    static func read(_ db: Database, meetingID: String) throws -> Self? {
+    static func read(_ db: Database, meetingID: String, mayProceed: () -> Bool = { true }) throws -> Self? {
         guard
             let meeting = try Row.fetchOne(
                 db,
@@ -70,6 +70,7 @@ struct RetrievalMeetingProjection: Sendable {
         var windows: [Window] = []
         while let row = try rows.next() {
             try Task.checkCancellation()
+            guard mayProceed() else { throw RetrievalProjectionParked() }
             let start: Int = row["start_ms"]
             let end: Int = row["end_ms"]
             guard let id: String = row["block_id"], start >= 0, end >= start,
@@ -83,6 +84,8 @@ struct RetrievalMeetingProjection: Sendable {
             let source = text as NSString
             var lower = 0
             while lower < source.length {
+                try Task.checkCancellation()
+                guard mayProceed() else { throw RetrievalProjectionParked() }
                 let upper = boundary(in: source, from: lower)
                 let range = lower..<upper
                 if windows.last?.track != track || lower > 0
