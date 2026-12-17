@@ -138,6 +138,12 @@ enum NoteGraph {
 
     // MARK: Edges
 
+    /// Other producers share layer A and may also use a note as an endpoint.
+    private static let authoredLink = """
+        edge.layer = 'A' AND edge.src_key GLOB 'note:?*'
+          AND (edge.type IN ('LINKS_TO', 'EMBEDS') OR edge.type GLOB 'PROPERTY:?*')
+        """
+
     private struct Occurrence {
         var link: IndexedLink
         var taint: TaintLabel
@@ -186,7 +192,7 @@ enum NoteGraph {
         }
         let live = try Row.fetchAll(
             db,
-            sql: "SELECT id, dst_key, type FROM edge WHERE src_key = ? AND layer = 'A' AND expired_at IS NULL",
+            sql: "SELECT id, dst_key, type FROM edge WHERE src_key = ? AND \(authoredLink) AND expired_at IS NULL",
             arguments: [source])
         var liveIDs: [String: String] = [:]
         for row in live {
@@ -206,7 +212,7 @@ enum NoteGraph {
                 sql: """
                     DELETE FROM edge_evidence
                     WHERE episode_kind = 'note_version' AND episode_id = ?
-                      AND edge_id IN (SELECT id FROM edge WHERE src_key = ?)
+                      AND edge_id IN (SELECT id FROM edge WHERE src_key = ? AND \(authoredLink))
                     """,
                 arguments: [versionID, source])
         }
@@ -281,12 +287,15 @@ enum NoteGraph {
     static func adoptAttachment(_ db: Database, id: String, nameKey: String, at instant: String) throws {
         let ghost = ghostKey(nameKey)
         let embeds = try Bool.fetchOne(
-            db, sql: "SELECT EXISTS (SELECT 1 FROM edge WHERE dst_key = ? AND type = 'EMBEDS')", arguments: [ghost])
+            db,
+            sql: "SELECT EXISTS (SELECT 1 FROM edge WHERE dst_key = ? AND type = 'EMBEDS' AND \(authoredLink))",
+            arguments: [ghost])
         guard embeds == true else { return }
         let node = attachmentKey(id)
         try ensureNode(db, key: node, kind: "attachment", noteID: nil, label: nil, at: instant)
         try db.execute(
-            sql: "UPDATE edge SET dst_key = ? WHERE dst_key = ? AND type = 'EMBEDS'", arguments: [node, ghost])
+            sql: "UPDATE edge SET dst_key = ? WHERE dst_key = ? AND type = 'EMBEDS' AND \(authoredLink)",
+            arguments: [node, ghost])
         try mergeLiveDuplicates(db, destination: node)
         try deleteOrphanGhosts(db)
     }
@@ -299,7 +308,7 @@ enum NoteGraph {
         ).execute(arguments: [key, kind, noteID, label, instant])
     }
 
-    /// Points every edge of the ghost for `key` at the note and deletes the ghost. A live edge that now repeats
+    /// Adopt authored links only. Other producers may still reference the ghost. A live edge that now repeats
     /// another live edge of its source gives that edge its evidence and goes.
     private static func adoptGhost(_ db: Database, key: String, noteID: String) throws {
         let ghost = ghostKey(key)
@@ -308,8 +317,9 @@ enum NoteGraph {
                 == true
         else { return }
         let target = noteKey(noteID)
-        try db.execute(sql: "UPDATE edge SET dst_key = ? WHERE dst_key = ?", arguments: [target, ghost])
-        try db.execute(sql: "DELETE FROM graph_node WHERE key = ?", arguments: [ghost])
+        try db.execute(
+            sql: "UPDATE edge SET dst_key = ? WHERE dst_key = ? AND \(authoredLink)", arguments: [target, ghost])
+        // writeEdges removes the ghost after all adoptions, if no producer still references it.
         try mergeLiveDuplicates(db, destination: target)
     }
 
@@ -318,7 +328,7 @@ enum NoteGraph {
             db,
             sql: """
                 SELECT id, src_key, type FROM edge
-                WHERE dst_key = ? AND expired_at IS NULL
+                WHERE dst_key = ? AND \(authoredLink) AND expired_at IS NULL
                 ORDER BY recorded_at, id
                 """,
             arguments: [destination])
@@ -341,7 +351,9 @@ enum NoteGraph {
         try db.execute(
             sql: """
                 DELETE FROM graph_node
-                WHERE kind = 'ghost' AND NOT EXISTS (SELECT 1 FROM edge WHERE edge.dst_key = graph_node.key)
+                WHERE kind = 'ghost'
+                  AND NOT EXISTS (SELECT 1 FROM edge WHERE edge.dst_key = graph_node.key)
+                  AND NOT EXISTS (SELECT 1 FROM edge WHERE edge.src_key = graph_node.key)
                 """)
     }
 
@@ -544,7 +556,7 @@ enum NoteGraph {
                 FROM edge
                 LEFT JOIN graph_node ON graph_node.key = \(other)
                 LEFT JOIN note AS other ON other.id = graph_node.note_id
-                WHERE \(match) AND edge.layer = 'A' AND \(live)
+                WHERE \(match) AND \(authoredLink) AND \(live)
                 ORDER BY edge.recorded_at, edge.id
                 """,
             arguments: ["node": node, "at": at])
