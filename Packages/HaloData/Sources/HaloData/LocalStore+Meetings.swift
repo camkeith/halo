@@ -631,42 +631,57 @@ extension LocalStore {
     public func meeting(id: String) async throws -> MeetingRecord? {
         try await exclusive {
             try await self.read { db in
-                guard let row = try Row.fetchOne(db, sql: "SELECT * FROM meeting WHERE id = ?", arguments: [id])
-                else { return nil }
-                let recordings = try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT id, track, start_offset_ms, frame_count, audio_expires_at FROM recording
-                        WHERE subject_kind = 'meeting' AND subject_id = ?
-                        ORDER BY start_offset_ms, track, id
-                        """,
-                    arguments: [id]
-                ).map { row -> MeetingRecordingInfo in
-                    let track: String? = row["track"]
-                    let expires: String? = row["audio_expires_at"]
-                    return MeetingRecordingInfo(
-                        id: row["id"], track: track.flatMap(MeetingTrack.init(rawValue:)) ?? .me,
-                        startOffsetMs: row["start_offset_ms"], frameCount: row["frame_count"],
-                        audioExpiresAt: expires.flatMap(StoreTime.date(from:)))
-                }
-                let spans = try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT track, start_ms, end_ms, reason FROM meeting_span
-                        WHERE meeting_id = ? ORDER BY start_ms, id
-                        """,
-                    arguments: [id]
-                ).compactMap { row -> MeetingSpan? in
-                    let track: String? = row["track"]
-                    let reason: String = row["reason"]
-                    guard let reason = MeetingSpanReason(rawValue: reason) else { return nil }
-                    return MeetingSpan(
-                        track: track.flatMap(MeetingTrack.init(rawValue:)), startMs: row["start_ms"],
-                        endMs: row["end_ms"], reason: reason)
-                }
-                return try Self.meetingRecord(row, recordings: recordings, spans: spans)
+                try Self.storedMeeting(db, id: id)
             }
         }
+    }
+
+    /// Keep the page's transcript and audio membership at the same generation, even during a redaction.
+    /// A visible meeting may still be recording or have lost its audio to retention.
+    public func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot? {
+        try await exclusive {
+            try await self.read { db in
+                guard let record = try Self.storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
+                return try MeetingPlaybackSnapshot(record: record, segments: Self.storedMeetingSegments(db, id: id))
+            }
+        }
+    }
+
+    private static func storedMeeting(_ db: Database, id: String) throws -> MeetingRecord? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM meeting WHERE id = ?", arguments: [id])
+        else { return nil }
+        let recordings = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, track, start_offset_ms, frame_count, audio_expires_at FROM recording
+                WHERE subject_kind = 'meeting' AND subject_id = ?
+                ORDER BY start_offset_ms, track, id
+                """,
+            arguments: [id]
+        ).map { row -> MeetingRecordingInfo in
+            let track: String? = row["track"]
+            let expires: String? = row["audio_expires_at"]
+            return MeetingRecordingInfo(
+                id: row["id"], track: track.flatMap(MeetingTrack.init(rawValue:)) ?? .me,
+                startOffsetMs: row["start_offset_ms"], frameCount: row["frame_count"],
+                audioExpiresAt: expires.flatMap(StoreTime.date(from:)))
+        }
+        let spans = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT track, start_ms, end_ms, reason FROM meeting_span
+                WHERE meeting_id = ? ORDER BY start_ms, id
+                """,
+            arguments: [id]
+        ).compactMap { row -> MeetingSpan? in
+            let track: String? = row["track"]
+            let reason: String = row["reason"]
+            guard let reason = MeetingSpanReason(rawValue: reason) else { return nil }
+            return MeetingSpan(
+                track: track.flatMap(MeetingTrack.init(rawValue:)), startMs: row["start_ms"],
+                endMs: row["end_ms"], reason: reason)
+        }
+        return try Self.meetingRecord(row, recordings: recordings, spans: spans)
     }
 
     /// The meeting's segments on the meeting timeline, in time order.

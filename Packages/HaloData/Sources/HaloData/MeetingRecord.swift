@@ -119,3 +119,14 @@ public struct MeetingRecord: Equatable, Sendable {
     /// True when a finished recording holds at least one frame.
     public var hasAudio: Bool { recordings.contains { $0.frameCount > 0 } }
 }
+
+/// Meeting metadata and captions from one database snapshot. Audio still requires a checked frame read.
+public struct MeetingPlaybackSnapshot: Equatable, Sendable {
+    public let record: MeetingRecord
+    public let segments: [MeetingSegment]
+
+    public init(record: MeetingRecord, segments: [MeetingSegment]) {
+        self.record = record
+        self.segments = segments
+    }
+}
