@@ -228,6 +228,22 @@ enum GraphIdentityJournal {
         return try keys.compactMap { try owner(db, key: $0)?.trashEntry }.sorted { $0.trashedAt > $1.trashedAt }
     }
 
+    static func purgeTrash(_ db: Database, expired: [GraphOwnerIdentity]? = nil) throws -> Int {
+        let targets = try expired ?? trash(db).map(\.identity)
+        var count = 0
+        for target in targets {
+            do {
+                try erase(db, nodeKey: target.id, expected: target.revision)
+                count += 1
+            } catch StoreError.conflict where expired != nil {
+                // A stale or shared identity fails before mutation. Leave it in Trash so maintenance
+                // can still open the library and purge unrelated items. Explicit Empty Trash reports it.
+                continue
+            }
+        }
+        return count
+    }
+
     static func erase(_ db: Database, nodeKey: String, expected: String) throws {
         guard let owner = try owner(db, key: nodeKey), owner.trashEntry != nil,
             owner.state.revision == expected

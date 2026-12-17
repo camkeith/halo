@@ -9,6 +9,39 @@ import Testing
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let ownerScope = GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true)
 
+    @Test func retentionWithdrawsOnlyAtTheExactIdentityDeadlineAndEmptyTrashPurgesTheRest() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Sam Li", at: start)
+        let company = try await store.createGraphIdentity(kind: .company, displayName: "Juniper", at: start)
+        let note = try await store.createNote(title: "Plan", body: "Sam Li", at: start)
+        let hidden = start.addingTimeInterval(0.5)
+        let first = try await store.trashGraphIdentity(
+            id: person.identity.id, expectedRevision: person.identity.revision, at: hidden)
+        let second = try await store.trashGraphIdentity(
+            id: company.identity.id, expectedRevision: company.identity.revision, at: hidden.addingTimeInterval(1))
+        let deadline = hidden.addingTimeInterval(StoreTime.retentionSeconds)
+        let original = await store.graphPresentationFence.presentationID
+        try await store.runRetention(at: deadline.addingTimeInterval(-0.001))
+        let before = await store.graphPresentationFence.presentationID
+        #expect(before == original)
+        #expect(try await store.trashedGraphIdentities().count == 2)
+        try await store.runRetention(at: deadline)
+        let after = await store.graphPresentationFence.presentationID
+        #expect(after != nil && after != before)
+        let remaining = try await store.trashedGraphIdentities()
+        #expect(remaining.map(\.identity) == [second.identity])
+        try await store.emptyTrash()
+        #expect(try await store.trashedGraphIdentities().isEmpty)
+        #expect(try await store.noteBody(id: note) == "Sam Li")
+        for set in [first.changeSetID, second.changeSetID] {
+            let undo = try await store.undoChangeSet(id: set, at: deadline.addingTimeInterval(2))
+            #expect(undo.state == .tombstone)
+        }
+    }
+
     @Test func eraseRetiresOnlyTheTrashedOwnerAndTombstonesUndo() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -76,6 +109,10 @@ import Testing
         }
         await #expect(throws: StoreError.conflict) {
             try await store.deleteGraphIdentityNow(id: id, expectedRevision: trash.identity.revision)
+        }
+        try await store.runRetention(at: start.addingTimeInterval(StoreTime.retentionSeconds + 2))
+        await #expect(throws: StoreError.conflict) {
+            try await store.emptyTrash()
         }
         #expect(try await store.trashedGraphIdentities().first?.identity == trash.identity)
         try await store.withDatabase { db throws in
@@ -240,6 +277,7 @@ import Testing
         let id = create.identity.id
         let hiddenAt = start.addingTimeInterval(0.25)
         let result = try await store.undoChangeSet(id: create.changeSetID, at: hiddenAt)
+        try await store.emptyTrash()
         #expect(try await store.trashedGraphIdentities().isEmpty)
         let redo = try #require(result.recordedChangeSetID)
         #expect(try await store.ownerGraphIdentity(id: id, asOf: start) == nil)

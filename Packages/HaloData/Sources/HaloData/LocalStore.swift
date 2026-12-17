@@ -777,10 +777,10 @@ public actor LocalStore {
         }
     }
 
-    /// Purges every trashed note, meeting, chat and dictation now, then checks one full WAL truncate, then unlinks
+    /// Purges Trash, including owner identities, then checks one full WAL truncate and unlinks
     /// the purged meetings' and dictations' audio and removes the attachment files no chat references any more. Not
     /// undoable. A dictation's audio is crypto-shredded with it. A cleanup failure after the chat purge commits
-    /// defers the chats' files to the sweep, as for Delete Immediately; with notes, meetings or dictations in Trash a
+    /// defers the chats' files to the sweep, as for Delete Immediately; with non-chat items in Trash a
     /// failed truncate still throws. Returns the purged chat ids, so windows can let go of them. `onChatsPurged` gets
     /// them as soon as that purge commits, before anything after it can throw.
     @discardableResult
@@ -788,10 +788,11 @@ public actor LocalStore {
         let handlers = derivedHandlers
         return try await exclusiveWithGraphWithdrawal {
             try await self.reconcileDictationJournals()
-            let ids = try await self.write { db in
+            let (ids, identities) = try await self.write { db in
+                let identities = try GraphIdentityJournal.purgeTrash(db)
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
                 try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
-                return ids
+                return (ids, identities)
             }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
@@ -821,7 +822,7 @@ public actor LocalStore {
             let personalization = try await self.write { db in
                 try PersonalizationTrash.purgeAll(db, cutoff: nil)
             }
-            if !ids.isEmpty || !meetings.isEmpty || dictations.count > 0 || personalization > 0 {
+            if identities > 0 || !ids.isEmpty || !meetings.isEmpty || dictations.count > 0 || personalization > 0 {
                 // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
                 // wait for the sweep.
                 do {
@@ -1955,26 +1956,33 @@ public actor LocalStore {
         guard pool != nil else { throw StoreError.notOpen }
         if !reconciled { try await reconcileDictationJournals(includeStale: true) }
         let stamp = StoreTime.string(from: instant)
-        let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
-        let purgesGraphSources = try await read { db in
-            try Bool.fetchOne(
-                db,
-                sql: """
-                    SELECT EXISTS(SELECT 1 FROM note WHERE trashed_at <= ?)
-                        OR EXISTS(SELECT 1 FROM meeting WHERE trashed_at <= ?)
-                    """,
-                arguments: [trashCutoff, trashCutoff]) == true
+        let cutoff = instant.addingTimeInterval(-StoreTime.retentionSeconds)
+        let trashCutoff = StoreTime.string(from: cutoff)
+        let (purgesGraphSources, expiredIdentities) = try await read { db in
+            let expired = try GraphIdentityJournal.trash(db).filter { $0.trashedAt <= cutoff }.map(\.identity)
+            let sourcesDue =
+                try Bool.fetchOne(
+                    db,
+                    sql: """
+                        SELECT EXISTS(SELECT 1 FROM note WHERE trashed_at <= ?)
+                            OR EXISTS(SELECT 1 FROM meeting WHERE trashed_at <= ?)
+                        """,
+                    arguments: [trashCutoff, trashCutoff]) == true
+            return (sourcesDue, expired)
         }
-        if purgesGraphSources {
+        if purgesGraphSources || !expiredIdentities.isEmpty {
             try await withGraphPresentationWithdrawal {
-                try await self.sweepRetention(stamp: stamp, trashCutoff: trashCutoff)
+                try await self.sweepRetention(
+                    stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
             }
         } else {
-            try await sweepRetention(stamp: stamp, trashCutoff: trashCutoff)
+            try await sweepRetention(stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
         }
     }
 
-    private func sweepRetention(stamp: String, trashCutoff: String) async throws {
+    private func sweepRetention(stamp: String, trashCutoff: String, expiredIdentities: [GraphOwnerIdentity])
+        async throws
+    {
         let live = liveJournalIDs
         let notLive = Self.notLive("id", live)
         let handlers = derivedHandlers
@@ -1990,6 +1998,7 @@ public actor LocalStore {
         try await invalidateMeetingPlayback(
             sql: "\(expiredMeetings) UNION SELECT subject_id \(meetingAudio)", arguments: [trashCutoff, stamp, stamp])
         let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
+            _ = try GraphIdentityJournal.purgeTrash(db, expired: expiredIdentities)
             // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
             // row still expires with its window (#176).
             let dictationIDs = try String.fetchAll(
