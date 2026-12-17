@@ -2438,6 +2438,15 @@ public actor LocalStore {
         if requiresNotesRecovery { try await read(notesRecoveryCheck()) }
     }
 
+    /// Preflight a file publication in the same snapshot as its recovery check.
+    func readForNotesWrite<T: Sendable>(_ value: @Sendable (Database) throws -> T) async throws -> T {
+        let check = notesRecoveryCheck()
+        return try await read { db in
+            try check(db)
+            return try value(db)
+        }
+    }
+
     private func notesRecoveryCheck() -> @Sendable (Database) throws -> Void {
         guard requiresNotesRecovery else { return { _ in } }
         let envelope = try? availableRecoveryEnvelope()

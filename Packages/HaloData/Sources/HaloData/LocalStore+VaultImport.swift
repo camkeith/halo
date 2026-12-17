@@ -204,8 +204,7 @@ extension LocalStore {
         try await waitForWork()
         guard let indexer = noteIndexer else { throw StoreError.invalidJournal }
         let session = vaultExportSession
-        try await requireNotesWriteAccess()
-        let versions = try await read { db in try note.pendingLinkVersions(db) }
+        let versions = try await readForNotesWrite { db in try note.pendingLinkVersions(db) }
         let input = try await Self.indexVaultNote(title: note.title, body: note.body, using: indexer)
         let decisions = try note.bind(input.links)
         var preparedLinks: [(id: String, version: String, links: [IndexedLink])] = []
@@ -227,12 +226,12 @@ extension LocalStore {
         try await waitForWork()
         try await exclusive {
             guard self.vaultExportSession == session else { throw StoreError.notOpen }
-            try await self.requireNotesWriteAccess()
             try Task.checkCancellation()
             guard files.allSatisfy({ self.vaultAssetStages.contains($0.prepared.stage) }) else {
                 throw StoreError.notOpen
             }
-            guard let missing = try await self.read({ db in try note.missingFiles(db, files: files) }) else { return }
+            let needed = try await self.readForNotesWrite { db in try note.missingFiles(db, files: files) }
+            guard let missing = needed else { return }
             do {
                 let lease = missing.isEmpty ? nil : try await self.attachmentPublicationLease()
                 defer { try? lease?.close() }
