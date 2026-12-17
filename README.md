@@ -334,6 +334,8 @@ Other targets:
 
 Debug builds are signed with the local identity once `make dev-signing` has run; `make build` signs every other build ad hoc and needs no credentials. `make release-local` is the one command that signs with Developer ID: the maintainer runs it on their own Mac, and it notarizes and staples a plain Release build and its disk image (`build/release-local/Halo-<version>.dmg`) without publishing anything. That build has no updater, so it never checks for updates.
 
+Create a GitHub Release for each shipped version. Prepare the release notes in a draft while qualification runs. Use the matching `v<version>` tag on the qualified `main` commit, attach the signed and notarized DMG, and publish the release after verifying a clean install. Check that the published release points to the expected tag and serves the verified DMG.
+
 The automatic lane (`add-release-pipeline`: a Distribution build with Sparkle updates, signed in CI) waits for the owner's provisioning profiles, protected environments and feed keys (tasks 7.1 and 7.2). Until then each of its commands that would sign, notarize or publish refuses before it runs a tool. Its credential-free parts exist:
 
 - A `Distribution` scheme and configuration that archive the `HaloDistribution` app target, the only target that links Sparkle 2.10.1. `make release-lane-archive` archives it unsigned (`CODE_SIGNING_ALLOWED=NO`). A Distribution build compiles out the anonymous XPC endpoints, so the app and both services admit only each other's exact Developer ID requirement, and it exits before its window opens until the protected storage location is approved and wired.
