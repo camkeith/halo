@@ -9,6 +9,37 @@ import Testing
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let ownerScope = GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true)
 
+    @Test func rosterMatchesIndividualCurrentAndAsOfReads() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let first = try await store.createGraphIdentity(kind: .person, displayName: "Sam Li", at: start).identity
+        let second = try await store.createGraphIdentity(kind: .person, displayName: "Pat Lee", at: start).identity
+        let hidden = try await store.createGraphIdentity(kind: .person, displayName: "Jane Lee", at: start).identity
+        _ = try await store.createGraphIdentity(kind: .company, displayName: "Sam Li", at: start)
+        let rename = start.addingTimeInterval(1)
+        _ = try await store.renameGraphIdentity(
+            id: first.id, expectedRevision: first.revision, to: "Sam Lee", at: rename)
+        _ = try await store.trashGraphIdentity(id: hidden.id, expectedRevision: hidden.revision, at: rename)
+        let removed = try await store.trashGraphIdentity(id: second.id, expectedRevision: second.revision, at: rename)
+        let restore = start.addingTimeInterval(2)
+        _ = try await store.restoreGraphIdentity(
+            id: second.id, expectedRevision: removed.identity.revision, at: restore)
+        let late = try await store.createGraphIdentity(kind: .person, displayName: "Sam Lee", at: restore).identity
+        let ids = [first.id, second.id, hidden.id, late.id].sorted()
+        let instants: [Date?] = [nil, start.addingTimeInterval(-1), start, rename, restore]
+        for instant in instants {
+            try await store.withDatabase { db in
+                let expected = try ids.compactMap {
+                    try GraphIdentityJournal.visibleOwner(db, nodeKey: $0, asOf: instant)
+                }
+                let roster = try GraphIdentityJournal.visiblePeople(db, asOf: instant, mayProceed: { true })
+                #expect(roster == expected)
+            }
+        }
+    }
+
     @Test func retentionWithdrawsOnlyAtTheExactIdentityDeadlineAndEmptyTrashPurgesTheRest() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

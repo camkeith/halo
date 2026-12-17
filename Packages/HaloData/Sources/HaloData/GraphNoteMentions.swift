@@ -158,19 +158,11 @@ enum GraphMentionValidation {
 
     static func people(_ db: Database, asOf instant: Date? = nil, mayProceed: () -> Bool) throws -> [GraphOwnerIdentity]
     {
-        let keys = try String.fetchCursor(
-            db,
-            sql: """
-                SELECT e.node_key FROM entity e JOIN graph_lineage l ON e.lineage_id=l.id
-                JOIN graph_membership m ON m.id=l.primary_member
-                WHERE e.kind='person' AND m.kind='owner' AND m.scope='owner' AND m.source_id=e.id
-                ORDER BY e.node_key
-                """)
+        let visible = try GraphIdentityJournal.visiblePeople(db, asOf: instant, mayProceed: mayProceed)
         var people: [GraphOwnerIdentity] = []
         var counts: [String: Int] = [:]
-        while let key = try keys.next() {
+        for person in visible {
             guard mayProceed() else { throw CancellationError() }
-            guard let person = try GraphIdentityJournal.visibleOwner(db, nodeKey: key, asOf: instant) else { continue }
             let name = GraphResolver.nameKey(person.displayName)
             guard name.contains(" ") else { continue }
             counts[name, default: 0] += 1

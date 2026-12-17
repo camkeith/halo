@@ -299,20 +299,67 @@ enum GraphIdentityJournal {
             recordedChangeSetID: inverse)
     }
 
+    private static let ownerOrigins = """
+        SELECT e.id,e.node_key,e.kind,e.lineage_id,e.display_name,l.primary_member FROM entity e
+        JOIN graph_lineage l ON l.id=e.lineage_id JOIN graph_membership m ON m.id=l.primary_member
+        JOIN graph_identity_revision r ON r.change_id=m.revision AND r.entity_id=e.id AND r.lineage_id=l.id
+        JOIN change_set c ON c.id=r.change_id
+        WHERE m.kind='owner' AND m.source_id=e.id AND m.occurrence=e.id
+          AND m.scope='owner' AND m.taint='first-party' AND r.operation='status' AND r.status='active'
+          AND c.message_key='graph.identity.create' AND c.author='owner' AND c.undo_state<>'tombstone'
+          AND NOT EXISTS (SELECT 1 FROM graph_dependency d WHERE d.lineage_id=l.id)
+        """
+
+    /// The same owner and visibility checks as visibleOwner, with revision heads selected in a batch.
+    static func visiblePeople(_ db: Database, asOf instant: Date?, mayProceed: () -> Bool) throws
+        -> [GraphOwnerIdentity]
+    {
+        guard mayProceed() else { throw CancellationError() }
+        let cutoff = instant.map { StoreTime.retrievalStamp(from: $0, rounding: .down) }
+        let rows = try Row.fetchCursor(
+            db,
+            sql: """
+                WITH owners AS MATERIALIZED (\(ownerOrigins) AND e.kind='person'),
+                revisions AS (
+                    SELECT r.entity_id, MAX(c.seq) AS current_seq,
+                           MAX(CASE WHEN c.created_at<=:cutoff THEN c.seq END) AS historical_seq
+                    FROM graph_identity_revision r
+                    JOIN owners o ON o.id=r.entity_id AND o.lineage_id=r.lineage_id
+                    JOIN change_set c ON c.id=r.change_id
+                    WHERE r.operation='status' GROUP BY r.entity_id
+                )
+                SELECT o.node_key,o.display_name,c.undo_state,r.status,f.after_value,
+                       hc.undo_state AS historical_undo_state,hr.status AS historical_status,
+                       hf.after_value AS historical_after_value
+                FROM owners o JOIN revisions h ON h.entity_id=o.id
+                JOIN change_set c ON c.seq=h.current_seq
+                JOIN graph_identity_revision r ON r.change_id=c.id AND r.entity_id=o.id
+                   AND r.lineage_id=o.lineage_id AND r.operation='status'
+                LEFT JOIN change_field f ON f.change_set_id=c.id AND f.object_id=o.id
+                   AND f.object_kind=:kind AND f.field_name=:field
+                LEFT JOIN change_set hc ON hc.seq=h.historical_seq
+                LEFT JOIN graph_identity_revision hr ON hr.change_id=hc.id AND hr.entity_id=o.id
+                   AND hr.lineage_id=o.lineage_id AND hr.operation='status'
+                LEFT JOIN change_field hf ON hf.change_set_id=hc.id AND hf.object_id=o.id
+                   AND hf.object_kind=:kind AND hf.field_name=:field
+                ORDER BY o.node_key
+                """, arguments: ["cutoff": cutoff, "kind": objectKind, "field": fieldName])
+        var visible: [GraphOwnerIdentity] = []
+        while let row = try rows.next() {
+            guard mayProceed() else { throw CancellationError() }
+            guard let current = try state(row), current.visible, current.name == row["display_name"] as String,
+                let selected = try (instant == nil ? current : state(row, prefix: "historical_")), selected.visible
+            else { continue }
+            visible.append(
+                GraphOwnerIdentity(
+                    id: row["node_key"], kind: .person, displayName: selected.name, revision: selected.revision))
+        }
+        return visible
+    }
+
     private static func owner(_ db: Database, key: String) throws -> Owner? {
         guard try db.tableExists("entity"),
-            let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT e.id,e.kind,e.lineage_id,e.display_name,l.primary_member FROM entity e
-                    JOIN graph_lineage l ON l.id=e.lineage_id JOIN graph_membership m ON m.id=l.primary_member
-                    JOIN graph_identity_revision r ON r.change_id=m.revision AND r.entity_id=e.id AND r.lineage_id=l.id
-                    JOIN change_set c ON c.id=r.change_id
-                    WHERE e.node_key=? AND m.kind='owner' AND m.source_id=e.id AND m.occurrence=e.id
-                      AND m.scope='owner' AND m.taint='first-party' AND r.operation='status' AND r.status='active'
-                      AND c.message_key='graph.identity.create' AND c.author='owner' AND c.undo_state<>'tombstone'
-                      AND NOT EXISTS (SELECT 1 FROM graph_dependency d WHERE d.lineage_id=l.id)
-                    """, arguments: [key]),
+            let row = try Row.fetchOne(db, sql: "\(ownerOrigins) AND e.node_key=?", arguments: [key]),
             let kind = GraphOwnerIdentity.Kind(rawValue: row["kind"])
         else { return nil }
         let id: String = row["id"]
@@ -339,11 +386,11 @@ enum GraphIdentityJournal {
                 """, arguments: [objectKind, fieldName, id, lineage, before])
     }
 
-    private static func state(_ row: Row) throws -> State? {
-        guard row["undo_state"] as String != UndoState.tombstone.rawValue,
-            let value = try decode(row["after_value"]),
+    private static func state(_ row: Row, prefix: String = "") throws -> State? {
+        guard let undoState: String = row[prefix + "undo_state"], undoState != UndoState.tombstone.rawValue,
+            let value = try decode(row[prefix + "after_value"]),
             (try? validatedName(value.name)) == value.name,
-            status(value) == (row["status"] as String?)
+            status(value) == (row[prefix + "status"] as String?)
         else { return nil }
         return value
     }
