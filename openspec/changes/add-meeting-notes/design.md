@@ -16,6 +16,7 @@ Preserve verified evidence across revisions. Context ranking belongs to row 18. 
 - Store evidence and event time on DECIDED_IN, ASSIGNED_TO, DUE_ON, STATUS and ABOUT relations. Keep 16 GB extractions as suggestions until touched. Require G4 precision of at least 90% on 100 audited items per tier before automatic acceptance.
 - Fence writes during Redact, invalidate jobs, purge dependent records and affected audio, clear caches and truncate the WAL. Persist pending cleanup across crashes before allowing reads.
 - Use the selected transcript segment's time range to silence both audio tracks, including bleed from the selected speaker. Keep playback timing and samples outside that interval. Remove overlapping saved captions as whole segments because the stored captions lack per-word timing. Invalidate the entire anchor when any mapped part is removed.
+- Commit a new redaction generation and its time interval with the deletion. Reject a live or final pass using a previous generation, including a delayed failure update. A current pass discards captions that overlap an earlier redaction. Treat a point caption as one millisecond. Decide whether Redo can start in the same transaction that moves it to processing.
 
 ## Risks / Trade-offs
 

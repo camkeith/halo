@@ -22,7 +22,7 @@ private struct RedactionReplacement: Sendable {
 }
 
 extension LocalStore {
-    /// Internal until Ask and asynchronous transcript writers honor redaction. The selected segment supplies the
+    /// Internal until derived data and playback honor redaction. The selected segment supplies the
     /// time interval to clear on both tracks. This also clears audio that bled into the other channel.
     func redactMeetingSegment(meetingID: String, segmentID: String) async throws {
         try await exclusive {
@@ -93,14 +93,16 @@ extension LocalStore {
                 sql: """
                     SELECT s.start_ms, s.end_ms FROM transcript_segment s
                     JOIN meeting m ON m.id = s.meeting_id
-                    WHERE m.id = ? AND s.id = ? AND m.trashed_at IS NULL AND m.state IN ('done', 'failed')
+                    WHERE m.id = ? AND s.id = ? AND m.trashed_at IS NULL AND m.state NOT IN ('recording', 'paused')
                     """, arguments: [meeting, segment])
         else { throw StoreError.invalidJournal }
         let start: Int = row["start_ms"]
-        let end: Int = row["end_ms"]
-        guard start >= 0, end > start, end <= Int.max / (SpeechAudioFormat.sampleRate / 1_000) else {
+        let endMs: Int = row["end_ms"]
+        let limit = Int.max / (SpeechAudioFormat.sampleRate / 1_000)
+        guard start >= 0, start < limit, endMs >= start, endMs <= limit else {
             throw StoreError.invalidAudio
         }
+        let end = max(start + 1, endMs)
         let recordings = try Row.fetchAll(
             db,
             sql: """
@@ -178,18 +180,28 @@ extension LocalStore {
     ) throws {
         let arguments: StatementArguments = [meeting, span.upperBound, span.lowerBound]
         try db.execute(
+            sql: "UPDATE meeting SET redaction_generation = redaction_generation + 1 WHERE id = ?",
+            arguments: [meeting])
+        try db.execute(
+            sql: "INSERT INTO meeting_redaction_span VALUES (?, ?, ?)",
+            arguments: [meeting, span.lowerBound, span.upperBound])
+        try db.execute(
             sql: """
                 DELETE FROM transcript_block WHERE id IN (
                     SELECT part.block_id FROM transcript_block_part part
                     JOIN transcript_segment s ON s.id = part.segment_id
-                    WHERE s.meeting_id = ? AND s.start_ms < ? AND s.end_ms > ?
+                    WHERE s.meeting_id = ? AND s.start_ms < ? AND max(s.end_ms, s.start_ms + 1) > ?
                 )
                 """, arguments: arguments)
         try db.execute(
-            sql: "DELETE FROM transcript_block WHERE meeting_id = ? AND start_ms < ? AND end_ms > ?",
+            sql: """
+                DELETE FROM transcript_block WHERE meeting_id = ? AND start_ms < ? AND max(end_ms, start_ms + 1) > ?
+                """,
             arguments: arguments)
         try db.execute(
-            sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND start_ms < ? AND end_ms > ?",
+            sql: """
+                DELETE FROM transcript_segment WHERE meeting_id = ? AND start_ms < ? AND max(end_ms, start_ms + 1) > ?
+                """,
             arguments: arguments)
         try db.execute(sql: "INSERT OR IGNORE INTO meeting_purge_pending VALUES ('')")
         for replacement in replacements {
@@ -204,6 +216,35 @@ extension LocalStore {
                     prior.id,
                 ])
             guard db.changesCount == 1 else { throw StoreError.conflict }
+        }
+    }
+
+    static func meetingRedactionGeneration(_ db: Database, meeting: String) throws -> Int {
+        guard
+            let generation = try Int.fetchOne(
+                db, sql: "SELECT redaction_generation FROM meeting WHERE id = ?",
+                arguments: [meeting])
+        else { throw StoreError.invalidJournal }
+        return generation
+    }
+
+    static func checkMeetingRedaction(_ db: Database, meeting: String, generation: Int) throws {
+        guard try meetingRedactionGeneration(db, meeting: meeting) == generation else { throw StoreError.conflict }
+    }
+
+    static func captionsOutsideRedactions(
+        _ db: Database, meeting: String, generation: Int, drafts: [MeetingSegmentDraft]
+    ) throws -> [MeetingSegmentDraft] {
+        guard generation > 0 else { return drafts }
+        let spans = try Row.fetchAll(
+            db, sql: "SELECT start_ms, end_ms FROM meeting_redaction_span WHERE meeting_id = ?",
+            arguments: [meeting]
+        ).map { row in (row["start_ms"] as Int)..<(row["end_ms"] as Int) }
+        return drafts.filter { draft in
+            // A zero-length caption is still inside a redaction if its timestamp is covered.
+            !spans.contains { span in
+                span.contains(draft.startMs) || (draft.startMs < span.lowerBound && span.lowerBound < draft.endMs)
+            }
         }
     }
 }

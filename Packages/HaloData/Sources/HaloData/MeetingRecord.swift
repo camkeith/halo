@@ -111,6 +111,8 @@ public struct MeetingRecord: Equatable, Sendable {
     public let finalStoppedMs: Int?
     /// The Others label; nil shows "Others".
     public let speakerOthers: String?
+    /// The generation of the audio and transcript used to start an asynchronous pass.
+    public let redactionGeneration: Int
     public let recordings: [MeetingRecordingInfo]
     public let spans: [MeetingSpan]
 

@@ -84,7 +84,7 @@ import Observation
         do {
             tracks = try await MeetingTrackTimeline.tracks(of: record, store: store)
         } catch {
-            await fail(id, stoppedMs: 0, code: "audio")
+            await fail(record, stoppedMs: 0, code: "audio")
             return false
         }
         // Both tracks cover the same time, so an Others sample lines up with the Me sample of the same instant.
@@ -118,7 +118,7 @@ import Observation
                         piece = try await timeline.samples(offset..<end)
                     } catch {
                         await speech.cancelSession(sessionID: sessionID)
-                        await fail(id, stoppedMs: offset / 16, code: "audio")
+                        await fail(record, stoppedMs: offset / 16, code: "audio")
                         return false
                     }
                     if let referencePiece {
@@ -129,27 +129,29 @@ import Observation
                 }
                 transcript = try await speech.finishMeetingSession(sessionID: sessionID, kind: .meetingRepass)
             } catch let failure as MeetingPassFailure {
-                await fail(id, stoppedMs: failure.stoppedMilliseconds, code: Self.code(failure.error))
+                await fail(record, stoppedMs: failure.stoppedMilliseconds, code: Self.code(failure.error))
                 return false
             } catch let error as SpeechServiceError {
-                await fail(id, stoppedMs: 0, code: Self.code(error))
+                await fail(record, stoppedMs: 0, code: Self.code(error))
                 return false
             } catch {
-                await fail(id, stoppedMs: 0, code: "connection")
+                await fail(record, stoppedMs: 0, code: "connection")
                 return false
             }
-            // Resume reopened the meeting while this track decoded (its next stop queues a new pass), or it was
-            // deleted.
+            // A recording, deletion or redaction can supersede the audio this pass read.
             guard !Task.isCancelled, let now = try? await store.meeting(id: id), !Self.isJournaling(now.state),
-                now.trashedAt == nil
+                now.trashedAt == nil, now.redactionGeneration == record.redactionGeneration
             else { return false }
             results[track] = transcript
         }
         guard !Task.isCancelled else { return false }
         do {
-            try await store.commitFinalTranscript(id: id, tracks: results)
+            try await store.commitFinalTranscript(
+                id: id, tracks: results, redactionGeneration: record.redactionGeneration)
+        } catch StoreError.conflict {
+            return false
         } catch {
-            await fail(id, stoppedMs: 0, code: "store")
+            await fail(record, stoppedMs: 0, code: "store")
             return false
         }
         if results.values.contains(where: \.echoNotRemoved) {
@@ -164,10 +166,11 @@ import Observation
         return true
     }
 
-    private func fail(_ id: String, stoppedMs: Int, code: String) async {
+    private func fail(_ record: MeetingRecord, stoppedMs: Int, code: String) async {
         guard !Task.isCancelled else { return }
         HaloLog.app.notice("meeting repass failed code=\(code, privacy: .public)")
-        try? await store.markFinalFailed(id: id, stoppedMs: stoppedMs)
+        try? await store.markFinalFailed(
+            id: record.id, stoppedMs: stoppedMs, redactionGeneration: record.redactionGeneration)
     }
 
     private static func isJournaling(_ state: MeetingState) -> Bool {

@@ -260,7 +260,13 @@ extension MeetingSegmentTests {
         try await old.open()
         let id = try await startMeeting(old)
         let original = MeetingSegmentDraft(startMs: 0, endMs: 800, text: "café time")
-        try await old.insertLiveSegments(meetingID: id, track: .me, segments: [original], onSpeakers: false)
+        try await old.withWrite { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO transcript_segment (id, meeting_id, track, pass, start_ms, end_ms, text, taint)
+                    VALUES (?, ?, 'me', 'live', ?, ?, ?, 'first-party')
+                    """, arguments: [LocalStore.newID(), id, original.startMs, original.endMs, original.text])
+        }
         let block = try #require(try await old.meetingSegments(id: id).first?.id)
         await old.close()
         let store = fixture.store()

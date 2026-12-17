@@ -193,6 +193,100 @@ import Testing
         await store.close()
     }
 
+    @Test func supersededCaptionsCannotReturnAndNewPassesHonorTheRangeAfterReopen() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.insertMeeting(title: nil, createdAt: Date())
+        try await replace(
+            store, meeting: id, track: .me,
+            drafts: [
+                .init(startMs: 100, endMs: 200, text: "secret"),
+                .init(startMs: 200, endMs: 201, text: "after"),
+            ])
+        let initial = try #require(try await store.meeting(id: id))
+        let selected = try #require(try await store.meetingSegments(id: id).first)
+        try await store.insertLiveSegments(
+            meetingID: id, track: .others, segments: [.init(startMs: 100, endMs: 100, text: "zero")],
+            onSpeakers: false, redactionGeneration: initial.redactionGeneration)
+        // An older pass can timestamp the same speech differently. Its entire result must be refused.
+        let stale = MeetingTranscript(
+            segments: [.init(startMilliseconds: 300, endMilliseconds: 305, text: "stale")],
+            engine: .ultra, audioMilliseconds: 400, decodeMilliseconds: 10)
+        try await store.prepareFinalTranscript(id: id, language: nil)
+        try await store.redactMeetingSegment(meetingID: id, segmentID: selected.id)
+        #expect(try await store.meetingSegments(id: id).map(\.text) == ["after"])
+        await #expect(throws: StoreError.conflict) {
+            try await store.commitFinalTranscript(
+                id: id, tracks: [.me: stale], redactionGeneration: initial.redactionGeneration)
+        }
+        await #expect(throws: StoreError.conflict) {
+            try await store.insertLiveSegments(
+                meetingID: id, track: .me, segments: [.init(startMs: 300, endMs: 305, text: "stale live")],
+                onSpeakers: false, redactionGeneration: initial.redactionGeneration)
+        }
+        await #expect(throws: StoreError.invalidJournal) {
+            try await store.markFinalFailed(id: id, stoppedMs: 0, redactionGeneration: initial.redactionGeneration)
+        }
+        await store.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        let generation = try #require(try await reopened.meeting(id: id)?.redactionGeneration)
+        #expect(generation == initial.redactionGeneration + 1)
+        await #expect(throws: StoreError.conflict) {
+            try await reopened.commitFinalTranscript(
+                id: id, tracks: [.me: stale], redactionGeneration: initial.redactionGeneration)
+        }
+        let fresh = MeetingTranscript(
+            segments: [
+                .init(startMilliseconds: 90, endMilliseconds: 100, text: "before"),
+                .init(startMilliseconds: 99, endMilliseconds: 101, text: "straddles"),
+                .init(startMilliseconds: 100, endMilliseconds: 100, text: "zero"),
+                .init(startMilliseconds: 200, endMilliseconds: 201, text: "after"),
+            ], engine: .ultra, audioMilliseconds: 400, decodeMilliseconds: 10)
+        try await reopened.commitFinalTranscript(id: id, tracks: [.me: fresh], redactionGeneration: generation)
+        #expect(try await reopened.meetingSegments(id: id).map(\.text) == ["before", "after"])
+        #expect(try await reopened.resumeMeeting(id: id, gapStartMs: 400, gapEndMs: 500) == generation)
+        await #expect(throws: StoreError.invalidJournal) {
+            try await reopened.prepareFinalTranscript(id: id, language: "fr")
+        }
+        #expect(try await reopened.meeting(id: id)?.state == .recording)
+        #expect(try await reopened.meeting(id: id)?.language == initial.language)
+        try await reopened.insertLiveSegments(
+            meetingID: id, track: .others,
+            segments: [
+                .init(startMs: 99, endMs: 101, text: "straddles"),
+                .init(startMs: 500, endMs: 600, text: "resumed"),
+            ], onSpeakers: false, redactionGeneration: generation)
+        #expect(try await reopened.meetingSegments(id: id).map(\.text) == ["before", "after", "resumed"])
+        await reopened.close()
+    }
+
+    @Test func aPointCaptionCanBeRedactedWithoutRemovingTheNextPoint() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.insertMeeting(title: nil, createdAt: Date())
+        try await replace(
+            store, meeting: id, track: .me,
+            drafts: [
+                .init(startMs: 10, endMs: 10, text: "first"),
+                .init(startMs: 11, endMs: 11, text: "second"),
+            ])
+        let captions = try await store.meetingSegments(id: id)
+        let first = try #require(captions.first)
+        let second = try #require(captions.last)
+        try await store.redactMeetingSegment(meetingID: id, segmentID: first.id)
+        #expect(try await store.meetingSegments(id: id) == [second])
+        try await store.redactMeetingSegment(meetingID: id, segmentID: second.id)
+        #expect(try await store.meetingSegments(id: id).isEmpty)
+        #expect(try await store.meeting(id: id)?.redactionGeneration == 2)
+        await store.close()
+    }
+
     private func replace(_ store: LocalStore, meeting: String, track: MeetingTrack, drafts: [MeetingSegmentDraft])
         async throws
     {
