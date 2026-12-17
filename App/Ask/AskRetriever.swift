@@ -141,10 +141,13 @@ nonisolated struct AskRetriever: Sendable {
             try Task.checkCancellation()
             let text: String?
             let label: String
+            var meetingGeneration: Int?
+            var title = hit.title
             switch hit.kind {
             case .dictation:
                 text = dictations[hit.id]
                 label = "Dictation"
+                title = label
             case .chat:
                 guard let versionID = hit.versionID else { continue }
                 text = try await store.askOwnMessage(conversationID: hit.id, versionID: versionID)
@@ -153,13 +156,18 @@ nonisolated struct AskRetriever: Sendable {
                 text = try await store.noteBody(id: hit.id)
                 label = hit.title
             case .meeting:
-                text = try await meetingText(hit.id)
+                guard let snapshot = try await store.askMeetingTranscript(id: hit.id) else { continue }
+                text = Self.meetingText(snapshot)
+                meetingGeneration = snapshot.redactionGeneration
                 label = "Meeting"
+                title =
+                    snapshot.title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                    ?? label
             }
             guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             let matches = AskPassages.matches(in: text, terms: terms)
             // A date-only result or a hit on the title has no in-body match, so show the opening words.
-            let titleHit = hit.kind != .dictation && !AskPassages.matches(in: hit.title, terms: terms).isEmpty
+            let titleHit = hit.kind != .dictation && !AskPassages.matches(in: title, terms: terms).isEmpty
             guard terms.isEmpty || titleHit || !matches.isEmpty else { continue }
             let windows = AskPassages.windows(text: text, matches: matches.isEmpty ? [0..<0] : matches)
             for window in windows.prefix(passageLimit - result.passages.count) where !window.text.isEmpty {
@@ -170,19 +178,19 @@ nonisolated struct AskRetriever: Sendable {
                     AskSourceRecord(
                         number: result.passages.count, kind: hit.kind.rawValue, itemID: hit.id,
                         spanStart: window.range.lowerBound, spanEnd: window.range.upperBound, excerpt: window.text,
-                        title: hit.kind == .dictation ? label : hit.title, itemDate: hit.createdAt))
+                        title: title, itemDate: hit.createdAt,
+                        meetingGeneration: meetingGeneration))
             }
         }
     }
 
     /// A meeting's transcript as its page shows it, one speaker turn per line, so a hit on the transcript grounds
     /// a passage (add-ask D26). A meeting with no transcript yet falls back to its title.
-    private func meetingText(_ id: String) async throws -> String? {
-        guard let record = try await store.meeting(id: id) else { return nil }
+    private static func meetingText(_ record: AskMeetingTranscript) -> String? {
         let me = record.inPerson ? MeetingViewState.inTheRoomLabel : MeetingViewState.meLabel
         let others = record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
         var turns: [(track: MeetingTrack, text: String)] = []
-        for segment in try await store.meetingSegments(id: id) {
+        for segment in record.segments {
             let words = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty else { continue }
             if let last = turns.last, last.track == segment.track {

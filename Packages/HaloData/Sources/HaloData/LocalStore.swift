@@ -201,8 +201,31 @@ public actor LocalStore {
     var vaultAssetStages: Set<String> = []
     var pool: DatabasePool?
     private(set) var vaultExportSession = UUID()
-    /// The Ask observations started on `pool`, which a close stops first (issue #220).
-    let askObservations = AskObservations()
+    private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?
+
+    /// Stop and wipe playback for the supplied meetings, or all meetings on close. This synchronous callback
+    /// runs under the exclusive store gate, before a mutation that may still fail. Never re-enter the store.
+    public func setMeetingPlaybackInvalidationHandler(
+        _ handler: (@MainActor @Sendable (Set<String>?) -> Void)?
+    ) async {
+        await acquire()
+        meetingPlaybackInvalidation = handler
+        release()
+    }
+
+    func invalidateMeetingPlayback(_ id: String) async {
+        await meetingPlaybackInvalidation?([id])
+    }
+
+    /// Select under the same exclusive gate as the following write. An idle sweep must leave playback alone.
+    func invalidateMeetingPlayback(sql: String, arguments: StatementArguments = []) async throws {
+        guard let handler = meetingPlaybackInvalidation else { return }
+        let ids = try await read { db in Set(try String.fetchAll(db, sql: sql, arguments: arguments)) }
+        if !ids.isEmpty { await handler(ids) }
+    }
+
+    /// The store observations started on `pool`, which a close stops first (issue #220).
+    let libraryObservations = StoreObservations()
     /// True while a close waits for those observations; no observation starts then.
     var closingPool = false
     private var databaseKey: Data?
@@ -324,16 +347,17 @@ public actor LocalStore {
         }
     }
 
-    /// Stops the Ask observations and waits for their queued reads, then closes the library (issue #220).
+    /// Stops the store observations and waits for their queued reads, then closes the library (issue #220).
     private func closeStorageAfterObservations() async {
         closingPool = true
-        await stopAskObservations()
+        if pool != nil { await meetingPlaybackInvalidation?(nil) }
+        await stopLibraryObservations()
         closeStorage()
     }
 
     private func closeStorage() {
         // Async callers stopped the observations and waited first. The isolated deinit cannot wait, so stop any left.
-        _ = askObservations.stopAll()
+        _ = libraryObservations.stopAll()
         // An open journal stays `recording` on disk; the next open recovers it.
         for key in Array(openJournals.keys) {
             closeJournal(key)
@@ -597,30 +621,35 @@ public actor LocalStore {
         }
         let handlers = derivedHandlers
         return try await exclusive {
-            let paths = try await self.write { db -> [String]? in
+            if kind == .meeting {
+                try await self.invalidateMeetingPlayback(
+                    sql: "SELECT id FROM meeting WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
+            }
+            let deleted = try await self.write { db -> Bool in
                 switch kind {
                 case .note:
                     guard
                         try String.fetchOne(db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [id])
                             != nil
-                    else { return nil }
+                    else { return false }
                     try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
-                    return []
+                    return true
                 case .meeting:
                     guard
                         try String.fetchOne(db, sql: "SELECT trashed_at FROM meeting WHERE id = ?", arguments: [id])
                             != nil
-                    else { return nil }
-                    return try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
-                case .chat, .dictation: return nil
+                    else { return false }
+                    try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
+                    return true
+                case .chat, .dictation: return false
                 case .word, .spelling, .suggestion, .snippet:
-                    guard try PersonalizationTrash.purgeOne(db, id: id, kind: kind) else { return nil }
-                    return []
+                    guard try PersonalizationTrash.purgeOne(db, id: id, kind: kind) else { return false }
+                    return true
                 }
             }
-            guard let paths else { return false }
+            guard deleted else { return false }
             try await self.requireFullTruncate()
-            for path in paths { try self.removeRelative(path) }
+            if kind == .meeting { try await self.finishMeetingPurgesAfterTruncate() }
             // A purged note's attachment files go at once (add-notes-editor D12); Ask's files are never candidates.
             if kind == .note { try await self.sweepAttachmentFiles() }
             return true
@@ -721,13 +750,14 @@ public actor LocalStore {
             }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
-            let (meetings, meetingPaths) = try await self.write { db -> ([String], [String]) in
-                let meetings = try String.fetchAll(db, sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL")
-                var paths: [String] = []
+            let trashedMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL"
+            try await self.invalidateMeetingPlayback(sql: trashedMeetings)
+            let meetings = try await self.write { db -> [String] in
+                let meetings = try String.fetchAll(db, sql: trashedMeetings)
                 for id in meetings {
-                    paths += try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
+                    try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
                 }
-                return (meetings, paths)
+                return meetings
             }
             let dictationPaths = try await self.write { db -> [String] in
                 let dictations = try String.fetchAll(
@@ -761,9 +791,7 @@ public actor LocalStore {
             }
             // Like Delete Immediately, a cleanup failure after the commit is deferred, not reported as a refusal.
             await self.finishCommittedAskPurge(paths)
-            for path in meetingPaths {
-                try self.removeRelative(path)
-            }
+            if !meetings.isEmpty { try await self.finishMeetingPurgesAfterTruncate() }
             for path in dictationPaths {
                 try self.removeRelative(path)
             }
@@ -811,6 +839,8 @@ public actor LocalStore {
 
     public func deleteRecording(id: String) async throws {
         try await exclusive {
+            try await self.invalidateMeetingPlayback(
+                sql: "SELECT subject_id FROM recording WHERE subject_kind = 'meeting' AND id = ?", arguments: [id])
             try await self.deleteRecordingNow(id: id)
         }
     }
@@ -931,7 +961,8 @@ public actor LocalStore {
         -> String
     {
         try await exclusive {
-            try await self.writeRecordingNow(
+            if subject == .meeting { await self.invalidateMeetingPlayback(subjectID) }
+            return try await self.writeRecordingNow(
                 subject: subject, subjectID: subjectID, samples: samples, createdAt: createdAt)
         }
     }
@@ -957,30 +988,62 @@ public actor LocalStore {
     /// memory. Throws `invalidAudio` for a recording with no finished frames or a `first` past its last frame.
     public func readFrames(recordingID: String, first: Int, count: Int) async throws -> [Float] {
         try await exclusive {
-            guard let audioKey = self.audioKey else { throw StoreError.notOpen }
-            let row = try await self.read { db -> (path: String, wrapped: Data, subject: String, frames: Int)? in
+            let samples = try await readFrameBufferNow(recordingID: recordingID, first: first, count: count)
+            defer { samples.zero() }
+            return samples.withSamples(in: 0..<samples.count) { Array($0) } ?? []
+        }
+    }
+
+    /// Read a playback chunk from a visible, stopped meeting. The caller owns at most ten seconds of decrypted
+    /// samples per call and zeroes them after the audio engine has released the buffer.
+    public func readMeetingPlaybackFrames(
+        meetingID: String, recordingID: String, redactionGeneration: Int, first: Int, count: Int
+    ) async throws -> DecryptedSamples {
+        guard (1...10).contains(count) else { throw StoreError.invalidAudio }
+        return try await exclusive {
+            try await readFrameBufferNow(
+                recordingID: recordingID, first: first, count: count,
+                meeting: (meetingID, redactionGeneration))
+        }
+    }
+
+    private func readFrameBufferNow(
+        recordingID: String, first: Int, count: Int, meeting: (id: String, generation: Int)? = nil
+    ) async throws -> DecryptedSamples {
+        guard let audioKey else { throw StoreError.notOpen }
+        let row = try await read { db -> (path: String, wrapped: Data, subject: String, frames: Int) in
+            if let meeting {
+                try Self.checkMeetingRedaction(db, meeting: meeting.id, generation: meeting.generation)
                 guard
-                    let fetched = try Row.fetchOne(
+                    try Bool.fetchOne(
                         db,
                         sql: """
-                            SELECT relative_path, wrapped_file_key, subject_kind, frame_count FROM recording
-                            WHERE id = ?
-                            """,
-                        arguments: [recordingID])
-                else { return nil }
-                return (
-                    fetched["relative_path"], fetched["wrapped_file_key"], fetched["subject_kind"],
-                    fetched["frame_count"]
-                )
+                            SELECT EXISTS(SELECT 1 FROM meeting WHERE id = ? AND trashed_at IS NULL
+                                AND state IN ('done', 'interrupted', 'failed'))
+                            """, arguments: [meeting.id]) == true
+                else { throw StoreError.invalidAudio }
             }
-            guard let row, row.frames > 0 else { throw StoreError.invalidAudio }
-            var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
-            defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            return try AudioFile.readFrames(
-                from: try self.fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
-                context: row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation, first: first,
-                count: count, total: row.frames)
+            guard
+                let fetched = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT relative_path, wrapped_file_key, subject_kind, subject_id, frame_count FROM recording WHERE id = ?
+                        """, arguments: [recordingID])
+            else { throw StoreError.invalidAudio }
+            let subject: String = fetched["subject_kind"]
+            if let meeting {
+                guard subject == SubjectKind.meeting.rawValue, (fetched["subject_id"] as String) == meeting.id else {
+                    throw StoreError.invalidAudio
+                }
+            }
+            return (fetched["relative_path"], fetched["wrapped_file_key"], subject, fetched["frame_count"])
         }
+        var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
+        defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+        return try AudioFile.readFrameBuffer(
+            from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
+            context: row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation, first: first,
+            count: count, total: row.frames)
     }
     public func runRetention(at instant: Date) async throws {
         try await exclusive {
@@ -1307,8 +1370,22 @@ public actor LocalStore {
         }
     }
 
+    /// Undoing a restore can put a visible meeting back into Trash. Renames and stale restores leave it alone.
+    private func invalidateMeetingPlaybackForUndo(id: String, turn: Bool) async throws {
+        let key = turn ? "turn_id" : "id"
+        try await invalidateMeetingPlayback(
+            sql: """
+                SELECT m.id FROM change_set c JOIN change_field f ON f.change_set_id = c.id
+                JOIN meeting m ON m.id = f.object_id
+                WHERE c.\(key) = ? AND c.undo_state = 'available' AND f.object_kind = 'meeting'
+                  AND f.field_name = 'trashed_at' AND f.before_value IS NOT NULL AND f.after_value IS NULL
+                  AND m.trashed_at IS NULL AND m.state NOT IN ('recording', 'paused')
+                """, arguments: [id])
+    }
+
     /// Undo's body is a three-way merge known only inside the transaction, so it is parsed there (D6).
     private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
+        try await invalidateMeetingPlaybackForUndo(id: id, turn: false)
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
@@ -1327,6 +1404,7 @@ public actor LocalStore {
     }
 
     private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
+        try await invalidateMeetingPlaybackForUndo(id: id, turn: true)
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
@@ -1820,6 +1898,16 @@ public actor LocalStore {
         let includesAsk = includesAsk
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
+        // A track with no frame count is a journal not yet finished or salvaged (a finish whose commit failed);
+        // the next open salvages it and queues the final pass again, so its audio waits until then.
+        let meetingAudio = """
+            FROM recording
+            WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+              AND frame_count > 0 AND subject_id IN (\(Self.sweepableMeetingsSQL))
+            """
+        let expiredMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?"
+        try await invalidateMeetingPlayback(
+            sql: "\(expiredMeetings) UNION SELECT subject_id \(meetingAudio)", arguments: [trashCutoff, stamp, stamp])
         let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
             // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
             // row still expires with its window (#176).
@@ -1856,13 +1944,13 @@ public actor LocalStore {
                 arguments: [stamp]
             )
             paths += dictationAudio
-            // A track with no frame count is a journal not yet finished or salvaged (a finish whose commit failed);
-            // the next open salvages it and queues the final pass again, so its audio waits until then.
-            let meetingAudio = """
-                FROM recording
-                WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                  AND frame_count > 0 AND subject_id IN (\(Self.sweepableMeetingsSQL))
-                """
+            let trashedMeetings = try String.fetchAll(
+                db,
+                sql: expiredMeetings, arguments: [trashCutoff]
+            )
+            for meetingID in trashedMeetings {
+                try MeetingJournal.purge(db, meetingID: meetingID, handlers: handlers)
+            }
             paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp, stamp])
             try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp, stamp])
             let trashedNotes = try String.fetchAll(
@@ -1871,14 +1959,6 @@ public actor LocalStore {
                 arguments: [trashCutoff]
             )
             try ChangeJournal.purgeNotes(db, noteIDs: trashedNotes, handlers: handlers)
-            let trashedMeetings = try String.fetchAll(
-                db,
-                sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
-                arguments: [trashCutoff]
-            )
-            for meetingID in trashedMeetings {
-                paths += try MeetingJournal.purge(db, meetingID: meetingID, handlers: handlers)
-            }
             var askPaths: [String] = []
             if includesAsk {
                 askPaths = try AskStore.purge(
@@ -1892,6 +1972,7 @@ public actor LocalStore {
             return (paths, askPaths, dictationIDs.count, dictationAudio.count)
         }
         try await requireFullTruncate()
+        try await finishMeetingPurgesAfterTruncate()
         for path in paths {
             try removeRelative(path)
         }
@@ -1952,6 +2033,13 @@ public actor LocalStore {
         try setMode(0o700, at: root)
         try setMode(0o600, at: databaseURL)
         try emptyDirectory(exportsURL)
+        let pendingPurge = try await read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM meeting_purge_pending)") == true
+        }
+        if pendingPurge {
+            try await requireFullTruncate()
+            try await finishMeetingPurgesAfterTruncate()
+        }
         try await repairRecordingPaths()
         if let keys {
             var secret = try RecoverySecret.random()
@@ -2085,6 +2173,12 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let askMeetingWrites = try migrationSQL(name: "v19-ask-meeting-citation-writes")
+        let askMeetingLineage = try migrationSQL(name: "v18-ask-meeting-lineage")
+        let askMeetingSources = try migrationSQL(name: "v17-ask-meeting-sources")
+        let redaction = try migrationSQL(name: "v16-meeting-redaction")
+        let purge = try migrationSQL(name: "v15-meeting-purge")
+        let blocks = try migrationSQL(name: "v14-meeting-notes")
         let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2100,6 +2194,14 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let meetingWritesDigest = SHA256.hash(data: Data(askMeetingWrites.utf8)).map { String(format: "%02x", $0) }
+            .joined()
+        let lineageDigest = SHA256.hash(data: Data(askMeetingLineage.utf8)).map { String(format: "%02x", $0) }.joined()
+        let askSourcesDigest = SHA256.hash(data: Data(askMeetingSources.utf8)).map { String(format: "%02x", $0) }
+            .joined()
+        let redactionDigest = SHA256.hash(data: Data(redaction.utf8)).map { String(format: "%02x", $0) }.joined()
+        let purgeDigest = SHA256.hash(data: Data(purge.utf8)).map { String(format: "%02x", $0) }.joined()
+        let blockDigest = SHA256.hash(data: Data(blocks.utf8)).map { String(format: "%02x", $0) }.joined()
         let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
@@ -2111,6 +2213,12 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
+            meetingWritesDigest == "c12d5144a42dd6fa8dee9d51c7a75c4dd0ddeb8edbbcc7f32c31e344a7b4f074",
+            lineageDigest == "07cc141ea0e054ebb233598e4992cbe4674cd85ed800800170a8fb6d53f5c2d7",
+            askSourcesDigest == "a9661e060adbd52fa953482c910a32f48f6e7dfda37b082554525b5a165e045a",
+            redactionDigest == "fbbaaadc3b234243d8d626e4dfbfb8688d8776fc1c2a78dd96e051fe2588f915",
+            purgeDigest == "6c9f8105a19900d5b570969f7fa9bc5be7bc95ee08d71fbe6802eb3186967a93",
+            blockDigest == "6fa60db6d30cf223900536eabf338334cb966844b8ee99253bfd630be2a4c8b2",
             trashDigest == Self.migrationTrashDigest, vaultDigest == Self.migrationVaultDigest
         else {
             throw StoreError.cipherMismatch
@@ -2145,7 +2253,8 @@ public actor LocalStore {
         }
         // Registration order: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
         // v8-speech-timing, v9-dictionary-snippet-trash, then v10-dictation-field-groups
-        // and v11-dictation-start-precision, then v12-trash and v13-notes-vault.
+        // and v11-dictation-start-precision, then v12-trash, v13-notes-vault, v14-meeting-notes, v15-meeting-purge
+        // and v16-meeting-redaction, then v17-ask-meeting-sources and v18-ask-meeting-lineage for stores with Ask.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -2213,6 +2322,26 @@ public actor LocalStore {
         }
         migrator.registerMigration("v13-notes-vault") { db in
             try db.execute(sql: vault)
+        }
+        migrator.registerMigration("v14-meeting-notes") { db in
+            try db.execute(sql: blocks)
+        }
+        migrator.registerMigration("v15-meeting-purge") { db in
+            try db.execute(sql: purge)
+        }
+        migrator.registerMigration("v16-meeting-redaction") { db in
+            try db.execute(sql: redaction)
+        }
+        if includesAsk {
+            migrator.registerMigration("v17-ask-meeting-sources") { db in
+                try db.execute(sql: askMeetingSources)
+            }
+            migrator.registerMigration("v18-ask-meeting-lineage") { db in
+                try db.execute(sql: askMeetingLineage)
+            }
+            migrator.registerMigration("v19-ask-meeting-citation-writes") { db in
+                try db.execute(sql: askMeetingWrites)
+            }
         }
         return migrator
     }

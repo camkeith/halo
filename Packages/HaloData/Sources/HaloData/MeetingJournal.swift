@@ -42,19 +42,34 @@ enum MeetingJournal {
         return set
     }
 
-    /// Deletes the meeting's recordings and the meeting through the registered meeting handlers, and returns the
+    /// Deletes the meeting's recordings and the meeting through the registered meeting handlers, and journals the
     /// audio paths to unlink after the caller's commit and truncate. The delete fires `meeting_journal_ad`.
-    static func purge(_ db: Database, meetingID: String, handlers: [any DerivedDataHandler]) throws -> [String] {
-        let paths = try String.fetchAll(
-            db, sql: "SELECT relative_path FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?",
+    static func purge(_ db: Database, meetingID: String, handlers: [any DerivedDataHandler]) throws {
+        try db.execute(sql: "INSERT OR IGNORE INTO meeting_purge_pending VALUES ('')")
+        let tracks = try Row.fetchAll(
+            db, sql: "SELECT id, relative_path FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?",
             arguments: [meetingID])
+        for track in tracks {
+            let id: String = track["id"]
+            let path: String = track["relative_path"]
+            try enqueueAudioPurge(db, id: id, path: path)
+        }
         try db.execute(
             sql: "DELETE FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?", arguments: [meetingID])
         for handler in handlers where handler.kind == MeetingDerivedData.kindName {
             try handler.apply(event: .purge, noteID: meetingID, db: db)
         }
         try db.execute(sql: "DELETE FROM meeting WHERE id = ?", arguments: [meetingID])
-        return paths
+    }
+
+    static func enqueueAudioPurge(_ db: Database, id: String, path: String) throws {
+        let finished = "Audio/\(id).haloaudio"
+        let staging = "Staging/\(id).haloaudio"
+        guard UUID(uuidString: id) != nil, path == finished || path == staging else {
+            throw StoreError.invalidPath
+        }
+        // Finishing may have moved the file before the recording row could commit the new location.
+        try db.execute(sql: "INSERT INTO meeting_purge_pending VALUES (?), (?)", arguments: [finished, staging])
     }
 
     static func isMeetingSet(_ db: Database, changeSetID: String) throws -> Bool {

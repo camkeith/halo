@@ -37,6 +37,59 @@ import Testing
         #expect(details?.sources.map(\.itemID) == [item])
     }
 
+    @Test(.timeLimit(.minutes(1))) func deletingMeetingInputRetiresALivePreviewAndItsLateEvents() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let meeting = try await store.insertMeeting(title: "Planning", createdAt: date)
+        try await store.replaceSegments(
+            meetingID: meeting, track: .me,
+            with: [.init(startMs: 0, endMs: 5_000, text: "We decided the pricing stays at ten dollars.")],
+            engine: "test", ms: 1)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "What did we decide about pricing?",
+            sentAt: date, lookIn: .init(shipped: [.meetings]), attachments: [])
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        let service = Service(hold: true, finalText: "Late terminal text", withholdCancellation: true)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+        let streamed = try await eventually { await runner.preview(in: chat)?.text == "The deck [1], not [9]." }
+        if !streamed { await service.completeAll() }
+        try #require(streamed)
+        let request = try #require(await service.requests.first)
+        #expect(request.messages.last?.content.contains("pricing stays at ten dollars") == true)
+
+        try await store.deleteMeetingNow(id: meeting)
+        let cancelled = try await eventually { await service.cancellations == [request.id] }
+        await service.emitLateText()
+        let settledBeforeServiceReturned = try await eventually { await !runner.hasPendingReply(in: chat) }
+        await service.completeAll()
+        await runner.waitForReply(in: chat)
+
+        #expect(cancelled && settledBeforeServiceReturned)
+        #expect(await runner.preview(in: chat) == nil)
+        let after = try #require(try await store.conversation(id: chat)?.version(id: version.id))
+        #expect(after.text == version.text && after.reply?.state == .stopped && after.reply?.text == "")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingTheStoreDropsUnsavedAnswersAndReopenRestartsTheObserver() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let runner = AskRunner(
+            store: store, service: Service(), tier: .essentials,
+            beforeSavingReply: { write in if write == .finish { throw StoreError.fileSystem } })
+        for text in ["First question", "After reopening"] {
+            let (chat, version) = try await savedQuestion(in: store, text: text)
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+            await runner.waitForReply(in: chat)
+            #expect(await runner.preview(in: chat)?.saveFailed == true)
+            await store.close()
+            try #require(try await eventually { await runner.preview(in: chat) == nil })
+            try await store.open()
+        }
+    }
+
     /// One message with the same bytes as a file Halo can't read, a text file and a pasted card (add-ask-web-search,
     /// "Same bytes with different current card metadata"): each readable card brings its own words and name.
     @Test func eachCardSendsItsOwnTextWhenItsBytesAreStoredAlready() async throws {

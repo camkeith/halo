@@ -465,6 +465,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     // MARK: Controls (add-transcript-player D13)
 
     @objc func togglePlayback(_ sender: Any?) {
+        if let meetingPlayback {
+            meetingPlayback.toggle()
+            return
+        }
         guard let dictations else { return }
         if dictations.player.isPlaying {
             dictations.player.pause()
@@ -472,10 +476,37 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             Task { await dictations.play(id: id) }
         }
     }
-    @objc func skipBackPlayback(_ sender: Any?) { dictations?.skipPlayback(by: -5) }
-    @objc func skipForwardPlayback(_ sender: Any?) { dictations?.skipPlayback(by: 5) }
-    @objc func slowerPlayback(_ sender: Any?) { dictations?.player.slower() }
-    @objc func fasterPlayback(_ sender: Any?) { dictations?.player.faster() }
+    @objc func skipBackPlayback(_ sender: Any?) {
+        if let meetingPlayback { meetingPlayback.skip(by: -15) } else { dictations?.skipPlayback(by: -5) }
+    }
+
+    @objc func skipForwardPlayback(_ sender: Any?) {
+        if let meetingPlayback { meetingPlayback.skip(by: 30) } else { dictations?.skipPlayback(by: 5) }
+    }
+
+    @objc func slowerPlayback(_ sender: Any?) {
+        if let meetingPlayback {
+            meetingPlayback.setSpeed(meetingPlayback.speed.slower())
+        } else {
+            dictations?.player.slower()
+        }
+    }
+
+    @objc func fasterPlayback(_ sender: Any?) {
+        if let meetingPlayback {
+            meetingPlayback.setSpeed(meetingPlayback.speed.faster())
+        } else {
+            dictations?.player.faster()
+        }
+    }
+
+    private var meetingPlayback: MeetingPlaybackController? {
+        guard case .item(.meeting, let id) = model.state.path.last,
+            let playback = model.meetingPages?.playback, playback.meetingID == id,
+            playback.ready, playback.isPlaying || dictations?.player.isPlaying != true
+        else { return nil }
+        return playback
+    }
 
     static let playbackActions: Set<Selector> = [
         #selector(togglePlayback(_:)), #selector(skipBackPlayback(_:)), #selector(skipForwardPlayback(_:)),
@@ -490,6 +521,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Whether `action` has something to act on. Pause reaches a dictation that plays on after its detail closed; the
     /// skips need a loaded recording, which a row that is only selected does not have (D9).
     func canPerformPlayback(_ action: Selector) -> Bool {
+        if let meetingPlayback { return meetingPlayback.ready }
         guard let player = dictations?.player else { return false }
         if action == #selector(skipBackPlayback(_:)) || action == #selector(skipForwardPlayback(_:)) {
             return player.loadedID != nil
@@ -544,6 +576,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if menuItem.action == #selector(goToDate(_:)) { return goToDateAction != nil }
         if menuItem.action == #selector(libraryBack(_:)), hasKeyCalendarPopover { return false }
         if let action = menuItem.action, Self.playbackActions.contains(action) {
+            let isMeeting = meetingPlayback != nil
+            if action == #selector(skipBackPlayback(_:)) {
+                menuItem.title = isMeeting ? "Skip Back 15 Seconds" : "Skip Back 5 Seconds"
+            } else if action == #selector(skipForwardPlayback(_:)) {
+                menuItem.title = isMeeting ? "Skip Forward 30 Seconds" : "Skip Forward 5 Seconds"
+            }
             guard NSApp.keyWindow === window else { return false }
             return Self.playbackEnabled(
                 canControl: canPerformPlayback(action), firstResponder: window.firstResponder)
@@ -573,6 +611,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         ask?.endCopyPresentation()
         isOpen = false
         dictations?.stopPlayback()
+        model.meetingPages?.playback?.suspend()
         if let coordinator = notes()?.coordinator {
             Task { await coordinator.flushAll() }
         }
@@ -581,6 +620,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        model.meetingPages?.playback?.resumeIfSuspended()
         ask?.notices?.refreshVisibility()
     }
 

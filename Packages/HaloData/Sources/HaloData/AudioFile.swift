@@ -51,7 +51,14 @@ enum AudioFile {
         format: SampleFormat = .float32
     ) throws -> Data {
         if samples.isEmpty || samples.count > samplesPerFrame { throw StoreError.invalidAudio }
-        let plain = encode(samples, format: format)
+        return try sealFrame(
+            index: index, plain: encode(samples, format: format), recordingID: recordingID, noncePrefix: noncePrefix,
+            fileKey: fileKey, format: format)
+    }
+
+    private static func sealFrame(
+        index: UInt32, plain: Data, recordingID: UUID, noncePrefix: Data, fileKey: SymmetricKey, format: SampleFormat
+    ) throws -> Data {
         let nonceData = nonce(prefix: noncePrefix, index: index)
         let box = try AES.GCM.seal(
             plain,
@@ -280,11 +287,12 @@ enum AudioFile {
     /// a long recording can be streamed a few seconds at a time. Every frame before the last holds a full second, so
     /// frame `k` starts `k` full frames after the header. Throws `invalidAudio`, as `readSamples` does, when a frame
     /// fails, a frame before the last is short, or the last frame does not end the file.
-    static func readFrames(
+    static func readFrameBuffer(
         from url: URL, fileKey: SymmetricKey, context: ReadContext, first: Int, count: Int, total: Int
-    ) throws -> [Float] {
-        let end = min(first + count, total)
-        guard first >= 0, first < end else { throw StoreError.invalidAudio }
+    ) throws -> DecryptedSamples {
+        guard first >= 0, first < total, count > 0, UInt32(exactly: total) != nil else { throw StoreError.invalidAudio }
+        let frames = min(count, total - first)
+        let end = first + frames
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let (uuid, noncePrefix, format, version) = try parseHeader(
@@ -301,26 +309,101 @@ enum AudioFile {
         }
         if context == .meeting, version == 1 {
             let start = try bytes(from: 0, frames: 2)
-            guard let frame = open(start, at: 0, index: 0) else { throw StoreError.invalidAudio }
-            try checkLegacyFormat(firstFrameBytes: frame.plain.count, format: format) {
-                open(start, at: frame.end, index: 1) != nil
+            guard var frame = open(start, at: 0, index: 0) else { throw StoreError.invalidAudio }
+            let firstFrameBytes = frame.plain.count
+            frame.plain.resetBytes(in: 0..<firstFrameBytes)
+            try checkLegacyFormat(firstFrameBytes: firstFrameBytes, format: format) {
+                guard var second = open(start, at: frame.end, index: 1) else { return false }
+                second.plain.resetBytes(in: 0..<second.plain.count)
+                return true
             }
         }
-        let data = try bytes(from: first, frames: end - first)
-        var samples: [Float] = []
-        samples.reserveCapacity((end - first) * samplesPerFrame)
+        let data = try bytes(from: first, frames: frames)
+        let tailBytes = data.count - (frames - 1) * full - frameOverhead
+        let width = format.bytesPerSample
+        guard tailBytes > 0, tailBytes.isMultiple(of: width), end == total || data.count == frames * full else {
+            throw StoreError.invalidAudio
+        }
+        let samples = DecryptedSamples(count: (frames - 1) * samplesPerFrame + tailBytes / width)
         var offset = 0
         for index in first..<end {
-            guard let frame = open(data, at: offset, index: index), let decoded = decode(frame.plain, format: format),
-                index == total - 1 || decoded.count == samplesPerFrame
+            guard var frame = open(data, at: offset, index: index) else { throw StoreError.invalidAudio }
+            defer {
+                frame.plain.resetBytes(in: 0..<frame.plain.count)
+                scratchObserver?(frame.plain)
+            }
+            guard frame.plain.count == (index == total - 1 ? tailBytes : samplesPerFrame * width)
             else { throw StoreError.invalidAudio }
-            samples.append(contentsOf: decoded)
+            try samples.write(frame: frame.plain, format: format, at: (index - first) * samplesPerFrame)
             offset = frame.end
         }
         if end == total, try handle.seekToEnd() != UInt64(headerLength + first * full + offset) {
             throw StoreError.invalidAudio
         }
         return samples
+    }
+
+    /// Write a new sealed recording to an empty, unpublished file. Silence replaces only the selected samples.
+    /// The caller owns the staged file and must discard it on failure. The source is read-only.
+    static func writeRedactedMeetingAudio(
+        from input: FileHandle, sourceID: UUID, sourceKey: SymmetricKey, frameCount: Int,
+        to output: FileHandle, replacementID: UUID, replacementKey: SymmetricKey, replacementPrefix: Data,
+        silencing samples: Range<Int>
+    ) throws -> Int {
+        guard frameCount > 0, let count = UInt32(exactly: frameCount), sourceID != replacementID,
+            replacementPrefix.count == 4, samples.lowerBound >= 0, !samples.isEmpty
+        else { throw StoreError.invalidAudio }
+        let source = try parseHeader(try input.read(upToCount: headerLength) ?? Data(), context: .meeting)
+        guard source.recordingID == sourceID else { throw StoreError.invalidAudio }
+        let width = source.format.bytesPerSample
+        let maxFrameBytes = frameLength(samples: samplesPerFrame, format: source.format)
+        func open(_ data: Data, at offset: Int = 0, index: UInt32) -> (plain: Data, end: Int)? {
+            openFrame(
+                data, at: offset, index: index, recordingID: sourceID, noncePrefix: source.noncePrefix,
+                fileKey: sourceKey, format: source.format, version: source.version)
+        }
+        if source.version == 1 {
+            let firstFrames = try input.read(upToCount: 2 * maxFrameBytes) ?? Data()
+            guard var first = open(firstFrames, index: 0) else { throw StoreError.invalidAudio }
+            let firstFrameBytes = first.plain.count
+            first.plain.resetBytes(in: 0..<firstFrameBytes)
+            try checkLegacyFormat(firstFrameBytes: firstFrameBytes, format: source.format) {
+                guard var second = open(firstFrames, at: first.end, index: 1) else { return false }
+                second.plain.resetBytes(in: 0..<second.plain.count)
+                return true
+            }
+            try input.seek(toOffset: UInt64(headerLength))
+        }
+        try output.write(
+            contentsOf: header(
+                recordingID: replacementID, noncePrefix: replacementPrefix, format: source.format))
+        var silenced = 0
+        for index in 0..<count {
+            try Task.checkCancellation()
+            let frame = try input.read(upToCount: maxFrameBytes) ?? Data()
+            guard var opened = open(frame, index: index) else { throw StoreError.invalidAudio }
+            defer {
+                opened.plain.resetBytes(in: 0..<opened.plain.count)
+                scratchObserver?(opened.plain)
+            }
+            guard opened.end == frame.count, index == count - 1 || frame.count == maxFrameBytes else {
+                throw StoreError.invalidAudio
+            }
+            let start = Int(index) * samplesPerFrame
+            let covered = (start..<(start + opened.plain.count / width)).clamped(to: samples)
+            if !covered.isEmpty {
+                let bytes = ((covered.lowerBound - start) * width)..<((covered.upperBound - start) * width)
+                opened.plain.resetBytes(in: bytes)
+                silenced += covered.count
+            }
+            try output.write(
+                contentsOf: sealFrame(
+                    index: index, plain: opened.plain, recordingID: replacementID, noncePrefix: replacementPrefix,
+                    fileKey: replacementKey, format: source.format))
+        }
+        let trailing = try input.read(upToCount: 1) ?? Data()
+        guard trailing.isEmpty else { throw StoreError.invalidAudio }
+        return silenced
     }
 
     /// Checks the recording binding and one complete encrypted frame without replay or repair. Accepts every header

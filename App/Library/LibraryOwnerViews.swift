@@ -54,7 +54,7 @@ enum LibraryOwnerViews {
             case .item(.meeting, let id):
                 // Read at each call: the context arrives when the library opens, after the window may exist.
                 guard let library, let context = library.meetingPages else { return nil }
-                return AnyView(MeetingItemRoot(id: id, context: context, library: library))
+                return AnyView(MeetingItemRoot(id: id, context: context, library: library).id(id))
             case .item(.note, let id):
                 guard let context = notes() else { return nil }
                 return AnyView(NoteItemView(host: context.makeHost(noteID: id)).id(id))
@@ -218,7 +218,7 @@ private struct MeetingItemRoot: View {
     var body: some View {
         Group {
             if let state = model.state {
-                MeetingItemColumn(state: state, actions: model.actions)
+                MeetingItemColumn(state: state, actions: model.actions, playback: model.playback)
             } else {
                 // Before the first read: the page's ground in its own scroll view, so the column never shows a band.
                 ScrollView { Color.clear }
@@ -232,6 +232,10 @@ private struct MeetingItemRoot: View {
             model.start()
         }
         .onDisappear { model.stop() }
+        .task(id: model.playback?.refreshRevision) {
+            guard let revision = model.playback?.refreshRevision, revision != 0 else { return }
+            await model.refresh()
+        }
     }
 }
 
@@ -239,8 +243,14 @@ private struct MeetingItemRoot: View {
 struct MeetingItemColumn: View {
     let state: MeetingViewState
     let actions: MeetingViewActions
+    var playback: MeetingPlaybackController? = nil
 
     var body: some View {
         MeetingView(state: state, actions: actions)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let playback, playback.meetingID != nil {
+                    MeetingReplayBar(playback: playback)
+                }
+            }
     }
 }

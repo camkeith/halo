@@ -84,7 +84,7 @@ import Observation
         do {
             tracks = try await MeetingTrackTimeline.tracks(of: record, store: store)
         } catch {
-            await fail(id, stoppedMs: 0, code: "audio")
+            await fail(record, stoppedMs: 0, code: "audio")
             return false
         }
         // Both tracks cover the same time, so an Others sample lines up with the Me sample of the same instant.
@@ -118,7 +118,7 @@ import Observation
                         piece = try await timeline.samples(offset..<end)
                     } catch {
                         await speech.cancelSession(sessionID: sessionID)
-                        await fail(id, stoppedMs: offset / 16, code: "audio")
+                        await fail(record, stoppedMs: offset / 16, code: "audio")
                         return false
                     }
                     if let referencePiece {
@@ -129,27 +129,29 @@ import Observation
                 }
                 transcript = try await speech.finishMeetingSession(sessionID: sessionID, kind: .meetingRepass)
             } catch let failure as MeetingPassFailure {
-                await fail(id, stoppedMs: failure.stoppedMilliseconds, code: Self.code(failure.error))
+                await fail(record, stoppedMs: failure.stoppedMilliseconds, code: Self.code(failure.error))
                 return false
             } catch let error as SpeechServiceError {
-                await fail(id, stoppedMs: 0, code: Self.code(error))
+                await fail(record, stoppedMs: 0, code: Self.code(error))
                 return false
             } catch {
-                await fail(id, stoppedMs: 0, code: "connection")
+                await fail(record, stoppedMs: 0, code: "connection")
                 return false
             }
-            // Resume reopened the meeting while this track decoded (its next stop queues a new pass), or it was
-            // deleted.
+            // A recording, deletion or redaction can supersede the audio this pass read.
             guard !Task.isCancelled, let now = try? await store.meeting(id: id), !Self.isJournaling(now.state),
-                now.trashedAt == nil
+                now.trashedAt == nil, now.redactionGeneration == record.redactionGeneration
             else { return false }
             results[track] = transcript
         }
         guard !Task.isCancelled else { return false }
         do {
-            try await store.commitFinalTranscript(id: id, tracks: results)
+            try await store.commitFinalTranscript(
+                id: id, tracks: results, redactionGeneration: record.redactionGeneration)
+        } catch StoreError.conflict {
+            return false
         } catch {
-            await fail(id, stoppedMs: 0, code: "store")
+            await fail(record, stoppedMs: 0, code: "store")
             return false
         }
         if results.values.contains(where: \.echoNotRemoved) {
@@ -164,10 +166,11 @@ import Observation
         return true
     }
 
-    private func fail(_ id: String, stoppedMs: Int, code: String) async {
+    private func fail(_ record: MeetingRecord, stoppedMs: Int, code: String) async {
         guard !Task.isCancelled else { return }
         HaloLog.app.notice("meeting repass failed code=\(code, privacy: .public)")
-        try? await store.markFinalFailed(id: id, stoppedMs: stoppedMs)
+        try? await store.markFinalFailed(
+            id: record.id, stoppedMs: stoppedMs, redactionGeneration: record.redactionGeneration)
     }
 
     private static func isJournaling(_ state: MeetingState) -> Bool {
@@ -193,14 +196,6 @@ import Observation
 /// earlier one starts where it ends), zeros between them and after the last. Samples are read from the store a block
 /// of frames at a time as the pass asks for them in order, so at most one block (30 s) of a track is in memory.
 @MainActor final class MeetingTrackTimeline {
-    /// Timeline samples `start..<end` are the recording's samples from `skip` on.
-    private struct Piece {
-        let recordingID: String
-        let start: Int
-        let end: Int
-        let skip: Int
-    }
-
     private struct Block {
         let recordingID: String
         let first: Int
@@ -212,14 +207,14 @@ import Observation
 
     /// The end of this track's last recording on the meeting timeline, in samples.
     let length: Int
-    private let pieces: [Piece]
+    private let layout: MeetingTrackLayout
     private let store: any MeetingStore
     private var block: Block?
 
-    private init(pieces: [Piece], store: any MeetingStore) {
-        self.pieces = pieces
+    private init(layout: MeetingTrackLayout, store: any MeetingStore) {
+        self.layout = layout
         self.store = store
-        length = pieces.last?.end ?? 0
+        length = layout.sampleCount
     }
 
     /// Each track that has kept audio, placed as the recordings say. Reads only each recording's last frame, for its
@@ -227,43 +222,34 @@ import Observation
     static func tracks(of record: MeetingRecord, store: any MeetingStore) async throws
         -> [MeetingTrack: MeetingTrackTimeline]
     {
-        var pieces: [MeetingTrack: [Piece]] = [:]
-        for recording in record.recordings where recording.frameCount > 0 {
+        let recordings = record.recordings.filter { $0.frameCount > 0 }
+        var tails: [String: Int] = [:]
+        for recording in recordings {
             let last = try await store.readFrames(
                 recordingID: recording.id, first: recording.frameCount - 1, count: 1)
-            let count = (recording.frameCount - 1) * samplesPerFrame + last.count
-            let start = recording.startOffsetMs * 16
-            let cursor = pieces[recording.track]?.last?.end ?? 0
-            let begin = max(start, cursor)
-            var track = pieces[recording.track] ?? []
-            if count > begin - start {
-                track.append(
-                    Piece(
-                        recordingID: recording.id, start: begin, end: begin + count - (begin - start),
-                        skip: begin - start))
-            }
-            pieces[recording.track] = track
+            tails[recording.id] = last.count
         }
-        return pieces.mapValues { MeetingTrackTimeline(pieces: $0, store: store) }
+        return try Dictionary(grouping: recordings, by: \.track).mapValues {
+            let layout = try MeetingTrackLayout(recordings: $0, finalFrameSamples: tails)
+            return MeetingTrackTimeline(layout: layout, store: store)
+        }
     }
 
     /// The track's samples over `range` of the meeting timeline, zeros where it has no audio.
     func samples(_ range: Range<Int>) async throws -> [Float] {
         var samples = [Float](repeating: 0, count: range.count)
-        for piece in pieces where piece.start < range.upperBound && range.lowerBound < piece.end {
-            let lower = max(range.lowerBound, piece.start)
-            let upper = min(range.upperBound, piece.end)
-            let source = (lower - piece.start + piece.skip)..<(upper - piece.start + piece.skip)
-            let read = try await recordingSamples(piece, source)
-            samples.replaceSubrange((lower - range.lowerBound)..<(upper - range.lowerBound), with: read)
+        for slice in layout.slices(in: range) {
+            let read = try await recordingSamples(slice.recordingID, slice.recording)
+            let target = (slice.timeline.lowerBound - range.lowerBound)..<(slice.timeline.upperBound - range.lowerBound)
+            samples.replaceSubrange(target, with: read)
         }
         return samples
     }
 
     /// The recording's samples over `source`, from the held block or a new one read from its first frame.
-    private func recordingSamples(_ piece: Piece, _ source: Range<Int>) async throws -> ArraySlice<Float> {
+    private func recordingSamples(_ recordingID: String, _ source: Range<Int>) async throws -> ArraySlice<Float> {
         let first = source.lowerBound / Self.samplesPerFrame
-        if let block, block.recordingID == piece.recordingID, block.first <= first,
+        if let block, block.recordingID == recordingID, block.first <= first,
             source.upperBound <= (block.first * Self.samplesPerFrame + block.samples.count)
         {
             let base = block.first * Self.samplesPerFrame
@@ -271,10 +257,10 @@ import Observation
         }
         let needed = (source.upperBound - 1) / Self.samplesPerFrame + 1 - first
         let read = try await store.readFrames(
-            recordingID: piece.recordingID, first: first, count: max(needed, Self.blockFrames))
+            recordingID: recordingID, first: first, count: max(needed, Self.blockFrames))
         let base = first * Self.samplesPerFrame
         guard source.upperBound - base <= read.count else { throw StoreError.invalidAudio }
-        block = Block(recordingID: piece.recordingID, first: first, samples: read)
+        block = Block(recordingID: recordingID, first: first, samples: read)
         return read[(source.lowerBound - base)..<(source.upperBound - base)]
     }
 }

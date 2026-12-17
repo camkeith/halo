@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Foundation
 import HaloCore
@@ -62,6 +63,121 @@ import Testing
         model.showMeeting("m")
         #expect(model.state.destination == .section(.meetings))
         #expect(model.state.path == [.item(.meeting, "m")])
+    }
+
+    @Test func theOpenMeetingPageRefreshesAndClearsReplayAsAudioIsDeleted() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let created = Date()
+        let id = try await store.createMeeting(
+            createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        for track in MeetingTrack.allCases {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
+            try await store.appendMeetingAudio(
+                id: id, track: track, samples: Array(repeating: 0.5, count: SpeechAudioFormat.sampleRate / 2))
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .done, endedAt: Date(), durationMs: 500, autoStopReason: nil)
+
+        let output = PlaybackOutput()
+        let playback = MeetingPlaybackController(
+            queue: MeetingPlaybackQueue(output: output), defaults: LibraryTestStore.defaults())
+        var context = self.context(store)
+        context.playback = playback
+        await store.setMeetingPlaybackInvalidationHandler { [weak playback] in playback?.invalidate($0) }
+        let page = MeetingPageModel(id: id, context: context)
+        page.start()
+        defer { page.stop() }
+        try #require(await eventually { playback.ready && !playback.secondaryWaveformLevels(columns: 4).isEmpty })
+        #expect(playback.state?.meetingTracks == true)
+        playback.play()
+        try #require(await eventually { output.buffers != nil })
+        let pair = try #require(output.buffers)
+        #expect(pair.0.floatChannelData?[0][0] ?? 0 > 0)
+        #expect(pair.1.floatChannelData?[0][0] ?? 0 > 0)
+
+        let record = try #require(try await store.meeting(id: id))
+        let others = try #require(record.recordings.first { $0.track == .others })
+        try await store.deleteRecording(id: others.id)
+        #expect(!playback.isPlaying)
+        #expect(output.buffers == nil)
+        #expect(pair.0.floatChannelData?[0][0] == 0 && pair.1.floatChannelData?[0][0] == 0)
+        try #require(await eventually { playback.ready && playback.secondaryWaveformLevels(columns: 4).isEmpty })
+
+        await store.close()
+        try #require(await eventually { page.state == nil })
+        #expect(!playback.ready)
+    }
+
+    @Test func aDelayedReadCannotReplaceTheNewerMeetingSnapshot() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meeting(store, title: "Earlier")
+        let earlier = try #require(try await store.meetingPlaybackSnapshot(id: id))
+        _ = try await store.renameMeeting(id: id, title: "Current", at: Date())
+        let current = try #require(try await store.meetingPlaybackSnapshot(id: id))
+        let reader = DelayedMeetingPageStore(earlier: earlier, current: current)
+        var context = self.context(store)
+        context.store = reader
+        let page = MeetingPageModel(id: id, context: context)
+        let stale = Task { await page.refresh() }
+        try #require(await until { await reader.waiting })
+        await page.refresh()
+        #expect(page.input?.title == "Current")
+        await reader.finish()
+        await stale.value
+        #expect(page.input?.title == "Current")
+    }
+
+    private actor DelayedMeetingPageStore: MeetingPageStore {
+        let earlier: MeetingPlaybackSnapshot
+        let current: MeetingPlaybackSnapshot
+        private var started = false
+        private var pending: CheckedContinuation<MeetingPlaybackSnapshot, Never>?
+        var waiting: Bool { pending != nil }
+
+        init(earlier: MeetingPlaybackSnapshot, current: MeetingPlaybackSnapshot) {
+            self.earlier = earlier
+            self.current = current
+        }
+
+        func meeting(id: String) async throws -> MeetingRecord? { current.record }
+
+        func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot? {
+            guard !started else { return current }
+            started = true
+            return await withCheckedContinuation { pending = $0 }
+        }
+
+        func finish() {
+            pending?.resume(returning: earlier)
+            pending = nil
+        }
+
+        func renameMeeting(id: String, title: String?, at time: Date) async throws -> String? { nil }
+        func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String? { nil }
+        func undoChangeSet(id: String, at time: Date) async throws -> UndoResult { throw StoreError.conflict }
+        func trashMeeting(id: String, at time: Date) async throws -> String { throw StoreError.conflict }
+    }
+
+    private final class PlaybackOutput: MeetingAudioOutput {
+        var buffers: (AVAudioPCMBuffer, AVAudioPCMBuffer)?
+        var rate: Float = 1
+        var playedFrames: Int? { nil }
+        var onInterruption: (@MainActor () -> Void)?
+        func setVolume(_ volume: Float, for track: MeetingTrack) {}
+        func schedule(
+            me: AVAudioPCMBuffer, others: AVAudioPCMBuffer,
+            finished: @escaping @MainActor @Sendable (MeetingTrack) -> Void
+        ) throws {
+            buffers = (me, others)
+        }
+        func start() throws {}
+        func stop() { buffers = nil }
     }
 
     @Test func recordNowStartsAMeeting() {

@@ -350,19 +350,21 @@ final class GatedMeetingStore: MeetingStore {
     }
 
     func insertLiveSegments(
-        meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool
+        meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool,
+        redactionGeneration: Int
     ) async throws {
         try await base.insertLiveSegments(
-            meetingID: meetingID, track: track, segments: segments, onSpeakers: onSpeakers)
+            meetingID: meetingID, track: track, segments: segments, onSpeakers: onSpeakers,
+            redactionGeneration: redactionGeneration)
     }
 
     func addSpan(meetingID: String, _ span: MeetingSpan) async throws {
         try await base.addSpan(meetingID: meetingID, span)
     }
 
-    func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws {
+    func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int {
         if resumeFails.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }
-        try await base.resumeMeeting(id: id, gapStartMs: gapStartMs, gapEndMs: gapEndMs)
+        return try await base.resumeMeeting(id: id, gapStartMs: gapStartMs, gapEndMs: gapEndMs)
     }
 
     func setMeetingState(
@@ -381,16 +383,22 @@ final class GatedMeetingStore: MeetingStore {
         try await base.setMeetingLanguage(id: id, language: language)
     }
 
+    func prepareFinalTranscript(id: String, language: String?) async throws {
+        try await base.prepareFinalTranscript(id: id, language: language)
+    }
+
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws {
         try await base.setOthersCaptured(id: id, value)
     }
 
-    func markFinalFailed(id: String, stoppedMs: Int) async throws {
-        try await base.markFinalFailed(id: id, stoppedMs: stoppedMs)
+    func markFinalFailed(id: String, stoppedMs: Int, redactionGeneration: Int) async throws {
+        try await base.markFinalFailed(id: id, stoppedMs: stoppedMs, redactionGeneration: redactionGeneration)
     }
 
-    func commitFinalTranscript(id: String, tracks: [MeetingTrack: MeetingTranscript]) async throws {
-        try await base.commitFinalTranscript(id: id, tracks: tracks)
+    func commitFinalTranscript(
+        id: String, tracks: [MeetingTrack: MeetingTranscript], redactionGeneration: Int
+    ) async throws {
+        try await base.commitFinalTranscript(id: id, tracks: tracks, redactionGeneration: redactionGeneration)
     }
 
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String? {

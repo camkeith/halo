@@ -1,0 +1,38 @@
+# Tasks
+
+## 1. Evidence
+
+- [x] 1.1 Migrate and document block IDs and revision mappings. Extend MeetingSegmentTests for redo, split, merge, duplicate quotes, concurrent edits and reopen.
+
+  The encrypted-store rerun passed 79 focused tests in eight suites. All 15 predecessor SQL resources matched byte for byte. The branch-local suffix adds only `v14-meeting-notes.sql` with its verified digest. Anchor reads remain internal pending Redact and citation integration.
+- [ ] 1.2 Implement Redact and permanent deletion across derived stores before enabling the new citation resolver. Extend MeetingTrashTests and PurgeScanTests for crash recovery, audio, WAL, pinned versions, Ask and Undo. Document deletion limits.
+
+  Permanent meeting deletion now records pending audio cleanup with the deletion transaction and drains it after a WAL truncate. Reopen retries before journal recovery. The receipt covers both managed locations for each recording, including an interrupted staging rename. The focused run passed 110 tests in 12 suites, including interrupted deletion, unrelated file preservation, unlink failure and retry, Ask-derived data, retention and migrations. All predecessor SQL resources are unchanged. Span Redact and its derived-data and stale-write checks remain open.
+
+  The bounded audio rewrite now writes a new authenticated recording with silence at the selected samples. It preserves the format, duration and surrounding samples, and rejects corrupt or trailing frames. The internal store operation publishes freshly keyed replacements, removes the earlier keys and overlapping captions, invalidates split anchors and records old-file cleanup in one durable commit. All 47 focused tests passed, including an injected second-update failure, a postcommit cleanup interruption, resumed recording offsets, transcript search, decrypted pages and WAL. Preparation currently holds the store's exclusive gate. Verify dictation under long redaction and move the rewrite off that gate if it delays journal work. Keep the operation internal until stale transcript writes, derived copies and playback state are fenced. Ask currently stores cited passages and evidence counts. Redact also needs provenance for all meeting passages supplied to a reply, including inherited context and branched replies, and verified handling for older replies with incomplete provenance.
+
+  The v16 store and meeting writers now fence live captions, final publication and delayed failure status by redaction generation. Redo cannot switch an active capture back to processing. A fresh pass filters overlaps using the persistent intervals, including point captions. The final store run passed 146 tests in 23 suites, with a stale pass both before and after reopen, a fresh pass, direct point selection and Resume winning against Redo. All predecessor SQL files are unchanged. Hosted meeting tests, Ask lineage and playback cleanup remain open.
+
+  All 70 hosted meeting coordinator and post-pass tests passed. v17 reads Ask's meeting transcript, title and generation in one snapshot and retires older saved excerpts, including branch copies and excerpts left by a v16 redaction. Late source publication rechecks the generation. The 74 focused store tests passed, including two successive redactions and populated upgrade and reopen. Ask reply text still needs provenance from all admitted evidence and parent replies, plus in-memory invalidation. Broader local runs intermittently left Ask attachment files for a later sweep. An isolated rerun and the pre-change build passed, so review the broader result before merge.
+
+  v18 records admitted meeting inputs and inherited reply dependencies before generation. Redaction and permanent deletion clear affected generated text, block later writes, and emit erased reply IDs for the app's live and cached previews. All 75 focused store tests passed, including uncited, inherited, branched and active replies, FTS after reopen, and older cited history. The hosted cancellation test, legacy uncited history and meeting playback invalidation remain open.
+
+  v19 holds direct meeting citation writes to the same generation rule and rejects a raw attempt to restore erased text. The 70 focused store tests passed. Ask retires cached generated answers when the erasure observation ends, then starts a new observation before its next admission. The hosted tests cover cancellation and reuse of a runner across store close and reopen. The current meeting page has no player. Meeting playback and its redaction invalidation are tracked by Part B of `add-transcript-player`.
+- [ ] 1.3 Route Ask and Notes through the resolver. Test old offsets, deleted sources and playback jumps on both tracks.
+
+## 2. Summaries
+
+- [ ] 2.1 Implement templates and incremental prefill. Test cancellation, tier routing and dictation priority in MeetingCoordinatorTests.
+- [ ] 2.2 Validate JSON, citations and Swift date resolution. Test DST, ambiguous owners, stale results and journal restore. Document the summary schema.
+
+## 3. Workspace
+
+- [ ] 3.1 Wire tabs, split editor and embeds. Verify recovery gating, snapshots, keyboard navigation and VoiceOver.
+- [ ] 3.2 Bind Board checkboxes to action IDs and publish tainted graph evidence. Test both edit directions, Undo, conflicts and third-party suggestions.
+- [ ] 3.3 Export Markdown and PDF. Verify Vault links round-trip and timestamps render. Document supported exports and exclusions.
+
+## 4. Acceptance
+
+- [ ] 4.1 Run G0 loads 2 (30k or more KV) and 4 (summary) separately with at least 200 paired trials per condition using the 3 and 6.5 second fixtures on M4 Max. Record synthesis section 7 latency, drain and lock results and repeat on base hardware before release.
+- [ ] 4.2 Publish G4 audit results per tier and verify acceptance remains gated below threshold.
+- [ ] 4.3 Update the README, tracked project and package guides, and canonical and bundled privacy copy where affected. Match the claims to verified app behavior and run `make docs-check`.

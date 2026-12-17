@@ -47,6 +47,32 @@ import Testing
         #expect(loading == WaveformView.contourHeight + WaveformView.rulerHeight)
     }
 
+    @Test func aLoadedDurationUpdatesThePositionLabelAtTheSameSecond() {
+        let (view, source) = makeView(TranscriptPlayerState(id: "a", availability: .loading, duration: 0))
+        view.update(state: TranscriptPlayerState(id: "a", duration: 3_924))
+        #expect(view.positionField.stringValue == "0:00 / 1:05:24")
+        #expect(view.playButton.accessibilityValue() as? String == "0 seconds of 3924")
+        withExtendedLifetime(source) {}
+    }
+
+    @Test func meetingLanesShareThePlayheadAndAnAbsentTrackDrawsAFlatLine() throws {
+        let source = FakePlaybackSource()
+        source.playbackPosition = 4
+        source.levels = [0.2, 0.8]
+        let state = TranscriptPlayerState(id: "meeting", duration: 8, isEngaged: true, meetingTracks: true)
+        let (view, retainedSource) = makeView(state, source: source)
+        let wave = view.waveform
+        let upper = try #require(wave.unplayedLayer.path).boundingBoxOfPath
+        let lower = try #require(wave.secondaryUnplayedLayer.path).boundingBoxOfPath
+        #expect(view.intrinsicContentSize.height == TranscriptPlayerView.meetingHeight)
+        #expect(upper.maxY <= WaveformView.meetingLaneHeight)
+        #expect(lower.minY >= WaveformView.meetingLaneHeight)
+        #expect(lower.height == 1)
+        #expect(wave.playedMask.frame.width == wave.bounds.width / 2)
+        #expect(wave.secondaryPlayedMask.frame == wave.playedMask.frame)
+        withExtendedLifetime(retainedSource) {}
+    }
+
     @Test func theContourIsDrawnFromTheSourceAndDrawsInOnce() {
         PlayerMotion.override = false
         defer { PlayerMotion.override = nil }

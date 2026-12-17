@@ -9,7 +9,7 @@ import Observation
 /// temporary one.
 protocol MeetingPageStore: Sendable {
     func meeting(id: String) async throws -> MeetingRecord?
-    func meetingSegments(id: String) async throws -> [MeetingSegment]
+    func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot?
     func renameMeeting(id: String, title: String?, at time: Date) async throws -> String?
     func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String?
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
@@ -32,6 +32,7 @@ extension LocalStore: MeetingPageStore {}
     var openMeetingAudio: @MainActor () -> Void
     /// A title, a label or the Trash changed: the library lists refresh (D16).
     var onChanged: @MainActor () -> Void
+    var playback: MeetingPlaybackController? = nil
     var now: @MainActor () -> Date = { Date() }
     var locale = Locale.current
     var timeZone = TimeZone.current
@@ -51,6 +52,11 @@ extension LocalStore: MeetingPageStore {}
     /// Called as the page builds a transcript row (the long-meeting test counts them).
     @ObservationIgnored var rowAppeared: (@MainActor @Sendable (String) -> Void)?
     @ObservationIgnored private let context: MeetingPageContext
+    @ObservationIgnored private let playbackOwner = UUID()
+    @ObservationIgnored private var mounted = false
+    @ObservationIgnored private var readToken = UUID()
+    @ObservationIgnored private var request = UUID()
+    @ObservationIgnored private var observation: Task<Void, Never>?
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// The language picked after the transcript was written, until Redo Final Transcript runs.
     @ObservationIgnored private var redoLanguage: DictationLanguage?
@@ -61,9 +67,19 @@ extension LocalStore: MeetingPageStore {}
     }
 
     var state: MeetingViewState? { input.map(MeetingViewState.make) }
+    var playback: MeetingPlaybackController? { context.playback }
 
     /// Reads the page now and then once a second while the meeting records, waits for its final pass or can resume.
     func start() {
+        if !mounted {
+            mounted = true
+            playback?.attach(id: id, owner: playbackOwner) { [weak self] in self?.clearSnapshot() }
+            if let store = context.store as? LocalStore, playback != nil { observe(store) }
+        }
+        startTicks()
+    }
+
+    private func startTicks() {
         guard loop == nil else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -79,8 +95,33 @@ extension LocalStore: MeetingPageStore {}
     }
 
     func stop() {
+        mounted = false
+        readToken = UUID()
+        observation?.cancel()
+        observation = nil
         loop?.cancel()
         loop = nil
+        playback?.detach(owner: playbackOwner)
+    }
+
+    private func observe(_ store: LocalStore) {
+        let token = readToken
+        let id = id
+        observation = Task { [weak self] in
+            do {
+                let updates = try await store.observeMeetingPlayback(id)
+                // The observation can have buffered a pre-invalidation value. Read through the store's
+                // exclusive gate so page publication waits for the mutation that stopped playback.
+                for try await _ in updates {
+                    guard let self, readToken == token, !Task.isCancelled else { return }
+                    await refresh()
+                }
+            } catch {
+                guard let self, readToken == token, !Task.isCancelled else { return }
+                clearSnapshot()
+                apply(nil)
+            }
+        }
     }
 
     private var needsTicks: Bool {
@@ -92,11 +133,25 @@ extension LocalStore: MeetingPageStore {}
     }
 
     func refresh() async {
-        let store = context.store
-        guard let record = try? await store.meeting(id: id), let segments = try? await store.meetingSegments(id: id)
-        else { return }
-        input = makeInput(record, segments: segments)
-        if loop == nil, needsTicks { start() }
+        let token = readToken
+        let current = UUID()
+        request = current
+        let snapshot = try? await context.store.meetingPlaybackSnapshot(id: id)
+        guard readToken == token, request == current, !Task.isCancelled else { return }
+        apply(snapshot)
+    }
+
+    private func clearSnapshot() {
+        request = UUID()
+        input = nil
+    }
+
+    private func apply(_ snapshot: MeetingPlaybackSnapshot?) {
+        input = snapshot.map { makeInput($0.record, segments: $0.segments) }
+        if let store = context.store as? LocalStore, mounted {
+            playback?.present(snapshot?.record, owner: playbackOwner, store: store)
+        }
+        if mounted, needsTicks { startTicks() }
     }
 
     var actions: MeetingViewActions {
