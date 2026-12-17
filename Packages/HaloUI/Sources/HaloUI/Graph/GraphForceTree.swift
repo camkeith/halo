@@ -32,24 +32,27 @@ struct GraphForceTree: Sendable {
         let cell: Cell
     }
 
-    static func build(_ points: [SIMD2<Double>]) async throws -> Self {
+    static func build(_ points: [SIMD2<Double>], wait: @escaping @Sendable () async throws -> Void) async throws -> Self
+    {
         var half = 1.0
         for (index, point) in points.enumerated() {
-            if index.isMultiple(of: 256) { try await GraphLayout.checkpoint() }
+            if index.isMultiple(of: 256) { try await GraphLayout.checkpoint(wait) }
             half = max(half, abs(point.x), abs(point.y))
         }
         let root = try await cell(
-            Array(points.indices), points: points, square: .init(center: .zero, half: half), depth: 0)
+            Array(points.indices), points: points, square: .init(center: .zero, half: half), depth: 0, wait: wait)
         return Self(points: points, root: root)
     }
 
-    private static func cell(_ indices: [Int], points: [Point], square: Square, depth: Int) async throws -> Cell? {
+    private static func cell(
+        _ indices: [Int], points: [Point], square: Square, depth: Int, wait: @escaping @Sendable () async throws -> Void
+    ) async throws -> Cell? {
         guard let first = indices.first else { return nil }
         var sum = Point.zero
         var coincident = true
         var buckets = [[Int]](repeating: [], count: 4)
         for (offset, index) in indices.enumerated() {
-            if offset.isMultiple(of: 256) { try await GraphLayout.checkpoint() }
+            if offset.isMultiple(of: 256) { try await GraphLayout.checkpoint(wait) }
             let point = points[index]
             sum += point
             coincident = coincident && point == points[first]
@@ -68,7 +71,7 @@ struct GraphForceTree: Sendable {
                 for (quadrant, bucket) in buckets.enumerated() where !bucket.isEmpty {
                     let child = square.child(quadrant)
                     group.addTask {
-                        try await cell(bucket, points: points, square: child, depth: depth + 1)
+                        try await cell(bucket, points: points, square: child, depth: depth + 1, wait: wait)
                             .map { Branch(quadrant: quadrant, cell: $0) }
                     }
                 }
@@ -82,7 +85,7 @@ struct GraphForceTree: Sendable {
             var branches: [Branch] = []
             for (quadrant, bucket) in buckets.enumerated() where !bucket.isEmpty {
                 let child = square.child(quadrant)
-                if let branch = try await cell(bucket, points: points, square: child, depth: depth + 1) {
+                if let branch = try await cell(bucket, points: points, square: child, depth: depth + 1, wait: wait) {
                     branches.append(Branch(quadrant: quadrant, cell: branch))
                 }
             }

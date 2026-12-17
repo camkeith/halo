@@ -2405,7 +2405,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return MainWindowController(
             model: libraryModel, dictations: dictations, calendar: makeCalendarSection(), ask: askSession,
             notes: { [weak self] in self?.noteViews }, sources: sources, graphStore: localStore,
-            graphAdmission: resourceCoordinator.map { GraphCanvasAdmission(gate: notesGate, resources: $0) },
+            graphAdmission: resourceCoordinator.map {
+                GraphCanvasAdmission(gate: notesGate, resources: $0, shouldPause: $0.shouldPause)
+            },
             homeShown: { [weak self] in self?.offerRecoveryOnHome() },
             needsRecovery: { [weak self] in self?.needsLibraryRecovery == true },
             enterRecovery: { [weak self] in Task { await self?.verifyVaultRecovery() } },

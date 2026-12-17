@@ -166,6 +166,19 @@ import Testing
         view.update(selectedID: chosen)
         #expect(button.isAccessibilitySelected())
         try #require(window.makeFirstResponder(view))
+        let cameraBeforeHighlight = view.viewport?.camera
+        var highlightCleared = false
+        view.update(selectedID: chosen, clearHighlight: { highlightCleared = true })
+        let escape = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
+            ))
+        view.keyDown(with: escape)
+        #expect(highlightCleared)
+        view.update(selectedID: chosen)
+        #expect(button.isAccessibilitySelected())
+        #expect(view.viewport?.camera == cameraBeforeHighlight)
         let arrow = try #require(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,

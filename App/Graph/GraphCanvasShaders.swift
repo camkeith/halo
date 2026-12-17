@@ -8,7 +8,7 @@ nonisolated enum GraphCanvasShaders {
             float2 size;
             uint selected;
             float stroke;
-            uint isPreview;
+            uint isPreview, highlight;
         };
         struct Vertex {
             float4 position [[position]];
@@ -37,9 +37,10 @@ nonisolated enum GraphCanvasShaders {
             float2 delta = b - a;
             float len = length(delta);
             float2 normal = float2(-delta.y, delta.x) / max(0.01f, len);
-            float width = (edge.w == 1 ? 0.35f : 0.65f) * u.stroke;
+            bool emphasized = u.highlight && (edge.x == u.selected || edge.y == u.selected);
+            float width = (edge.w == 1 ? 0.35f : 0.65f) * u.stroke * (emphasized ? 2.5f : 1.0f);
             float2 p = (v % 2 ? b : a) + normal * (v < 2 ? -width : width);
-            return {graphClip(p, u.size), float2(v % 2 ? len : 0, 0), u.line, edge.z, u.stroke};
+            return {graphClip(p, u.size), float2(v % 2 ? len : 0, 0), emphasized ? u.ink : u.line, edge.z, u.stroke};
         }
         struct LabelVertex {
             float4 position [[position]];

@@ -87,6 +87,8 @@ import Testing
 
         let narrow = GraphEvidenceScope(notes: .only([focus, nearby]), meetings: .only([]))
         let narrowSnapshot = try await graph.load(scope: narrow, time: .during(nil))
+        #expect(narrowSnapshot.connectedIDs(to: NoteGraph.noteKey(nearby)) == [target])
+        #expect(narrowSnapshot.connectedIDs(to: NoteGraph.noteKey(hub)).isEmpty)
         #expect(narrowSnapshot.acceptedDegrees == [1, 1])
         let beforeEvidence = try await graph.load(scope: all, time: .asOf(start.addingTimeInterval(-1)))
         #expect(beforeEvidence.acceptedDegrees.isEmpty)

@@ -7,9 +7,18 @@ import QuartzCore
 import SwiftUI
 
 /// The controller closes the notes gate synchronously. The shared resource guard also covers its own hold-over.
-struct GraphCanvasAdmission {
+@MainActor struct GraphCanvasAdmission {
     let gate: NotesWorkGate
     let resources: any LanguageModelInstalls
+
+    var shouldPause: (@Sendable () -> Bool)? = nil
+
+    var layoutWait: @Sendable () async throws -> Void {
+        { [workAdmission = gate.workAdmission, shouldPause] in
+            if let shouldPause, !shouldPause(), workAdmission.allowsWork { return }
+            try await self.wait()
+        }
+    }
 
     var allowed: Bool { !gate.isHeld && !resources.isGuardHeld }
 
@@ -192,6 +201,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let selected: UInt32
         let stroke: Float
         let isPreview: UInt32
+        let highlight: UInt32
     }
 
     let scene: GraphCanvasScene
@@ -249,7 +259,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     @concurrent fileprivate func encode(
         source: GraphDrawableSource, size: CGSize, selectedID: String?, preview: GraphTimeFilter?,
-        overrides: [Int: SIMD2<Double>], scale: CGFloat, camera: GraphCamera, focus: Int?, hover: Int?,
+        highlight: Bool, overrides: [Int: SIMD2<Double>], scale: CGFloat, camera: GraphCamera, focus: Int?, hover: Int?,
         previous: GraphLabelAtlas?,
         appearance: NSAppearance.Name,
         contrast: Bool, presented: @escaping @Sendable (GraphCanvasViewport, GraphLabelAtlas?, Int) -> Void
@@ -311,7 +321,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         var uniforms = Uniforms(
             ink: color(HaloTokens.Color.ink), line: color(contrast ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3),
             size: SIMD2(Float(size.width), Float(size.height)), selected: selected, stroke: contrast ? 1.5 : 1,
-            isPreview: mask == nil ? 0 : 1)
+            isPreview: mask == nil ? 0 : 1, highlight: highlight && preview == nil ? 1 : 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setVertexBuffer(vertices, offset: 0, index: 1)
         encoder.setVertexBuffer(edgeBuffer.storage, offset: 0, index: 2)
@@ -379,6 +389,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var dragStart: CGPoint?
     private var dragCamera = GraphCamera()
     private var dragging = false
+    private var clearHighlight: (() -> Void)?
     private var selectedID: String?
     private var revealAction: UUID?
     private var needsReveal = false
@@ -543,6 +554,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         if event.keyCode == 53, dragStart != nil {
             clearDrag()
             invalidateFrame()
+            return
+        }
+        if event.keyCode == 53, !event.modifierFlags.contains(.shift), !event.isARepeat, let clearHighlight {
+            clearHighlight()
             return
         }
         let key = event.characters
@@ -787,10 +802,17 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             camera.scaled(by: 1 + event.magnification, at: convert(event.locationInWindow, from: nil), in: bounds.size))
     }
 
-    func update(selectedID: String?, preview: GraphTimeFilter? = nil, revealAction: UUID? = nil) {
+    func update(
+        selectedID: String?, preview: GraphTimeFilter? = nil, revealAction: UUID? = nil,
+        clearHighlight: (() -> Void)? = nil
+    ) {
+        let highlightChanged = (self.clearHighlight == nil) != (clearHighlight == nil)
+        self.clearHighlight = clearHighlight
         let newReveal = revealAction.map { $0 != self.revealAction } ?? false
-        guard selectedID != self.selectedID || preview != self.preview || newReveal else { return }
-        needsReveal = preview == nil && newReveal
+        let selectionChanged = selectedID != self.selectedID
+        let previewChanged = preview != self.preview
+        if selectionChanged || previewChanged || newReveal { needsReveal = preview == nil && newReveal }
+        guard selectionChanged || previewChanged || newReveal || highlightChanged else { return }
         if newReveal { self.revealAction = revealAction }
         if preview != self.preview {
             camera = viewport?.camera ?? camera
@@ -861,7 +883,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 if let dragNode, let tentative { overrides[dragNode] = tentative }
                 let frame = try await renderer.encode(
                     source: GraphDrawableSource(layer: surface), size: size, selectedID: selectedID, preview: preview,
-                    overrides: overrides, scale: scale, camera: camera, focus: focusedIndex, hover: hover,
+                    highlight: clearHighlight != nil, overrides: overrides, scale: scale, camera: camera,
+                    focus: focusedIndex, hover: hover,
                     previous: atlas,
                     appearance: appearance, contrast: contrast
                 ) { [weak self] hitMap, labels, count in
@@ -955,6 +978,7 @@ struct GraphCanvasSurface: NSViewRepresentable {
     var commitWebPin: ((String, SIMD2<Double>?) -> Bool)? = nil
     var pinnedIDs: Set<String> = []
     var revealAction: UUID? = nil
+    var clearHighlight: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> GraphCanvasView {
         GraphCanvasView(
@@ -964,7 +988,9 @@ struct GraphCanvasSurface: NSViewRepresentable {
 
     func updateNSView(_ view: GraphCanvasView, context: Context) {
         view.commitWebPin = commitWebPin
-        view.update(selectedID: selectedID, preview: preview, revealAction: revealAction)
+        view.update(
+            selectedID: selectedID, preview: preview, revealAction: revealAction,
+            clearHighlight: clearHighlight)
     }
 
     static func dismantleNSView(_ view: GraphCanvasView, coordinator: ()) { view.retire() }
@@ -1024,6 +1050,31 @@ struct GraphBrowser: View {
     @State private var found: (request: GraphFind, nodes: [GraphNodeSummary])?
     @State private var findSelection: (id: String, action: UUID)?
 
+    // GraphSectionRoot keys this browser by the committed presentation.
+    @State private var highlight: (id: String, neighbors: Set<String>)?
+
+    private var highlighting: Bool {
+        highlight != nil && highlight?.id == selectedID && isCurrent()
+    }
+
+    private var connectionButton: some View {
+        let label = highlighting ? "Clear Highlight" : "Highlight Connections"
+        let index = selectedID.flatMap { id in result.snapshot.nodes.firstIndex { $0.id == id } }
+        let eligible = index.map { !result.snapshot.incidentEdges(at: $0).isEmpty } ?? false
+        return Button(label, systemImage: highlighting ? "xmark.circle" : "link") {
+            guard isCurrent(), !hasPreview(), let selectedID else { return }
+            if highlighting {
+                highlight = nil
+            } else {
+                let neighbors = result.snapshot.connectedIDs(to: selectedID)
+                if !neighbors.isEmpty { highlight = (selectedID, neighbors) }
+            }
+        }
+        .labelStyle(.iconOnly)
+        .help(label)
+        .disabled(!eligible)
+    }
+
     private var request: GraphFind { GraphFind(search, presentationID: result.presentationID) }
 
     private func accepts(_ candidate: GraphFind) -> Bool {
@@ -1034,6 +1085,7 @@ struct GraphBrowser: View {
         VStack(spacing: 0) {
             HStack {
                 TextField("Find in Graph", text: $search)
+                connectionButton
                 if !search.isEmpty {
                     Button("Clear") { search = "" }
                 }
@@ -1096,7 +1148,7 @@ struct GraphBrowser: View {
         return GraphCanvasSurface(
             renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
             selectedID: $selectedID, failed: fallback, commitWebPin: onPin, pinnedIDs: pinnedIDs,
-            revealAction: revealAction)
+            revealAction: revealAction, clearHighlight: highlighting ? { highlight = nil } : nil)
     }
 
     var body: some View {
@@ -1127,10 +1179,18 @@ struct GraphBrowser: View {
                             .padding(HaloTokens.Spacing.sm)
                     }
                     ScrollViewReader { proxy in
+                        let neighbors = highlighting && preview == nil ? highlight?.neighbors : nil
                         List(result.nodes, id: \.id, selection: $selectedID) { node in
-                            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                                Text(node.title).haloTextStyle(HaloTokens.Typography.body)
-                                Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
+                            HStack {
+                                VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                                    Text(node.title).haloTextStyle(HaloTokens.Typography.body)
+                                    Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
+                                }
+                                Spacer()
+                                if neighbors?.contains(node.id) == true {
+                                    Image(systemName: "link")
+                                        .accessibilityLabel("Connected to selection")
+                                }
                             }
                             .tag(node.id)
                         }
@@ -1142,6 +1202,10 @@ struct GraphBrowser: View {
                     }
                 }
             }
+        }
+        .onChange(of: selectedID) { _, _ in highlight = nil }
+        .onChange(of: isCurrent()) { _, current in
+            if !current { highlight = nil }
         }
         .task {
             guard let admission else { return }
@@ -1156,7 +1220,8 @@ struct GraphBrowser: View {
                 try await admission.wait()
                 let scene = try await GraphCanvasScene.build(
                     snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                    layout: layout, previous: layout == .strata ? model.previous : nil, webPins: model.webPins)
+                    layout: layout, previous: layout == .strata ? model.previous : nil, webPins: model.webPins,
+                    wait: admission.layoutWait)
                 try await admission.wait()
                 let prepared = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)
                 guard !Task.isCancelled, isCurrent() else { return }

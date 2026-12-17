@@ -90,45 +90,50 @@ public enum GraphLayout {
 
     @concurrent public static func solve(
         nodes: [Node], links: [Link], mode: Mode, seed: UInt64 = 0,
-        warm: [String: SIMD2<Double>] = [:], plan: SettlePlan? = nil
+        warm: [String: SIMD2<Double>] = [:], plan: SettlePlan? = nil,
+        wait: @escaping @Sendable () async throws -> Void = {}
     ) async throws -> [String: SIMD2<Double>] {
-        try Task.checkCancellation()
+        try await checkpoint(wait)
         // Inputs have stable, unique projection IDs; sort before all force reductions.
         let ordered = nodes.sorted { $0.id < $1.id }
+        try await checkpoint(wait)
         let indices = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.id, $0.offset) })
         let undatedRow: Double
         switch mode {
         case .web: undatedRow = 0
         case .strata(let rows): undatedRow = Double(rows.values.max() ?? -1) + 1
         }
+        try await checkpoint(wait)
         let bodies = ordered.map {
             Body(node: $0, mode: mode, undatedRow: undatedRow, warm: warm[$0.id], seed: seed, plan: plan)
         }
+        try await checkpoint(wait)
         let pairs = Set(
             links.compactMap { link -> SIMD2<Int>? in
                 guard let a = indices[link.source], let b = indices[link.target], a != b else { return nil }
                 return SIMD2(a, b)
             }
         ).sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+        try await checkpoint(wait)
         var points = bodies.map(\.point)
         var velocities = points.map { _ in SIMD2<Double>.zero }
         var alpha = 1.0
         let budget = plan?.tickLimit ?? 60
         if !points.isEmpty, bodies.contains(where: \.moves) {
             for _ in 0..<budget {
-                try await checkpoint()
+                try await checkpoint(wait)
                 alpha *= 1 - 0.0228
-                let tree = try await GraphForceTree.build(points)
+                let tree = try await GraphForceTree.build(points, wait: wait)
                 var forces = points.map { _ in SIMD2<Double>.zero }
                 for index in points.indices where bodies[index].moves {
-                    if index.isMultiple(of: 64) { try await checkpoint() }
+                    if index.isMultiple(of: 64) { try await checkpoint(wait) }
                     forces[index] = try tree.force(at: index) * alpha
                     if let anchor = bodies[index].anchor {
                         forces[index] += (anchor - points[index]) * (0.04 * alpha)
                     }
                 }
                 for (offset, pair) in pairs.enumerated() {
-                    if offset.isMultiple(of: 256) { try await checkpoint() }
+                    if offset.isMultiple(of: 256) { try await checkpoint(wait) }
                     let delta = points[pair.y] - points[pair.x]
                     let distance = (delta.x * delta.x + delta.y * delta.y).squareRoot()
                     let pull = delta * ((distance - 36) / max(1, distance) * 0.08 * alpha)
@@ -136,14 +141,14 @@ public enum GraphLayout {
                     forces[pair.y] -= pull
                 }
                 for i in points.indices where bodies[i].moves {
-                    if i.isMultiple(of: 256) { try await checkpoint() }
+                    if i.isMultiple(of: 256) { try await checkpoint(wait) }
                     velocities[i] = (velocities[i] + forces[i]) * (1 - 0.4)
                     points[i] += velocities[i]
                     if let rowY = bodies[i].rowY { points[i].y = rowY }
                 }
             }
         }
-        try Task.checkCancellation()
+        try await checkpoint(wait)
         return Dictionary(uniqueKeysWithValues: zip(ordered.lazy.map(\.id), points))
     }
 
@@ -193,9 +198,10 @@ public enum GraphLayout {
         }
     }
 
-    static func checkpoint() async throws {
+    static func checkpoint(_ wait: @Sendable () async throws -> Void) async throws {
         try Task.checkCancellation()
         await Task.yield()
+        try await wait()
         try Task.checkCancellation()
     }
 }

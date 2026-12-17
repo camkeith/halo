@@ -60,6 +60,15 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         incident[offsets[node]..<offsets[node + 1]]
     }
 
+    func connectedIDs(to id: String) -> Set<String> {
+        guard let index = nodes.firstIndex(where: { $0.id == id }) else { return [] }
+        return Set(
+            incidentEdges(at: index).map { slot in
+                let edge = edges[slot]
+                return nodes[edge.source == index ? edge.target : edge.source].id
+            })
+    }
+
     /// A finite During projection already proved historical links and endpoint eligibility.
     func canPreview(_ filter: GraphTimeFilter) -> Bool {
         if case .during(.some) = time, case .during(.some) = filter { return true }

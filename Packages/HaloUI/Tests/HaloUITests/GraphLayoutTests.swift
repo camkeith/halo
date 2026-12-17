@@ -4,6 +4,24 @@ import Testing
 @testable import HaloUI
 
 struct GraphLayoutTests {
+    @Test func admissionCanInterruptAnOngoingSolve() async {
+        actor Admission {
+            var checks = 0
+
+            func wait() throws {
+                checks += 1
+                if checks == 12 { throw CancellationError() }
+            }
+        }
+        let admission = Admission()
+        await #expect(throws: CancellationError.self) {
+            _ = try await GraphLayout.solve(
+                nodes: [.init(id: "a"), .init(id: "b")], links: [], mode: .web,
+                wait: { try await admission.wait() })
+        }
+        #expect(await admission.checks == 12)
+    }
+
     @Test func emptyAndSparseInputsStayFiniteAndDeterministic() async throws {
         let sparse = [GraphLayout.Node(id: "b"), .init(id: "a"), .init(id: "c")]
         let edge = GraphLayout.Link("a", "b")
