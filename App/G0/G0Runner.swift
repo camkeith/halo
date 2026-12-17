@@ -197,9 +197,10 @@
                 let pulse = try await Self.nextVaultPulse(&signals)
                 let settled = ContinuousClock.now
                 let gapEnd = settled + .milliseconds(plan.gapMilliseconds)
-                if trial.underLoad { try await load.stop() }
+                // Drain the measured journal before cancellation and fixture cleanup can contend with it.
                 let committed = await history.hasCommittedTranscript(session: pulse.session)
                 await load.store.observeVaultJournal(nil)
+                if trial.underLoad { try await load.stop() }
                 let codes = DictationController.codes(pulse.outcome)
                 let insertion = codes.reason == "none" ? codes.outcome : "\(codes.outcome):\(codes.reason)"
                 let outcome = committed ? insertion : "journal-not-committed:\(insertion)"
@@ -211,10 +212,16 @@
                 try output.synchronize()
                 for wait in meter.writerWaits() {
                     let summary = "g0 vault writer wait pair=\(trial.pair) condition=\(result.condition)"
-                    let cause = "stage=\(wait.stage) cause=\(wait.cause.rawValue)"
+                    let cause: String
+                    switch wait.cause {
+                    case .storeGate(let owner): cause = "storeGate holder=\(owner)"
+                    case .databaseBusy: cause = "databaseBusy"
+                    }
+                    let detail = "stage=\(wait.stage) cause=\(cause)"
                     let timing = "fromKeyDownMs=\(Int((wait.timeMs - result.keyDownMs).rounded()))"
                     let end = "fromSettledMs=\(Int((wait.timeMs - result.settledMs).rounded()))"
-                    try FileHandle.standardOutput.write(contentsOf: Data("\(summary) \(cause) \(timing) \(end)\n".utf8))
+                    let line = "\(summary) \(detail) \(timing) \(end)\n"
+                    try FileHandle.standardOutput.write(contentsOf: Data(line.utf8))
                 }
                 try await load.store.discardDictation(id: pulse.session)
                 try await ContinuousClock().sleep(until: gapEnd)

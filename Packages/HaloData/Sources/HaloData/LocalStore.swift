@@ -226,16 +226,16 @@ public actor LocalStore {
     /// Parses bodies for the index (add-notes-editor D6). Nil in store unit tests: body writes leave `indexed_at` NULL.
     var noteIndexer: (any NoteIndexing)?
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
-    private var operationInFlight = false
+    private var operationOwner: StaticString?
     #if DEBUG
-        public enum VaultJournalWait: String, Sendable {
-            case storeGate
+        public enum VaultJournalWait: Sendable {
+            case storeGate(StaticString)
             case databaseBusy
         }
 
         private var vaultJournalProbe: (@Sendable (StaticString, VaultJournalWait?) -> Void)?
     #endif
-    private var operationWaiters: [CheckedContinuation<Void, Never>] = []
+    private var operationWaiters: [(StaticString, CheckedContinuation<Void, Never>)] = []
     private(set) var openedLog: String?
     /// Search statements run since open, for tests of cancellation.
     private(set) var searchStatementCount = 0
@@ -369,7 +369,7 @@ public actor LocalStore {
     }
 
     public func close() async {
-        await acquire()
+        await acquire(#function)
         await closeStorageAfterObservations()
         release()
     }
@@ -2340,8 +2340,10 @@ public actor LocalStore {
         return try await pool.read(value)
     }
 
-    func exclusive<T: Sendable>(_ body: () async throws -> T) async throws -> T {
-        await acquire()
+    func exclusive<T: Sendable>(
+        _ owner: StaticString = #function, _ body: () async throws -> T
+    ) async throws -> T {
+        await acquire(owner)
         do {
             let value = try await body()
             release()
@@ -2366,9 +2368,9 @@ public actor LocalStore {
     ) async throws -> Value {
         #if DEBUG
             let probe = vaultJournalProbe
-            probe?(stage, operationInFlight ? .storeGate : nil)
+            probe?(stage, operationOwner.map(VaultJournalWait.storeGate))
             do {
-                return try await exclusive(body)
+                return try await exclusive(stage, body)
             } catch let error as DatabaseError
                 where error.resultCode == .SQLITE_BUSY || error.resultCode == .SQLITE_LOCKED
             {
@@ -2376,26 +2378,28 @@ public actor LocalStore {
                 throw error
             }
         #else
-            return try await exclusive(body)
+            return try await exclusive(stage, body)
         #endif
     }
 
-    private func acquire() async {
-        if !operationInFlight {
-            operationInFlight = true
+    private func acquire(_ owner: StaticString) async {
+        if operationOwner == nil {
+            operationOwner = owner
             return
         }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            operationWaiters.append(continuation)
+            operationWaiters.append((owner, continuation))
         }
     }
 
     private func release() {
         if operationWaiters.isEmpty {
-            operationInFlight = false
+            operationOwner = nil
             return
         }
-        operationWaiters.removeFirst().resume()
+        let (owner, waiter) = operationWaiters.removeFirst()
+        operationOwner = owner
+        waiter.resume()
     }
 
     /// Points a row at the file that exists. A rename that landed before the path update must not look unreferenced.
