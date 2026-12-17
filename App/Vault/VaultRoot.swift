@@ -484,6 +484,10 @@ nonisolated extension VaultRoot {
             }
             let operation = UInt32(old == nil ? RENAME_EXCL : RENAME_SWAP)
             guard renameatx_np(directory.fd, stage.name, directory.fd, visible, operation) == 0 else {
+                let failure = errno
+                if old != nil, failure == ENOTSUP || failure == EOPNOTSUPP {
+                    throw VaultPathError.unsupportedReplacement
+                }
                 throw VaultPathError.io
             }
         }

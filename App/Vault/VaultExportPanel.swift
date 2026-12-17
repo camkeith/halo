@@ -127,6 +127,12 @@ import HaloData
                 alert.informativeText =
                     "Halo left unverified files untouched. Show hidden files in Finder (⇧⌘.) to review entries "
                     + "starting with .halo-vault-stage-. Choose a different folder to export."
+            } else if error as? VaultPathError == .unsupportedReplacement {
+                alert.messageText = "This folder cannot replace an existing export"
+                alert.informativeText = "Choose a different parent folder to write a fresh export."
+            } else if error as? VaultPathError == .unsupportedFilesystem {
+                alert.messageText = "This volume cannot hold a Halo export"
+                alert.informativeText = "Choose a folder on a local APFS or Mac OS Extended volume."
             } else {
                 switch error as? VaultExportError {
                 case .invalidated:

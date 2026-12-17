@@ -3,7 +3,8 @@ import Foundation
 import UniformTypeIdentifiers
 
 nonisolated enum VaultPathError: Error, Equatable {
-    case invalidPath, protectedStorage, unavailable, unsupportedObject, unsupportedFilesystem, io
+    case invalidPath, protectedStorage, unavailable, unsupportedObject, unsupportedFilesystem, unsupportedReplacement,
+        io
 }
 
 nonisolated enum VaultPathPolicy {
