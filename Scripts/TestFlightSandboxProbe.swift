@@ -107,6 +107,10 @@ private func emit(_ result: [String: Any]) {
         }
 
         if fixtureIsEligible() {
+            let trusted = AXIsProcessTrusted()
+            let canPost = CGPreflightPostEventAccess()
+            result["accessibility_trusted"] = trusted
+            result["posting_preflight"] = canPost
             let target = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(target, 0.25)
             var value: CFTypeRef?
