@@ -2185,6 +2185,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
         let graphNoteWork = try migrationSQL(name: "v26-graph-note-work")
         let askRetrievalLineage = try migrationSQL(name: "v25-ask-retrieval-lineage")
         let retrievalProjection = try migrationSQL(name: "v24-retrieval-projection")
@@ -2397,6 +2398,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v26-graph-note-work") { db in
                 try db.execute(sql: graphNoteWork)
+            }
+            migrator.registerMigration("v27-graph-meeting-work") { db in
+                try db.execute(sql: graphMeetingWork)
             }
         }
         return migrator

@@ -14,16 +14,21 @@ import Synchronization
     public convenience init(
         store: LocalStore, mayRun: @escaping @MainActor () -> Bool,
         shouldPause: @escaping @Sendable () -> Bool, graphNoteIndexer: (any GraphNoteMentionIndexing)? = nil,
-        onError: @escaping @MainActor (any Error) -> Void
+        graphMeetingIndexer: (any GraphMeetingMentionIndexing)? = nil, onError: @escaping @MainActor (any Error) -> Void
     ) {
         self.init(
             mayRun: mayRun, shouldPause: shouldPause,
             advance: { admission in
-                let step = try await store.advanceRetrievalBackfill(mayProceed: admission)
-                if step == .idle, let graphNoteIndexer {
-                    return try await store.advanceGraphNoteWork(indexer: graphNoteIndexer, mayProceed: admission)
+                let retrieval = try await store.advanceRetrievalBackfill(mayProceed: admission)
+                guard retrieval == .idle else { return retrieval }
+                if let graphNoteIndexer {
+                    let note = try await store.advanceGraphNoteWork(indexer: graphNoteIndexer, mayProceed: admission)
+                    guard note == .idle else { return note }
                 }
-                return step
+                if let graphMeetingIndexer {
+                    return try await store.advanceGraphMeetingWork(indexer: graphMeetingIndexer, mayProceed: admission)
+                }
+                return .idle
             },
             sleep: { try await Task.sleep(for: $0) }, onError: onError)
     }

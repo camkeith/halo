@@ -28,7 +28,7 @@ import Testing
             <!-- Zoë Zane -->
             """
         let note = try await store.createNote(title: "Journal", body: body, at: date)
-        let adapter = GraphNoteMentionAdapter()
+        let adapter = GraphMentionAdapter()
         for _ in 0..<8 {
             if try await store.advanceGraphNoteWork(indexer: adapter, mayProceed: { true }) == .idle { break }
         }

@@ -15,8 +15,20 @@ public enum MentionFinder {
         of terms: [String], in text: String, document: NoteDocument,
         options: String.CompareOptions = [.caseInsensitive]
     ) -> [NSRange] {
+        find(terms, in: text, excluding: excludedRanges(document), options: options)
+    }
+
+    /// Whole-word matches in plain prose, such as an original transcript block.
+    public static func literalMentions(
+        of terms: [String], in text: String, options: String.CompareOptions = [.caseInsensitive]
+    ) -> [NSRange] {
+        find(terms, in: text, excluding: [], options: options)
+    }
+
+    private static func find(
+        _ terms: [String], in text: String, excluding excluded: [NSRange], options: String.CompareOptions
+    ) -> [NSRange] {
         let source = text as NSString
-        let excluded = excludedRanges(document)
         var hits: [NSRange] = []
         for term in Set(terms) {
             let needle = term.trimmingCharacters(in: .whitespacesAndNewlines)

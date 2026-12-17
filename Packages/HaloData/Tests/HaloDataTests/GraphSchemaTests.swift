@@ -38,9 +38,9 @@ import Testing
             try await store.open()
             let applied = try await store.migrationIdentifiers()
             #expect(
-                applied.suffix(4) == [
+                applied.suffix(5) == [
                     "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
-                    "v26-graph-note-work",
+                    "v26-graph-note-work", "v27-graph-meeting-work",
                 ])
             try await store.withWrite { db in
                 let link = "SELECT dst_key FROM edge JOIN edge_evidence ON edge.id=edge_id WHERE edge_evidence.id='ev'"

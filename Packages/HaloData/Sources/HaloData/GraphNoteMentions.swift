@@ -37,27 +37,9 @@ extension LocalStore {
                     arguments: [id])
             else { return nil }
             let body = try SectionManifest.body(db, versionID: version)
-            let keys = try String.fetchCursor(
-                db,
-                sql: """
-                    SELECT e.node_key FROM entity e JOIN graph_lineage l ON e.lineage_id=l.id
-                    JOIN graph_membership m ON m.id=l.primary_member
-                    WHERE e.kind='person' AND m.kind='owner' AND m.scope='owner' AND m.source_id=e.id
-                    ORDER BY e.node_key
-                    """)
-            var people: [GraphOwnerIdentity] = []
-            var counts: [String: Int] = [:]
-            while let key = try keys.next() {
-                guard mayProceed() else { throw CancellationError() }
-                guard let person = try GraphIdentityJournal.visibleOwner(db, nodeKey: key, asOf: nil) else { continue }
-                let name = GraphResolver.nameKey(person.displayName)
-                guard name.contains(" ") else { continue }
-                counts[name, default: 0] += 1
-                people.append(person)
-            }
             return GraphNoteMentionSnapshot(
                 noteID: id, versionID: version, body: body,
-                people: people.filter { counts[GraphResolver.nameKey($0.displayName)] == 1 }, generation: generation)
+                people: try GraphMentionValidation.people(db, mayProceed: mayProceed), generation: generation)
         }
         try Task.checkCancellation()
         guard mayProceed() else { throw CancellationError() }
@@ -77,15 +59,8 @@ extension LocalStore {
         try await withTaskCancellationHandler {
             try check()
             let count = snapshot.body.utf16.count
-            let hashes = try matches.map { match in
-                try check()
-                guard match.range.lowerBound >= 0, match.range.upperBound <= count, !match.range.isEmpty,
-                    let indices = Range(NSRange(match.range), in: snapshot.body),
-                    let person = snapshot.people.first(where: { $0.id == match.personID }),
-                    GraphResolver.nameKey(String(snapshot.body[indices])) == GraphResolver.nameKey(person.displayName)
-                else { throw StoreError.invalidText }
-                return SHA256.hash(data: Data(snapshot.body[indices].utf8)).map { String(format: "%02x", $0) }.joined()
-            }
+            let hashes = try GraphMentionValidation.hashes(
+                matches, text: snapshot.body, people: snapshot.people, check: check)
             try await exclusive {
                 let session = vaultExportSession
                 try check()
@@ -162,5 +137,44 @@ extension GraphNoteMentionSnapshot {
                     observed_at,quote_hash,taint) VALUES (?,?,'note',?,?,?,?,?,?,?)
                 """, arguments: [evidence, edge, noteID, versionID, start, end, stamp, hash, taint.rawValue])
         try db.execute(sql: "INSERT INTO graph_edge_lineage VALUES (?,?)", arguments: [evidence, lineage])
+    }
+}
+
+enum GraphMentionValidation {
+    static func people(_ db: Database, mayProceed: () -> Bool) throws -> [GraphOwnerIdentity] {
+        let keys = try String.fetchCursor(
+            db,
+            sql: """
+                SELECT e.node_key FROM entity e JOIN graph_lineage l ON e.lineage_id=l.id
+                JOIN graph_membership m ON m.id=l.primary_member
+                WHERE e.kind='person' AND m.kind='owner' AND m.scope='owner' AND m.source_id=e.id
+                ORDER BY e.node_key
+                """)
+        var people: [GraphOwnerIdentity] = []
+        var counts: [String: Int] = [:]
+        while let key = try keys.next() {
+            guard mayProceed() else { throw CancellationError() }
+            guard let person = try GraphIdentityJournal.visibleOwner(db, nodeKey: key, asOf: nil) else { continue }
+            let name = GraphResolver.nameKey(person.displayName)
+            guard name.contains(" ") else { continue }
+            counts[name, default: 0] += 1
+            people.append(person)
+        }
+        return people.filter { counts[GraphResolver.nameKey($0.displayName)] == 1 }
+    }
+
+    static func hashes(
+        _ matches: [GraphNoteMentionMatch], text: String, people: [GraphOwnerIdentity], check: () throws -> Void
+    ) throws -> [String] {
+        let count = text.utf16.count
+        return try matches.map { match in
+            try check()
+            guard match.range.lowerBound >= 0, match.range.upperBound <= count, !match.range.isEmpty,
+                let indices = Range(NSRange(match.range), in: text),
+                let person = people.first(where: { $0.id == match.personID }),
+                GraphResolver.nameKey(String(text[indices])) == GraphResolver.nameKey(person.displayName)
+            else { throw StoreError.invalidText }
+            return SHA256.hash(data: Data(text[indices].utf8)).map { String(format: "%02x", $0) }.joined()
+        }
     }
 }

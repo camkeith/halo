@@ -704,6 +704,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startRetrievalBackfill(_ store: LocalStore) {
         guard retrievalBackfillTask == nil, let resources = resourceCoordinator else { return }
+        let mentionIndexer = GraphMentionAdapter()
         let runner = RetrievalBackfillRunner(
             store: store,
             mayRun: { [weak self] in
@@ -714,7 +715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return VaultExchange.historyPowerAndIdleReady()
                 }
             },
-            shouldPause: resources.shouldPause, graphNoteIndexer: GraphNoteMentionAdapter(),
+            shouldPause: resources.shouldPause, graphNoteIndexer: mentionIndexer, graphMeetingIndexer: mentionIndexer,
             onError: { error in
                 let reason = DictationHistory.reason(error)
                 HaloLog.store.notice("library projection failed reason=\(reason, privacy: .public)")

@@ -2,8 +2,8 @@ import Foundation
 import HaloData
 import HaloNotes
 
-/// The markdown parse runs on the existing background worker, outside the note save transaction.
-struct GraphNoteMentionAdapter: GraphNoteMentionIndexing {
+/// Matches text on the existing background worker, outside the source write transaction.
+struct GraphMentionAdapter: GraphNoteMentionIndexing, GraphMeetingMentionIndexing {
     func matches(in snapshot: GraphNoteMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
         -> [GraphNoteMentionMatch]
     {
@@ -17,13 +17,29 @@ struct GraphNoteMentionAdapter: GraphNoteMentionIndexing {
             + document.footnotes.map {
                 NSRange(location: $0.range.location, length: $0.textRange.location - $0.range.location)
             }
+        return try matches(people: snapshot.people, mayProceed: mayProceed) { name in
+            MentionFinder.mentions(
+                of: [name], in: snapshot.body, document: document, options: [.caseInsensitive, .diacriticInsensitive]
+            ).filter { range in !metadata.contains { NSIntersectionRange($0, range).length > 0 } }
+        }
+    }
+
+    func matches(in snapshot: GraphMeetingMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphNoteMentionMatch]
+    {
+        try matches(people: snapshot.people, mayProceed: mayProceed) { name in
+            MentionFinder.literalMentions(
+                of: [name], in: snapshot.text, options: [.caseInsensitive, .diacriticInsensitive])
+        }
+    }
+
+    private func matches(
+        people: [GraphOwnerIdentity], mayProceed: @Sendable () -> Bool, ranges: (String) -> [NSRange]
+    ) throws -> [GraphNoteMentionMatch] {
         var matches: [GraphNoteMentionMatch] = []
-        for person in snapshot.people {
+        for person in people {
             guard mayProceed() else { throw CancellationError() }
-            let ranges = MentionFinder.mentions(
-                of: [person.displayName], in: snapshot.body, document: document,
-                options: [.caseInsensitive, .diacriticInsensitive])
-            for range in ranges where !metadata.contains(where: { NSIntersectionRange($0, range).length > 0 }) {
+            for range in ranges(person.displayName) {
                 guard mayProceed() else { throw CancellationError() }
                 matches.append(.init(personID: person.id, range: range.location..<NSMaxRange(range)))
             }
