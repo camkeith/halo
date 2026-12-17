@@ -6,7 +6,7 @@ public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
     case graphIdentity(String)
-    case graphCitation(evidenceID: String, time: GraphTimeFilter)
+    case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
 
@@ -16,7 +16,7 @@ public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
     case graphIdentity(String)
-    case graphCitation(evidenceID: String, time: GraphTimeFilter)
+    case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
 

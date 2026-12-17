@@ -27,7 +27,7 @@ import Testing
         for _ in 0..<8 {
             if try await store.advanceGraphMeetingWork(indexer: adapter, mayProceed: { true }) == .idle { break }
         }
-        let scope = GraphCitedSourceRoot.scope
+        let scope = GraphOwnerTimelineModel.scope
         let time = GraphTimeFilter.asOf(start.addingTimeInterval(0.75))
         let query = GraphNeighborQuery(nodeID: person.id, scope: scope, time: time, includeMentions: true)
         #expect(try await store.graphTimeline(query).rows.isEmpty)
@@ -40,7 +40,7 @@ import Testing
         #expect(rows.count == 1)
         #expect(proof.layer == .mention && proof.predicate == .mentions && proof.taint == .mixed)
         let block = try #require(try await store.meetingSegments(id: meeting).first?.id)
-        let route = LibraryRoute.graphCitation(evidenceID: proof.evidenceID, time: time)
+        let route = LibraryRoute.graphCitation(evidenceID: proof.evidenceID, scope: scope, time: time)
         let registry = LibrarySectionRegistry(shipped: LibrarySectionRegistry.shipping.shipped.union([.people]))
         let model = LibraryWindowModel(store: store, registry: registry, defaults: LibraryTestStore.defaults())
         await model.storeOpened()

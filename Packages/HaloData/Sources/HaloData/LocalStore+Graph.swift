@@ -3,34 +3,6 @@ import Foundation
 import GRDB
 import HaloCore
 
-public struct GraphEvidenceScope: Equatable, Sendable {
-    public enum Sources: Equatable, Sendable {
-        case all
-        case only(Set<String>)
-
-        func contains(_ id: String) -> Bool {
-            switch self {
-            case .all: true
-            case .only(let ids): ids.contains(id)
-            }
-        }
-    }
-
-    public let notes: Sources
-    public let meetings: Sources
-    public let relationScopes: Set<String>
-    public let ownerIdentities: Bool
-
-    public init(
-        notes: Sources, meetings: Sources, relationScopes: Set<String> = [], ownerIdentities: Bool = false
-    ) {
-        self.notes = notes
-        self.meetings = meetings
-        self.relationScopes = relationScopes
-        self.ownerIdentities = ownerIdentities
-    }
-}
-
 public struct GraphEvidenceLocation: Equatable, Sendable {
     public enum Source: Equatable, Sendable {
         case note(id: String, version: String, range: Range<Int>)

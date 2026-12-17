@@ -48,9 +48,11 @@ enum LibraryOwnerViews {
             case .graphIdentity(let id):
                 guard let graphStore, let library else { return nil }
                 return AnyView(GraphOwnerIdentityView(id: id, store: graphStore, library: library).id(id))
-            case .graphCitation(let evidenceID, let time):
+            case .graphCitation(let evidenceID, let scope, let time):
                 guard let graphStore else { return nil }
-                return AnyView(GraphCitedSourceRoot(store: graphStore, evidenceID: evidenceID, time: time))
+                return AnyView(
+                    GraphCitedSourceRoot(store: graphStore, evidenceID: evidenceID, scope: scope, time: time)
+                        .id(ref))
             case .section(.sources):
                 return sources?()
             case .section(.ask):

@@ -6,10 +6,8 @@ import SwiftUI
 struct GraphCitedSourceRoot: View {
     let store: LocalStore
     let evidenceID: String
+    let scope: GraphEvidenceScope
     let time: GraphTimeFilter
-
-    /// These owner pages can cite kept Notes and finalized Meetings in the local library.
-    static let scope = GraphEvidenceScope(notes: .all, meetings: .all, ownerIdentities: true)
 
     @State private var citation: GraphCitedSource?
     @State private var loading = true
@@ -31,11 +29,11 @@ struct GraphCitedSourceRoot: View {
             }
         }
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-        .task(id: LibraryItemRef.graphCitation(evidenceID: evidenceID, time: time)) {
+        .task(id: LibraryItemRef.graphCitation(evidenceID: evidenceID, scope: scope, time: time)) {
             citation = nil
             loading = true
             do {
-                let updates = try await store.observeGraphCitedSource(id: evidenceID, scope: Self.scope, time: time)
+                let updates = try await store.observeGraphCitedSource(id: evidenceID, scope: scope, time: time)
                 for try await update in updates {
                     guard !Task.isCancelled else { return }
                     citation = update

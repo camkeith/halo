@@ -163,6 +163,9 @@ private struct GraphTimelineDateFilter: View {
 @MainActor
 @Observable
 final class GraphOwnerTimelineModel {
+    /// People timelines may cite retained Notes and finalized Meetings in the local library.
+    static let scope = GraphEvidenceScope(notes: .all, meetings: .all, ownerIdentities: true)
+
     private(set) var time = GraphTimeFilter.during(nil)
     private(set) var rows: [GraphNeighbor] = []
     private(set) var loading = true
@@ -197,7 +200,7 @@ final class GraphOwnerTimelineModel {
 
     func citation(for evidenceID: String) -> LibraryRoute? {
         guard rows.contains(where: { $0.evidenceID == evidenceID }) else { return nil }
-        return .graphCitation(evidenceID: evidenceID, time: time)
+        return .graphCitation(evidenceID: evidenceID, scope: Self.scope, time: time)
     }
 
     func suspend() {
@@ -214,7 +217,7 @@ final class GraphOwnerTimelineModel {
     func load(_ requested: Int, from store: LocalStore, identityID: String) async {
         guard observing, loading, requested == request else { return }
         let query = GraphNeighborQuery(
-            nodeID: identityID, scope: GraphCitedSourceRoot.scope, time: time, includeMentions: true)
+            nodeID: identityID, scope: Self.scope, time: time, includeMentions: true)
         var cursor = next
         var restarts = 0
         while requested == request, !Task.isCancelled {

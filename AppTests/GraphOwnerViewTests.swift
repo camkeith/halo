@@ -88,7 +88,7 @@ import Testing
         timeline.apply(time)
         await timeline.load(timeline.request, from: store, identityID: identity.id)
         let route = try #require(timeline.citation(for: "proof"))
-        #expect(route == .graphCitation(evidenceID: "proof", time: time))
+        #expect(route == .graphCitation(evidenceID: "proof", scope: GraphOwnerTimelineModel.scope, time: time))
 
         let library = LibraryWindowModel(
             store: store, registry: .init(shipped: LibrarySectionRegistry.shipping.shipped.union([.people])),

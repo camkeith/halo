@@ -176,8 +176,12 @@ public struct MainWindowView: View {
             }
         case .graphIdentity(let id):
             if let owned = ownerView(.graphIdentity(id)) { owned } else { Ground() }
-        case .graphCitation(let evidenceID, let time):
-            if let owned = ownerView(.graphCitation(evidenceID: evidenceID, time: time)) { owned } else { Ground() }
+        case .graphCitation(let evidenceID, let scope, let time):
+            if let owned = ownerView(.graphCitation(evidenceID: evidenceID, scope: scope, time: time)) {
+                owned
+            } else {
+                Ground()
+            }
         case .askCitation(let replyID, let number):
             if let owned = ownerView(.askCitation(replyID: replyID, number: number)) { owned } else { Ground() }
         case .askChatList:
