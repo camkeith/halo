@@ -23,6 +23,6 @@
 ## 3. Qualify the composed candidate
 
 - [ ] 3.1 Run the focused storage and hosted History suites, `make g0-check`, `make docs-check`, and strict OpenSpec validation. Review capture handoff, file lifecycle, stale receipt and failure injection evidence before scheduling the long live runs.
-  Candidate `59c7362d6` passed all 99 signed hosted tests across `DictationHistoryTests`, `DictationsModelTests` and `VaultExchangeTests`. `make g0-check`, `make docs-check` and strict OpenSpec validation passed. Rerun the affected focused and signed tests after recovery and ordinary activation are integrated.
+  Candidate `59c7362d6` passed all 99 signed hosted tests across `DictationHistoryTests`, `DictationsModelTests` and `VaultExchangeTests`. `make g0-check`, `make docs-check` and strict OpenSpec validation passed. After recovery integration, `4a97b257a` passed 103 focused store tests, the Release HaloData build, and all 101 signed hosted tests across History, Dictations, Vault Exchange and the Vault recovery gate. Rerun the affected tests after ordinary activation.
 
 - [ ] 3.2 Re-run `add-notes-vault` §6.4 on the signed composed candidate. Run all five 200-pair live workloads with their existing verifier, separate receipts, positive work and actual overlap. Require zero Vault-induced journal waits and preserve the original latency, retention and publication checks. Record the live result in the Vault checklist.
