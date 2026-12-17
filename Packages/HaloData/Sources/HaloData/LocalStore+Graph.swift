@@ -198,6 +198,20 @@ enum GraphEvidenceReader {
         var anchor: Resolved?
         for member in members {
             try Task.checkCancellation()
+            if member["kind"] as String == "owner", member["id"] as String != primary {
+                let instant: Date? = if case .asOf(let date) = time { date } else { nil }
+                guard scope.ownerIdentities, member["scope"] as String? == "owner",
+                    member["taint"] as String == "first-party",
+                    let key = try String.fetchOne(
+                        db,
+                        sql: """
+                            SELECT e.node_key FROM entity e JOIN graph_lineage l ON e.lineage_id=l.id
+                            WHERE e.id=? AND l.primary_member=?
+                            """, arguments: [member["source_id"] as String, member["id"] as String]),
+                    try GraphIdentityJournal.visibleOwner(db, nodeKey: key, asOf: instant) != nil
+                else { return nil }
+                continue
+            }
             guard let location = try resolve(db, member: member, scope: scope) else { return nil }
             if case .asOf(let snapshot) = time, location.start > snapshot { return nil }
             taint = TaintRuns.maximum(taint, location.taint)

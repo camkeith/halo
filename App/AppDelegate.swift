@@ -714,10 +714,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return VaultExchange.historyPowerAndIdleReady()
                 }
             },
-            shouldPause: resources.shouldPause,
+            shouldPause: resources.shouldPause, graphNoteIndexer: GraphNoteMentionAdapter(),
             onError: { error in
                 let reason = DictationHistory.reason(error)
-                HaloLog.store.notice("retrieval projection failed reason=\(reason, privacy: .public)")
+                HaloLog.store.notice("library projection failed reason=\(reason, privacy: .public)")
             })
         retrievalBackfill = runner
         retrievalBackfillTask = Task(priority: .background) { [weak self] in

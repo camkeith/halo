@@ -13,11 +13,18 @@ import Synchronization
 
     public convenience init(
         store: LocalStore, mayRun: @escaping @MainActor () -> Bool,
-        shouldPause: @escaping @Sendable () -> Bool, onError: @escaping @MainActor (any Error) -> Void
+        shouldPause: @escaping @Sendable () -> Bool, graphNoteIndexer: (any GraphNoteMentionIndexing)? = nil,
+        onError: @escaping @MainActor (any Error) -> Void
     ) {
         self.init(
             mayRun: mayRun, shouldPause: shouldPause,
-            advance: { admission in try await store.advanceRetrievalBackfill(mayProceed: admission) },
+            advance: { admission in
+                let step = try await store.advanceRetrievalBackfill(mayProceed: admission)
+                if step == .idle, let graphNoteIndexer {
+                    return try await store.advanceGraphNoteWork(indexer: graphNoteIndexer, mayProceed: admission)
+                }
+                return step
+            },
             sleep: { try await Task.sleep(for: $0) }, onError: onError)
     }
 

@@ -10,7 +10,8 @@ enum GraphLifecycle {
             ? "AND revision IS NOT (SELECT current_version_id FROM note WHERE id=?1)" : ""
         _ = try retire(
             db, members: "SELECT id FROM graph_membership WHERE note_id=?1 \(retained)", arguments: [id])
-        try db.execute(sql: "DELETE FROM graph_work WHERE kind='note' AND source_id=?", arguments: [id])
+        try db.execute(
+            sql: "DELETE FROM graph_work WHERE kind='note' AND source_id=?1 \(retained)", arguments: [id])
     }
 
     static func removeNoteVersions(_ db: Database, matching versions: String, arguments: StatementArguments) throws {
@@ -22,9 +23,7 @@ enum GraphLifecycle {
             arguments: arguments)
         try db.execute(
             sql: """
-                DELETE FROM graph_work WHERE kind='note' AND source_id IN (
-                    SELECT note_id FROM note_version WHERE id IN (\(versions))
-                )
+                DELETE FROM graph_work WHERE kind='note' AND revision IN (\(versions))
                 """, arguments: arguments)
     }
 

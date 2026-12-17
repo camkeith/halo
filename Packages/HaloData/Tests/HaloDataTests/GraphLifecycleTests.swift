@@ -105,8 +105,8 @@ import Testing
             try Self.evidence(db, id: "candidate", edge: "relation", primary: "candidate")
             try Self.evidence(db, id: "current", edge: "relation", primary: "current")
             try db.execute(
-                sql: "INSERT INTO graph_work(kind,source_id,revision,generation) VALUES ('note',?,?,1)",
-                arguments: [note, old])
+                sql: "UPDATE graph_work SET revision=? WHERE kind='note' AND source_id=?",
+                arguments: [old, note])
         }
         let sweep = start.addingTimeInterval(cap ? 600 : 2 * 86_400)
         _ = try await store.thinHistory(at: sweep, capBytes: cap ? 0 : nil)

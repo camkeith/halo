@@ -11,7 +11,10 @@ public enum MentionFinder {
     }
 
     /// The same pass over an existing parse of `text`.
-    public static func mentions(of terms: [String], in text: String, document: NoteDocument) -> [NSRange] {
+    public static func mentions(
+        of terms: [String], in text: String, document: NoteDocument,
+        options: String.CompareOptions = [.caseInsensitive]
+    ) -> [NSRange] {
         let source = text as NSString
         let excluded = excludedRanges(document)
         var hits: [NSRange] = []
@@ -21,7 +24,7 @@ public enum MentionFinder {
             var searchStart = 0
             while searchStart < source.length {
                 let found = source.range(
-                    of: needle, options: [.caseInsensitive],
+                    of: needle, options: options,
                     range: NSRange(location: searchStart, length: source.length - searchStart))
                 guard found.location != NSNotFound, found.length > 0 else { break }
                 searchStart = found.location + 1
