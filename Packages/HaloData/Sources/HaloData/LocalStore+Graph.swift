@@ -8,7 +8,7 @@ public struct GraphEvidenceScope: Equatable, Sendable {
         case all
         case only(Set<String>)
 
-        fileprivate func contains(_ id: String) -> Bool {
+        func contains(_ id: String) -> Bool {
             switch self {
             case .all: true
             case .only(let ids): ids.contains(id)
@@ -31,6 +31,12 @@ public struct GraphEvidenceLocation: Equatable, Sendable {
     public enum Source: Equatable, Sendable {
         case note(id: String, version: String, range: Range<Int>)
         case meeting(id: String, revision: Int, block: String, range: Range<Int>)
+
+        fileprivate var range: Range<Int> {
+            switch self {
+            case .note(_, _, let range), .meeting(_, _, _, let range): range
+            }
+        }
     }
 
     public let source: Source
@@ -39,7 +45,7 @@ public struct GraphEvidenceLocation: Equatable, Sendable {
 }
 
 extension LocalStore {
-    /// Open an accepted citation from its current lineage. The returned anchor refers to the exact
+    /// Open a live or retained citation from its current lineage. The returned anchor refers to the exact
     /// retained note or final transcript block. The read does not expose copied text or addresses.
     public func graphEvidence(id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) async throws
         -> GraphEvidenceLocation?
@@ -56,7 +62,7 @@ extension LocalStore {
     }
 }
 
-private enum GraphEvidenceReader {
+enum GraphEvidenceReader {
     private struct Resolved {
         let source: GraphEvidenceLocation.Source
         let time: GraphEvidenceTime
@@ -68,50 +74,146 @@ private enum GraphEvidenceReader {
     static func location(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) throws
         -> GraphEvidenceLocation?
     {
-        guard try db.tableExists("graph_edge_lineage"),
-            let evidence = try Row.fetchOne(
+        let hasLineage = try db.tableExists("graph_edge_lineage")
+        let evidence =
+            try hasLineage
+            ? Row.fetchOne(
                 db,
                 sql: """
-                    SELECT ev.span_start, ev.span_end, ev.taint, ev.quote_hash, e.scope_key,
-                           link.lineage_id, lineage.primary_member
+                    SELECT ev.span_start, ev.span_end, ev.taint, ev.quote_hash, e.layer, e.status, e.scope_key,
+                           e.valid_from,e.valid_to,e.recorded_at,link.lineage_id,lineage.primary_member
                     FROM edge_evidence ev JOIN edge e ON e.id=ev.edge_id
                     JOIN graph_edge_lineage link ON link.evidence_id=ev.id
                     JOIN graph_lineage lineage ON lineage.id=link.lineage_id
-                    WHERE ev.id=? AND e.layer IN ('A','B','C','E') AND e.status='accepted'
-                    """, arguments: [id]),
+                    WHERE ev.id=?
+                    """, arguments: [id])
+            : nil
+        guard let evidence else { return try authoredLocation(db, id: id, scope: scope, time: time) }
+        let status: String = evidence["status"]
+        let from: String? = evidence["valid_from"]
+        let to: String? = evidence["valid_to"]
+        guard ["A", "B", "C", "E"].contains(evidence["layer"] as String),
+            status == "accepted" || (["ended", "superseded"].contains(status) && to != nil),
             let range = span(evidence, start: "span_start", end: "span_end"),
             let recorded = TaintLabel(rawValue: evidence["taint"]),
             let expectedHash: String = evidence["quote_hash"],
             (evidence["scope_key"] as String?).map(scope.relationScopes.contains) != false
         else { return nil }
+        let stated: GraphEvidenceTime?
+        if from != nil || to != nil {
+            guard let start = graphDate(from ?? evidence["recorded_at"]),
+                to == nil || to.flatMap(graphDate) != nil
+            else { return nil }
+            stated = .interval(start: start, end: to.flatMap(graphDate))
+            guard stated.map(time.includes) == true else { return nil }
+        } else {
+            stated = nil
+        }
+        guard
+            let (anchor, taint) = try resolveLineage(
+                db, id: evidence["lineage_id"], primary: evidence["primary_member"], scope: scope,
+                time: stated == nil ? time : .during(nil)),
+            range == anchor.source.range, expectedHash == anchor.quoteHash,
+            stated != nil || time.includes(anchor.time)
+        else { return nil }
+        return GraphEvidenceLocation(
+            source: anchor.source, time: stated ?? anchor.time, taint: TaintRuns.maximum(recorded, taint))
+    }
 
-        let lineage: String = evidence["lineage_id"]
-        let primary: String = evidence["primary_member"]
+    static func entityTaint(_ db: Database, lineage: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
+        throws -> TaintLabel?
+    {
+        guard
+            let primary = try String.fetchOne(
+                db, sql: "SELECT primary_member FROM graph_lineage WHERE id=?", arguments: [lineage])
+        else { return nil }
+        return try resolveLineage(db, id: lineage, primary: primary, scope: scope, time: time)?.1
+    }
+
+    private static func resolveLineage(
+        _ db: Database, id: String, primary: String, scope: GraphEvidenceScope, time: GraphTimeFilter
+    ) throws -> (Resolved, TaintLabel)? {
         let members = try Row.fetchAll(
             db,
             sql: """
                 WITH members(id) AS (
                     SELECT ? UNION SELECT member_id FROM graph_dependency WHERE lineage_id=?
                 ) SELECT m.* FROM members JOIN graph_membership m ON m.id=members.id LIMIT 33
-                """, arguments: [primary, lineage])
+                """, arguments: [primary, id])
         guard members.count <= 32 else { return nil }
 
-        var taint = recorded
+        var taint = TaintLabel.firstParty
         var anchor: Resolved?
         for member in members {
             try Task.checkCancellation()
             guard let location = try resolve(db, member: member, scope: scope) else { return nil }
             if case .asOf(let snapshot) = time, location.start > snapshot { return nil }
             taint = TaintRuns.maximum(taint, location.taint)
-            if member["id"] as String == primary {
-                guard span(member, start: "start_utf16", end: "end_utf16") == range,
-                    expectedHash == location.quoteHash, time.includes(location.time)
+            if member["id"] as String == primary { anchor = location }
+        }
+        return anchor.map { ($0, taint) }
+    }
+
+    /// Notes writes exact occurrences before v23 existed. Only its authored links use these version-only receipts.
+    private static func authoredLocation(_ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
+        throws -> GraphEvidenceLocation?
+    {
+        guard
+            let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT edge.dst_key,edge.dst_text_key,edge.scope_key,
+                           ev.episode_id,ev.span_start,ev.span_end,ev.taint,v.note_id
+                    FROM edge_evidence ev JOIN edge ON edge.id=ev.edge_id JOIN note_version v ON v.id=ev.episode_id
+                    WHERE ev.id=? AND ev.episode_kind='note_version' AND \(NoteGraph.authoredLink)
+                        AND edge.status='accepted' AND edge.src_key='note:' || v.note_id
+                    """, arguments: [id]),
+            let range = span(row, start: "span_start", end: "span_end"),
+            let taint = TaintLabel(rawValue: row["taint"]),
+            (row["scope_key"] as String?).map(scope.relationScopes.contains) != false,
+            scope.notes.contains(row["note_id"]),
+            let anchor = try note(db, id: row["note_id"], version: row["episode_id"], range: range, recorded: taint),
+            time.includes(anchor.time)
+        else { return nil }
+        let destination: String? = row["dst_key"]
+        let decision = try VaultImportProvenance.decisions(db, versionID: row["episode_id"])[NSRange(range)]
+        if let decision {
+            let target =
+                decision.targetNoteID.map(NoteGraph.noteKey)
+                ?? decision.targetAttachmentID.map(NoteGraph.attachmentKey)
+            guard let target, destination == target else { return nil }
+        }
+        if let destination, destination.hasPrefix("note:") {
+            let noteID = String(destination.dropFirst("note:".count))
+            guard scope.notes.contains(noteID),
+                let target = try Row.fetchOne(
+                    db, sql: "SELECT title,created_at FROM note WHERE id=? AND trashed_at IS NULL AND is_template=0",
+                    arguments: [noteID]),
+                let created = graphDate(target["created_at"])
+            else { return nil }
+            if case .asOf(let instant) = time, created > instant { return nil }
+            if time != .during(nil), decision == nil {
+                // A recently adopted ghost cannot prove where an earlier authored occurrence pointed.
+                // An exact title at the source revision can. Unproven historical aliases stay hidden.
+                guard created <= anchor.start,
+                    let title = try titleAt(db, current: target["title"], noteID: noteID, at: anchor.start),
+                    TitleKey.make(title) == (row["dst_text_key"] as String?)
                 else { return nil }
-                anchor = location
             }
         }
-        guard let anchor else { return nil }
-        return GraphEvidenceLocation(source: anchor.source, time: anchor.time, taint: taint)
+        return GraphEvidenceLocation(source: anchor.source, time: anchor.time, taint: anchor.taint)
+    }
+
+    private static func titleAt(_ db: Database, current: String?, noteID: String, at instant: Date) throws -> String? {
+        let later = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT f.before_value,c.undo_state FROM change_field f JOIN change_set c ON c.id=f.change_set_id
+                WHERE f.object_kind='note' AND f.object_id=? AND f.field_name='title' AND c.created_at>?
+                ORDER BY c.created_at,c.seq LIMIT 1
+                """, arguments: [noteID, StoreTime.string(from: instant)])
+        guard let later else { return current }
+        return (later["undo_state"] as String) == "tombstone" ? nil : later["before_value"]
     }
 
     private static func resolve(_ db: Database, member: Row, scope: GraphEvidenceScope) throws -> Resolved? {
@@ -189,6 +291,10 @@ private enum GraphEvidenceReader {
     private static func span(_ row: Row, start: String, end: String) -> Range<Int>? {
         guard let start: Int = row[start], let end: Int = row[end], start >= 0, start < end else { return nil }
         return start..<end
+    }
+
+    static func graphDate(_ stamp: String) -> Date? {
+        StoreTime.retrievalDate(from: stamp) ?? StoreTime.date(from: stamp)
     }
 
     private static func quoteHash(_ text: String, range: Range<Int>) -> String? {
