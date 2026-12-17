@@ -79,6 +79,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let queue: any MTLCommandQueue
         let nodes: any MTLRenderPipelineState
         let edges: any MTLRenderPipelineState
+        let labels: any MTLRenderPipelineState
 
         static let shared = try? Pipelines()
 
@@ -96,6 +97,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 return try device.makeRenderPipelineState(descriptor: descriptor)
             }
             nodes = try pipeline("graphNode", "graphShape")
+            labels = try pipeline("graphLabel", "graphCoverage")
             edges = try pipeline("graphEdge", "graphLine")
         }
     }
@@ -170,8 +172,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     @concurrent fileprivate func encode(
         source: GraphDrawableSource, size: CGSize, selectedID: String?, preview: GraphTimeFilter?,
+        scale: CGFloat, focus: Int?, hover: Int?, previous: GraphLabelAtlas?,
         appearance: NSAppearance.Name,
-        contrast: Bool, presented: @escaping @Sendable (GraphCanvasViewport) -> Void
+        contrast: Bool, presented: @escaping @Sendable (GraphCanvasViewport, GraphLabelAtlas?, Int) -> Void
     ) async throws -> Frame {
         func color(_ token: ColorToken) -> SIMD4<Float> {
             let rgb = token.value(for: appearance)
@@ -191,6 +194,13 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             return SIMD4<Float>(
                 Float(point.x), Float(point.y), Self.shape(node.kind), mask?.nodes[index] == false ? 0 : 1)
         }
+        let order = GraphLabelAtlas.candidates(
+            ranked: ranked, priority: [selected == .max ? nil : Int(selected), focus, hover])
+        let atlas =
+            try preview == nil
+            ? GraphLabelAtlas.prepare(scene: scene, order: order, scale: scale, device: device, previous: previous)
+            : nil
+        let quads = atlas?.quads(order: order, viewport: viewport) ?? []
         let edgeVisibility: any MTLBuffer
         if let mask {
             let flags = mask.edges.map { UInt8($0 ? 1 : 0) }
@@ -205,7 +215,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         else { throw Failure.unavailable }
         try Task.checkCancellation()
         let pass = MTLRenderPassDescriptor()
-        let ground = color(HaloTokens.Color.ground)
+        var ground = color(HaloTokens.Color.ground)
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
@@ -223,9 +233,16 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.edges.count)
         encoder.setRenderPipelineState(pipelines.nodes)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.nodes.count)
+        if let atlas, !quads.isEmpty {
+            encoder.setRenderPipelineState(pipelines.labels)
+            encoder.setVertexBytes(quads, length: quads.count * MemoryLayout<GraphLabelAtlas.Quad>.stride, index: 1)
+            encoder.setFragmentTexture(atlas.texture, index: 0)
+            encoder.setFragmentBytes(&ground, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: quads.count)
+        }
         encoder.endEncoding()
         drawable.addPresentedHandler { drawable in
-            if drawable.presentedTime > 0 { presented(viewport) }
+            if drawable.presentedTime > 0 { presented(viewport, atlas, quads.count) }
         }
         buffer.present(drawable)
         return Frame(buffer: buffer)
@@ -246,6 +263,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var dirty = true
     private var selectedID: String?
     private var preview: GraphTimeFilter?
+    private(set) var atlas: GraphLabelAtlas?
+    private(set) var presentedLabels = 0
+    private var tracking: NSTrackingArea?
+    private var hover: Int? {
+        didSet { if hover != oldValue { invalidateFrame() } }
+    }
     private var revision = 0
     private(set) var submittedFrames = 0
     private(set) var presentedFrames = 0
@@ -291,6 +314,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         pending?.cancel()
         pending = nil
         viewport = nil
+        atlas = nil
+        presentedLabels = 0
         elements.removeAll()
         surface?.isHidden = true
         surface?.removeFromSuperlayer()
@@ -441,8 +466,27 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     fileprivate func focus(_ index: Int, active: Bool) {
         guard node(for: index) != nil else { return }
+        let before = focusedIndex
         if active { focusedIndex = index } else if focusedIndex == index { focusedIndex = nil }
+        if before != focusedIndex { invalidateFrame() }
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited], owner: self
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard interactive else { return }
+        hover = viewport?.hit(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) { hover = nil }
 
     override func mouseDown(with event: NSEvent) {
         guard interactive, let viewport,
@@ -454,7 +498,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     func update(selectedID: String?, preview: GraphTimeFilter? = nil) {
         guard selectedID != self.selectedID || preview != self.preview else { return }
-        if preview != self.preview { viewport = nil }
+        if preview != self.preview {
+            viewport = nil
+            hover = nil
+            atlas = nil
+            presentedLabels = 0
+        }
         selectionIndex = selectedID.flatMap { id in renderer.scene.nodes.firstIndex { $0.id == id } }
         self.selectedID = selectedID
         self.preview = preview
@@ -501,10 +550,13 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
                 let frame = try await renderer.encode(
                     source: GraphDrawableSource(layer: surface), size: size, selectedID: selectedID, preview: preview,
+                    scale: scale, focus: focusedIndex, hover: hover, previous: atlas,
                     appearance: appearance, contrast: contrast
-                ) { [weak self] hitMap in
+                ) { [weak self] hitMap, labels, count in
                     Task { @MainActor [weak self] in
                         guard let self, self.surface != nil, version == revision, visible, isCurrent() else { return }
+                        atlas = labels
+                        presentedLabels = count
                         viewport = hitMap
                         presentedRevision = version
                         cancelPresentationRetry()

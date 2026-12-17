@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloModels
+import Metal
 import Testing
 
 @testable import Halo
@@ -70,6 +71,22 @@ import Testing
         if let viewport = view.viewport {
             #expect(viewport.hit(at: viewport.point(at: 0)) == 0)
         }
+        let atlas = try #require(view.atlas)
+        #expect(atlas.scope == scene.presentationID)
+        #expect(view.presentedLabels > 0)
+        let tile = try #require(atlas.tiles[atlas.rows[0]])
+        try #require(!tile.pixels.isEmpty)
+        #expect(tile.pixels.contains { $0 > 0 })
+        var pixels = [UInt8](repeating: 0, count: tile.pixels.count)
+        atlas.texture.getBytes(
+            &pixels, bytesPerRow: tile.width,
+            from: MTLRegionMake2D(0, 0, tile.width, tile.height), mipmapLevel: 0)
+        #expect(pixels == tile.pixels)
+        let replacement = GraphCanvasScene(
+            presentationID: UUID(), nodes: scene.nodes, positions: scene.positions, edges: scene.edges)
+        let fresh = try GraphLabelAtlas.prepare(
+            scene: replacement, order: atlas.rows, scale: atlas.scale, device: renderer.device, previous: atlas)
+        #expect(fresh.texture !== atlas.texture)
         let idleSubmissions = view.submittedFrames
         try await Task.sleep(for: .milliseconds(200))
         #expect(view.submittedFrames == idleSubmissions)
@@ -97,6 +114,13 @@ import Testing
         let point = try #require(view.viewport?.point(at: renderer.ranked[0]))
         let center = window.convertPoint(toScreen: view.convert(point, to: nil))
         #expect(button.accessibilityFrame().contains(center))
+        #expect(view.atlas?.texture === atlas.texture)
+        view.update(selectedID: chosen, preview: .asOf(time))
+        try await waitUntil { view.viewport != nil }
+        #expect(view.presentedLabels == 0)
+        #expect(view.atlas == nil)
+        view.update(selectedID: chosen)
+        try await waitUntil { view.presentedLabels > 0 }
         let beforeGuard = view.submittedFrames
         let nextSession = UUID()
         gate.keyDown(nextSession)
@@ -107,6 +131,7 @@ import Testing
         view.retire()
         #expect(!button.accessibilityPerformPress())
         #expect(button.accessibilityLabel() == nil)
+        #expect(view.atlas == nil)
         #expect(view.surface == nil)
         #expect(surface.superlayer == nil)
         #expect(view.viewport == nil)

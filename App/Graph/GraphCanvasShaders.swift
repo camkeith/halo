@@ -41,6 +41,22 @@ nonisolated enum GraphCanvasShaders {
             float2 p = (v % 2 ? b : a) + normal * (v < 2 ? -width : width);
             return {graphClip(p, u.size), float2(v % 2 ? len : 0, 0), u.line, edge.z, u.stroke};
         }
+        struct LabelVertex {
+            float4 position [[position]];
+            float2 uv;
+            float4 ink;
+        };
+        vertex LabelVertex graphLabel(uint v [[vertex_id]], uint id [[instance_id]],
+                                      constant Uniforms &u [[buffer(0)]], device const float4 *quads [[buffer(1)]]) {
+            float2 corner = float2(v % 2, v / 2);
+            float4 frame = quads[id * 2], tile = quads[id * 2 + 1];
+            return {graphClip(frame.xy + frame.zw * corner, u.size), tile.xy + tile.zw * corner, u.ink};
+        }
+        fragment float4 graphCoverage(LabelVertex in [[stage_in]], texture2d<float> atlas [[texture(0)]],
+                                      constant float4 &ground [[buffer(0)]]) {
+            constexpr sampler pixels(coord::pixel, address::clamp_to_edge, filter::nearest);
+            return mix(ground, in.ink, atlas.sample(pixels, in.uv).r);
+        }
         fragment float4 graphLine(Vertex in [[stage_in]]) {
             if (in.shape != 0 && fmod(in.local.x, 8.0f) >= 5.0f) discard_fragment();
             return in.color;
