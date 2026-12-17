@@ -7,6 +7,14 @@ import Testing
 @testable import Halo
 
 @Suite @MainActor struct GraphCanvasHostedTests {
+    @Test func selectedAndFocusedNodesRemainWithinTheCanvasLimit() {
+        let order = GraphCanvasView.exposedIndices(ranked: Array(0...201), selection: 200, focus: 201)
+        #expect(order == Array(0..<198) + [200, 201])
+        #expect(
+            GraphCanvasView.exposedIndices(ranked: Array(0...201), selection: 199, focus: 200)
+                == Array(0..<198) + [199, 200])
+    }
+
     @Test(
         .enabled(if: ProcessInfo.processInfo.environment["HALO_GRAPH_GPU_TESTS"] == "1"),
         .timeLimit(.minutes(1))
@@ -30,9 +38,10 @@ import Testing
         let session = UUID()
         gate.keyDown(session)
         let resources = GuardResources()
+        var chosen: String?
         let view = GraphCanvasView(
             renderer: renderer, admission: GraphCanvasAdmission(gate: gate, resources: resources),
-            isCurrent: { true }, select: { _ in }, failed: { Issue.record("The Graph canvas failed to draw") })
+            isCurrent: { true }, select: { chosen = $0 }, failed: { Issue.record("The Graph canvas failed to draw") })
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 380), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
@@ -65,10 +74,39 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
         #expect(view.submittedFrames == idleSubmissions)
 
+        let buttons = try #require(view.accessibilityChildren() as? [NSAccessibilityElement])
+        try #require(buttons.count == 2)
+        let button = buttons[0]
+        #expect(button.accessibilityLabel()?.contains("Note") == true)
+        #expect(view.accessibilityCustomRotors().map(\.label) == ["Note"])
+        #expect(button.accessibilityPerformPress())
+        #expect(chosen == scene.nodes[renderer.ranked[0]].id)
+        view.update(selectedID: chosen)
+        #expect(button.isAccessibilitySelected())
+        try #require(window.makeFirstResponder(view))
+        let arrow = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124))
+        view.keyDown(with: arrow)
+        #expect(chosen == scene.nodes[renderer.ranked[1]].id)
+        window.setContentSize(NSSize(width: 610, height: 410))
+        try await waitUntil { view.viewport?.size == view.bounds.size }
+        let refreshed = try #require(view.accessibilityChildren() as? [NSAccessibilityElement])
+        #expect(refreshed.first === button)
+        let point = try #require(view.viewport?.point(at: renderer.ranked[0]))
+        let center = window.convertPoint(toScreen: view.convert(point, to: nil))
+        #expect(button.accessibilityFrame().contains(center))
+        let beforeGuard = view.submittedFrames
         let nextSession = UUID()
         gate.keyDown(nextSession)
-        view.update(selectedID: scene.nodes[0].id)
+        view.update(selectedID: chosen, preview: .asOf(time))
+        #expect(view.accessibilityChildren()?.isEmpty == true)
+        #expect(!button.accessibilityPerformPress())
+        #expect(button.accessibilityLabel() == nil)
         view.retire()
+        #expect(!button.accessibilityPerformPress())
+        #expect(button.accessibilityLabel() == nil)
         #expect(view.surface == nil)
         #expect(surface.superlayer == nil)
         #expect(view.viewport == nil)
@@ -76,7 +114,7 @@ import Testing
         try await waitUntil { clock.sleepers == 1 }
         clock.advance(by: .seconds(1))
         try await waitUntil { !gate.isHeld }
-        #expect(view.submittedFrames == idleSubmissions)
+        #expect(view.submittedFrames == beforeGuard)
     }
 
     private final class GuardResources: LanguageModelInstalls {

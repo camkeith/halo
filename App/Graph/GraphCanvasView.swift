@@ -123,20 +123,24 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     private let edgeBuffer: EdgeBuffer
+    let ranked: [Int]
     var device: any MTLDevice { pipelines.queue.device }
 
     init(scene: GraphCanvasScene, snapshot: GraphSnapshot) async throws {
         self.scene = scene
         self.snapshot = snapshot
-        (pipelines, edgeBuffer) = try await Self.prepare(scene)
+        (pipelines, edgeBuffer, ranked) = try await Self.prepare(scene)
     }
 
-    @concurrent private static func prepare(_ scene: GraphCanvasScene) async throws -> (Pipelines, EdgeBuffer) {
+    @concurrent private static func prepare(_ scene: GraphCanvasScene) async throws -> (Pipelines, EdgeBuffer, [Int]) {
         guard let pipelines = Pipelines.shared, !scene.nodes.isEmpty, !scene.edges.isEmpty else {
             throw Failure.unavailable
         }
+        var degree = Array(repeating: 0, count: scene.nodes.count)
         let edges = try scene.edges.enumerated().map { index, edge in
             if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+            degree[edge.source] += 1
+            degree[edge.target] += 1
             return SIMD4<UInt32>(
                 UInt32(edge.source), UInt32(edge.target), edge.status == .accepted ? 0 : 1,
                 edge.layer == .mention ? 1 : 0)
@@ -145,7 +149,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             let buffer = pipelines.queue.device.makeBuffer(
                 bytes: edges, length: edges.count * MemoryLayout<SIMD4<UInt32>>.stride)
         else { throw Failure.unavailable }
-        return (pipelines, EdgeBuffer(storage: buffer))
+        let ranked = degree.indices.sorted { a, b in
+            degree[a] == degree[b] ? scene.nodes[a].id < scene.nodes[b].id : degree[a] > degree[b]
+        }
+        return (pipelines, EdgeBuffer(storage: buffer), Array(ranked.prefix(200)))
     }
 
     private static func shape(_ kind: GraphNodeSummary.Kind) -> Float {
@@ -267,7 +274,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Graph canvas")
-        setAccessibilityHelp("Choose List to navigate all items with the keyboard.")
+
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(invalidateFrame),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -284,6 +291,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         pending?.cancel()
         pending = nil
         viewport = nil
+        elements.removeAll()
         surface?.isHidden = true
         surface?.removeFromSuperlayer()
         surface = nil
@@ -296,6 +304,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
         pending?.cancel()
         cancelPresentationRetry()
+        viewport = nil
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -338,16 +347,115 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         invalidateFrame()
     }
 
+    private var elements: [Int: GraphNodeElement] = [:]
+    private var focusedIndex: Int?
+    fileprivate var selectionIndex: Int?
+
+    private var interactive: Bool {
+        surface != nil && visible && preview == nil && viewport?.size == bounds.size && isCurrent()
+    }
+
+    static func exposedIndices(ranked: [Int], selection: Int?, focus: Int?) -> [Int] {
+        var result = Array(ranked.prefix(200))
+        for index in [selection, focus].compactMap({ $0 }) where !result.contains(index) {
+            if result.count == 200, let last = result.lastIndex(where: { $0 != selection && $0 != focus }) {
+                result.remove(at: last)
+            }
+            result.append(index)
+        }
+        return result
+    }
+
+    private var indices: [Int] {
+        Self.exposedIndices(ranked: renderer.ranked, selection: selectionIndex, focus: focusedIndex)
+    }
+
+    override var acceptsFirstResponder: Bool { interactive }
+    override var canBecomeKeyView: Bool { interactive }
+
+    override func keyDown(with event: NSEvent) {
+        guard interactive, window?.firstResponder === self,
+            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        else {
+            super.keyDown(with: event)
+            return
+        }
+        let order = indices
+        let current = selectionIndex.flatMap { order.firstIndex(of: $0) }
+        let position: Int
+        switch event.keyCode {
+        case 123, 126: position = max(0, (current ?? order.count) - 1)
+        case 124, 125: position = min(order.count - 1, (current ?? -1) + 1)
+        case 36, 49: position = current ?? 0
+        default:
+            super.keyDown(with: event)
+            return
+        }
+        guard order.indices.contains(position) else { return }
+        select(renderer.scene.nodes[order[position]].id)
+    }
+
+    override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
+        guard interactive else { return [] }
+        let kinds = Set(indices.map { renderer.scene.nodes[$0].kind.rawValue.capitalized })
+        return kinds.sorted().map { NSAccessibilityCustomRotor(label: $0, itemSearchDelegate: self) }
+    }
+
+    override func accessibilityHelp() -> String? {
+        guard interactive else { return nil }
+        let total = renderer.scene.nodes.count
+        return "Showing \(indices.count) of \(total) items. Use arrow keys to select. Choose List for all items."
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        guard interactive else { return [] }
+        let order = indices
+        let kept = Set(order)
+        elements = elements.filter { kept.contains($0.key) }
+        return order.map { index in
+            if let existing = elements[index] { return existing }
+            let element = GraphNodeElement(index: index, canvas: self)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityParent(self)
+            elements[index] = element
+            return element
+        }
+    }
+
+    fileprivate func node(for index: Int) -> GraphNodeSummary? {
+        guard interactive, elements[index] != nil else { return nil }
+        return renderer.scene.nodes[index]
+    }
+
+    fileprivate func nodeFrame(_ index: Int) -> NSRect {
+        guard let window, interactive, let point = viewport?.point(at: index) else { return .zero }
+        let local = NSRect(x: point.x - 10, y: point.y - 10, width: 20, height: 20)
+        return window.convertToScreen(convert(local, to: nil))
+    }
+
+    fileprivate func press(_ index: Int) -> Bool {
+        guard let node = node(for: index) else { return false }
+        select(node.id)
+        return true
+    }
+
+    fileprivate func focus(_ index: Int, active: Bool) {
+        guard node(for: index) != nil else { return }
+        if active { focusedIndex = index } else if focusedIndex == index { focusedIndex = nil }
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard preview == nil, surface != nil, isCurrent(), let viewport, viewport.size == bounds.size,
+        guard interactive, let viewport,
             let index = viewport.hit(at: convert(event.locationInWindow, from: nil))
         else { return }
+        window?.makeFirstResponder(self)
         select(renderer.scene.nodes[index].id)
     }
 
     func update(selectedID: String?, preview: GraphTimeFilter? = nil) {
         guard selectedID != self.selectedID || preview != self.preview else { return }
         if preview != self.preview { viewport = nil }
+        selectionIndex = selectedID.flatMap { id in renderer.scene.nodes.firstIndex { $0.id == id } }
         self.selectedID = selectedID
         self.preview = preview
         invalidateFrame()
@@ -563,5 +671,54 @@ struct GraphBrowser: View {
         renderer = nil
         unavailable = true
         showsCanvas = false
+    }
+}
+
+nonisolated private final class GraphNodeElement: NSAccessibilityElement, NSAccessibilityElementProtocol {
+    init(index: Int, canvas: GraphCanvasView) {
+        self.index = index
+        self.canvas = canvas
+        super.init()
+    }
+    weak var canvas: GraphCanvasView?
+    nonisolated let index: Int
+    nonisolated override func accessibilityIdentifier() -> String { "graph.node.\(index)" }
+
+    nonisolated override func accessibilityLabel() -> String? {
+        MainActor.assumeIsolated { [canvas, index] in
+            guard let node = canvas?.node(for: index) else { return nil }
+            return node.title + ", " + node.kind.rawValue.capitalized
+        }
+    }
+
+    nonisolated override func accessibilityFrame() -> NSRect {
+        MainActor.assumeIsolated { [canvas, index] in canvas?.nodeFrame(index) ?? .zero }
+    }
+    nonisolated override func isAccessibilitySelected() -> Bool {
+        MainActor.assumeIsolated { [canvas, index] in canvas?.node(for: index) != nil && canvas?.selectionIndex == index
+        }
+    }
+    nonisolated override func accessibilityPerformPress() -> Bool {
+        MainActor.assumeIsolated { [canvas, index] in canvas?.press(index) ?? false }
+    }
+    nonisolated override func setAccessibilityFocused(_ focused: Bool) {
+        super.setAccessibilityFocused(focused)
+        MainActor.assumeIsolated { [canvas, index] in canvas?.focus(index, active: focused) }
+    }
+}
+
+extension GraphCanvasView: @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
+    func rotor(_ rotor: NSAccessibilityCustomRotor, resultFor parameters: NSAccessibilityCustomRotor.SearchParameters)
+        -> NSAccessibilityCustomRotor.ItemResult?
+    {
+        let targets = (accessibilityChildren() as? [GraphNodeElement] ?? []).filter {
+            guard let node = node(for: $0.index), node.kind.rawValue.capitalized == rotor.label else { return false }
+            return parameters.filterString.isEmpty
+                || node.title.localizedCaseInsensitiveContains(parameters.filterString)
+        }
+        let index = targets.firstIndex { $0 === parameters.currentItem?.targetElement }
+        let next = parameters.searchDirection == .next ? (index ?? -1) + 1 : (index ?? targets.count) - 1
+        guard targets.indices.contains(next) else { return nil }
+        return NSAccessibilityCustomRotor.ItemResult(targetElement: targets[next])
     }
 }

@@ -48,6 +48,8 @@ For every SwiftPM verification below, record the expected case IDs and count per
 
   - Two signed hosted accessibility cases opened the actual People Rename sheet and Graph date popover. Both disappeared before a paused Trash write while the owner window stayed visible. Retained Save and Apply actions left the identity name and shared date range unchanged. Both cases passed without skips.
 
+  - Two signed hosted Canvas tests passed with zero skips. The canvas exposes at most 200 accessible node elements, prioritizes selected and focused nodes within that limit, and provides kind rotors. The tests verified selection through an accessibility press and an arrow key, stable element identity and correct screen bounds after resize, and withdrawal of retained labels and actions during preview and retirement. Physical VoiceOver, the full keyboard controls and List parity remain open.
+
 ## 4. Design, docs and whole-window review
 
 - [ ] 4.1 Amend `DESIGN.md` and any needed token definitions, add fixtures for local/global, first open/settled, dense/clipped, list, history, high-contrast, lock and error. **Snapshot and live review wait on O3.** Verify: `make design && make lint && make snapshots` succeeds in the reserved GUI slot. Manual receipt, not a Verify pass: inspect whole-window light/dark PNGs, verify key window per entry, token contrast and no gold beyond anchors. Record live contrast/AX/keyboard results separately from screenshots.
