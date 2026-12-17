@@ -52,6 +52,19 @@ extension LocalStore {
         try observeLibrary { db in try GraphEvidenceReader.citedSource(db, id: id, scope: scope, time: time) }
     }
 
+    /// Read a citation against the exact generation that supplied its live source scope.
+    public func graphCitedSource(
+        id: String, scope: GraphEvidenceScope, time: GraphTimeFilter, generation: VaultExportGeneration
+    ) async throws -> GraphCitedSource? {
+        guard try await vaultExportGeneration() == generation else { throw StoreError.conflict }
+        let result = try await read { db in
+            try GraphEvidenceReader.citedSource(db, id: id, scope: scope, time: time)
+        }
+        guard try await vaultExportGeneration() == generation else { throw StoreError.conflict }
+        try Task.checkCancellation()
+        return result
+    }
+
     /// Resolve an exact note version, final transcript block or structured owner assertion.
     /// Only text-backed evidence may be opened as a cited source.
     public func graphEvidence(id: String, scope: GraphEvidenceScope, time: GraphTimeFilter) async throws

@@ -64,12 +64,12 @@ enum LibraryOwnerViews {
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
                         admission: graphAdmission)
                 }
-            case .localGraph(let focus, let time):
+            case .localGraph(let local):
                 guard let graphStore, let graph, let library else { return nil }
                 return protected(graphStore, ref: ref) {
                     GraphSectionRoot(
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
-                        admission: graphAdmission, focus: focus, time: time)
+                        admission: graphAdmission, local: local)
                 }
             case .section(.people):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
@@ -86,9 +86,14 @@ enum LibraryOwnerViews {
                 guard let graphStore, let library,
                     !library.state.ownedSections.isDisjoint(with: [.people, .graph])
                 else { return nil }
+                let local: Bool
+                if case .localGraph? = library.state.path.dropLast().last { local = true } else { local = false }
                 return protected(graphStore, ref: ref) {
-                    GraphCitedSourceRoot(store: graphStore, evidenceID: evidenceID, scope: scope, time: time)
-                        .id(ref)
+                    GraphCitedSourceRoot(
+                        store: graphStore, evidenceID: evidenceID, scope: scope, time: time,
+                        scopedLibrary: local ? library : nil
+                    )
+                    .id(ref)
                 }
             case .section(.sources):
                 return sources?()

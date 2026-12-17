@@ -188,6 +188,33 @@ import Testing
                 == nil)
     }
 
+    @Test func finalizedMeetingWithoutEdgesIsOnlyVisibleInItsExactScope() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let id = try await store.createMeeting(
+            createdAt: start, title: "Planning", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        let key = "meeting:\(id)"
+        let scope = GraphEvidenceScope(notes: .only([]), meetings: .only([id]))
+        let excluded = GraphEvidenceScope(notes: .only([]), meetings: .only([]))
+        let graph = GraphStore(store: store)
+        func lookup(_ scope: GraphEvidenceScope, _ time: GraphTimeFilter) async throws -> GraphStore.Neighborhood? {
+            try await graph.localNeighborhood(focusID: key, depth: .one, excluding: [], scope: scope, time: time)
+        }
+        #expect(try await lookup(scope, .asOf(start)) == nil)
+        try await store.setMeetingState(id: id, .processing)
+        try await store.markFinalDone(id: id)
+        #expect(try await store.graphNode(id: key, scope: scope, time: .asOf(start)) == nil)
+        let retained = try #require(try await lookup(scope, .asOf(start)))
+        #expect(retained.snapshot.nodes.map(\.id) == [key])
+        #expect(retained.snapshot.edges.isEmpty && retained.snapshot.proofs.isEmpty)
+        #expect(try await lookup(scope, .asOf(start.addingTimeInterval(-1))) == nil)
+        #expect(try await lookup(excluded, .asOf(start)) == nil)
+        _ = try await store.trashMeeting(id: id, at: start.addingTimeInterval(1))
+        #expect(try await lookup(scope, .asOf(start)) == nil)
+    }
+
     @Test func localNeighborhoodPropagatesResultCapAndDropsUnrankedProofs() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }

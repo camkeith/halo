@@ -16,11 +16,23 @@ public enum GraphFocus: Hashable, Sendable {
     }
 }
 
+/// One navigation push keeps its identity when Graph replaces its protected view.
+public struct LocalGraphRoute: Hashable, Sendable {
+    public let id = UUID()
+    public let focus: GraphFocus
+    public let time: GraphTimeFilter
+
+    public init(focus: GraphFocus, time: GraphTimeFilter) {
+        self.focus = focus
+        self.time = time
+    }
+}
+
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
-    case localGraph(focus: GraphFocus, time: GraphTimeFilter)
+    case localGraph(LocalGraphRoute)
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
@@ -31,7 +43,7 @@ public enum LibraryRoute: Hashable, Sendable {
 public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
-    case localGraph(focus: GraphFocus, time: GraphTimeFilter)
+    case localGraph(LocalGraphRoute)
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
@@ -566,8 +578,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .graphIdentity = route, !ownedSections.contains(.people) { return }
-        if case .localGraph(let focus, _) = route,
-            !ownedSections.contains(.graph) || path.last != focus.origin
+        if case .localGraph(let local) = route,
+            !ownedSections.contains(.graph) || path.last != local.focus.origin
         {
             return
         }

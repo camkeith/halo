@@ -365,7 +365,8 @@ actor GraphStore {
         }
         // Registered sources can be eligible before they have a retained edge.
         let node =
-            excludedIDs.contains(focusID) ? nil : try await store.graphNode(id: focusID, scope: scope, time: time)
+            excludedIDs.contains(focusID)
+            ? nil : try await store.graphNode(id: focusID, scope: scope, time: time, allowIsolatedMeeting: true)
         try await validate(snapshot, request: request)
         guard let node,
             node.kind == .note || node.kind == .meeting

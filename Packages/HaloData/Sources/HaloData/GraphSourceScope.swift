@@ -36,7 +36,7 @@ extension LocalStore {
             let emptySearch = hasQuery && parsed.isEmpty
             notes = try await graphSourceIDs(
                 kind: .note, plan: includeNotes && !emptySearch ? scoped.plan(for: .note) : nil,
-                calendar: calendar, generation: generation, folderID: folderID)
+                calendar: calendar, generation: generation, folder: folderID.map { ($0, hasQuery) })
             meetings = try await graphSourceIDs(
                 kind: .meeting,
                 plan: includeMeetings && folderID == nil && !emptySearch ? scoped.plan(for: .meeting) : nil,
@@ -54,7 +54,7 @@ extension LocalStore {
 
     private func graphSourceIDs(
         kind: SearchScope, plan: SearchQuery.Plan?, calendar: Calendar, generation: VaultExportGeneration,
-        folderID: String? = nil
+        folder: (id: String, includeDescendants: Bool)? = nil
     ) async throws -> GraphEvidenceScope.Sources {
         guard let plan else { return .only([]) }
         let pageSize = 128
@@ -67,7 +67,7 @@ extension LocalStore {
             do {
                 page = try await read { db in
                     let statement = LibrarySearch.graphSourceIDs(
-                        kind: kind, plan: plan, calendar: calendar, after: after, limit: pageSize, folderID: folderID)
+                        kind: kind, plan: plan, calendar: calendar, after: after, limit: pageSize, folder: folder)
                     return try String.fetchAll(db, sql: statement.sql, arguments: statement.arguments)
                 }
             } catch  where LibrarySearch.isQuerySyntaxError(error) {

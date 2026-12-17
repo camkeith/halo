@@ -14,6 +14,9 @@ final class GraphWindowSettings {
         }
     }
     var asOf: Date?
+    var localDates: [UUID: GraphTimeFilter] = [:]
+
+    func time(for local: LocalGraphRoute) -> GraphTimeFilter { localDates[local.id] ?? local.time }
     var relationshipDates: (identity: String, filter: GraphTimeFilter)?
 }
 
@@ -23,13 +26,12 @@ struct GraphSectionRoot: View {
     let library: LibraryWindowModel
     let store: LocalStore
     let admission: GraphCanvasAdmission?
-    let focus: GraphFocus?
+    let local: LocalGraphRoute?
     @Environment(\.graphPresentationAccess) private var access
     @Bindable var settings: GraphWindowSettings
 
     @State private var model: GraphSectionModel
     @State private var selectedID: String?
-    @State private var initialTime: GraphTimeFilter?
     @State private var depth = GraphLocalRank.Depth.one
     @State private var showingDates = false
     @State private var retry = 0
@@ -37,14 +39,13 @@ struct GraphSectionRoot: View {
 
     init(
         library: LibraryWindowModel, store: LocalStore, reader: GraphStore, settings: GraphWindowSettings,
-        admission: GraphCanvasAdmission? = nil, focus: GraphFocus? = nil, time: GraphTimeFilter? = nil
+        admission: GraphCanvasAdmission? = nil, local: LocalGraphRoute? = nil
     ) {
-        self.focus = focus
+        self.local = local
         self.admission = admission
         self.settings = settings
         self.library = library
         self.store = store
-        _initialTime = State(initialValue: time)
         _model = State(initialValue: GraphSectionModel(store: store, reader: reader, admission: admission))
     }
 
@@ -66,8 +67,10 @@ struct GraphSectionRoot: View {
     }
 
     private var request: GraphSectionModel.Request {
-        let time = initialTime ?? settings.asOf.map(GraphTimeFilter.asOf) ?? .during(library.state.effectiveLens.range)
-        return GraphSectionModel.Request(library.state, time: time, focus: focus, depth: depth)
+        let time =
+            local.map { settings.time(for: $0) } ?? settings.asOf.map(GraphTimeFilter.asOf)
+            ?? .during(library.state.effectiveLens.range)
+        return GraphSectionModel.Request(library.state, time: time, focus: local?.focus, depth: depth)
     }
 
     var body: some View {
@@ -85,7 +88,7 @@ struct GraphSectionRoot: View {
                                 .background(GraphProtectedTransient())
                         }
                     Spacer()
-                    if focus != nil {
+                    if local != nil {
                         Picker("Connection depth", selection: $depth) {
                             Text("1").tag(GraphLocalRank.Depth.one)
                             Text("2").tag(GraphLocalRank.Depth.two)
@@ -150,13 +153,16 @@ struct GraphSectionRoot: View {
         .task(id: Attempt(request: request, available: available, retry: retry)) {
             if available { await model.observe(request) } else { model.clear() }
         }
-        .onDisappear { model.clear() }
+        .onDisappear {
+            model.clear()
+            if let local, !library.state.path.contains(.localGraph(local)) { settings.localDates[local.id] = nil }
+        }
     }
 
     private func apply(_ time: GraphTimeFilter) {
         guard access?.isCurrent != false, ownsCurrentRoute else { return }
         draft = nil
-        initialTime = nil
+        if let local { settings.localDates[local.id] = time }
         switch time {
         case .during(let range):
             settings.asOf = nil
@@ -168,9 +174,8 @@ struct GraphSectionRoot: View {
     }
 
     private var ownsCurrentRoute: Bool {
-        guard let focus else { return true }
-        if case .localGraph(let current, _)? = library.state.path.last { return current == focus }
-        return false
+        guard let local else { return true }
+        return library.state.path.last == .localGraph(local)
     }
 
     private func isCurrent(_ id: UUID) -> Bool {
@@ -362,10 +367,7 @@ final class GraphSectionModel {
     private func load(_ request: Request) async -> Phase {
         for _ in 0..<3 {
             do {
-                let sources = try await store.graphSourceScope(
-                    query: request.query, tagPaths: request.tagPaths, includeNotes: request.includeNotes,
-                    includeMeetings: request.includeMeetings, ownerIdentities: request.ownerIdentities,
-                    calendar: request.calendar, folderID: request.folderID)
+                let sources = try await request.sourceScope(in: store)
                 let snapshot: GraphSnapshot
                 let rank: GraphLocalRank.Result?
                 if let focus = request.focus {
@@ -427,6 +429,12 @@ final class GraphSectionModel {
 }
 
 extension GraphSectionModel.Request {
+    func sourceScope(in store: LocalStore) async throws -> GraphSourceScope {
+        try await store.graphSourceScope(
+            query: query, tagPaths: tagPaths, includeNotes: includeNotes, includeMeetings: includeMeetings,
+            ownerIdentities: ownerIdentities, calendar: calendar, folderID: folderID)
+    }
+
     @MainActor init(
         _ state: LibraryWindowState, time: GraphTimeFilter, focus: GraphFocus?, depth: GraphLocalRank.Depth = .one
     ) {
@@ -498,7 +506,7 @@ struct GraphLocalInspector: View {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                     Button("Show in Graph") {
                         guard isCurrent(result.presentationID) else { return }
-                        library.state.open(.localGraph(focus: focus, time: result.snapshot.time))
+                        library.state.open(.localGraph(LocalGraphRoute(focus: focus, time: result.snapshot.time)))
                     }
                     .accessibilityIdentifier("graph.local.open")
                     GraphBrowser(
