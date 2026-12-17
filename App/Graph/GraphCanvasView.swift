@@ -949,16 +949,20 @@ struct GraphBrowser: View {
         return model.commitWebPin(node: node, position: position, presentationID: result.presentationID)
     }
 
+    private func canvasSurface(renderer: GraphCanvasRenderer, admission: GraphCanvasAdmission) -> GraphCanvasSurface {
+        let onPin: ((String, SIMD2<Double>?) -> Bool)? = layout == .web ? commitPin : nil
+        let pinnedIDs: Set<String> = layout == .web ? Set(model.webPins.keys) : []
+        return GraphCanvasSurface(
+            renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
+            selectedID: $selectedID, failed: fallback, commitWebPin: onPin, pinnedIDs: pinnedIDs)
+    }
+
     var body: some View {
         Group {
             if showsCanvas, let renderer, let admission {
                 ZStack(alignment: .topLeading) {
-                    GraphCanvasSurface(
-                        renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
-                        selectedID: $selectedID, failed: fallback, commitWebPin: layout == .web ? commitPin : nil,
-                        pinnedIDs: layout == .web ? Set(model.webPins.keys) : []
-                    )
-                    .accessibilityHidden(preview != nil)
+                    canvasSurface(renderer: renderer, admission: admission)
+                        .accessibilityHidden(preview != nil)
                     if let preview {
                         if result.snapshot.canPreview(preview) {
                             Text("Preview of loaded evidence")
