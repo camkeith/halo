@@ -457,11 +457,14 @@ enum AskViewInputs {
         _ source: AskSourceRecord, number: Int, format: AskTimeFormat, now: Date
     ) -> AskSourceInput {
         let kind = ItemKind(rawValue: source.kind)
+        let time =
+            source.earlierVersionDate.map { "Earlier version, \(format.long($0))" }
+            ?? source.itemDate.map { format.time($0, now: now) } ?? ""
         return AskSourceInput(
             id: number, sourceID: "\(source.number):\(source.itemID)",
             title: source.excerptRemoved ? "This source was deleted." : (source.title ?? kind?.title ?? "Source"),
             symbol: kind?.section.systemImage ?? "doc.text",
-            time: source.itemDate.map { format.time($0, now: now) } ?? "",
+            time: time,
             excerpt: source.excerpt ?? "")
     }
 }

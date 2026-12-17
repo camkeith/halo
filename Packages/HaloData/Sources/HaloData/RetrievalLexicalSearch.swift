@@ -129,6 +129,7 @@ public struct RetrievalPassage: Sendable {
             number: number, kind: kind.rawValue, itemID: sourceID,
             spanStart: range?.lowerBound, spanEnd: range?.upperBound, excerpt: text, title: title,
             itemDate: StoreTime.date(from: StoreTime.string(from: observedAt)),
+            earlierVersionDate: kind == .note && validUntil != nil ? validFrom : nil,
             meetingGeneration: meetingGeneration, indexedCitation: citation)
     }
 }

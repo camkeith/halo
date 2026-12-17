@@ -163,6 +163,43 @@ import Testing
         #expect(citation.source.itemID == note && citation.source.excerpt == "Juniper launched.")
     }
 
+    @Test func historicalAskLabelsSavedEarlierVersionsAndKeepsThemOutOfCurrentSearch() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let earlier = date.addingTimeInterval(-86_400)
+        let note = try await store.createNote(title: "Plan", body: "Send it by rail.", at: earlier)
+        try await store.commitNote(id: note, title: "Plan", body: "Send it by air.", author: .owner, at: date)
+        try await indexNotes(for: store)
+
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        for (question, includeEarlier) in [("Rail", false), ("Rail, include earlier versions", true)] {
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: question, sentAt: date, lookIn: .init(shipped: [.notes]))
+            let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+            try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+            await runner.waitForReply(in: chat)
+
+            let request = try #require(await service.requests.last)
+            let prompt = try #require(request.messages.last?.content)
+            #expect(prompt.contains("Send it by rail.") == includeEarlier)
+            #expect(prompt.contains("Earlier version,") == includeEarlier)
+            let details = try await store.replyDetails(conversationID: chat)[version.id]
+            #expect(details?.sources.map(\.itemID) == (includeEarlier ? [note] : []))
+            #expect(details?.sources.first?.earlierVersionDate == (includeEarlier ? earlier : nil))
+            if includeEarlier {
+                let reply = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply)
+                let updates = try await store.observeAskCitedLocation(replyID: reply.id, number: 1)
+                var locations = updates.makeAsyncIterator()
+                #expect(
+                    try await locations.next()
+                        == .note(
+                            title: "Plan", date: earlier, text: "Send it by rail.", range: 0..<16))
+            }
+        }
+    }
+
     private func indexNotes(for store: LocalStore) async throws {
         for _ in 0..<24 {
             if try await store.advanceRetrievalBackfill(mayProceed: { true }) == .idle { return }

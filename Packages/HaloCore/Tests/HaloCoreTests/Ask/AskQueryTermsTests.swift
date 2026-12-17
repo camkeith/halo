@@ -111,6 +111,18 @@ import Testing
         #expect(lateNight.beforeDay == "2026-11-02")
     }
 
+    @Test func historyCuesPreserveScopeTermsAndTime() {
+        let query = parse("What did the earlier versions say about Juniper yesterday?")
+        #expect(query.includesEarlierVersions)
+        #expect(query.terms.map(\.text) == ["juniper"])
+        #expect(query.afterDay == "2026-12-06")
+
+        let quoted = parse("Find \"earlier versions\" in Juniper")
+        #expect(!quoted.includesEarlierVersions)
+        #expect(quoted.terms.filter(\.isPhrase).map(\.text) == ["earlier versions"])
+        #expect(!parse("What is the change in the Juniper plan?").includesEarlierVersions)
+    }
+
     @Test func nothingToSearch() {
         let query = parse("what is it?")
         #expect(query.isEmpty)

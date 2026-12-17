@@ -134,6 +134,8 @@ public struct AskSourceRecord: Equatable, Sendable {
     public var excerptRemoved: Bool
     public var title: String?
     public var itemDate: Date?
+    /// The revision date of a superseded note passage.
+    public var earlierVersionDate: Date?
     /// Present for new meeting excerpts. Older excerpts were recorded before the first redaction.
     public var meetingGeneration: Int?
     /// The in-memory capability for an indexed excerpt. Saved replies resolve citations by reply and number.
@@ -142,7 +144,8 @@ public struct AskSourceRecord: Equatable, Sendable {
     public init(
         number: Int, kind: String, itemID: String, spanStart: Int? = nil, spanEnd: Int? = nil, excerpt: String? = nil,
         excerptRemoved: Bool = false, title: String? = nil, itemDate: Date? = nil,
-        meetingGeneration: Int? = nil, indexedCitation: RetrievalPassage.Citation? = nil
+        earlierVersionDate: Date? = nil, meetingGeneration: Int? = nil,
+        indexedCitation: RetrievalPassage.Citation? = nil
     ) {
         self.number = number
         self.kind = kind
@@ -153,6 +156,7 @@ public struct AskSourceRecord: Equatable, Sendable {
         self.excerptRemoved = excerptRemoved
         self.title = title
         self.itemDate = itemDate
+        self.earlierVersionDate = earlierVersionDate
         self.meetingGeneration = meetingGeneration
         self.indexedCitation = indexedCitation
     }

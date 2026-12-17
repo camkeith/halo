@@ -24,12 +24,17 @@ public struct AskQuery: Equatable, Sendable {
     public var afterDay: String?
     /// SearchQuery's `before:` day (exclusive, `YYYY-MM-DD`) covering `range`.
     public var beforeDay: String?
+    public var includesEarlierVersions: Bool
 
-    public init(terms: [Term], range: DateInterval? = nil, afterDay: String? = nil, beforeDay: String? = nil) {
+    public init(
+        terms: [Term], range: DateInterval? = nil, afterDay: String? = nil, beforeDay: String? = nil,
+        includesEarlierVersions: Bool = false
+    ) {
         self.terms = terms
         self.range = range
         self.afterDay = afterDay
         self.beforeDay = beforeDay
+        self.includesEarlierVersions = includesEarlierVersions
     }
 
     /// A date and no words: read the items in the range instead of searching (D8 step 3).
@@ -51,13 +56,14 @@ public enum AskQueryTerms {
         var phrases: [String] = []
         let unquoted = extractPhrases(question, into: &phrases)
         var words = tokens(unquoted)
+        let includesEarlierVersions = takeHistoryCues(&words)
         let range = takeDate(&words, now: now, calendar: calendar)
         var terms: [AskQuery.Term] = phrases.map { AskQuery.Term(text: $0, isPhrase: true) }
         for word in words where word.count >= minimumLetters && !stopWords.contains(word) {
             guard !terms.contains(where: { $0.text == word }) else { continue }
             terms.append(AskQuery.Term(text: word, prefix: word.count >= prefixLetters ? stem(word) : nil))
         }
-        var query = AskQuery(terms: terms, range: range)
+        var query = AskQuery(terms: terms, range: range, includesEarlierVersions: includesEarlierVersions)
         if let range {
             query.afterDay = day(range.start, calendar)
             var end = calendar.startOfDay(for: range.end)
@@ -107,6 +113,33 @@ public enum AskQueryTerms {
         }
         if let open = phrase { rest.append(open) }
         return rest
+    }
+
+    // MARK: - Retained versions
+
+    private static let historyCues = [
+        ["include", "earlier", "versions"],
+        ["earlier", "versions"], ["earlier", "version"],
+        ["previous", "versions"], ["previous", "version"],
+        ["original", "wording"], ["what", "changed"],
+    ]
+
+    /// Treat explicit history wording as a selector. Quoted phrases have already been removed.
+    private static func takeHistoryCues(_ words: inout [String]) -> Bool {
+        var remaining = words[...]
+        var kept: [String] = []
+        var found = false
+        while let word = remaining.first {
+            if let cue = historyCues.first(where: { remaining.starts(with: $0) }) {
+                found = true
+                remaining = remaining.dropFirst(cue.count)
+            } else {
+                kept.append(word)
+                remaining = remaining.dropFirst()
+            }
+        }
+        words = kept
+        return found
     }
 
     // MARK: - Relative dates

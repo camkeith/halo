@@ -1441,11 +1441,11 @@ enum AskStore {
         {
             let replyID: String = row["reply_id"]
             var source = Self.source(row)
-            if let number: Int = row["retrieval_number"],
-                try AskRetrievalBindings.citation(db, replyID: replyID, number: number) == nil
-            {
-                source = AskSourceRecord(
-                    number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
+            if let number: Int = row["retrieval_number"] {
+                source =
+                    try AskRetrievalBindings.citation(db, replyID: replyID, number: number)?.source
+                    ?? AskSourceRecord(
+                        number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
             }
             sources[replyID, default: []].append(source)
         }

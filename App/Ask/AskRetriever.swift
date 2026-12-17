@@ -153,7 +153,9 @@ nonisolated struct AskRetriever: Sendable {
         }
         let meetings = scope.kinds.contains(.meetings)
         guard notes != .none || meetings, result.passages.count < passageLimit else { return [] }
-        let request = RetrievalLexicalQuery(query: query, notes: notes, meetings: meetings)
+        let request = RetrievalLexicalQuery(
+            query: query, notes: notes, meetings: meetings,
+            history: query.includesEarlierVersions ? .includeEarlier : .current)
         var cursor: RetrievalLexicalCursor?
         var count: [Item: Int] = [:]
         var tokens = tier == .gigabytes48 ? 1_500 : 1_000
@@ -168,14 +170,18 @@ nonisolated struct AskRetriever: Sendable {
                 let label = excerpt.kind == .meeting ? "Meeting" : (excerpt.title ?? "Note")
                 let provenance =
                     excerpt.taint == .firstParty ? "" : " · \(excerpt.taint.rawValue) evidence"
+                let source = excerpt.askSource(number: result.passages.count + 1)
+                let dateLabel =
+                    source.earlierVersionDate.map { "Earlier version, \(time.long($0))" }
+                    ?? time.time(excerpt.observedAt, now: now)
                 let prompt = AskPrompt.Passage(
-                    source: "\(label) · \(time.time(excerpt.observedAt, now: now))\(provenance)", text: excerpt.text)
+                    source: "\(label) · \(dateLabel)\(provenance)", text: excerpt.text)
                 let cost = AskPrompt.tokens(prompt.source) + AskPrompt.tokens(prompt.text)
                 guard cost <= tokens else { continue }
                 tokens -= cost
                 count[item, default: 0] += 1
                 result.passages.append(prompt)
-                result.sources.append(excerpt.askSource(number: result.passages.count))
+                result.sources.append(source)
             }
             guard result.passages.count < passageLimit, let next = page.next else { break }
             cursor = next

@@ -109,7 +109,8 @@ enum AskRetrievalBindings {
             let row = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT s.*, c.id AS retrieval_chunk_id, c.revision AS retrieval_version, b.span_offsets
+                    SELECT s.*, c.id AS retrieval_chunk_id, c.revision AS retrieval_version, b.span_offsets,
+                        CASE WHEN c.kind='note' AND c.valid_until IS NOT NULL THEN c.valid_from END AS earlier_date
                     FROM ask_retrieval_citation b
                     JOIN ask_source s ON s.reply_id=b.reply_id AND s.number=b.number
                     JOIN retrieval_chunk c ON c.id=b.chunk_id
@@ -132,8 +133,11 @@ enum AskRetrievalBindings {
                     """, arguments: [replyID, number])
         else { return nil }
         let offsets: String = row["span_offsets"]
+        let earlierDate: String? = row["earlier_date"]
+        var source = AskStore.source(row)
+        source.earlierVersionDate = earlierDate.flatMap(StoreTime.date(from:))
         return AskBoundRetrievalCitation(
-            source: AskStore.source(row), version: row["retrieval_version"],
+            source: source, version: row["retrieval_version"],
             spanOffsets: try JSONDecoder().decode([Int].self, from: Data(offsets.utf8)),
             chunkID: row["retrieval_chunk_id"])
     }
