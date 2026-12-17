@@ -28,8 +28,8 @@ import Testing
         "v14-meeting-notes", "v15-meeting-purge", "v16-meeting-redaction", "v17-ask-meeting-sources",
         "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes", "v20-context-retrieval",
         "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions", "v23-knowledge-graph",
-        "v24-retrieval-projection",
-        "v25-ask-retrieval-lineage",
+        "v24-retrieval-projection", "v25-ask-retrieval-lineage", "v26-graph-note-work", "v27-graph-meeting-work",
+        "v28-dictation-publication",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -42,6 +42,24 @@ import Testing
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
         "dictation_replacement",
     ]
+
+    @Test func checksumManifestMatchesTheRegisteredMigrationOrder() throws {
+        let root = repoRoot()
+        let directory = "Packages/HaloData/Sources/HaloData/Migrations"
+        let orderedIDs = try LocalStore.migrationPlan().migrations
+        let paths = orderedIDs.map { "\(directory)/\($0).sql" }
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.appending(path: directory).path)
+        #expect(Set(files.filter { $0.hasSuffix(".sql") }) == Set(orderedIDs.map { "\($0).sql" }))
+
+        let manifest = try String(
+            contentsOf: root.appending(path: "Packages/HaloData/Migrations.sha256"), encoding: .utf8)
+        let checksums = try paths.map { path in
+            let data = try Data(contentsOf: root.appending(path: path))
+            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return "\(hash)  \(path)"
+        }
+        #expect(manifest.split(separator: "\n").map(String.init) == checksums)
+    }
 
     @Test func v1TextMatchesThePin() throws {
         let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v1.sql")
@@ -388,15 +406,7 @@ import Testing
             "v1", "v2", "v3", "v4-library-views", "v5-personalization",
             "v10-dictation-field-groups", "v11-dictation-start-precision",
         ]
-        let gained = [
-            "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
-            "v9-dictionary-snippet-trash", "v12-trash", "v13-notes-vault", "v14-meeting-notes", "v15-meeting-purge",
-            "v16-meeting-redaction", "v17-ask-meeting-sources",
-            "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes", "v20-context-retrieval",
-            "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions", "v23-knowledge-graph",
-            "v24-retrieval-projection",
-            "v25-ask-retrieval-lineage",
-        ]
+        let gained = identifiers.filter { !applied.contains($0) }
         for name in applied {
             let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)
             migrator.registerMigration(name) { db in try db.execute(sql: sql) }
@@ -603,7 +613,6 @@ import Testing
         let applied = try await store.migrationIdentifiers()
         #expect(applied == identifiers)
         #expect(applied.contains("v8-speech-timing"))
-        #expect(applied.last == "v25-ask-retrieval-lineage")
         let columns = timingColumns
         let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
             let row = try #require(
