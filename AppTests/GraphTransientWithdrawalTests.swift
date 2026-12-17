@@ -181,7 +181,12 @@ import Testing
                     return nil
                 }
                 try await waitUntil { find() != nil }
-                return try #require(find())
+                let result = find()
+                let labels =
+                    result == nil
+                    ? (AXFrames.read(windowIdentifier: identifier) + AXFrames.read(windowIdentifier: childID))
+                        .map(\.label).filter { !$0.isEmpty } : []
+                return try #require(result, "Expected \(label). Available labels: \(labels)")
             }
 
             func enabled(_ element: AXUIElement) -> Bool {
@@ -232,12 +237,26 @@ import Testing
             try #require(enabled(action))
             try #require(child.isVisible)
             if panel == .aliasUndo {
-                try await press("Save")
-                try await waitUntil { !child.isVisible }
-                try await press("Remove alias Morgan")
+                let scope = GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true)
+                func aliases() async throws -> [String] {
+                    try await store.graphAliases(for: [identity.id], scope: scope, time: .during(nil)).map(\.spelling)
+                }
                 let undo = try #require(owner.undoManager)
-                try await waitUntil { undo.undoActionName == "Remove Alias" }
+                // Hosted AX presses do not dispatch separate AppKit events. Give each press its own group.
+                undo.groupsByEvent = false
+                func pressInUndoGroup(_ label: String, actionName: String) async throws {
+                    undo.beginUndoGrouping()
+                    defer { undo.endUndoGrouping() }
+                    try await press(label)
+                    try await waitUntil { undo.undoActionName == actionName }
+                }
+                try await pressInUndoGroup("Save", actionName: "Add Alias")
+                try await waitUntil { !child.isVisible }
+                try #require(try await aliases() == ["Morgan"], "Saving through the sheet must commit the alias")
+                try await pressInUndoGroup("Remove alias Morgan", actionName: "Remove Alias")
+                try #require(try await aliases().isEmpty, "The Remove action must erase the current alias")
                 undo.undo()
+                try await waitUntil { (try? await aliases()) == ["Morgan"] }
                 _ = try await node("Remove alias Morgan")
                 try await waitUntil { undo.undoActionName == "Add Alias" }
                 undo.undo()
@@ -247,11 +266,7 @@ import Testing
                         && !nodes.contains { $0.label == "Remove alias Morgan" }
                         && undo.redoActionName == "Add Alias"
                 }
-                let rows = try await store.graphAliases(
-                    for: [identity.id],
-                    scope: GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true),
-                    time: .during(nil))
-                #expect(rows.isEmpty)
+                #expect(try await aliases().isEmpty)
                 return
             }
             let (withdrawals, entered) = AsyncStream<Void>.makeStream()
