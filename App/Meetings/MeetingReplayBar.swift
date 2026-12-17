@@ -23,6 +23,15 @@ struct MeetingReplayBar: View {
                         } label: {
                             Label("Forward 30 seconds", systemImage: "goforward.30")
                         }
+                        if !playback.silences.gaps.isEmpty {
+                            Toggle(
+                                playback.silences.label,
+                                isOn: Binding(
+                                    get: { playback.skipSilences }, set: { playback.setSkipSilences($0) })
+                            )
+                            .toggleStyle(.checkbox)
+                            .labelStyle(.titleOnly)
+                        }
                         Button {
                             showVolumes.toggle()
                         } label: {

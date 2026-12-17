@@ -112,6 +112,52 @@ import Testing
         #expect(!playback.ready)
     }
 
+    @Test func meetingPageReplansSilenceSkippingWhenTheTranscriptChanges() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let created = Date()
+        let id = try await store.createMeeting(
+            createdAt: created, title: "A call with a pause", sourceApp: nil, inPerson: true, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.beginMeetingJournal(
+            id: id, track: .me, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
+        try await store.appendMeetingAudio(
+            id: id, track: .me, samples: Array(repeating: 0.5, count: 6 * SpeechAudioFormat.sampleRate))
+        try await store.finishMeetingJournal(id: id, track: .me)
+        try await store.replaceSegments(
+            meetingID: id, track: .me,
+            with: [.init(startMs: 0, endMs: 1_000, text: "First"), .init(startMs: 4_000, endMs: 6_000, text: "Last")],
+            engine: "fixture", ms: 1)
+        try await store.setMeetingState(id: id, .done, endedAt: created.addingTimeInterval(6), durationMs: 6_000)
+
+        let output = PlaybackOutput()
+        let playback = MeetingPlaybackController(
+            queue: MeetingPlaybackQueue(output: output), defaults: LibraryTestStore.defaults())
+        var context = self.context(store)
+        context.playback = playback
+        let page = MeetingPageModel(id: id, context: context)
+        page.start()
+        defer { page.stop() }
+        try #require(await eventually { playback.ready && playback.silences.gaps.count == 1 })
+        playback.seek(to: 2)
+        playback.setSkipSilences(true)
+        #expect(playback.playbackPosition == 2)
+        playback.play()
+        try #require(await eventually { output.buffers != nil })
+        output.playedFrames = 0
+        #expect(playback.playbackPosition == 3.5)
+
+        try await store.replaceSegments(
+            meetingID: id, track: .me, with: [.init(startMs: 0, endMs: 6_000, text: "Continuous")],
+            engine: "fixture", ms: 1)
+        try #require(await eventually { playback.silences.gaps.isEmpty && !playback.skipSilences })
+        #expect(playback.ready)
+        #expect(playback.isPlaying)
+        playback.pause()
+        await store.close()
+    }
+
     @Test func aDelayedReadCannotReplaceTheNewerMeetingSnapshot() async throws {
         let temporary = try await TemporaryStore()
         defer { temporary.remove() }
@@ -167,7 +213,7 @@ import Testing
     private final class PlaybackOutput: MeetingAudioOutput {
         var buffers: (AVAudioPCMBuffer, AVAudioPCMBuffer)?
         var rate: Float = 1
-        var playedFrames: Int? { nil }
+        var playedFrames: Int?
         var onInterruption: (@MainActor () -> Void)?
         func setVolume(_ volume: Float, for track: MeetingTrack) {}
         func schedule(

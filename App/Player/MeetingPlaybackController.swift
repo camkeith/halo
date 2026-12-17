@@ -31,6 +31,9 @@ import Observation
     @ObservationIgnored private var sleepObserver: (any NSObjectProtocol)?
     @ObservationIgnored var canPlay: @MainActor () -> Bool = { true }
     @ObservationIgnored var willPlay: @MainActor () -> Void = {}
+    @ObservationIgnored private var speech: [Range<Int>] = []
+    private(set) var silences = MeetingSilences()
+    private(set) var skipSilences = false
     private var duration = 0.0
     private var position = 0.0
     private var envelopes: [MeetingTrack: WaveformEnvelope] = [:]
@@ -111,7 +114,7 @@ import Observation
     }
 
     /// A title or live transcript update does not discard a source whose audio membership is still current.
-    func present(_ record: MeetingRecord?, owner: UUID, store: LocalStore) {
+    func present(_ record: MeetingRecord?, segments: [MeetingSegment] = [], owner: UUID, store: LocalStore) {
         guard self.owner == owner, !suspended else { return }
         guard let record, record.id == meetingID, record.hasAudio, record.trashedAt == nil,
             [.done, .interrupted, .failed].contains(record.state)
@@ -119,8 +122,29 @@ import Observation
             if generation != nil || unavailable { clear() }
             return
         }
-        guard generation != record.redactionGeneration || recordings != record.recordings else { return }
+        let framesPerMs = SpeechAudioFormat.sampleRate / 1000
+        let spans: [Range<Int>] = segments.compactMap { segment in
+            guard segment.endMs > segment.startMs, segment.endMs <= Int.max / framesPerMs,
+                segment.endMs > 0
+            else { return nil }
+            return (max(0, segment.startMs) * framesPerMs)..<(segment.endMs * framesPerMs)
+        }
+        if generation == record.redactionGeneration, recordings == record.recordings {
+            guard speech != spans else { return }
+            speech = spans
+            if let source {
+                let updated = MeetingSilences(speech: spans, sampleCount: source.sampleCount)
+                guard updated != silences else { return }
+                silences = updated
+                if skipSilences {
+                    skipSilences = !updated.gaps.isEmpty
+                    if isPlaying { seek(to: playbackPosition) }
+                }
+            }
+            return
+        }
         clear()
+        speech = spans
         generation = record.redactionGeneration
         recordings = record.recordings
         loading = true
@@ -130,6 +154,7 @@ import Observation
                 let source = try await MeetingPlaybackAudio(record: record, store: store)
                 guard let self, loadToken == token, !Task.isCancelled else { return }
                 self.source = source
+                self.silences = MeetingSilences(speech: self.speech, sampleCount: source.sampleCount)
                 self.duration = Double(source.sampleCount) / Self.sampleRate
                 self.loading = false
                 for track in MeetingTrack.allCases {
@@ -154,6 +179,9 @@ import Observation
         source = nil
         generation = nil
         recordings = []
+        speech = []
+        silences = MeetingSilences()
+        skipSilences = false
         isPlaying = false
         isEngaged = false
         resumeAfterScrub = false
@@ -196,9 +224,16 @@ import Observation
         willPlay()
         if position >= duration { position = 0 }
         queue.rate = Float(speed.rate)
-        queue.play(source, from: min(Int(position * Self.sampleRate), source.sampleCount - 1))
+        let frame = min(Int((position * Self.sampleRate).rounded()), source.sampleCount - 1)
+        queue.play(source, from: frame, skipping: skipSilences ? silences : MeetingSilences())
         isPlaying = true
         isEngaged = true
+    }
+
+    func setSkipSilences(_ enabled: Bool) {
+        guard enabled != skipSilences, !silences.gaps.isEmpty else { return }
+        skipSilences = enabled
+        if isPlaying { seek(to: playbackPosition) }
     }
 
     func pause() {

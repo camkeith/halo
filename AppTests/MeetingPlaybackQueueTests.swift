@@ -11,6 +11,7 @@ import Testing
         private let heldAt: Int?
         private var release: CheckedContinuation<Void, Never>?
         private var latest: DecryptedSamples?
+        private(set) var reads: [MeetingTrack: [Range<Int>]] = [:]
         private var _isWaiting = false
 
         init(sampleCount: Int, holdAt: Int? = nil) {
@@ -27,6 +28,7 @@ import Testing
                 await withCheckedContinuation { release = $0 }
                 _isWaiting = false
             }
+            reads[track, default: []].append(start..<(start + count))
             let signal: Float = track == .me ? 0.5 : -0.5
             let samples = DecryptedSamples(copying: Array(repeating: signal, count: count))
             latest = samples
@@ -82,6 +84,53 @@ import Testing
         while !(await condition()), ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(5)) }
         let satisfied = await condition()
         try #require(satisfied)
+    }
+
+    @Test func silencesUseUnionOfSpeechAndKeepBothEdges() {
+        let hz = SpeechAudioFormat.sampleRate
+        let plan = MeetingSilences(
+            speech: [4 * hz..<6 * hz, 2 * hz..<5 * hz, (8 * hz - 1)..<9 * hz], sampleCount: 11 * hz)
+        #expect(plan.gaps == [hz / 2..<3 * hz / 2, 19 * hz / 2..<21 * hz / 2])
+        #expect(plan.label == "Skip Silences · saves under 1 min")
+        #expect(MeetingSilences(speech: [], sampleCount: hz * 40).gaps.isEmpty)
+        #expect(MeetingSilences(speech: [hz * 4..<hz * 6], sampleCount: hz * 3).gaps.isEmpty)
+        let long = MeetingSilences(speech: [hz * 331..<hz * 400], sampleCount: hz * 332)
+        #expect(long.label == "Skip Silences · saves 6 min")
+    }
+
+    @Test(arguments: [Float(0.5), 1, 3])
+    func pairedReadsAndPlayheadJumpTogether(rate: Float) async throws {
+        let hz = SpeechAudioFormat.sampleRate
+        let source = Source(sampleCount: hz * 6)
+        let plan = MeetingSilences(speech: [hz * 2..<hz * 3], sampleCount: source.sampleCount)
+        let output = Output()
+        let player = MeetingPlaybackQueue(output: output)
+        defer { player.stop() }
+        player.rate = rate
+        player.play(source, from: 0, skipping: plan)
+        try await wait { output.scheduled.count == 4 }
+        let ranges: [Range<Int>] = [0..<hz / 2, 3 * hz / 2..<5 * hz / 2, 5 * hz / 2..<7 * hz / 2, 11 * hz / 2..<6 * hz]
+        let reads = await source.reads
+        #expect(reads[.me] == ranges)
+        #expect(reads[.others] == ranges)
+        output.playedFrames = hz / 2 - 1
+        #expect(player.playhead == hz / 2 - 1)
+        output.playedFrames = hz / 2
+        #expect(player.playhead == 3 * hz / 2)
+        output.playedFrames = 5 * hz / 2
+        #expect(player.playhead == 11 * hz / 2)
+        let old = output.scheduled
+        player.play(source, from: hz, skipping: plan)
+        #expect(old.allSatisfy { !$0.holdsAudio })
+        try await wait { output.scheduled.count == 3 }
+        output.playedFrames = 0
+        #expect(player.playhead == 3 * hz / 2)
+        output.playedFrames = 2 * hz
+        #expect(player.playhead == 11 * hz / 2)
+        player.play(source, from: hz)
+        try await wait { output.scheduled.count == 5 }
+        output.playedFrames = 0
+        #expect(player.playhead == hz)
     }
 
     @Test func tenPairsWaitForBothLanesAndStopBeforeWiping() async throws {

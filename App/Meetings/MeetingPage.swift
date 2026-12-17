@@ -149,7 +149,8 @@ extension LocalStore: MeetingPageStore {}
     private func apply(_ snapshot: MeetingPlaybackSnapshot?) {
         input = snapshot.map { makeInput($0.record, segments: $0.segments) }
         if let store = context.store as? LocalStore, mounted {
-            playback?.present(snapshot?.record, owner: playbackOwner, store: store)
+            playback?.present(
+                snapshot?.record, segments: snapshot?.segments ?? [], owner: playbackOwner, store: store)
         }
         if mounted, needsTicks { startTicks() }
     }
