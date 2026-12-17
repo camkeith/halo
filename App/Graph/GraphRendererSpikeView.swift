@@ -26,6 +26,7 @@
         private var inFlight = false
         private var selected: Int?
         private(set) var submittedFrames = 0
+        private(set) var completedFrames = 0
         var onPresented: (@MainActor (_ requested: CFTimeInterval, _ presented: CFTimeInterval) -> Void)?
         var isLinkRunning: Bool { displayLink != nil }
 
@@ -209,9 +210,11 @@
                     Task { @MainActor in onPresented(requested, time) }
                 }
             }
-            buffer.addCompletedHandler { [weak self] _ in
+            buffer.addCompletedHandler { [weak self] buffer in
+                let completed = buffer.status == .completed
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    if completed { completedFrames += 1 }
                     inFlight = false
                     if dirty && activity.wantsFrame { needsDisplay = true }
                 }

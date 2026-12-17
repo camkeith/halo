@@ -232,6 +232,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private let select: (String) -> Void
     private let failed: () -> Void
     private var pending: Task<Void, Never>?
+    private var presentationRetry: Task<Void, Never>?
+    private var presentedRevision: Int?
+    private var retriesLeft = 0
     private var inFlight = false
     private var dirty = true
     private var selectedID: String?
@@ -277,6 +280,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     override var isFlipped: Bool { true }
 
     func retire() {
+        cancelPresentationRetry()
         pending?.cancel()
         pending = nil
         viewport = nil
@@ -291,6 +295,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         NotificationCenter.default.removeObserver(
             self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
         pending?.cancel()
+        cancelPresentationRetry()
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -307,6 +312,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     override func viewDidHide() {
         super.viewDidHide()
         pending?.cancel()
+        cancelPresentationRetry()
     }
 
     override func viewDidUnhide() {
@@ -354,6 +360,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     @objc private func invalidateFrame() {
         revision += 1
+        retriesLeft = 4
+        cancelPresentationRetry()
         dirty = true
         schedule()
     }
@@ -390,12 +398,15 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                     Task { @MainActor [weak self] in
                         guard let self, self.surface != nil, version == revision, visible, isCurrent() else { return }
                         viewport = hitMap
+                        presentedRevision = version
+                        cancelPresentationRetry()
                         presentedFrames += 1
                     }
                 }
                 guard !Task.isCancelled, self.surface === surface, visible, isCurrent(), version == revision else {
                     return
                 }
+                guard presentedRevision != version else { return }
                 guard admission.allowed else {
                     dirty = true
                     return
@@ -407,8 +418,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                         inFlight = false
                         if !success, visible, version == revision {
                             fail()
-                        } else {
+                        } else if dirty {
                             schedule()
+                        } else {
+                            retryUnpresentedFrame(version)
                         }
                     }
                 }
@@ -418,6 +431,29 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             } catch {
                 if let self, !Task.isCancelled, visible, !dirty { fail() }
             }
+        }
+    }
+
+    private func cancelPresentationRetry() {
+        presentationRetry?.cancel()
+        presentationRetry = nil
+    }
+
+    /// Metal can finish a command without presenting its drawable. Retry only a current dirty
+    /// revision, then fall back to the list. There is no frame loop once it has been displayed.
+    private func retryUnpresentedFrame(_ version: Int) {
+        guard version == revision, presentedRevision != version, visible, isCurrent() else { return }
+        presentationRetry = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(34)) } catch { return }
+            guard let self, version == revision, presentedRevision != version, visible, isCurrent() else { return }
+            presentationRetry = nil
+            guard retriesLeft > 0 else {
+                fail()
+                return
+            }
+            retriesLeft -= 1
+            dirty = true
+            schedule()
         }
     }
 

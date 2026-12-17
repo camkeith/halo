@@ -198,6 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let canvas = try GraphRendererSpikeView(scene: GraphRendererSpikeScene(count: count))
                         let window = GraphRendererSpikeFixture.makeWindow(canvas: canvas)
                         graphRendererSpikeWindow = window
+                        if let output = GraphRendererSpikeReceipt.requestedURL(ProcessInfo.processInfo.arguments) {
+                            GraphRendererSpikeReceipt.run(canvas: canvas, window: window, output: output)
+                        }
                         NSApp.activate()
                         window.makeKeyAndOrderFront(nil)
                     } catch {
