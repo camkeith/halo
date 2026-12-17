@@ -354,8 +354,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var inFlight = false
     private var dirty = true
     private var camera = GraphCamera()
-    fileprivate var commitWebPin: ((String, SIMD2<Double>) -> Bool)?
-    private var pins: [Int: SIMD2<Double>] = [:]
+    fileprivate var commitWebPin: ((String, SIMD2<Double>?) -> Bool)?
+    private var pinnedIDs: Set<String>
+    private var movedPositions: [Int: SIMD2<Double>] = [:]
     private var dragNode: Int?
     private var tentative: SIMD2<Double>?
     private var dragStart: CGPoint?
@@ -378,8 +379,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     init(
         renderer: GraphCanvasRenderer, admission: GraphCanvasAdmission, isCurrent: @escaping () -> Bool,
         select: @escaping (String) -> Void, failed: @escaping () -> Void,
-        commitWebPin: ((String, SIMD2<Double>) -> Bool)? = nil
+        commitWebPin: ((String, SIMD2<Double>?) -> Bool)? = nil, pinnedIDs: Set<String> = []
     ) {
+        self.pinnedIDs = pinnedIDs
         self.commitWebPin = commitWebPin
         self.renderer = renderer
         self.admission = admission
@@ -420,7 +422,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         presentedLabels = 0
         camera = GraphCamera()
         clearDrag()
-        pins.removeAll()
+        pinnedIDs.removeAll()
+        movedPositions.removeAll()
         elements.removeAll()
         surface?.isHidden = true
         surface?.removeFromSuperlayer()
@@ -535,6 +538,13 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             super.keyDown(with: event)
             return
         }
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        if key?.lowercased() == "p", commitWebPin != nil, modifiers.isEmpty {
+            if !event.isARepeat, let selectionIndex, let action = pinAction(selectionIndex) {
+                _ = performPin(action, at: selectionIndex)
+            }
+            return
+        }
         let order = indices
         let current = selectionIndex.flatMap { order.firstIndex(of: $0) }
         let position: Int
@@ -550,6 +560,31 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         select(renderer.scene.nodes[order[position]].id)
     }
 
+    nonisolated fileprivate enum PinAction: String, Equatable, Sendable {
+        case pin = "Pin Position"
+        case unpin = "Unpin Position"
+    }
+
+    fileprivate func exposes(_ index: Int, element: ObjectIdentifier) -> Bool {
+        elements[index].map { ObjectIdentifier($0) == element } == true
+    }
+
+    fileprivate func pinAction(_ index: Int) -> PinAction? {
+        guard interactive, commitWebPin != nil, viewport?.camera == camera, dragStart == nil,
+            admission.allowed, indices.contains(index)
+        else { return nil }
+        return pinnedIDs.contains(renderer.scene.nodes[index].id) ? .unpin : .pin
+    }
+
+    fileprivate func performPin(_ action: PinAction, at index: Int) -> Bool {
+        guard pinAction(index) == action else { return false }
+        let node = renderer.scene.nodes[index].id
+        let point = movedPositions[index] ?? renderer.scene.positions[index]
+        guard commitWebPin?(node, action == .pin ? point : nil) == true else { return false }
+        if action == .pin { pinnedIDs.insert(node) } else { pinnedIDs.remove(node) }
+        return true
+    }
+
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
         guard interactive else { return [] }
         let kinds = Set(indices.map { renderer.scene.nodes[$0].kind.rawValue.capitalized })
@@ -559,8 +594,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     override func accessibilityHelp() -> String? {
         guard interactive else { return nil }
         let total = renderer.scene.nodes.count
-        return
-            "Showing \(indices.count) of \(total) items. Use arrows to select, plus or minus to zoom, and zero to fit. Choose List for all items."
+        let count = "Showing \(indices.count) of \(total) items."
+        let navigation = " Use arrows to select, plus or minus to zoom, and zero to fit."
+        let pinHelp = commitWebPin == nil ? "" : " Press P to pin or unpin the selected position."
+        return count + navigation + pinHelp + " Choose List for all items."
     }
 
     override func accessibilityChildren() -> [Any]? {
@@ -654,7 +691,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             viewport.pointsPerUnit > 0, bounds.contains(point), admission.allowed
         else { return nil }
         let delta = SIMD2<Double>(point.x - dragStart.x, point.y - dragStart.y)
-        let result = (pins[index] ?? renderer.scene.positions[index]) + delta / viewport.pointsPerUnit
+        let result = (movedPositions[index] ?? renderer.scene.positions[index]) + delta / viewport.pointsPerUnit
         return GraphLayout.isValidPosition(result) ? result : nil
     }
 
@@ -693,7 +730,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             if interactive, let result = position(index, at: point),
                 commitWebPin?(renderer.scene.nodes[index].id, result) == true
             {
-                pins[index] = result
+                movedPositions[index] = result
+                pinnedIDs.insert(renderer.scene.nodes[index].id)
             }
             tentative = nil
             invalidateFrame()
@@ -781,7 +819,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 CATransaction.commit()
                 let appearance = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
                 let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-                var overrides = pins
+                var overrides = movedPositions
                 if let dragNode, let tentative { overrides[dragNode] = tentative }
                 let frame = try await renderer.encode(
                     source: GraphDrawableSource(layer: surface), size: size, selectedID: selectedID, preview: preview,
@@ -875,12 +913,13 @@ struct GraphCanvasSurface: NSViewRepresentable {
     @Binding var selectedID: String?
     let failed: () -> Void
 
-    var commitWebPin: ((String, SIMD2<Double>) -> Bool)? = nil
+    var commitWebPin: ((String, SIMD2<Double>?) -> Bool)? = nil
+    var pinnedIDs: Set<String> = []
 
     func makeNSView(context: Context) -> GraphCanvasView {
         GraphCanvasView(
             renderer: renderer, admission: admission, isCurrent: isCurrent, select: { selectedID = $0 }, failed: failed,
-            commitWebPin: commitWebPin)
+            commitWebPin: commitWebPin, pinnedIDs: pinnedIDs)
     }
 
     func updateNSView(_ view: GraphCanvasView, context: Context) {
@@ -905,7 +944,7 @@ struct GraphBrowser: View {
     @State private var guarded = false
     @State private var unavailable = false
 
-    private func commitPin(_ node: String, _ position: SIMD2<Double>) -> Bool {
+    private func commitPin(_ node: String, _ position: SIMD2<Double>?) -> Bool {
         guard layout == .web, isCurrent(), preview == nil else { return false }
         return model.commitWebPin(node: node, position: position, presentationID: result.presentationID)
     }
@@ -916,7 +955,8 @@ struct GraphBrowser: View {
                 ZStack(alignment: .topLeading) {
                     GraphCanvasSurface(
                         renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
-                        selectedID: $selectedID, failed: fallback, commitWebPin: layout == .web ? commitPin : nil
+                        selectedID: $selectedID, failed: fallback, commitWebPin: layout == .web ? commitPin : nil,
+                        pinnedIDs: layout == .web ? Set(model.webPins.keys) : []
                     )
                     .accessibilityHidden(preview != nil)
                     if let preview {
@@ -1006,6 +1046,25 @@ nonisolated private final class GraphNodeElement: NSAccessibilityElement, NSAcce
         MainActor.assumeIsolated { [canvas, index] in canvas?.node(for: index) != nil && canvas?.selectionIndex == index
         }
     }
+    nonisolated override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let element = ObjectIdentifier(self)
+        let action = MainActor.assumeIsolated { [canvas, index] in
+            canvas?.exposes(index, element: element) == true ? canvas?.pinAction(index) : nil
+        }
+        guard let action else { return [] }
+        return [
+            NSAccessibilityCustomAction(name: action.rawValue) { [weak self, weak canvas, index] in
+                guard let self else { return false }
+                return withExtendedLifetime(self) {
+                    MainActor.assumeIsolated { [canvas] in
+                        guard let canvas, canvas.exposes(index, element: element) else { return false }
+                        return canvas.performPin(action, at: index)
+                    }
+                }
+            }
+        ]
+    }
+
     nonisolated override func accessibilityPerformPress() -> Bool {
         MainActor.assumeIsolated { [canvas, index] in canvas?.press(index) ?? false }
     }

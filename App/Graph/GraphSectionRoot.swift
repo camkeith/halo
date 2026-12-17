@@ -260,9 +260,10 @@ final class GraphSectionModel {
     @ObservationIgnored private(set) var previous: GraphCanvasScene.Strata?
     @ObservationIgnored private(set) var webPins: [String: SIMD2<Double>] = [:]
 
-    func commitWebPin(node: String, position: SIMD2<Double>, presentationID: UUID) -> Bool {
-        guard GraphLayout.isValidPosition(position), case .ready(let current) = phase,
-            current.presentationID == presentationID, current.nodes.contains(where: { $0.id == node })
+    func commitWebPin(node: String, position: SIMD2<Double>?, presentationID: UUID) -> Bool {
+        guard position.map(GraphLayout.isValidPosition) != false, case .ready(let current) = phase,
+            current.presentationID == presentationID, current.nodes.contains(where: { $0.id == node }),
+            position != nil || webPins[node] != nil
         else { return false }
         webPins[node] = position
         return true

@@ -137,6 +137,10 @@ import Testing
             !model.commitWebPin(node: pinTarget, position: SIMD2(.infinity, 0), presentationID: before.presentationID))
         #expect(!model.commitWebPin(node: "unscoped", position: pin, presentationID: before.presentationID))
         #expect(model.webPins == [pinTarget: pin])
+        #expect(model.commitWebPin(node: pinTarget, position: nil, presentationID: before.presentationID))
+        #expect(model.webPins.isEmpty)
+        #expect(!model.commitWebPin(node: pinTarget, position: nil, presentationID: before.presentationID))
+        #expect(model.commitWebPin(node: pinTarget, position: pin, presentationID: before.presentationID))
         let old = try await GraphCanvasScene.build(
             snapshot: before.snapshot, calendar: first.calendar, presentationID: before.presentationID)
         model.remember(old)
@@ -150,6 +154,7 @@ import Testing
         let after = try #require(content(next))
         #expect(model.webPins.isEmpty)
         #expect(!model.commitWebPin(node: pinTarget, position: pin, presentationID: before.presentationID))
+        #expect(!model.commitWebPin(node: pinTarget, position: nil, presentationID: before.presentationID))
         let previous = try #require(model.previous)
         let scene = try await GraphCanvasScene.build(
             snapshot: after.snapshot, calendar: next.calendar, presentationID: after.presentationID, previous: previous)

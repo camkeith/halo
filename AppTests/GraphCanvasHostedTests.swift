@@ -71,14 +71,20 @@ import Testing
         var chosen: String?
         var current = true
         var pins: [(String, SIMD2<Double>)] = []
-        let pin: (String, SIMD2<Double>) -> Bool = { node, point in
+        var unpins: [String] = []
+        let pin: (String, SIMD2<Double>?) -> Bool = { node, point in
+            guard let point else {
+                unpins.append(node)
+                return true
+            }
             pins.append((node, point))
             return true
         }
         let view = GraphCanvasView(
             renderer: renderer, admission: GraphCanvasAdmission(gate: gate, resources: resources),
             isCurrent: { current }, select: { chosen = $0 },
-            failed: { Issue.record("The Graph canvas failed to draw") }, commitWebPin: web ? pin : nil)
+            failed: { Issue.record("The Graph canvas failed to draw") }, commitWebPin: web ? pin : nil,
+            pinnedIDs: web ? [scene.nodes[renderer.ranked[1]].id] : [])
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 380), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
@@ -130,6 +136,14 @@ import Testing
         let buttons = try #require(view.accessibilityChildren() as? [NSAccessibilityElement])
         try #require(buttons.count == 2)
         let button = buttons[0]
+        if web {
+            #expect(button.accessibilityCustomActions()?.first?.name == "Pin Position")
+            #expect(buttons[1].accessibilityCustomActions()?.first?.name == "Unpin Position")
+            #expect(view.accessibilityHelp()?.contains("Press P") == true)
+        } else {
+            #expect(button.accessibilityCustomActions()?.isEmpty == true)
+            #expect(view.accessibilityHelp()?.contains("Press P") == false)
+        }
         #expect(button.accessibilityLabel()?.contains("Note") == true)
         #expect(view.accessibilityCustomRotors().map(\.label) == ["Note"])
         #expect(button.accessibilityPerformPress())
@@ -157,7 +171,7 @@ import Testing
                     with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                     windowNumber: window.windowNumber, context: nil, characters: text,
                     charactersIgnoringModifiers: text,
-                    isARepeat: false, keyCode: text == "0" ? 29 : 24))
+                    isARepeat: false, keyCode: text == "0" ? 29 : (text == "p" ? 35 : 24)))
         }
         func mouse(_ type: NSEvent.EventType, _ location: CGPoint) throws -> NSEvent {
             try #require(
@@ -216,6 +230,26 @@ import Testing
         view.mouseDown(with: try mouse(.leftMouseDown, shifted))
         view.mouseUp(with: try mouse(.leftMouseUp, shifted))
         #expect(chosen == scene.nodes[renderer.ranked[0]].id)
+        var retained: NSAccessibilityCustomAction?
+        if web {
+            let unpin = try #require(button.accessibilityCustomActions()?.first)
+            #expect(unpin.name == "Unpin Position")
+            current = false
+            #expect(unpin.handler?() == false)
+            current = true
+            try #require(window.makeFirstResponder(view))
+            view.keyDown(with: try key("p"))
+            #expect(unpins == [scene.nodes[renderer.ranked[0]].id])
+            #expect(unpin.handler?() == false)
+            #expect(view.viewport?.hit(at: shifted) == renderer.ranked[0])
+            let pinAction = try #require(button.accessibilityCustomActions()?.first)
+            #expect(pinAction.name == "Pin Position")
+            #expect(pinAction.handler?() == true)
+            #expect(pinAction.handler?() == false)
+            try #require(pins.count == 2)
+            #expect(pins[0].1 == pins[1].1)
+            retained = try #require(button.accessibilityCustomActions()?.first)
+        }
         view.keyDown(with: reset)
         try await waitUntil { view.viewport?.camera == GraphCamera() }
         let settledFrames = view.submittedFrames
@@ -227,7 +261,8 @@ import Testing
         view.mouseDragged(with: try mouse(.leftMouseDragged, end))
         view.update(selectedID: chosen, preview: .asOf(time))
         view.mouseUp(with: try mouse(.leftMouseUp, end))
-        #expect(pins.count == (web ? 1 : 0))
+        #expect(pins.count == (web ? 2 : 0))
+        if web { #expect(retained?.handler?() == false) }
         try await waitUntil { view.viewport != nil }
         #expect(view.presentedLabels == 0)
         #expect(!view.acceptsFirstResponder)
@@ -239,6 +274,11 @@ import Testing
         let nextSession = UUID()
         gate.keyDown(nextSession)
         try #require(window.makeFirstResponder(view))
+        if web {
+            view.keyDown(with: try key("p"))
+            #expect(retained?.handler?() == false)
+            #expect(unpins.count == 1)
+        }
         view.keyDown(with: zoom)
         try await Task.sleep(for: .milliseconds(60))
         #expect(view.viewport?.camera == GraphCamera())
@@ -248,6 +288,7 @@ import Testing
         #expect(!button.accessibilityPerformPress())
         #expect(button.accessibilityLabel() == nil)
         view.retire()
+        if web { #expect(retained?.handler?() == false) }
         #expect(!button.accessibilityPerformPress())
         #expect(button.accessibilityLabel() == nil)
         #expect(view.atlas == nil)
