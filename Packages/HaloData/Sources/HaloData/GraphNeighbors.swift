@@ -225,6 +225,12 @@ private enum GraphNeighborReader {
                 db, sql: "SELECT kind,note_id FROM graph_node WHERE key=?", arguments: [id]),
             let kind = GraphNodeSummary.Kind(rawValue: node["kind"])
         else { return nil }
+        if scope.ownerIdentities, kind == .person || kind == .organization {
+            let instant: Date? = if case .asOf(let date) = time { date } else { nil }
+            if let owner = try GraphIdentityJournal.visibleOwner(db, nodeKey: id, asOf: instant) {
+                return GraphNodeSummary(id: id, kind: kind, title: owner.displayName, taint: .firstParty)
+            }
+        }
         let title: String?
         var taint = TaintLabel.firstParty
         switch kind {

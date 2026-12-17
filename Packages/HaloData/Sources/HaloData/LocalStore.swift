@@ -1407,7 +1407,7 @@ public actor LocalStore {
             if !noteIDs.isEmpty { try checkRecovery(db) }
             let result = try ChangeJournal.undo(
                 db, changeSetID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
-                includesAsk: includesAsk)
+                includesAsk: includesAsk, graphCreatedAt: StoreTime.retrievalStamp(from: time))
             if let indexer, result.state == .undone {
                 try Self.reindexInside(db, noteIDs: noteIDs, indexer: indexer)
             }

@@ -19,11 +19,15 @@ public struct GraphEvidenceScope: Equatable, Sendable {
     public let notes: Sources
     public let meetings: Sources
     public let relationScopes: Set<String>
+    public let ownerIdentities: Bool
 
-    public init(notes: Sources, meetings: Sources, relationScopes: Set<String> = []) {
+    public init(
+        notes: Sources, meetings: Sources, relationScopes: Set<String> = [], ownerIdentities: Bool = false
+    ) {
         self.notes = notes
         self.meetings = meetings
         self.relationScopes = relationScopes
+        self.ownerIdentities = ownerIdentities
     }
 }
 

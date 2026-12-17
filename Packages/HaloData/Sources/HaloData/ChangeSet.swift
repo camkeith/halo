@@ -491,7 +491,8 @@ enum ChangeJournal {
     /// The recorded `undone` set covers the same objects, so undoing it is Redo. A note that ends outside Trash keeps
     /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update.
     static func undo(
-        _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
+        _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false,
+        graphCreatedAt: String? = nil
     ) throws
         -> UndoResult
     {
@@ -501,10 +502,8 @@ enum ChangeJournal {
         else { throw StoreError.invalidJournal }
         let raw: String = row["undo_state"]
         let refs: String = row["message_refs"]
-        let isChatSet =
-            (try? JSONDecoder().decode([ObjectRef].self, from: Data(refs.utf8)))?.contains {
-                $0.kind == AskJournal.objectKind
-            } == true
+        let objects = try? JSONDecoder().decode([ObjectRef].self, from: Data(refs.utf8))
+        let isChatSet = objects?.contains { $0.kind == AskJournal.objectKind } == true
         if isChatSet && !includesAsk { throw StoreError.invalidChat }
         guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
         guard state == .available else {
@@ -512,6 +511,15 @@ enum ChangeJournal {
             return UndoResult(
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
                 isChatTombstone: state == .tombstone && isChatSet)
+        }
+        if objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
+            guard
+                let stamp = graphCreatedAt
+                    ?? StoreTime.date(from: createdAt).map({
+                        StoreTime.retrievalStamp(from: $0)
+                    })
+            else { throw StoreError.invalidJournal }
+            return try GraphIdentityJournal.undo(db, set: changeSetID, stamp: stamp)
         }
         if try MeetingJournal.isMeetingSet(db, changeSetID: changeSetID) {
             return try MeetingJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
@@ -1453,6 +1461,8 @@ public enum ChangeMessage {
         case "restored-chat": "Put Back Chat"
         case "renamed-chat": "Rename Chat"
         case "branched-chat": "Branch into New Chat"
+        case "graph.identity.create": "Add Person or Company"
+        case "graph.identity.rename": "Rename Person or Company"
         default: nil
         }
     }
@@ -1547,6 +1557,9 @@ public enum ChangeMessage {
         case "renamed-chat": "Renamed a chat"
         case "branched-chat": "Branched a chat into a new chat"
         case "undone-chat": "Undid a chat change"
+        case "graph.identity.create": "Added a person or company"
+        case "graph.identity.rename": "Renamed a person or company"
+        case "graph.identity.undo": "Undid a People change"
         default: throw StoreError.invalidJournal
         }
     }

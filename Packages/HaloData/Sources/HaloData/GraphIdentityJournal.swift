@@ -1,0 +1,260 @@
+import Foundation
+import GRDB
+
+public struct GraphOwnerIdentity: Equatable, Sendable {
+    public enum Kind: String, Sendable {
+        case person
+        case company = "organization"
+    }
+
+    public let id: String
+    public let kind: Kind
+    public let displayName: String
+    public let revision: String
+}
+
+public struct GraphIdentityEdit: Equatable, Sendable {
+    public let identity: GraphOwnerIdentity
+    public let changeSetID: String
+}
+
+extension LocalStore {
+    /// Records an identity explicitly created by the owner. Names need not be unique.
+    public func createGraphIdentity(
+        kind: GraphOwnerIdentity.Kind, displayName: String, at time: Date
+    ) async throws -> GraphIdentityEdit {
+        let name = try GraphIdentityJournal.validatedName(displayName)
+        let stamp = StoreTime.retrievalStamp(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try GraphIdentityJournal.create(db, kind: kind, name: name, stamp: stamp)
+            }
+        }
+    }
+
+    /// Compare the revision shown by the editor before applying a name change.
+    public func renameGraphIdentity(
+        id: String, expectedRevision: String, to displayName: String, at time: Date
+    ) async throws -> GraphIdentityEdit? {
+        let name = try GraphIdentityJournal.validatedName(displayName)
+        let stamp = StoreTime.retrievalStamp(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try GraphIdentityJournal.rename(
+                    db, nodeKey: id, expected: expectedRevision, name: name, stamp: stamp)
+            }
+        }
+    }
+
+    public func ownerGraphIdentity(id: String, asOf instant: Date? = nil) async throws -> GraphOwnerIdentity? {
+        let generation = try await vaultExportGeneration()
+        let identity = try await read { db in
+            try GraphIdentityJournal.visibleOwner(db, nodeKey: id, asOf: instant)
+        }
+        try Task.checkCancellation()
+        guard try await vaultExportGeneration() == generation else { throw StoreError.conflict }
+        try Task.checkCancellation()
+        return identity
+    }
+    public func observeOwnerGraphIdentity(id: String) throws -> AsyncThrowingStream<GraphOwnerIdentity?, Error> {
+        try observeLibrary { db in try GraphIdentityJournal.visibleOwner(db, nodeKey: id, asOf: nil) }
+    }
+}
+
+enum GraphIdentityJournal {
+    static let objectKind = "graph_identity"
+    private static let fieldName = "state"
+
+    private struct State: Codable, Equatable {
+        let name: String
+        let revision: String
+        let visible: Bool
+
+        init(name: String, revision: String = LocalStore.newID(), visible: Bool = true) {
+            self.name = name
+            self.revision = revision
+            self.visible = visible
+        }
+    }
+
+    private struct Owner {
+        let id: String
+        let key: String
+        let kind: GraphOwnerIdentity.Kind
+        let lineage: String
+        let state: State
+        let stamp: String
+
+        func identity(_ state: State) -> GraphOwnerIdentity {
+            GraphOwnerIdentity(id: key, kind: kind, displayName: state.name, revision: state.revision)
+        }
+    }
+
+    static func validatedName(_ input: String) throws -> String {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 160, name.utf8.count <= 1_024,
+            !name.precomposedStringWithCompatibilityMapping.contains("@"),
+            !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { throw StoreError.invalidText }
+        return name
+    }
+
+    static func create(_ db: Database, kind: GraphOwnerIdentity.Kind, name: String, stamp: String) throws
+        -> GraphIdentityEdit
+    {
+        guard try db.tableExists("entity") else { throw StoreError.invalidJournal }
+        let id = LocalStore.newID()
+        let key = "entity:" + id
+        let lineage = LocalStore.newID()
+        let member = LocalStore.newID()
+        let state = State(name: name)
+        let set = try change(db, id: id, from: nil, to: state, message: "graph.identity.create", stamp: stamp)
+        try db.execute(
+            sql: """
+                INSERT INTO graph_membership(id,kind,source_id,revision,scope,occurrence,observed_at,taint)
+                VALUES (?1,'owner',?2,?3,'owner',?2,?4,'first-party')
+                """, arguments: [member, id, set, stamp])
+        try db.execute(sql: "INSERT INTO graph_lineage VALUES (?,?,0)", arguments: [lineage, member])
+        try db.execute(
+            sql: "INSERT INTO graph_node(key,kind,created_at) VALUES (?,?,?)",
+            arguments: [key, kind.rawValue, stamp])
+        try db.execute(
+            sql: "INSERT INTO entity VALUES (?,?,?,?,?)", arguments: [id, key, kind.rawValue, name, lineage])
+        try revision(db, set: set, id: id, lineage: lineage, state: state)
+        return GraphIdentityEdit(
+            identity: GraphOwnerIdentity(id: key, kind: kind, displayName: name, revision: state.revision),
+            changeSetID: set)
+    }
+
+    static func rename(_ db: Database, nodeKey: String, expected: String, name: String, stamp: String) throws
+        -> GraphIdentityEdit?
+    {
+        guard let owner = try owner(db, key: nodeKey), owner.state.visible,
+            owner.state.revision == expected, stamp >= owner.stamp
+        else { throw StoreError.conflict }
+        guard name != owner.state.name else { return nil }
+        let next = State(name: name)
+        let set = try apply(db, owner: owner, next: next, message: "graph.identity.rename", stamp: stamp)
+        return GraphIdentityEdit(identity: owner.identity(next), changeSetID: set)
+    }
+
+    static func visibleOwner(_ db: Database, nodeKey: String, asOf instant: Date?) throws -> GraphOwnerIdentity? {
+        guard let owner = try owner(db, key: nodeKey), owner.state.visible else { return nil }
+        guard let instant else { return owner.identity(owner.state) }
+        guard
+            let row = try stateRow(
+                db, id: owner.id, lineage: owner.lineage,
+                before: StoreTime.retrievalStamp(from: instant, rounding: .down)),
+            let state = try state(row), state.visible
+        else { return nil }
+        return owner.identity(state)
+    }
+
+    static func undo(_ db: Database, set: String, stamp: String) throws -> UndoResult {
+        let fields = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT object_id,before_value,after_value FROM change_field
+                WHERE change_set_id=? AND object_kind=? AND field_name=?
+                """, arguments: [set, objectKind, fieldName])
+        guard fields.count == 1, let field = fields.first,
+            let expected = try decode(field["after_value"])
+        else { throw StoreError.invalidJournal }
+        let id: String = field["object_id"]
+        let owner = try owner(db, key: "entity:" + id)
+        var inverse: String?
+        if let owner, owner.state == expected {
+            guard stamp >= owner.stamp else { throw StoreError.conflict }
+            let previous = try decode(field["before_value"]) ?? State(name: expected.name, visible: false)
+            inverse = try apply(db, owner: owner, next: previous, message: "graph.identity.undo", stamp: stamp)
+        }
+        try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])
+        return UndoResult(
+            changeSetID: set, state: .undone, keptFields: inverse == nil ? [fieldName] : [],
+            recordedChangeSetID: inverse)
+    }
+
+    private static func owner(_ db: Database, key: String) throws -> Owner? {
+        guard try db.tableExists("entity"),
+            let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT e.id,e.kind,e.lineage_id,e.display_name FROM entity e
+                    JOIN graph_lineage l ON l.id=e.lineage_id JOIN graph_membership m ON m.id=l.primary_member
+                    JOIN graph_identity_revision r ON r.change_id=m.revision AND r.entity_id=e.id AND r.lineage_id=l.id
+                    JOIN change_set c ON c.id=r.change_id
+                    WHERE e.node_key=? AND m.kind='owner' AND m.source_id=e.id AND m.occurrence=e.id
+                      AND m.scope='owner' AND m.taint='first-party' AND r.operation='status' AND r.status='active'
+                      AND c.message_key='graph.identity.create' AND c.author='owner' AND c.undo_state<>'tombstone'
+                      AND NOT EXISTS (SELECT 1 FROM graph_dependency d WHERE d.lineage_id=l.id)
+                    """, arguments: [key]),
+            let kind = GraphOwnerIdentity.Kind(rawValue: row["kind"])
+        else { return nil }
+        let id: String = row["id"]
+        let lineage: String = row["lineage_id"]
+        guard let entry = try stateRow(db, id: id, lineage: lineage, before: nil),
+            let current = try state(entry), current.name == row["display_name"] as String
+        else { return nil }
+        return Owner(id: id, key: key, kind: kind, lineage: lineage, state: current, stamp: entry["created_at"])
+    }
+
+    private static func stateRow(_ db: Database, id: String, lineage: String, before: String?) throws -> Row? {
+        try Row.fetchOne(
+            db,
+            sql: """
+                SELECT c.created_at,c.undo_state,r.status,f.after_value
+                FROM graph_identity_revision r JOIN change_set c ON c.id=r.change_id
+                LEFT JOIN change_field f ON f.change_set_id=c.id AND f.object_id=r.entity_id
+                  AND f.object_kind=?1 AND f.field_name=?2
+                WHERE r.entity_id=?3 AND r.lineage_id=?4 AND r.operation='status'
+                  AND (?5 IS NULL OR c.created_at<=?5)
+                ORDER BY c.seq DESC LIMIT 1
+                """, arguments: [objectKind, fieldName, id, lineage, before])
+    }
+
+    private static func state(_ row: Row) throws -> State? {
+        guard row["undo_state"] as String != UndoState.tombstone.rawValue,
+            let value = try decode(row["after_value"]),
+            (try? validatedName(value.name)) == value.name,
+            status(value) == (row["status"] as String?)
+        else { return nil }
+        return value
+    }
+
+    private static func apply(_ db: Database, owner: Owner, next: State, message: String, stamp: String) throws
+        -> String
+    {
+        let set = try change(db, id: owner.id, from: owner.state, to: next, message: message, stamp: stamp)
+        try revision(db, set: set, id: owner.id, lineage: owner.lineage, state: next)
+        try db.execute(sql: "UPDATE entity SET display_name=? WHERE id=?", arguments: [next.name, owner.id])
+        return set
+    }
+
+    private static func change(
+        _ db: Database, id: String, from: State?, to: State, message: String, stamp: String
+    ) throws -> String {
+        let encoder = JSONEncoder()
+        func value(_ state: State) throws -> String { String(decoding: try encoder.encode(state), as: UTF8.self) }
+        return try ChangeJournal.insertSet(
+            db, refs: "[{\"kind\":\"\(objectKind)\",\"id\":\"\(id)\"}]", author: .owner, turnID: nil,
+            messageKey: message, createdAt: stamp,
+            fields: [
+                ChangeJournal.Field(
+                    kind: objectKind, objectID: id, name: fieldName, beforeValue: try from.map(value),
+                    afterValue: try value(to))
+            ])
+    }
+
+    private static func revision(_ db: Database, set: String, id: String, lineage: String, state: State) throws {
+        try db.execute(
+            sql: "INSERT INTO graph_identity_revision VALUES (?,0,'status',?,NULL,?,?)",
+            arguments: [set, id, status(state), lineage])
+    }
+
+    private static func status(_ state: State) -> String { state.visible ? "active" : "trashed" }
+
+    private static func decode(_ value: String?) throws -> State? {
+        guard let value else { return nil }
+        return try JSONDecoder().decode(State.self, from: Data(value.utf8))
+    }
+}

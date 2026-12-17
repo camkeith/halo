@@ -1,0 +1,150 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+@Suite struct GraphIdentityJournalTests {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let ownerScope = GraphEvidenceScope(notes: .only([]), meetings: .only([]), ownerIdentities: true)
+
+    @Test func anOwnerCanCreateADuplicateNameWithoutMergingIdentities() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = LocalStore(root: fixture.root, keys: fixture.keys, requiresNotesRecovery: true)
+        try await store.open()
+        let person = try await store.createGraphIdentity(kind: .person, displayName: " Pat ", at: start)
+        let second = try await store.createGraphIdentity(kind: .person, displayName: "Pat", at: start)
+        let company = try await store.createGraphIdentity(kind: .company, displayName: "Juniper", at: start)
+        #expect(person.identity.id != second.identity.id && person.identity.id != company.identity.id)
+        #expect(person.identity.displayName == "Pat")
+        #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithPendingKey)
+        #expect(
+            try await store.graphNode(id: person.identity.id, scope: ownerScope, time: .during(nil))?.kind
+                == .person)
+        #expect(
+            try await store.graphNode(id: company.identity.id, scope: ownerScope, time: .during(nil))?.kind
+                == .organization)
+        let sourcesOnly = GraphEvidenceScope(notes: .all, meetings: .all)
+        #expect(
+            try await store.graphNode(id: person.identity.id, scope: sourcesOnly, time: .during(nil)) == nil)
+        #expect(
+            try await store.ownerGraphIdentity(id: person.identity.id, asOf: start.addingTimeInterval(-0.001)) == nil)
+        let fields = try await store.withDatabase { db in
+            try String.fetchAll(
+                db, sql: "SELECT message_refs FROM change_set WHERE message_key='graph.identity.create' ORDER BY seq")
+        }
+        #expect(fields.count == 3)
+        #expect(try await store.changeMessage(id: person.changeSetID) == "Added a person or company")
+        #expect(fields.allSatisfy { !$0.contains("Pat") && !$0.contains("Juniper") })
+        await #expect(throws: StoreError.invalidText) {
+            try await store.createGraphIdentity(kind: .person, displayName: "Pat＠example.org", at: start)
+        }
+    }
+
+    @Test func historicalReadsAndUndoRedoPreserveExactRevisionTransitions() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let create = try await store.createGraphIdentity(kind: .person, displayName: "Pat", at: start)
+        let id = create.identity.id
+        let editedAt = start.addingTimeInterval(0.25)
+        let rename = try #require(
+            try await store.renameGraphIdentity(
+                id: id, expectedRevision: create.identity.revision, to: "Patricia", at: editedAt))
+        #expect(rename.identity.revision != create.identity.revision)
+        #expect(
+            try await store.ownerGraphIdentity(id: id, asOf: editedAt.addingTimeInterval(-0.001)) == create.identity)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: editedAt) == rename.identity)
+        #expect(try await store.graphNode(id: id, scope: ownerScope, time: .asOf(start))?.title == "Pat")
+
+        let revertedAt = start.addingTimeInterval(0.5)
+        let reverted = try await store.undoChangeSet(id: rename.changeSetID, at: revertedAt)
+        let redo = try #require(reverted.recordedChangeSetID)
+        #expect(reverted.keptFields.isEmpty)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: revertedAt) == create.identity)
+        #expect(
+            try await store.ownerGraphIdentity(id: id, asOf: revertedAt.addingTimeInterval(-0.001)) == rename.identity)
+        _ = try await store.undoChangeSet(id: redo, at: start.addingTimeInterval(0.75))
+        #expect(try await store.ownerGraphIdentity(id: id) == rename.identity)
+        await store.close()
+        try await store.open()
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: editedAt) == rename.identity)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: revertedAt) == create.identity)
+    }
+
+    @Test func undoCreationHidesTheRecordAndRedoRestoresTheSameIdentity() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let create = try await store.createGraphIdentity(kind: .company, displayName: "Juniper", at: start)
+        let id = create.identity.id
+        let hiddenAt = start.addingTimeInterval(0.25)
+        let result = try await store.undoChangeSet(id: create.changeSetID, at: hiddenAt)
+        let redo = try #require(result.recordedChangeSetID)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: start) == nil)
+        #expect(try await store.graphNode(id: id, scope: ownerScope, time: .during(nil)) == nil)
+        _ = try await store.undoChangeSet(id: redo, at: start.addingTimeInterval(0.5))
+        #expect(try await store.ownerGraphIdentity(id: id) == create.identity)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: hiddenAt) == nil)
+        #expect(try await store.ownerGraphIdentity(id: id, asOf: start) == create.identity)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func liveDetailsFollowStackedUndoAndRedo() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let creation = try await store.createGraphIdentity(kind: .person, displayName: "Pat", at: start)
+        let id = creation.identity.id
+        let updates = try await store.observeOwnerGraphIdentity(id: id)
+        var detail = updates.makeAsyncIterator()
+        #expect(try await detail.next() == .some(creation.identity))
+
+        let rename = try #require(
+            try await store.renameGraphIdentity(
+                id: id, expectedRevision: creation.identity.revision, to: "Patricia", at: start.addingTimeInterval(1)))
+        #expect(try await detail.next() == .some(rename.identity))
+        #expect(try await store.changeMessage(id: rename.changeSetID) == "Renamed a person or company")
+
+        let undoRename = try await store.undoChangeSet(id: rename.changeSetID, at: start.addingTimeInterval(2))
+        #expect(try await detail.next() == .some(creation.identity))
+        let undoCreate = try await store.undoChangeSet(id: creation.changeSetID, at: start.addingTimeInterval(3))
+        #expect(try await detail.next() == .some(nil))
+
+        let redoCreate = try #require(undoCreate.recordedChangeSetID)
+        _ = try await store.undoChangeSet(id: redoCreate, at: start.addingTimeInterval(4))
+        #expect(try await detail.next() == .some(creation.identity))
+        let redoRename = try #require(undoRename.recordedChangeSetID)
+        _ = try await store.undoChangeSet(id: redoRename, at: start.addingTimeInterval(5))
+        #expect(try await detail.next() == .some(rename.identity))
+    }
+
+    @Test func staleEditsAndUndoOfARepeatedNameKeepTheLaterRevision() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let create = try await store.createGraphIdentity(kind: .person, displayName: "Pat", at: start)
+        let id = create.identity.id
+        let first = try #require(
+            try await store.renameGraphIdentity(
+                id: id, expectedRevision: create.identity.revision, to: "Patricia", at: start.addingTimeInterval(1)))
+        await #expect(throws: StoreError.conflict) {
+            try await store.renameGraphIdentity(
+                id: id, expectedRevision: create.identity.revision, to: "Other", at: start.addingTimeInterval(2))
+        }
+        let second = try #require(
+            try await store.renameGraphIdentity(
+                id: id, expectedRevision: first.identity.revision, to: "Pat", at: start.addingTimeInterval(3)))
+        let last = try #require(
+            try await store.renameGraphIdentity(
+                id: id, expectedRevision: second.identity.revision, to: "Patricia", at: start.addingTimeInterval(4)))
+        let undo = try await store.undoChangeSet(id: first.changeSetID, at: start.addingTimeInterval(5))
+        #expect(undo.keptFields == ["state"] && undo.recordedChangeSetID == nil)
+        #expect(try await store.ownerGraphIdentity(id: id) == last.identity)
+    }
+}
