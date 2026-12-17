@@ -7,6 +7,45 @@ import Testing
 @testable import Halo
 
 @Suite @MainActor struct GraphCanvasSceneTests {
+    @Test func layoutSwitchRetiresEvenAnEarlierVisitToTheSameLayout() {
+        let settings = GraphWindowSettings()
+        let instant = Date(timeIntervalSince1970: 1_800_000_000)
+        settings.asOf = instant
+        #expect(settings.layout == .strata)
+        let first = settings.layoutID
+        settings.layout = .web
+        let web = settings.layoutID
+        #expect(web != first)
+        settings.layout = .strata
+        #expect(settings.layoutID != first)
+        #expect(settings.layoutID != web)
+        #expect(settings.asOf == instant)
+        #expect(settings.showsCanvas)
+    }
+
+    @Test func webUsesBothAxesWithoutReusingStrataRows() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = try await store.createNote(title: "Alpha", body: "Outline", at: start)
+        let b = try await store.createNote(title: "Bravo", body: "[[Alpha]]", at: start)
+        let scope = GraphEvidenceScope(notes: .only([a, b]), meetings: .only([]))
+        let snapshot = try await GraphStore(store: store).load(scope: scope, time: .asOf(start.addingTimeInterval(1)))
+        let id = UUID()
+        let strata = try await GraphCanvasScene.build(snapshot: snapshot, calendar: .current, presentationID: id)
+        let web = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: .current, presentationID: id, layout: .web, previous: strata.strata)
+        #expect(web.nodes == strata.nodes)
+        #expect(web.edges.map(\.id) == strata.edges.map(\.id))
+        #expect(web.presentationID == id)
+        #expect(web.strata == nil)
+        #expect(strata.positions.allSatisfy { $0.y == 0 })
+        #expect(Set(web.positions.map(\.y)).count == 2)
+        #expect(web.positions.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+    }
+
     @Test func occupiedMonthsUseScopedProofStartsInTheViewingZone() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }

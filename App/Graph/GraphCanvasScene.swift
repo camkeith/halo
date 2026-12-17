@@ -10,6 +10,8 @@ nonisolated struct GraphCanvasScene: Sendable {
     let positions: [SIMD2<Double>]
     let edges: [GraphSnapshot.Edge]
 
+    enum Layout: Hashable, Sendable { case strata, web }
+
     struct Pair: Hashable, Sendable {
         let source: String
         let target: String
@@ -29,9 +31,44 @@ nonisolated struct GraphCanvasScene: Sendable {
     var strata: Strata? = nil
 
     @concurrent static func build(
-        snapshot: GraphSnapshot, calendar: Calendar, presentationID: UUID, previous: Strata? = nil
+        snapshot: GraphSnapshot, calendar: Calendar, presentationID: UUID, layout: Layout = .strata,
+        previous: Strata? = nil
     ) async throws -> Self {
         try Task.checkCancellation()
+        let links = try snapshot.edges.enumerated().map { index, edge in
+            if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+            return GraphLayout.Link(snapshot.nodes[edge.source].id, snapshot.nodes[edge.target].id)
+        }
+        let strata: Strata?
+        let solved: [String: SIMD2<Double>]
+        switch layout {
+        case .web:
+            strata = nil
+            let nodes = try snapshot.nodes.enumerated().map { index, node in
+                if index.isMultiple(of: 256) { try Task.checkCancellation() }
+                return GraphLayout.Node(id: node.id)
+            }
+            solved = try await GraphLayout.solve(nodes: nodes, links: links, mode: .web)
+        case .strata:
+            let result = try await solveStrata(snapshot: snapshot, calendar: calendar, links: links, previous: previous)
+            strata = result
+            solved = result.points
+        }
+        let positions = try snapshot.nodes.enumerated().map { index, node in
+            if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+            guard let point = solved[node.id], point.x.isFinite, point.y.isFinite else {
+                throw LayoutError.invalidPoint
+            }
+            return point
+        }
+        return Self(
+            presentationID: presentationID, nodes: snapshot.nodes, positions: positions, edges: snapshot.edges,
+            strata: strata)
+    }
+
+    private static func solveStrata(
+        snapshot: GraphSnapshot, calendar: Calendar, links: [GraphLayout.Link], previous: Strata?
+    ) async throws -> Strata {
         let end: Date? =
             switch snapshot.time {
             case .during(let range): range?.end
@@ -49,10 +86,6 @@ nonisolated struct GraphCanvasScene: Sendable {
         let nodes = try snapshot.nodes.enumerated().map { index, node in
             if index.isMultiple(of: 256) { try Task.checkCancellation() }
             return GraphLayout.Node(id: node.id, activity: latest[index].map { [$0] } ?? [])
-        }
-        let links = try snapshot.edges.enumerated().map { index, edge in
-            if index.isMultiple(of: 1024) { try Task.checkCancellation() }
-            return GraphLayout.Link(nodes[edge.source].id, nodes[edge.target].id)
         }
         let bandEnd = end ?? latest.compactMap { $0 }.max() ?? .distantPast
         let bands = GraphLayout.bands(nodes: nodes, end: bandEnd, calendar: calendar)
@@ -81,16 +114,7 @@ nonisolated struct GraphCanvasScene: Sendable {
         } else {
             solved = try await GraphLayout.solve(nodes: nodes, links: links, mode: .strata(rows: rows))
         }
-        let positions = try nodes.enumerated().map { index, node in
-            if index.isMultiple(of: 1024) { try Task.checkCancellation() }
-            guard let point = solved[node.id], point.x.isFinite, point.y.isFinite else {
-                throw LayoutError.invalidPoint
-            }
-            return point
-        }
-        return Self(
-            presentationID: presentationID, nodes: snapshot.nodes, positions: positions, edges: snapshot.edges,
-            strata: Strata(pairs: pairs, bands: bands, points: solved))
+        return Strata(pairs: pairs, bands: bands, points: solved)
     }
 
     private enum LayoutError: Error { case invalidPoint }

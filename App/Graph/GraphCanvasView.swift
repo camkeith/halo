@@ -824,6 +824,7 @@ struct GraphBrowser: View {
     let model: GraphSectionModel
     let admission: GraphCanvasAdmission?
     let calendar: Calendar
+    let layout: GraphCanvasScene.Layout
     let preview: GraphTimeFilter?
     @Binding var showsCanvas: Bool
     @Binding var selectedID: String?
@@ -878,14 +879,14 @@ struct GraphBrowser: View {
             guarded = admission.resources.isGuardHeld
             for await held in changes { guarded = held }
         }
-        .task(id: showsCanvas && !guarded) {
-            guard showsCanvas, !guarded, renderer == nil, let admission else { return }
+        .task(id: showsCanvas && !guarded && preview == nil) {
+            guard showsCanvas, !guarded, preview == nil, renderer == nil, let admission else { return }
             unavailable = false
             do {
                 try await admission.wait()
                 let scene = try await GraphCanvasScene.build(
                     snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                    previous: model.previous)
+                    layout: layout, previous: layout == .strata ? model.previous : nil)
                 try await admission.wait()
                 let prepared = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)
                 guard !Task.isCancelled, isCurrent() else { return }

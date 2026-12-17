@@ -7,6 +7,12 @@ import SwiftUI
 @MainActor @Observable
 final class GraphWindowSettings {
     var showsCanvas = true
+    private(set) var layoutID = UUID()
+    var layout: GraphCanvasScene.Layout = .strata {
+        didSet {
+            if layout != oldValue { layoutID = UUID() }
+        }
+    }
     var asOf: Date?
     var relationshipDates: (identity: String, filter: GraphTimeFilter)?
 }
@@ -80,6 +86,16 @@ struct GraphSectionRoot: View {
                         }
                     Spacer()
                     if admission != nil {
+                        if settings.showsCanvas {
+                            Picker("Graph layout", selection: $settings.layout) {
+                                Text("Strata").tag(GraphCanvasScene.Layout.strata)
+                                Text("Web").tag(GraphCanvasScene.Layout.web)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .fixedSize()
+                            .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
+                        }
                         Picker("Graph view", selection: $settings.showsCanvas) {
                             Text("Canvas").tag(true)
                             Text("List").tag(false)
@@ -163,15 +179,18 @@ struct GraphSectionRoot: View {
             if result.nodes.isEmpty {
                 EmptyStateView(title: "No matching connections", sentence: "Change the Graph dates or search.")
             } else {
+                let layoutID = settings.layoutID
                 HSplitView {
                     GraphBrowser(
                         result: result, model: model, admission: admission, calendar: library.state.calendar,
+                        layout: settings.layout,
                         preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
                         showsCanvas: $settings.showsCanvas,
                         selectedID: $selectedID
                     ) {
-                        isCurrent(result.presentationID)
+                        settings.layoutID == layoutID && isCurrent(result.presentationID)
                     }
+                    .id(layoutID)
                     .id(result.presentationID)
                     .frame(minWidth: 200, idealWidth: 320)
                     ScrollView {
