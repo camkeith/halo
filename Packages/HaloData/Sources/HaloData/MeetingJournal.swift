@@ -52,13 +52,7 @@ enum MeetingJournal {
         for track in tracks {
             let id: String = track["id"]
             let path: String = track["relative_path"]
-            let finished = "Audio/\(id).haloaudio"
-            let staging = "Staging/\(id).haloaudio"
-            guard UUID(uuidString: id) != nil, path == finished || path == staging else {
-                throw StoreError.invalidPath
-            }
-            // Finishing may have moved the file before the recording row could commit the new location.
-            try db.execute(sql: "INSERT INTO meeting_purge_pending VALUES (?), (?)", arguments: [finished, staging])
+            try enqueueAudioPurge(db, id: id, path: path)
         }
         try db.execute(
             sql: "DELETE FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?", arguments: [meetingID])
@@ -66,6 +60,16 @@ enum MeetingJournal {
             try handler.apply(event: .purge, noteID: meetingID, db: db)
         }
         try db.execute(sql: "DELETE FROM meeting WHERE id = ?", arguments: [meetingID])
+    }
+
+    static func enqueueAudioPurge(_ db: Database, id: String, path: String) throws {
+        let finished = "Audio/\(id).haloaudio"
+        let staging = "Staging/\(id).haloaudio"
+        guard UUID(uuidString: id) != nil, path == finished || path == staging else {
+            throw StoreError.invalidPath
+        }
+        // Finishing may have moved the file before the recording row could commit the new location.
+        try db.execute(sql: "INSERT INTO meeting_purge_pending VALUES (?), (?)", arguments: [finished, staging])
     }
 
     static func isMeetingSet(_ db: Database, changeSetID: String) throws -> Bool {

@@ -428,10 +428,7 @@ extension LocalStore {
     }
 
     private func unlinkPurgedMeetingAudio(_ pending: [String]) throws {
-        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        let library = Darwin.open(root.path, flags)
-        guard library >= 0 else { throw StoreError.fileSystem }
-        defer { _ = Darwin.close(library) }
+        var byDirectory: [String: [String]] = [:]
         for path in pending where !path.isEmpty {
             let id = try fileURL(path).deletingPathExtension().lastPathComponent
             let filename = "\(id).haloaudio"
@@ -439,12 +436,23 @@ extension LocalStore {
                 path == "Audio/\(filename)" || path == "Staging/\(filename)"
             else { throw StoreError.invalidPath }
             let directory = path.hasPrefix("Audio/") ? "Audio" : "Staging"
+            byDirectory[directory, default: []].append(filename)
+        }
+        guard !byDirectory.isEmpty else { return }
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let library = Darwin.open(root.path, flags)
+        guard library >= 0 else { throw StoreError.fileSystem }
+        defer { _ = Darwin.close(library) }
+        for (directory, names) in byDirectory {
             let folder = openat(library, directory, flags)
             if folder < 0, errno == ENOENT { continue }
             guard folder >= 0 else { throw StoreError.fileSystem }
             defer { _ = Darwin.close(folder) }
             // Keep the directory anchored even if the pathname changes. Never recurse into a directory.
-            guard unlinkat(folder, filename, 0) == 0 || errno == ENOENT else { throw StoreError.fileSystem }
+            for filename in names {
+                guard unlinkat(folder, filename, 0) == 0 || errno == ENOENT else { throw StoreError.fileSystem }
+            }
+            guard fsync(folder) == 0 else { throw StoreError.fileSystem }
         }
     }
 
