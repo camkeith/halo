@@ -1,0 +1,321 @@
+#if DEBUG
+    import Darwin
+    import Foundation
+    import GRDB
+    import HaloCore
+    import Testing
+
+    @testable import HaloData
+
+    @Suite struct DictationJournalPublicationTests {
+        private let session = UUID()
+        private let group = UUID()
+        private let at = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded() + 0.375)
+        private let replacement = StoredReplacement(
+            original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+
+        private var id: String { LocalStore.key(session) }
+
+        private func stage(_ store: LocalStore, samples: Int = 32_000, settle: Bool = true) async throws -> String {
+            try await store.openJournalFixture()
+            try await beginJournal(store, id: session, at: at)
+            try await appendInChunks(store, id: session, samples: sineSamples(samples))
+            let journal = try #require(await store.dictationJournalDatabase)
+            let recording = try await journal.read {
+                try #require(try String.fetchOne($0, sql: "SELECT id FROM recording"))
+            }
+            var fields = textFields("Shivon peregrine")
+            fields.cleanedText = "Siobhan peregrine"
+            fields.replacements = [replacement]
+            fields.speechMilliseconds = 950
+            fields.wordCount = 2
+            fields.cleanupModel = "rules"
+            fields.cleanupMilliseconds = 4
+            try await store.finishDictationJournal(id: session, text: fields)
+            if settle { try await store.setDictationOutcome(id: session, .inserted, fieldGroupID: group) }
+            return recording
+        }
+
+        private func verify(_ store: LocalStore, recording: String) async throws {
+            let row = try #require(try await store.dictation(id: id))
+            #expect(row.id == id && row.recordingID == recording && row.createdAt == at)
+            #expect(row.state == .done && row.outcome == .inserted && !row.recovered)
+            #expect(row.mode == "pushToTalk" && row.language == "en" && row.bundleID == "com.apple.Notes")
+            #expect(row.appName == "Notes" && row.engine == "parakeetUltra")
+            #expect(row.rawText == "Shivon peregrine" && row.cleanedText == "Siobhan peregrine")
+            #expect(row.decodeMilliseconds == 120 && row.audioMilliseconds == 2000)
+            #expect(row.speechMilliseconds == 950 && row.wordCount == 2)
+            #expect(row.cleanupModel == "rules" && row.cleanupMilliseconds == 4)
+            #expect(row.replacements == [replacement])
+            #expect(try await store.dictationSummary(id: id)?.fieldGroupID == group)
+            #expect(try await store.readSamples(recordingID: recording) == sineSamples(32_000))
+            #expect(try await store.search(.dictation, query: "peregrine") == [id])
+            try await store.withDatabase { db throws -> Void in
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation_publication") == 0)
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM recording") == 1)
+            }
+            let journal = try #require(await store.dictationJournalDatabase)
+            try await journal.read { db throws -> Void in
+                for table in ["dictation", "recording", "dictation_replacement"] {
+                    #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") == 0)
+                }
+            }
+        }
+
+        @Test func retryAndDiscardPublishedSession() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            try await store.publishDictation(id: id)
+            try await store.publishDictation(id: id)
+            try await verify(store, recording: recording)
+            await #expect(throws: StoreError.invalidJournal) { try await beginJournal(store, id: session) }
+            for _ in 0..<2 {
+                await store.close()
+                try await store.openJournalFixture()
+                try await verify(store, recording: recording)
+            }
+            try await store.discardDictation(id: session)
+            await store.close()
+            try await store.openJournalFixture()
+            #expect(try await store.dictation(id: id) == nil)
+            #expect(try await store.search(.dictation, query: "peregrine").isEmpty)
+            await store.close()
+        }
+
+        @Test(arguments: [true, false])
+        func orphanReceiptNeverRepublishes(matching: Bool) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: "INSERT INTO dictation_publication VALUES (?, ?)",
+                    arguments: [id, matching ? recording : LocalStore.newID()])
+            }
+            await store.close()
+            for _ in 0..<2 {
+                if matching {
+                    try await store.openJournalFixture()
+                    #expect(try await store.dictation(id: id) == nil)
+                    #expect(try await store.search(.dictation, query: "peregrine").isEmpty)
+                    await store.close()
+                } else {
+                    await #expect(throws: StoreError.invalidJournal) { try await store.openJournalFixture() }
+                    #expect(
+                        FileManager.default.fileExists(
+                            atPath: fixture.root.appending(path: "Audio/\(recording).haloaudio").path))
+                }
+            }
+        }
+
+        @Test func finishedBeforeOutcomeAndWithoutAudio() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            _ = try await stage(store, samples: 0, settle: false)
+            try await store.publishDictation(id: id)
+            #expect(try await store.dictation(id: id) == nil)
+            await store.close()
+            try await store.openJournalFixture()
+            let row = try #require(try await store.dictation(id: id))
+            #expect(row.outcome == nil && row.recordingID == nil && row.cleanedText == "Siobhan peregrine")
+            await store.close()
+        }
+
+        @Test func upgradesTextOnlyJournalAndRetriesReceipt() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            _ = try await stage(store, samples: 0)
+            let journal = try #require(await store.dictationJournalDatabase)
+            try await journal.write { db in
+                try db.execute(
+                    sql: """
+                        DROP TRIGGER journal_recording_identity;
+                        ALTER TABLE dictation DROP COLUMN original_recording_id;
+                        PRAGMA user_version = 1;
+                        """)
+            }
+            await store.close()
+            await store.observePublication { if $0 == .afterCommit { throw StoreError.diskFull } }
+            await #expect(throws: StoreError.diskFull) { try await store.openJournalFixture() }
+            await store.observePublication(nil)
+            for _ in 0..<2 {
+                try await store.openJournalFixture()
+                let row = try #require(try await store.dictation(id: id))
+                #expect(row.recordingID == nil && row.outcome == .inserted && row.replacements == [replacement])
+                #expect(try await store.search(.dictation, query: "peregrine") == [id])
+                await store.close()
+            }
+        }
+
+        enum Tail: CaseIterable, Sendable { case unwritten, torn, corrupt }
+
+        @Test(arguments: Tail.allCases)
+        func interruptedAudio(tail: Tail) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.openJournalFixture()
+            try await beginJournal(store, id: session)
+            let journal = try #require(await store.dictationJournalDatabase)
+            let recording = try await journal.read {
+                try #require(try String.fetchOne($0, sql: "SELECT id FROM recording"))
+            }
+            let samples = sineSamples(tail == .unwritten ? 300 : 48_000)
+            try await appendInChunks(store, id: session, samples: samples)
+            await store.close()
+            let staging = fixture.root.appending(path: "Staging/\(recording).haloaudio")
+            let end = AudioFile.headerLength + AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
+            switch tail {
+            case .unwritten: break
+            case .torn: try truncateFile(staging, to: end + 300)
+            case .corrupt: try flipByte(staging, at: end + 62)
+            }
+            for _ in 0..<2 {
+                try await store.openJournalFixture()
+                let row = try await store.dictation(id: id)
+                switch tail {
+                case .unwritten: #expect(row == nil)
+                case .torn:
+                    #expect(row?.recovered == true && row?.state == .untranscribed)
+                    #expect(try await store.readSamples(recordingID: recording) == Array(samples.prefix(16_000)))
+                case .corrupt: #expect(row?.audioUnreadable == true)
+                }
+                await store.close()
+            }
+        }
+
+        @Test(arguments: LocalStore.PublicationStep.allCases)
+        func retryInterruptedTransfer(step: LocalStore.PublicationStep) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            try await store.setDictationOutcome(id: session, .inserted, fieldGroupID: group)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.setDictationOutcome(id: session, .inserted, fieldGroupID: UUID())
+            }
+            await store.observePublication { if $0 == step { throw StoreError.diskFull } }
+            await #expect(throws: StoreError.diskFull) { try await store.publishDictation(id: id) }
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.setDictationOutcome(id: session, .insertedUnverified)
+            }
+            await #expect(throws: StoreError.invalidJournal) { try await beginJournal(store, id: session) }
+            await store.observePublication(nil)
+            try await store.publishDictation(id: id)
+            try await verify(store, recording: recording)
+            await store.close()
+        }
+
+        @Test(arguments: [true, false])
+        func discardDuringCommit(failing: Bool) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let started = AsyncStream<Void>.makeStream()
+            let resume = DispatchSemaphore(value: 0)
+            defer { resume.signal() }
+            await store.observePublication { step in
+                guard step == .beforeCommit else { return }
+                started.continuation.yield()
+                guard resume.wait(timeout: .now() + 8) == .success else { throw StoreError.invalidJournal }
+                if failing { throw StoreError.diskFull }
+            }
+            let promotion = Task {
+                defer { started.continuation.finish() }
+                try await store.publishDictation(id: id)
+            }
+            var events = started.stream.makeAsyncIterator()
+            try #require(await events.next() != nil)
+            let discard = Task { try await store.discardDictation(id: session) }
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !(await store.hasQueuedStoreOperation("discardPublished")), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            try #require(await store.hasQueuedStoreOperation("discardPublished"))
+            let other = UUID()
+            try await beginJournal(store, id: other)
+            try await store.discardDictation(id: other)
+            resume.signal()
+            if failing {
+                await #expect(throws: StoreError.diskFull) { try await promotion.value }
+            } else {
+                try await promotion.value
+            }
+            try await discard.value
+            let path = fixture.root.appending(path: "Audio/\(recording).haloaudio")
+            #expect(!FileManager.default.fileExists(atPath: path.path))
+            await store.observePublication(nil)
+            await store.close()
+            try await store.openJournalFixture()
+            #expect(try await store.dictation(id: id) == nil)
+            #expect(try await store.search(.dictation, query: "peregrine").isEmpty)
+            await store.close()
+        }
+
+        private struct Child: Codable {
+            let root: URL
+            let database: Data
+            let audio: Data
+            let step: LocalStore.PublicationStep
+            let pid: pid_t
+        }
+
+        @Test(.enabled(if: ProcessInfo.processInfo.arguments.contains("--test-bundle-path"), "Requires SwiftPM child"))
+        func publicationSurvivesProcessDeath() async throws {
+            if ProcessInfo.processInfo.environment["HALO_PUBLICATION_CHILD"] == "1" {
+                let input = try JSONDecoder().decode(Child.self, from: FileHandle.standardInput.readDataToEndOfFile())
+                try #require(input.pid == getpid())
+                let keys = MemoryKeyStore()
+                try await keys.installRecoveredKeys(database: input.database, audio: input.audio)
+                let store = LocalStore(root: input.root, keys: keys)
+                await store.observePublication { step in
+                    if step == input.step { kill(getpid(), SIGKILL) }
+                }
+                try await store.openJournalFixture()
+                Issue.record("Did not reach publication boundary")
+                return
+            }
+            let arguments = ProcessInfo.processInfo.arguments
+            let index = try #require(arguments.firstIndex(of: "--test-bundle-path"))
+            let bundle = arguments[index + 1]
+            for step in LocalStore.PublicationStep.allCases {
+                let fixture = StoreFixture()
+                defer { fixture.remove() }
+                let store = fixture.store()
+                let recording = try await stage(store)
+                await store.close()
+                let keys = await fixture.keys.libraryKeys()
+                let child = Process()
+                child.executableURL = URL(filePath: arguments[0])
+                child.arguments = [
+                    "--test-bundle-path", bundle, "--filter", "publicationSurvivesProcessDeath", bundle,
+                    "--testing-library", "swift-testing",
+                ]
+                var environment = ProcessInfo.processInfo.environment
+                environment["HALO_PUBLICATION_CHILD"] = "1"
+                child.environment = environment
+                let pipe = Pipe()
+                child.standardInput = pipe
+                try child.run()
+                let input = Child(
+                    root: fixture.root, database: try #require(keys.database), audio: try #require(keys.audio),
+                    step: step, pid: child.processIdentifier)
+                try pipe.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(input))
+                try pipe.fileHandleForWriting.close()
+                child.waitUntilExit()
+                try #require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL)
+                for _ in 0..<2 {
+                    try await store.openJournalFixture()
+                    try await verify(store, recording: recording)
+                    await store.close()
+                }
+            }
+        }
+    }
+#endif

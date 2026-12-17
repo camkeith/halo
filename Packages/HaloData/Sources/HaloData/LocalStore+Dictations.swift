@@ -91,8 +91,42 @@ extension LocalStore {
 
     /// Closes the journal if open and deletes the dictation, its recording row and its file.
     public func discardDictation(id: UUID) async throws {
-        try await journalExclusive("discard", lendDuringPreflight: false) {
-            try await self.discardJournalNow(id: Self.key(id), database: self.dictationJournalDatabase)
+        let key = Self.key(id)
+        let needsPrimary = try await journalExclusive("discard", lendDuringPreflight: false) {
+            if let journal = self.dictationJournalDatabase {
+                if self.publishingDictations.contains(key) { return true }
+                let present = try await journal.read { db in
+                    try String.fetchOne(db, sql: "SELECT id FROM dictation WHERE id = ?", arguments: [key])
+                }
+                if present == nil { return true }
+            }
+            try await self.discardJournalNow(id: key, database: self.dictationJournalDatabase)
+            return false
+        }
+        // Never wait for a publisher while holding the journal FIFO.
+        if needsPrimary {
+            try await exclusive("discardPublished") {
+                guard let journal = self.dictationJournalDatabase else { throw StoreError.notOpen }
+                if self.publishingDictations.contains(key) {
+                    // A failed transfer can leave either or both copies. Retire the side copy first.
+                    let receipt = try await self.read { db in
+                        try String.fetchOne(
+                            db, sql: "SELECT recording_id FROM dictation_publication WHERE dictation_id = ?",
+                            arguments: [key])
+                    }
+                    if let receipt {
+                        let original = try await journal.read { db in
+                            try String.fetchOne(
+                                db, sql: "SELECT original_recording_id FROM dictation WHERE id = ?", arguments: [key])
+                        }
+                        guard original == nil || original == receipt else { throw StoreError.invalidJournal }
+                    }
+                    try await self.discardJournalNow(id: key, database: journal, unlink: receipt == nil)
+                    try await self.retirePublicationReceipt(id: key)
+                    self.publishingDictations.remove(key)
+                }
+                try await self.deleteDictationNow(id: key)
+            }
         }
     }
 
@@ -100,10 +134,25 @@ extension LocalStore {
     public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID? = nil) async throws {
         let key = Self.key(id)
         try await journalExclusive("outcome") {
-            try await self.journalWrite(database: self.dictationJournalDatabase, durable: false) { db in
+            guard !self.publishingDictations.contains(key) else { throw StoreError.invalidJournal }
+            let journal = self.dictationJournalDatabase
+            try await self.journalWrite(database: journal, durable: false) { db in
+                let group = outcome == .inserted ? fieldGroupID.map(Self.key) : nil
+                if journal != nil {
+                    guard
+                        let row = try Row.fetchOne(
+                            db, sql: "SELECT outcome, field_group_id FROM dictation WHERE id = ?", arguments: [key])
+                    else { throw StoreError.invalidJournal }
+                    if let prior: String = row["outcome"] {
+                        guard prior == outcome.rawValue, (row["field_group_id"] as String?) == group else {
+                            throw StoreError.invalidJournal
+                        }
+                        return
+                    }
+                }
                 try db.execute(
                     sql: "UPDATE dictation SET outcome = ?, field_group_id = ? WHERE id = ?",
-                    arguments: [outcome.rawValue, outcome == .inserted ? fieldGroupID.map(Self.key) : nil, key])
+                    arguments: [outcome.rawValue, group, key])
             }
         }
     }
@@ -685,7 +734,7 @@ extension LocalStore {
         }
     }
 
-    private func discardJournalNow(id: String, database: DictationJournalDatabase?) async throws {
+    private func discardJournalNow(id: String, database: DictationJournalDatabase?, unlink: Bool = true) async throws {
         guard let database else {
             try await deleteDictationNow(id: id)
             return
@@ -698,7 +747,7 @@ extension LocalStore {
             try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id])
             return recordingID
         }
-        if let recordingID {
+        if unlink, let recordingID {
             // A failed finish may have moved the file before its path update committed.
             try removeRelative("Staging/\(recordingID).haloaudio")
             try removeRelative("Audio/\(recordingID).haloaudio")
@@ -710,7 +759,15 @@ extension LocalStore {
         expiresAt: Date?, audioExpiresAt: Date?, timeZoneOffsetMinutes: Int
     ) async throws {
         guard let audioKey else { throw StoreError.notOpen }
-        guard openJournals[id] == nil else { throw StoreError.invalidJournal }
+        guard openJournals[id] == nil, !publishingDictations.contains(id) else { throw StoreError.invalidJournal }
+        if dictationJournalDatabase != nil {
+            // The journal FIFO protects the claim. A WAL reader can see prior publications
+            // without queueing behind an admitted Vault writer or staging a duplicate file.
+            let published = try await read { db in
+                try String.fetchOne(db, sql: "SELECT id FROM dictation WHERE id = ?", arguments: [id])
+            }
+            guard published == nil else { throw StoreError.invalidJournal }
+        }
         let recordingID = Self.newID()
         guard let recordingUUID = UUID(uuidString: recordingID) else { throw StoreError.fileSystem }
         var fileKey = try randomBytes(32)

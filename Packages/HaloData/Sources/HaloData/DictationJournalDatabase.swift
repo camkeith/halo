@@ -43,7 +43,10 @@ final class DictationJournalDatabase: Sendable {
                 switch try Int.fetchOne(db, sql: "PRAGMA user_version") {
                 case 0:
                     try db.execute(sql: Self.schema)
+                    fallthrough
                 case 1:
+                    try db.execute(sql: Self.recordingIdentity)
+                case 2:
                     break
                 default:
                     throw StoreError.invalidJournal
@@ -112,6 +115,19 @@ final class DictationJournalDatabase: Sendable {
         info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1 && info.st_uid == geteuid()
             && info.st_mode & 0o777 == 0o600
     }
+
+    // Keep the original ID after a no-audio finish removes the wrapped key and recording row.
+    private static let recordingIdentity = """
+        ALTER TABLE dictation ADD COLUMN original_recording_id TEXT;
+        UPDATE dictation SET original_recording_id = (SELECT id FROM recording WHERE subject_id = dictation.id);
+        -- v1 removed the original ID with the audio. Reserve a stable, non-UUID receipt for that session.
+        UPDATE dictation SET original_recording_id = 'text-only:' || id
+        WHERE state = 'done' AND original_recording_id IS NULL;
+        CREATE TRIGGER journal_recording_identity AFTER INSERT ON recording BEGIN
+          UPDATE dictation SET original_recording_id = NEW.id WHERE id = NEW.subject_id;
+        END;
+        PRAGMA user_version = 2;
+        """
 
     // Keep column names compatible with the journal writer and the exact-session record decoder.
     private static let schema = """

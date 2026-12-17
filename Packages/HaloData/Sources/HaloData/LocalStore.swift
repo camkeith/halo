@@ -230,6 +230,11 @@ public actor LocalStore {
     /// True while a close waits for those observations; no observation starts then.
     var closingPool = false
     // Until publication and startup reconciliation are available, only disposable fixtures opt in.
+    var publishingDictations = Set<String>()
+    #if DEBUG
+        private var independentJournalFixture = false
+        var publicationProbe: (@Sendable (PublicationStep) throws -> Void)?
+    #endif
     private(set) var dictationJournalDatabase: DictationJournalDatabase?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -402,6 +407,7 @@ public actor LocalStore {
         } catch {
             HaloLog.store.notice("dictation journal close deferred reason=fileSystem")
         }
+        publishingDictations.removeAll()
         dictationJournalDatabase = nil
         pool = nil
         vaultExportSession = UUID()
@@ -2086,6 +2092,12 @@ public actor LocalStore {
             try await requireFullTruncate()
             try await finishMeetingPurgesAfterTruncate()
         }
+        #if DEBUG
+            let journal =
+                independentJournalFixture
+                ? try DictationJournalDatabase(root: root, databaseKey: keyDB, lease: relocationWriterLease) : nil
+            if let journal { try await replayDictationJournal(journal) }
+        #endif
         try await repairRecordingPaths()
         if let keys {
             var secret = try RecoverySecret.random()
@@ -2127,6 +2139,9 @@ public actor LocalStore {
         HaloLog.store.notice("\(line, privacy: .public)")
         let vault = Self.fileVaultState()
         HaloLog.store.notice("filevault=\(vault, privacy: .public)")
+        #if DEBUG
+            dictationJournalDatabase = journal
+        #endif
         lastMeetingRecoveryBatch = meetingRecoveryBatch
         HaloLog.store.notice("meeting recovered count=\(self.lastMeetingRecoveryCount, privacy: .public)")
     }
@@ -2219,6 +2234,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let publication = try migrationSQL(name: "v28-dictation-publication")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
         let graphNoteWork = try migrationSQL(name: "v26-graph-note-work")
         let askRetrievalLineage = try migrationSQL(name: "v25-ask-retrieval-lineage")
@@ -2235,6 +2251,7 @@ public actor LocalStore {
         let blocks = try migrationSQL(name: "v14-meeting-notes")
         let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
+        let publicationDigest = SHA256.hash(data: Data(publication.utf8)).map { String(format: "%02x", $0) }.joined()
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2269,6 +2286,7 @@ public actor LocalStore {
         let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
+            publicationDigest == "bd22eaa25fb442fabfa37be9d3ee4dba81bb0f71135b429c2c154efa3bd94ead",
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
             v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest,
@@ -2436,6 +2454,9 @@ public actor LocalStore {
             migrator.registerMigration("v27-graph-meeting-work") { db in
                 try db.execute(sql: graphMeetingWork)
             }
+            migrator.registerMigration("v28-dictation-publication") { db in
+                try db.execute(sql: publication)
+            }
         }
         return migrator
     }
@@ -2589,17 +2610,28 @@ public actor LocalStore {
             vaultJournalProbe = operation
         }
 
-        /// Opt in before the first session. The journal remains its owner until a future publication step.
+        /// Explicit opt-in for reopening a disposable fixture before any audio maintenance.
+        func openJournalFixture() async throws {
+            guard keys is MemoryKeyStore, pool == nil, migrationTarget == nil, includesAsk else {
+                throw StoreError.invalidJournal
+            }
+            independentJournalFixture = true
+            try await open()
+        }
+
+        /// Opt in before the first session.
         func enableIndependentJournalForTesting() async throws {
             try await exclusive {
                 let path = self.root.appending(path: DictationJournalDatabase.filename).path
-                guard self.keys is MemoryKeyStore, let key = self.databaseKey, self.pool != nil,
+                guard self.keys is MemoryKeyStore, self.migrationTarget == nil, self.includesAsk,
+                    let key = self.databaseKey, self.pool != nil,
                     self.dictationJournalDatabase == nil, self.openJournals.isEmpty,
                     !self.fileManager.fileExists(atPath: path),
                     try await self.read({ db in try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation") }) == 0
                 else { throw StoreError.invalidJournal }
                 self.dictationJournalDatabase = try DictationJournalDatabase(
                     root: self.root, databaseKey: key, lease: self.relocationWriterLease)
+                self.independentJournalFixture = true
             }
         }
 
