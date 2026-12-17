@@ -929,6 +929,37 @@ struct GraphCanvasSurface: NSViewRepresentable {
     static func dismantleNSView(_ view: GraphCanvasView, coordinator: ()) { view.retire() }
 }
 
+nonisolated struct GraphFind: Equatable, Sendable {
+    let presentationID: UUID
+    let query: String
+
+    init(_ text: String, presentationID: UUID) {
+        self.presentationID = presentationID
+        query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @concurrent func matches(
+        in nodes: [GraphNodeSummary], admit: @MainActor @Sendable () async throws -> Void
+    ) async throws -> [GraphNodeSummary] {
+        guard !query.isEmpty else { return [] }
+        var matches = [GraphNodeSummary]()
+        for (index, node) in nodes.enumerated() {
+            if index.isMultiple(of: 128) {
+                try Task.checkCancellation()
+                try await admit()
+            }
+            if node.title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
+                matches.append(node)
+            }
+        }
+        return matches
+    }
+
+    func accepts(_ current: Self, isCurrent: Bool, hasPreview: Bool) -> Bool {
+        !query.isEmpty && self == current && isCurrent && !hasPreview
+    }
+}
+
 struct GraphBrowser: View {
     let result: GraphSectionModel.Content
     let model: GraphSectionModel
@@ -938,10 +969,70 @@ struct GraphBrowser: View {
     let preview: GraphTimeFilter?
     @Binding var showsCanvas: Bool
     @Binding var selectedID: String?
+    let hasPreview: () -> Bool
     let isCurrent: () -> Bool
     @State private var renderer: GraphCanvasRenderer?
     @State private var guarded = false
     @State private var unavailable = false
+
+    @State private var search = ""
+    @State private var found: (request: GraphFind, nodes: [GraphNodeSummary])?
+    @State private var findSelection: (id: String, action: UUID)?
+
+    private var request: GraphFind { GraphFind(search, presentationID: result.presentationID) }
+
+    private func accepts(_ candidate: GraphFind) -> Bool {
+        candidate.accepts(request, isCurrent: isCurrent(), hasPreview: hasPreview())
+    }
+
+    private var findBar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                TextField("Find in Graph", text: $search)
+                if !search.isEmpty {
+                    Button("Clear") { search = "" }
+                }
+            }
+            .padding(HaloTokens.Spacing.sm)
+            if let found, found.request == request {
+                if found.nodes.isEmpty {
+                    Text("No matching names").padding(HaloTokens.Spacing.sm)
+                } else {
+                    List(found.nodes, id: \.id) { node in
+                        Button {
+                            guard accepts(found.request) else { return }
+                            selectedID = node.id
+                            findSelection = (node.id, UUID())
+                            search = ""
+                        } label: {
+                            HStack {
+                                Text(node.title)
+                                Spacer()
+                                Text(node.kind.rawValue.capitalized)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(maxHeight: 160)
+                    .accessibilityLabel("Matching names")
+                }
+            }
+        }
+        // Keep committed matches mounted during previews so brushing never resizes the canvas.
+        .disabled(preview != nil)
+        .task(id: preview == nil ? request : nil) { [request, admission] in
+            guard accepts(request), found?.request != request else { return }
+            guard
+                let matches = try? await request.matches(
+                    in: result.nodes,
+                    admit: {
+                        try await admission?.wait()
+                    }), !Task.isCancelled, accepts(request)
+            else { return }
+            found = (request, matches)
+        }
+    }
 
     private func commitPin(_ node: String, _ position: SIMD2<Double>?) -> Bool {
         guard layout == .web, isCurrent(), preview == nil else { return false }
@@ -962,7 +1053,8 @@ struct GraphBrowser: View {
     }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if isCurrent() { findBar }
             if showsCanvas, let renderer, let admission {
                 ZStack(alignment: .topLeading) {
                     canvasSurface(renderer: renderer, admission: admission)
@@ -987,14 +1079,20 @@ struct GraphBrowser: View {
                             .foregroundStyle(HaloTokens.Color.ink2.color)
                             .padding(HaloTokens.Spacing.sm)
                     }
-                    List(result.nodes, id: \.id, selection: $selectedID) { node in
-                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                            Text(node.title).haloTextStyle(HaloTokens.Typography.body)
-                            Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
+                    ScrollViewReader { proxy in
+                        List(result.nodes, id: \.id, selection: $selectedID) { node in
+                            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                                Text(node.title).haloTextStyle(HaloTokens.Typography.body)
+                                Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
+                            }
+                            .tag(node.id)
                         }
-                        .tag(node.id)
+                        .accessibilityLabel("Graph as list")
+                        .onChange(of: findSelection?.action, initial: true) { _, _ in
+                            guard let id = findSelection?.id, id == selectedID else { return }
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
-                    .accessibilityLabel("Graph as list")
                 }
             }
         }

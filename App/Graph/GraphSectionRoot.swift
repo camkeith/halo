@@ -186,7 +186,8 @@ struct GraphSectionRoot: View {
                         layout: settings.layout,
                         preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
                         showsCanvas: $settings.showsCanvas,
-                        selectedID: $selectedID
+                        selectedID: $selectedID,
+                        hasPreview: { draft?.presentationID == result.presentationID }
                     ) {
                         settings.layoutID == layoutID && isCurrent(result.presentationID)
                     }
