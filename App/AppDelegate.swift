@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
     private var player: TranscriptPlayer?
+    private var meetingPlayback: MeetingPlaybackController?
     private var retry: DictationRetry?
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
@@ -257,6 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let history = DictationHistory(
                 settings: historySettings,
                 pausePlayback: { [weak self, weak player] in
+                    self?.meetingPlayback?.pause()
                     if let dictations = self?.dictations { dictations.captureWillStart() } else { player?.pause() }
                 })
             self.history = history
@@ -666,7 +668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startHistory(store)
         startPersonalization(store)
         historySettingsModel.store = store
-        startMeetings(store, root: StoreLocation.defaultRoot())
+        await startMeetings(store, root: StoreLocation.defaultRoot())
         await dictations?.attach(store)
         await calendarSection?.model.reloadHaloItems()
         startNotes(store)
@@ -886,7 +888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `.standard` client of the dictation hub, the Others track a process tap, and the call detector, the output
     /// route and the dictation signals feed it. Launch recovery then runs the waiting final passes. Runs once: a
     /// second open report (Try Again racing the launch open) starts nothing again.
-    private func startMeetings(_ store: LocalStore, root: URL) {
+    private func startMeetings(_ store: LocalStore, root: URL) async {
         guard meetings == nil, let dictation, let speechClient else { return }
         let hub = dictation.hub
         let controller = dictation.controller
@@ -907,6 +909,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
                 clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live))
         meetings = coordinator
+        let playback = MeetingPlaybackController()
+        meetingPlayback = playback
+        await store.setMeetingPlaybackInvalidationHandler { [weak playback] ids in playback?.invalidate(ids) }
+        playback.willPlay = { [weak self] in self?.player?.pause() }
+        playback.canPlay = { [weak coordinator, weak controller] in
+            if case .recording = coordinator?.activity { return false }
+            switch controller?.state {
+            case .listening, .paused, .finalizing, nil: return false
+            case .idle, .inserted, .failed: return true
+            }
+        }
+        player?.prepareToPlay = { [weak coordinator, weak playback] in
+            if case .recording = coordinator?.activity { return false }
+            playback?.pause()
+            return true
+        }
+        coordinator.willCapture = { [weak self, weak playback] in
+            playback?.pause()
+            self?.player?.pause()
+        }
         // The palette's Record Meeting shows the recorded chord once meetings exist.
         applyLibraryInputs()
         coordinator.activate()
@@ -923,7 +945,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             echoModel: { [weak self] in MeetingModelRows.echo(coordinator: self?.resourceCoordinator) },
             downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
-            onChanged: { [weak self] in Task { await self?.libraryModel.reload() } })
+            onChanged: { [weak self] in Task { await self?.libraryModel.reload() } },
+            playback: playback)
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
         // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
         coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }
@@ -1694,7 +1717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
                             player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
-                            notes: notes)
+                            notes: notes, meetingPlayback: self?.meetingPlayback)
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -1770,9 +1793,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
         alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, player: TranscriptPlayer?,
-        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil
+        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil, meetingPlayback: MeetingPlaybackController? = nil
     ) async {
         player?.resetSpeeds()
+        meetingPlayback?.resetSpeed()
         dictation.resetDictation()
         shortcuts()
         cleanup.resetCleanup()

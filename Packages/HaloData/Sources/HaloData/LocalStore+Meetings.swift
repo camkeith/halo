@@ -649,11 +649,17 @@ extension LocalStore {
     /// A visible meeting may still be recording or have lost its audio to retention.
     public func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot? {
         try await exclusive {
-            try await self.read { db in
-                guard let record = try Self.storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
-                return try MeetingPlaybackSnapshot(record: record, segments: Self.storedMeetingSegments(db, id: id))
-            }
+            try await self.read { db in try Self.storedMeetingPlaybackSnapshot(db, id: id) }
         }
+    }
+
+    public func observeMeetingPlayback(_ id: String) throws -> AsyncThrowingStream<MeetingPlaybackSnapshot?, Error> {
+        try observeLibrary { db in try Self.storedMeetingPlaybackSnapshot(db, id: id) }
+    }
+
+    private static func storedMeetingPlaybackSnapshot(_ db: Database, id: String) throws -> MeetingPlaybackSnapshot? {
+        guard let record = try storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
+        return try MeetingPlaybackSnapshot(record: record, segments: storedMeetingSegments(db, id: id))
     }
 
     private static func storedMeeting(_ db: Database, id: String) throws -> MeetingRecord? {

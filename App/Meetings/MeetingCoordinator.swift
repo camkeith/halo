@@ -151,6 +151,7 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored var onFirstUse: (@MainActor () -> Void)?
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
     @ObservationIgnored var onOpenSettings: (@MainActor () -> Void)?
+    @ObservationIgnored var willCapture: (@MainActor () -> Void)?
     @ObservationIgnored let postPass: MeetingPostPass
 
     @ObservationIgnored private let dependencies: Dependencies
@@ -298,6 +299,7 @@ enum MeetingStartSource: Sendable, Equatable {
     /// own stop's toast or its page (`resume(meetingID:)`).
     func resume() async {
         guard let live, live.paused else { return }
+        willCapture?()
         do {
             try live.recorder.resume()
         } catch {
@@ -617,6 +619,7 @@ enum MeetingStartSource: Sendable, Equatable {
                 candidateRunsOutput: { [weak self] in self?.candidateRunsOutput ?? false }),
             system: tap ? dependencies.makeSystemAudio() : nil)
         // Never two recordings at once; the start and resume guards keep this from happening.
+        if live == nil { willCapture?() }
         if live != nil || (try? recorder.start(mutingDictations: activeDictations)) == nil {
             HaloLog.app.notice("meeting state=notStarted")
             notify(.microphoneUnavailable)

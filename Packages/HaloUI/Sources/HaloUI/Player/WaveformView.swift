@@ -7,6 +7,7 @@ import QuartzCore
 /// played mask and the one draw-in.
 @MainActor public final class WaveformView: NSView {
     public static let contourHeight: CGFloat = 36
+    static let meetingLaneHeight: CGFloat = 24
     public static let rulerHeight: CGFloat = 16
     static let pointsPerColumn: CGFloat = 2
     static let bandHeight: CGFloat = 3
@@ -30,11 +31,16 @@ import QuartzCore
     private var loading = false
     private var engaged = false
     private var drewIn = false
+    private var meetingTracks = false
+    var contourHeight: CGFloat { meetingTracks ? 2 * Self.meetingLaneHeight : Self.contourHeight }
 
     let contentLayer = CALayer()
     let unplayedLayer = CAShapeLayer()
     let playedLayer = CAShapeLayer()
     let playedMask = CALayer()
+    let secondaryUnplayedLayer = CAShapeLayer()
+    let secondaryPlayedLayer = CAShapeLayer()
+    let secondaryPlayedMask = CALayer()
     let playheadLayer = CALayer()
     let hoverLayer = CALayer()
     let rulerLayer = CAShapeLayer()
@@ -54,7 +60,7 @@ import QuartzCore
     /// Tab reaches it only with keyboard navigation on, like a system slider, so a window never opens with its ring.
     public override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled && super.canBecomeKeyView }
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: Self.contourHeight + Self.rulerHeight)
+        NSSize(width: NSView.noIntrinsicMetric, height: contourHeight + Self.rulerHeight)
     }
 
     public override init(frame: NSRect) {
@@ -63,9 +69,14 @@ import QuartzCore
         layer?.masksToBounds = false
         playedLayer.mask = playedMask
         playedMask.backgroundColor = Self.maskColor
+        secondaryPlayedLayer.mask = secondaryPlayedMask
+        secondaryPlayedMask.backgroundColor = Self.maskColor
         playedBandLayer.mask = playedBandMask
         playedBandMask.backgroundColor = Self.maskColor
-        for sublayer in [centerline, unplayedLayer, playedLayer, rulerLayer, bandLayer, playedBandLayer, marksLayer] {
+        for sublayer in [
+            centerline, unplayedLayer, playedLayer, secondaryUnplayedLayer, secondaryPlayedLayer,
+            rulerLayer, bandLayer, playedBandLayer, marksLayer,
+        ] {
             contentLayer.addSublayer(sublayer)
         }
         layer?.addSublayer(contentLayer)
@@ -85,9 +96,22 @@ import QuartzCore
     // MARK: State
 
     func update(state: TranscriptPlayerState) {
-        duration = max(state.duration, 0)
-        loading = state.availability == .loading
-        let geometryChanged = state.version != version || state.segments != segments || state.marks != marks
+        let nextDuration = max(state.duration, 0)
+        let nextLoading = state.availability == .loading
+        let changedMode = meetingTracks != state.meetingTracks
+        let geometryChanged =
+            duration != nextDuration || loading != nextLoading || changedMode
+            || state.version != version || state.segments != segments || state.marks != marks
+        duration = nextDuration
+        loading = nextLoading
+        meetingTracks = state.meetingTracks
+        if changedMode {
+            invalidateIntrinsicContentSize()
+            setAccessibilityHelp(
+                meetingTracks
+                    ? "Adjust to move through both meeting tracks."
+                    : "Adjust to move through the recording.")
+        }
         segments = state.segments
         marks = state.marks
         let engagedChanged = state.isEngaged != engaged
@@ -118,10 +142,13 @@ import QuartzCore
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         contentLayer.frame = bounds
-        for sublayer in [unplayedLayer, playedLayer, rulerLayer, bandLayer, playedBandLayer, marksLayer] {
+        for sublayer in [
+            unplayedLayer, playedLayer, secondaryUnplayedLayer, secondaryPlayedLayer, rulerLayer,
+            bandLayer, playedBandLayer, marksLayer,
+        ] {
             sublayer.frame = bounds
         }
-        centerline.frame = CGRect(x: 0, y: Self.contourHeight / 2 - 0.5, width: bounds.width, height: 1)
+        centerline.frame = CGRect(x: 0, y: contourHeight / 2 - 0.5, width: bounds.width, height: 1)
         if bounds.width != drawnWidth { redraw() }
         layoutPlayhead()
         CATransaction.commit()
@@ -139,10 +166,23 @@ import QuartzCore
         guard width > 0 else { return }
         let columns = max(1, Int(width / Self.pointsPerColumn))
         let levels = loading ? [] : (source?.waveformLevels(columns: columns) ?? [])
-        centerline.isHidden = !levels.isEmpty || !loading
-        let path = Self.contour(levels: levels, width: width, height: Self.contourHeight)
+        centerline.isHidden = meetingTracks || !levels.isEmpty || !loading
+        let height = meetingTracks ? Self.meetingLaneHeight : contourHeight
+        let path = Self.contour(levels: meetingTracks && levels.isEmpty ? [0] : levels, width: width, height: height)
         unplayedLayer.path = path
         playedLayer.path = path
+        if meetingTracks {
+            let secondary = loading ? [] : (source?.secondaryWaveformLevels(columns: columns) ?? [])
+            let lower = CGMutablePath()
+            lower.addPath(
+                Self.contour(levels: secondary.isEmpty ? [0] : secondary, width: width, height: height),
+                transform: CGAffineTransform(translationX: 0, y: height))
+            secondaryUnplayedLayer.path = lower
+            secondaryPlayedLayer.path = lower
+        } else {
+            secondaryUnplayedLayer.path = nil
+            secondaryPlayedLayer.path = nil
+        }
         drawRuler(width: width)
         if !levels.isEmpty, !drewIn {
             drewIn = true
@@ -182,7 +222,7 @@ import QuartzCore
     private func drawRuler(width: CGFloat) {
         for label in labelLayers { label.removeFromSuperlayer() }
         labelLayers = []
-        let top = Self.contourHeight + 1
+        let top = contourHeight + 1
         let ticks = path(width: width)
         rulerLayer.path = ticks
         let ticksSource = duration > 0 ? (source?.rulerTicks(width: Double(width)) ?? []) : []
@@ -207,7 +247,7 @@ import QuartzCore
                 let x0 = CGFloat(segment.start / duration) * width + (index == 0 ? 0 : Self.bandGap / 2)
                 let x1 = CGFloat(segment.end / duration) * width - (index == segments.count - 1 ? 0 : Self.bandGap / 2)
                 let height = index == hoveredSegment ? Self.hoveredBandHeight : Self.bandHeight
-                let rect = CGRect(x: x0, y: Self.contourHeight + 1, width: max(x1 - x0, 1), height: height)
+                let rect = CGRect(x: x0, y: contourHeight + 1, width: max(x1 - x0, 1), height: height)
                 bands.addRoundedRect(in: rect, cornerWidth: height / 2, cornerHeight: height / 2)
             }
         }
@@ -217,7 +257,7 @@ import QuartzCore
         if duration > 0 {
             for mark in marks {
                 let x = CGFloat(mark.time / duration) * width
-                markPath.addRect(CGRect(x: x - 0.5, y: Self.contourHeight - 5, width: 1, height: 6))
+                markPath.addRect(CGRect(x: x - 0.5, y: contourHeight - 5, width: 1, height: 6))
             }
         }
         marksLayer.path = markPath
@@ -226,7 +266,7 @@ import QuartzCore
     /// The ruler's tick marks and, without chapters, its 1 pt baseline.
     private func path(width: CGFloat) -> CGPath {
         let path = CGMutablePath()
-        let top = Self.contourHeight + 1
+        let top = contourHeight + 1
         if segments.isEmpty { path.addRect(CGRect(x: 0, y: top, width: width, height: 1)) }
         guard duration > 0 else { return path }
         for tick in source?.rulerTicks(width: Double(width)) ?? [] {
@@ -240,8 +280,9 @@ import QuartzCore
         let x = duration > 0 ? CGFloat(position / duration) * bounds.width : 0
         let tinted = engaged
         playedMask.frame = CGRect(x: 0, y: 0, width: tinted ? x : 0, height: bounds.height)
+        secondaryPlayedMask.frame = playedMask.frame
         playedBandMask.frame = playedMask.frame
-        playheadLayer.frame = CGRect(x: x - 0.75, y: -2, width: 1.5, height: Self.contourHeight + 4)
+        playheadLayer.frame = CGRect(x: x - 0.75, y: -2, width: 1.5, height: contourHeight + 4)
         playheadLayer.isHidden = duration <= 0 || loading
     }
 
@@ -257,12 +298,17 @@ import QuartzCore
         if animated, !engaged { fadePlayedOut() }
         layoutPlayhead()
         CATransaction.commit()
-        if animated, engaged { playedLayer.add(fade, forKey: "engage") }
+        if animated, engaged {
+            playedLayer.add(fade, forKey: "engage")
+            if meetingTracks { secondaryPlayedLayer.add(fade, forKey: "engage") }
+        }
     }
 
     /// Copies of the played contour and band, as masked now, that fade to nothing and go away (end of playback).
     private func fadePlayedOut() {
-        for (played, mask) in [(playedLayer, playedMask), (playedBandLayer, playedBandMask)] {
+        for (played, mask) in [
+            (playedLayer, playedMask), (secondaryPlayedLayer, secondaryPlayedMask), (playedBandLayer, playedBandMask),
+        ] {
             guard let path = played.path, !path.isEmpty, mask.frame.width > 0 else { continue }
             let copy = CAShapeLayer()
             copy.name = Self.fadingName
@@ -318,6 +364,8 @@ import QuartzCore
         effectiveAppearance.performAsCurrentDrawingAppearance {
             unplayedLayer.fillColor = HaloTokens.Color.ink3.nsColor.cgColor
             playedLayer.fillColor = HaloTokens.Color.ink.nsColor.cgColor
+            secondaryUnplayedLayer.fillColor = HaloTokens.Color.ink3.nsColor.cgColor
+            secondaryPlayedLayer.fillColor = HaloTokens.Color.ink2.nsColor.cgColor
             playheadLayer.backgroundColor = HaloTokens.Color.ink.nsColor.cgColor
             hoverLayer.backgroundColor = HaloTokens.Color.border.nsColor.cgColor
             rulerLayer.fillColor = HaloTokens.Color.border.nsColor.cgColor
@@ -348,7 +396,7 @@ import QuartzCore
 
     /// The chapter under `point`, when the pointer is on the chapter bar.
     func segment(at point: CGPoint) -> Int? {
-        guard !segments.isEmpty, point.y >= Self.contourHeight - 2, point.y <= Self.contourHeight + 8 else {
+        guard !segments.isEmpty, point.y >= contourHeight - 2, point.y <= contourHeight + 8 else {
             return nil
         }
         let time = seconds(atX: point.x)
@@ -395,7 +443,7 @@ import QuartzCore
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        hoverLayer.frame = CGRect(x: point.x - 0.5, y: 0, width: 1, height: Self.contourHeight)
+        hoverLayer.frame = CGRect(x: point.x - 0.5, y: 0, width: 1, height: contourHeight)
         hoverLayer.isHidden = false
         CATransaction.commit()
         let (text, isChapter) = hoverText(at: point)
@@ -493,7 +541,7 @@ import QuartzCore
                     + "\(PlayerTime.elapsed(segment.start)) to \(PlayerTime.elapsed(segment.end))")
             let x0 = CGFloat(segment.start / duration) * bounds.width
             let x1 = CGFloat(segment.end / duration) * bounds.width
-            let local = CGRect(x: x0, y: Self.contourHeight, width: x1 - x0, height: 6)
+            let local = CGRect(x: x0, y: contourHeight, width: x1 - x0, height: 6)
             if let window { element.setAccessibilityFrame(window.convertToScreen(convert(local, to: nil))) }
             children.append(element)
         }
@@ -503,7 +551,7 @@ import QuartzCore
             element.setAccessibilityParent(self)
             element.setAccessibilityLabel(mark.accessibilityLabel)
             let x = CGFloat(mark.time / duration) * bounds.width
-            let local = CGRect(x: x - 4, y: Self.contourHeight - 6, width: 8, height: 8)
+            let local = CGRect(x: x - 4, y: contourHeight - 6, width: 8, height: 8)
             if let window { element.setAccessibilityFrame(window.convertToScreen(convert(local, to: nil))) }
             children.append(element)
         }

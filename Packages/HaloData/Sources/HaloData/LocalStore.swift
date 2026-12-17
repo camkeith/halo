@@ -224,8 +224,8 @@ public actor LocalStore {
         if !ids.isEmpty { await handler(ids) }
     }
 
-    /// The Ask observations started on `pool`, which a close stops first (issue #220).
-    let askObservations = AskObservations()
+    /// The store observations started on `pool`, which a close stops first (issue #220).
+    let libraryObservations = StoreObservations()
     /// True while a close waits for those observations; no observation starts then.
     var closingPool = false
     private var databaseKey: Data?
@@ -347,17 +347,17 @@ public actor LocalStore {
         }
     }
 
-    /// Stops the Ask observations and waits for their queued reads, then closes the library (issue #220).
+    /// Stops the store observations and waits for their queued reads, then closes the library (issue #220).
     private func closeStorageAfterObservations() async {
         closingPool = true
         if pool != nil { await meetingPlaybackInvalidation?(nil) }
-        await stopAskObservations()
+        await stopLibraryObservations()
         closeStorage()
     }
 
     private func closeStorage() {
         // Async callers stopped the observations and waited first. The isolated deinit cannot wait, so stop any left.
-        _ = askObservations.stopAll()
+        _ = libraryObservations.stopAll()
         // An open journal stays `recording` on disk; the next open recovers it.
         for key in Array(openJournals.keys) {
             closeJournal(key)

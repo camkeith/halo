@@ -423,18 +423,18 @@ extension LocalStore {
     /// Observe whether the sources held by a running reply still exist, including the initial snapshot.
     public func observeAskSources(_ sources: [AskSourceRecord]) throws -> AsyncThrowingStream<[AskSourceRecord], Error>
     {
-        try observeAsk { db in try sources.map { try AskStore.checkedSource(db, $0) } }
+        try observeLibrary { db in try sources.map { try AskStore.checkedSource(db, $0) } }
     }
 
     public func observeErasedAskMeetingReplies() throws -> AsyncThrowingStream<Set<String>, Error> {
-        try observeAsk { db in
+        try observeLibrary { db in
             try String.fetchSet(db, sql: "SELECT id FROM ask_reply WHERE meeting_inputs_erased = 1")
         }
     }
 
     /// Read the thread and its source cards from the same snapshot, then follow committed changes.
     public func observeAskConversation(id: String) throws -> AsyncThrowingStream<AskConversationSnapshot?, Error> {
-        try observeAsk { db in
+        try observeLibrary { db in
             guard let thread = try AskStore.thread(db, id: id) else { return nil }
             let blobs = try Row.fetchAll(
                 db,
@@ -462,11 +462,11 @@ extension LocalStore {
         }
     }
 
-    private func observeAsk<Value: Equatable & Sendable>(
+    func observeLibrary<Value: Equatable & Sendable>(
         _ fetch: @escaping @Sendable (Database) throws -> Value
     ) throws -> AsyncThrowingStream<Value, Error> {
         guard let pool, !closingPool else { throw StoreError.notOpen }
-        let observations = askObservations
+        let observations = libraryObservations
         return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { sink in
             let observation = ValueObservation.tracking(fetch).removeDuplicates().start(
                 in: pool, scheduling: .task,
@@ -477,12 +477,12 @@ extension LocalStore {
         }
     }
 
-    /// Stops every Ask observation before the pool closes (issue #220), and ends each stream with `notOpen`.
+    /// Stops every store observation before the pool closes (issue #220), and ends each stream with `notOpen`.
     /// GRDB queues an observation's first reader request on the reader pool's serial queue, and a cancelled
     /// observation still opens a reader when that request runs. One more request on the same queue waits for every
     /// request before it, so after this returns no observation opens a reader or reaches the writer.
-    func stopAskObservations() async {
-        let started = askObservations.stopAll()
+    func stopLibraryObservations() async {
+        let started = libraryObservations.stopAll()
         guard let pool, started else { return }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             pool.asyncRead { _ in done.resume() }
@@ -491,7 +491,7 @@ extension LocalStore {
 
     /// Recall only sent user text from kept conversations. Prefer this chat before deduplicating messages.
     public func observeAskHistory(chatID: String?) throws -> AsyncThrowingStream<[AskHistory.Entry], Error> {
-        try observeAsk { db in
+        try observeLibrary { db in
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -1447,7 +1447,7 @@ enum AskStore {
 }
 
 /// The Ask observations a store started, kept until their streams end so closing the store can stop them first.
-final class AskObservations: Sendable {
+final class StoreObservations: Sendable {
     private struct Live: Sendable {
         let cancellable: AnyDatabaseCancellable
         let end: @Sendable () -> Void

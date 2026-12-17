@@ -95,13 +95,14 @@ public struct TranscriptPlayerState: Equatable, Sendable {
     public var seeks: Int
     public var segments: [PlayerSegment]
     public var marks: [PlayerMark]
+    public var meetingTracks: Bool
 
     public init(
         id: String, availability: Availability = .ready, duration: Double, isPlaying: Bool = false,
         isEngaged: Bool = false, speedNotch: Int = 2, speedLabels: [String] = PlayerSpeeds.labels,
         speedValues: [String] = PlayerSpeeds.values, version: Int = 0, timed: Bool = false,
         playLabel: String = "Play dictation", pauseLabel: String = "Pause dictation", armedFromWord: Bool = false,
-        seeks: Int = 0, segments: [PlayerSegment] = [], marks: [PlayerMark] = []
+        seeks: Int = 0, segments: [PlayerSegment] = [], marks: [PlayerMark] = [], meetingTracks: Bool = false
     ) {
         self.id = id
         self.availability = availability
@@ -119,6 +120,7 @@ public struct TranscriptPlayerState: Equatable, Sendable {
         self.seeks = seeks
         self.segments = segments
         self.marks = marks
+        self.meetingTracks = meetingTracks
     }
 
     public var speedLabel: String { speedLabels.indices.contains(speedNotch) ? speedLabels[speedNotch] : "1\u{00D7}" }
@@ -209,6 +211,7 @@ public struct TranscriptPlayerActions: Sendable {
     var playbackPosition: Double { get }
     /// One height from 0 to 1 per column of the contour.
     func waveformLevels(columns: Int) -> [Double]
+    func secondaryWaveformLevels(columns: Int) -> [Double]
     func rulerTicks(width: Double) -> [PlayerTick]
     /// Up to six words spoken at `seconds`, for the hover read-out; empty when untimed.
     func spokenWords(near seconds: Double) -> [String]
@@ -218,4 +221,8 @@ public struct TranscriptPlayerActions: Sendable {
     func wordStart(at location: Int) -> Double?
     /// The start of the next (`forward`) or previous timed word from `seconds`; nil when untimed or past the ends.
     func wordStart(from seconds: Double, forward: Bool) -> Double?
+}
+
+extension TranscriptPlaybackSource {
+    public func secondaryWaveformLevels(columns: Int) -> [Double] { [] }
 }
