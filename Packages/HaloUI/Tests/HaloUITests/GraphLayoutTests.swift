@@ -4,6 +4,42 @@ import Testing
 @testable import HaloUI
 
 struct GraphLayoutTests {
+    @Test func progressPreservesWarmStartPinsAndSettledResult() async throws {
+        actor Frames {
+            var values: [[String: SIMD2<Double>]] = []
+            func append(_ points: [String: SIMD2<Double>]) { values.append(points) }
+        }
+        let nodes = [GraphLayout.Node(id: "b"), .init(id: "a", webPin: SIMD2(12, 37)), .init(id: "c")]
+        let links = [GraphLayout.Link("a", "b")]
+        let warm = ["a": SIMD2<Double>(1, 2), "b": SIMD2(100, 100)]
+        let baseline = try await GraphLayout.solve(nodes: nodes, links: links, mode: .web, warm: warm)
+        let first = Frames()
+        let second = Frames()
+        let settled = try await GraphLayout.solve(
+            nodes: nodes, links: links, mode: .web, warm: warm, onProgress: { await first.append($0) })
+        _ = try await GraphLayout.solve(
+            nodes: nodes.reversed(), links: links, mode: .web, warm: warm, onProgress: { await second.append($0) })
+        let frames = await first.values
+        #expect(await second.values == frames)
+        try #require(frames.count == 2)
+        #expect(frames[0]["b"] == warm["b"])
+        #expect(frames[1]["b"] != frames[0]["b"])
+        #expect(frames.allSatisfy { $0["a"] == SIMD2(12, 37) && $0.count == nodes.count })
+        #expect(settled == baseline)
+    }
+
+    @Test func cancellationDuringSeedStopsBeforeImprovement() async {
+        let task = Task {
+            try await GraphLayout.solve(
+                nodes: [.init(id: "a"), .init(id: "b")], links: [], mode: .web,
+                onProgress: { _ in
+                    #expect(!Task.isCancelled)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                })
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func admissionCanInterruptAnOngoingSolve() async {
         actor Admission {
             var checks = 0

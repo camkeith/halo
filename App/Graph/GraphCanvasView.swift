@@ -61,6 +61,21 @@ nonisolated struct GraphCamera: Sendable, Equatable {
         return next
     }
 
+    func refitted(from old: GraphFit, to new: GraphFit, in size: CGSize) -> Self {
+        guard self != GraphCamera(), old.scale > 0, new.scale > 0 else { return self }
+        var next = self
+        next.zoom = min(8, max(0.5, zoom * old.scale / new.scale))
+        let ratio = next.zoom * new.scale / (zoom * old.scale)
+        let shift = (new.center - old.center) * (next.zoom * new.scale)
+        next.offset = CGPoint(
+            x: offset.x * ratio + shift.x / size.width,
+            y: offset.y * ratio + shift.y / size.height)
+        next.revealedExtent = CGPoint(
+            x: max(revealedExtent.x, abs(next.offset.x) / next.zoom),
+            y: max(revealedExtent.y, abs(next.offset.y) / next.zoom))
+        return next
+    }
+
     func scaled(by factor: CGFloat, at anchor: CGPoint, in size: CGSize) -> Self {
         guard factor.isFinite, factor > 0, anchor.x.isFinite, anchor.y.isFinite else { return self }
         var next = self
@@ -70,6 +85,26 @@ nonisolated struct GraphCamera: Sendable, Equatable {
             by: CGPoint(
                 x: (anchor.x - size.width * (0.5 + offset.x)) * ratio,
                 y: (anchor.y - size.height * (0.5 + offset.y)) * ratio), in: size)
+    }
+}
+
+nonisolated struct GraphFit {
+    let center: SIMD2<Double>
+    let scale: Double
+
+    init(_ points: [SIMD2<Double>], size: CGSize) {
+        guard var low = points.first else {
+            center = .zero
+            scale = 0
+            return
+        }
+        var high = low
+        for point in points {
+            low = SIMD2(min(low.x, point.x), min(low.y, point.y))
+            high = SIMD2(max(high.x, point.x), max(high.y, point.y))
+        }
+        center = (high + low) / 2
+        scale = max(0, min((size.width - 32) / max(1, high.x - low.x), (size.height - 32) / max(1, high.y - low.y)))
     }
 }
 
@@ -100,19 +135,9 @@ nonisolated struct GraphCanvasViewport: Sendable {
     ) {
         self.camera = camera
         self.size = size
-        guard var low = points.first else {
-            pointsPerUnit = 0
-            centers = []
-            visibleRanks = []
-            return
-        }
-        var high = low
-        for point in points {
-            low = SIMD2(min(low.x, point.x), min(low.y, point.y))
-            high = SIMD2(max(high.x, point.x), max(high.y, point.y))
-        }
-        let center = (high + low) / 2
-        let scale = max(0, min((size.width - 32) / max(1, high.x - low.x), (size.height - 32) / max(1, high.y - low.y)))
+        let fit = GraphFit(points, size: size)
+        let center = fit.center
+        let scale = fit.scale
         pointsPerUnit = scale * camera.zoom
         let positions = points.enumerated().map { index, point in
             let p = ((overrides[index] ?? point) - center) * scale
@@ -245,7 +270,16 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let highlight: UInt32
     }
 
-    let scene: GraphCanvasScene
+    private(set) var scene: GraphCanvasScene
+
+    // Only frames from the same browser's immutable snapshot share indexed GPU resources.
+    func replacingGeometry(_ frame: GraphCanvasScene) -> Self {
+        precondition(frame.presentationID == scene.presentationID)
+        var copy = self
+        copy.scene = frame
+        return copy
+    }
+
     fileprivate let snapshot: GraphSnapshot
     private let pipelines: Pipelines
     // Metal reads this copy for the lifetime of the scene. No CPU mapping or subsequent writes are exposed.
@@ -408,8 +442,61 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 }
 
+@MainActor final class GraphPresentation {
+    weak var view: GraphCanvasView?
+    private var receipt: AsyncStream<Void>.Continuation?
+
+    func waitForFrame() async throws {
+        try Task.checkCancellation()
+        if view?.hasCurrentFrame == true { return }
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        receipt?.finish()
+        receipt = continuation
+        for await _ in stream {
+            try Task.checkCancellation()
+            return
+        }
+        throw CancellationError()
+    }
+
+    func presented() {
+        receipt?.yield(())
+        cancel()
+    }
+
+    func cancel() {
+        receipt?.finish()
+        receipt = nil
+    }
+}
+
 @MainActor final class GraphCanvasView: NSView {
-    private let renderer: GraphCanvasRenderer
+    private var renderer: GraphCanvasRenderer
+    var presentation: GraphPresentation?
+    fileprivate var pausedChanged: ((Bool) -> Void)?
+    fileprivate var hasCurrentFrame: Bool {
+        visible && preview == nil && viewport != nil && presentedRevision == revision
+    }
+
+    func replaceGeometry(_ candidate: GraphCanvasRenderer) throws {
+        guard visible, surface != nil, dragStart == nil, admission.allowed, isCurrent(), !hasPreview(),
+            preview == nil, candidate.scene.presentationID == renderer.scene.presentationID
+        else { throw CancellationError() }
+        if camera != GraphCamera() {
+            let size = bounds.size
+            camera = camera.refitted(
+                from: GraphFit(renderer.scene.positions, size: size),
+                to: GraphFit(candidate.scene.positions, size: size), in: size)
+        }
+        renderer = candidate
+        movedPositions.removeAll()
+        viewport = nil
+        atlas = nil
+        presentedLabels = 0
+        hover = nil
+        invalidateFrame()
+    }
+
     private let admission: GraphCanvasAdmission
     private let isCurrent: () -> Bool
     private let select: (String) -> Void
@@ -488,6 +575,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     override var isFlipped: Bool { true }
 
     func retire() {
+        if presentation?.view === self {
+            presentation?.cancel()
+            presentation?.view = nil
+        }
+        pauseReport?.cancel()
+        pausedChanged = nil
         cancelPresentationRetry()
         pending?.cancel()
         pending = nil
@@ -563,7 +656,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     private var elements: [Int: GraphNodeElement] = [:]
     private var focusedIndex: Int?
-    fileprivate var selectionIndex: Int?
+    private(set) var selectionIndex: Int?
 
     private var interactive: Bool {
         surface != nil && visible && preview == nil && viewport?.size == bounds.size && isCurrent()
@@ -841,6 +934,23 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         dragNode = nil
         tentative = nil
         dragging = false
+        reportPause()
+    }
+
+    private var reportedPause = false
+    private var pauseReport: Task<Void, Never>?
+
+    private func reportPause() {
+        guard pausedChanged != nil else { return }
+        let paused = !visible || dragStart != nil
+        guard paused != reportedPause else { return }
+        reportedPause = paused
+        if paused { presentation?.cancel() }
+        pauseReport?.cancel()
+        pauseReport = Task { @MainActor [weak self] in
+            guard !Task.isCancelled, let self, surface != nil else { return }
+            pausedChanged?(paused)
+        }
     }
 
     private func position(_ index: Int, at point: CGPoint) -> SIMD2<Double>? {
@@ -861,6 +971,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         dragStart = point
+        reportPause()
         dragNode = commitWebPin == nil ? nil : viewport?.hit(at: point)
         dragCamera = camera
     }
@@ -966,6 +1077,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     @objc private func invalidateFrame() {
+        reportPause()
         clearEdge()
         revision += 1
         retriesLeft = 4
@@ -1018,6 +1130,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                         viewport = hitMap
                         if sequence == submittedFrames {
                             presentedRevision = version
+                            if preview == nil, !hasPreview() { presentation?.presented() }
                             cancelPresentationRetry()
                         }
                         presentedFrames += 1
@@ -1089,6 +1202,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 }
 
 struct GraphCanvasSurface: NSViewRepresentable {
+    let presentation: GraphPresentation
+    let pausedChanged: (Bool) -> Void
     let renderer: GraphCanvasRenderer
     let admission: GraphCanvasAdmission
     let isCurrent: () -> Bool
@@ -1103,9 +1218,13 @@ struct GraphCanvasSurface: NSViewRepresentable {
     var clearHighlight: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> GraphCanvasView {
-        GraphCanvasView(
+        let view = GraphCanvasView(
             renderer: renderer, admission: admission, isCurrent: isCurrent, select: { selectedID = $0 }, failed: failed,
             commitWebPin: commitWebPin, pinnedIDs: pinnedIDs)
+        presentation.view = view
+        view.presentation = presentation
+        view.pausedChanged = pausedChanged
+        return view
     }
 
     func updateNSView(_ view: GraphCanvasView, context: Context) {
@@ -1165,7 +1284,25 @@ struct GraphBrowser: View {
     @Binding var selectedID: String?
     let hasPreview: () -> Bool
     let isCurrent: () -> Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var renderer: GraphCanvasRenderer?
+    @State private var presentation = GraphPresentation()
+    @State private var paused = false
+    @State private var generation = 0
+    @State private var settled = false
+
+    private struct Request: Equatable {
+        let active: Bool
+        let reduced: Bool
+        let generation: Int
+    }
+
+    private var solveRequest: Request {
+        Request(
+            active: showsCanvas && !guarded && !paused && preview == nil && isCurrent(),
+            reduced: reduceMotion, generation: generation)
+    }
+
     @State private var guarded = false
     @State private var unavailable = false
 
@@ -1256,7 +1393,11 @@ struct GraphBrowser: View {
 
     private func commitPin(_ node: String, _ position: SIMD2<Double>?) -> Bool {
         guard layout == .web, isCurrent(), preview == nil else { return false }
-        return model.commitWebPin(node: node, position: position, presentationID: result.presentationID)
+        guard model.commitWebPin(node: node, position: position, presentationID: result.presentationID) else {
+            return false
+        }
+        if !settled { generation += 1 }
+        return true
     }
 
     private func canvasSurface(renderer: GraphCanvasRenderer, admission: GraphCanvasAdmission) -> GraphCanvasSurface {
@@ -1269,6 +1410,13 @@ struct GraphBrowser: View {
         let pinnedIDs: Set<String> = layout == .web ? Set(model.webPins.keys) : []
         let revealAction = findSelection.flatMap { $0.id == selectedID ? $0.action : nil }
         return GraphCanvasSurface(
+            presentation: presentation,
+            pausedChanged: { value in
+                guard !settled else { return }
+                paused = value
+                // A brief pause can cancel the drawable wait before SwiftUI observes the pause.
+                generation += 1
+            },
             renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
             selectedID: $selectedID, failed: fallback, hasPreview: hasPreview,
             commitWebPin: onPin, pinnedIDs: pinnedIDs,
@@ -1276,9 +1424,10 @@ struct GraphBrowser: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let request = solveRequest
+        return VStack(spacing: 0) {
             if isCurrent() { findBar }
-            if showsCanvas, let renderer, let admission {
+            if showsCanvas, settled || !reduceMotion, let renderer, let admission {
                 ZStack(alignment: .topLeading) {
                     canvasSurface(renderer: renderer, admission: admission)
                         .accessibilityHidden(preview != nil)
@@ -1337,27 +1486,81 @@ struct GraphBrowser: View {
             guarded = admission.resources.isGuardHeld
             for await held in changes { guarded = held }
         }
-        .task(id: showsCanvas && !guarded && preview == nil) {
-            guard showsCanvas, !guarded, preview == nil, renderer == nil, let admission else { return }
-            unavailable = false
-            do {
-                try await admission.wait()
-                let scene = try await GraphCanvasScene.build(
-                    snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                    layout: layout, previous: layout == .strata ? model.previous : nil, webPins: model.webPins,
-                    wait: admission.layoutWait)
-                try await admission.wait()
-                let prepared = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)
-                guard !Task.isCancelled, isCurrent() else { return }
-                model.remember(scene)
-                renderer = prepared
-            } catch {
-                if !Task.isCancelled && isCurrent() { fallback() }
+        .onChange(of: showsCanvas && !reduceMotion) { _, visible in
+            if !visible {
+                paused = false
+                if !settled { renderer = nil }
+                generation += 1
             }
+        }
+        .task(id: request) { await solve(request) }
+    }
+
+    private func solve(_ request: Request) async {
+        guard request.active, !settled, let admission else { return }
+        unavailable = false
+        let pins = model.webPins
+        let previous = layout == .strata ? model.previous : nil
+        let progress: (@Sendable (GraphCanvasScene) async throws -> Void)?
+        if !request.reduced, renderer == nil, previous == nil {
+            progress = { frame in
+                try await publish(frame, request: request, admission: admission, final: false)
+            }
+        } else {
+            progress = nil
+        }
+        do {
+            try await admission.wait()
+            if renderer != nil, !request.reduced {
+                try await presentation.waitForFrame()
+                try await admission.wait()
+            }
+            guard request == solveRequest, isCurrent(), !hasPreview() else { return }
+            let scene = try await GraphCanvasScene.build(
+                snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
+                layout: layout, previous: previous, webPins: pins, onProgress: progress,
+                wait: admission.layoutWait)
+            try await publish(scene, request: request, admission: admission, final: true)
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled, request == solveRequest, isCurrent(), !hasPreview() { fallback() }
+        }
+    }
+
+    private func publish(
+        _ scene: GraphCanvasScene, request: Request, admission: GraphCanvasAdmission, final: Bool
+    ) async throws {
+        try await admission.wait()
+        guard request == solveRequest, isCurrent(), !hasPreview() else { throw CancellationError() }
+        let candidate: GraphCanvasRenderer
+        if let renderer {
+            candidate = renderer.replacingGeometry(scene)
+        } else {
+            candidate = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)
+        }
+        try await admission.wait()
+        guard !Task.isCancelled, request == solveRequest, isCurrent(), !hasPreview(),
+            scene.presentationID == result.presentationID, final || !request.reduced
+        else { throw CancellationError() }
+        if renderer != nil {
+            guard let view = presentation.view else { throw CancellationError() }
+            try view.replaceGeometry(candidate)
+        }
+        renderer = candidate
+        if final {
+            model.remember(scene)
+            settled = true
+        } else {
+            try await presentation.waitForFrame()
+            try await admission.wait()
+            guard request == solveRequest, isCurrent(), !hasPreview() else { throw CancellationError() }
         }
     }
 
     private func fallback() {
+        paused = false
+        settled = false
         renderer = nil
         unavailable = true
         showsCanvas = false

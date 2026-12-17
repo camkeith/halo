@@ -32,6 +32,23 @@ import Testing
         #expect(degenerate == nil)
     }
 
+    @Test func geometryReplacementPreservesAdjustedWorldAnchorAndLeavesFitAutomatic() {
+        let size = CGSize(width: 432, height: 332)
+        let old: [SIMD2<Double>] = [.zero, SIMD2(-2, -1), SIMD2(2, 1)]
+        let new: [SIMD2<Double>] = [.zero, SIMD2(-2, -3), SIMD2(4, 1)]
+        let before = GraphFit(old, size: size)
+        let after = GraphFit(new, size: size)
+        let fit = GraphCamera()
+        #expect(fit.refitted(from: before, to: after, in: size) == fit)
+        let camera = fit.scaled(by: 2, at: CGPoint(x: 180, y: 180), in: size)
+        let adjusted = camera.refitted(from: before, to: after, in: size)
+        let seed = GraphCanvasViewport(points: old, size: size, camera: camera)
+        let settled = GraphCanvasViewport(points: new, size: size, camera: adjusted)
+        #expect(abs(seed.pointsPerUnit - settled.pointsPerUnit) < 0.001)
+        #expect(abs(seed.point(at: 0).x - settled.point(at: 0).x) < 0.001)
+        #expect(abs(seed.point(at: 0).y - settled.point(at: 0).y) < 0.001)
+    }
+
     @Test func cameraAnchorsZoomClampsMotionAndRanksOnlyVisibleNodes() {
         let size = CGSize(width: 400, height: 300)
         let points: [SIMD2<Double>] = [SIMD2(-1, 0), SIMD2(1, 0), SIMD2(0, 0)]
@@ -101,7 +118,11 @@ import Testing
             snapshot: snapshot, calendar: .current, presentationID: UUID(), layout: web ? .web : .strata)
         try #require(scene.edges.count == 1)
 
-        let renderer = try await GraphCanvasRenderer(scene: scene, snapshot: snapshot)
+        let seed = GraphCanvasScene(
+            presentationID: scene.presentationID, nodes: scene.nodes, positions: Array(scene.positions.reversed()),
+            edges: scene.edges)
+        let renderer = try await GraphCanvasRenderer(scene: seed, snapshot: snapshot)
+        let settledRenderer = renderer.replacingGeometry(scene)
         let clock = TestClock()
         let gate = NotesWorkGate(clock: clock)
         let session = UUID()
@@ -124,6 +145,9 @@ import Testing
             isCurrent: { current }, select: { chosen = $0 },
             failed: { Issue.record("The Graph canvas failed to draw") }, commitWebPin: web ? pin : nil,
             pinnedIDs: web ? [scene.nodes[renderer.ranked[1]].id] : [])
+        let presentation = GraphPresentation()
+        view.presentation = presentation
+        presentation.view = view
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 380), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
@@ -141,18 +165,34 @@ import Testing
         #expect(surface.superlayer === view.layer)
         try await Task.sleep(for: .milliseconds(100))
         #expect(view.submittedFrames == 0)
+        #expect(throws: CancellationError.self) { try view.replaceGeometry(settledRenderer) }
 
+        let receipt = Task { try await presentation.waitForFrame() }
+        defer { receipt.cancel() }
         gate.settled(session)
         try await waitUntil { clock.sleepers == 1 }
         clock.advance(by: .seconds(1))
         try await waitUntil { view.submittedFrames > 0 }
         try #require(view.submittedFrames > 0)
         try await waitUntil(timeout: .seconds(10)) { view.presentedFrames > 0 && view.viewport != nil }
+        try await receipt.value
+        let first = view.presentedFrames
+        let seedPoint = try #require(view.viewport?.point(at: 0))
+        view.update(selectedID: scene.nodes[0].id)
+        current = false
+        #expect(throws: CancellationError.self) { try view.replaceGeometry(settledRenderer) }
+        current = true
+        try view.replaceGeometry(settledRenderer)
+        #expect(view.viewport == nil)
+        #expect(view.surface === surface)
+        #expect(view.selectionIndex == 0)
+        view.update(selectedID: nil)
+        try await waitUntil(timeout: .seconds(10)) { view.presentedFrames > first && view.viewport != nil }
         #expect(surface.superlayer === view.layer)
-        if let viewport = view.viewport {
-            #expect(viewport.hit(at: viewport.point(at: 0)) == 0)
-        }
         let viewport = try #require(view.viewport)
+        #expect(viewport.point(at: 0) != seedPoint)
+        #expect(viewport.hit(at: seedPoint) == 1)
+        #expect(viewport.hit(at: viewport.point(at: 0)) == 0)
         let edge = scene.edges[0]
         let sourcePoint = viewport.point(at: edge.source)
         let targetPoint = viewport.point(at: edge.target)

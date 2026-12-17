@@ -33,6 +33,7 @@ nonisolated struct GraphCanvasScene: Sendable {
     @concurrent static func build(
         snapshot: GraphSnapshot, calendar: Calendar, presentationID: UUID, layout: Layout = .strata,
         previous: Strata? = nil, webPins: [String: SIMD2<Double>] = [:],
+        onProgress: (@Sendable (GraphCanvasScene) async throws -> Void)? = nil,
         wait: @escaping @Sendable () async throws -> Void = {}
     ) async throws -> Self {
         try await checkpoint(wait)
@@ -41,6 +42,16 @@ nonisolated struct GraphCanvasScene: Sendable {
         for (index, edge) in snapshot.edges.enumerated() {
             if index.isMultiple(of: 1024) { try await checkpoint(wait) }
             links.append(GraphLayout.Link(snapshot.nodes[edge.source].id, snapshot.nodes[edge.target].id))
+        }
+        let progress: GraphLayout.Progress?
+        if let onProgress {
+            progress = { points in
+                let frame = try await scene(
+                    snapshot: snapshot, presentationID: presentationID, solved: points, strata: nil, wait: wait)
+                try await onProgress(frame)
+            }
+        } else {
+            progress = nil
         }
         let strata: Strata?
         let solved: [String: SIMD2<Double>]
@@ -53,13 +64,23 @@ nonisolated struct GraphCanvasScene: Sendable {
                 if index.isMultiple(of: 256) { try await checkpoint(wait) }
                 nodes.append(GraphLayout.Node(id: node.id, webPin: webPins[node.id]))
             }
-            solved = try await GraphLayout.solve(nodes: nodes, links: links, mode: .web, wait: wait)
+            solved = try await GraphLayout.solve(
+                nodes: nodes, links: links, mode: .web, onProgress: progress, wait: wait)
         case .strata:
             let result = try await solveStrata(
-                snapshot: snapshot, calendar: calendar, links: links, previous: previous, wait: wait)
+                snapshot: snapshot, calendar: calendar, links: links, previous: previous, onProgress: progress,
+                wait: wait)
             strata = result
             solved = result.points
         }
+        return try await scene(
+            snapshot: snapshot, presentationID: presentationID, solved: solved, strata: strata, wait: wait)
+    }
+
+    private static func scene(
+        snapshot: GraphSnapshot, presentationID: UUID, solved: [String: SIMD2<Double>], strata: Strata?,
+        wait: @Sendable () async throws -> Void
+    ) async throws -> Self {
         var positions: [SIMD2<Double>] = []
         positions.reserveCapacity(snapshot.nodes.count)
         for (index, node) in snapshot.nodes.enumerated() {
@@ -83,6 +104,7 @@ nonisolated struct GraphCanvasScene: Sendable {
 
     private static func solveStrata(
         snapshot: GraphSnapshot, calendar: Calendar, links: [GraphLayout.Link], previous: Strata?,
+        onProgress: GraphLayout.Progress?,
         wait: @escaping @Sendable () async throws -> Void
     ) async throws -> Strata {
         let end: Date? =
@@ -137,7 +159,8 @@ nonisolated struct GraphCanvasScene: Sendable {
                 solved = previous.points
             }
         } else {
-            solved = try await GraphLayout.solve(nodes: nodes, links: links, mode: .strata(rows: rows), wait: wait)
+            solved = try await GraphLayout.solve(
+                nodes: nodes, links: links, mode: .strata(rows: rows), onProgress: onProgress, wait: wait)
         }
         return Strata(pairs: pairs, bands: bands, points: solved)
     }

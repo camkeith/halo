@@ -88,39 +88,54 @@ public enum GraphLayout {
         return SettlePlan(activeIDs: active, tickLimit: 60)
     }
 
+    public typealias Progress = @Sendable ([String: SIMD2<Double>]) async throws -> Void
+
     @concurrent public static func solve(
         nodes: [Node], links: [Link], mode: Mode, seed: UInt64 = 0,
         warm: [String: SIMD2<Double>] = [:], plan: SettlePlan? = nil,
+        onProgress: Progress? = nil,
         wait: @escaping @Sendable () async throws -> Void = {}
     ) async throws -> [String: SIMD2<Double>] {
         try await checkpoint(wait)
         // Inputs have stable, unique projection IDs; sort before all force reductions.
         let ordered = nodes.sorted { $0.id < $1.id }
         try await checkpoint(wait)
-        let indices = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.id, $0.offset) })
         let undatedRow: Double
         switch mode {
         case .web: undatedRow = 0
         case .strata(let rows): undatedRow = Double(rows.values.max() ?? -1) + 1
         }
         try await checkpoint(wait)
-        let bodies = ordered.map {
-            Body(node: $0, mode: mode, undatedRow: undatedRow, warm: warm[$0.id], seed: seed, plan: plan)
+        var bodies: [Body] = []
+        var points: [SIMD2<Double>] = []
+        var indices: [String: Int] = [:]
+        bodies.reserveCapacity(ordered.count)
+        points.reserveCapacity(ordered.count)
+        indices.reserveCapacity(ordered.count)
+        for (index, node) in ordered.enumerated() {
+            if index.isMultiple(of: 1024) { try await checkpoint(wait) }
+            let body = Body(node: node, mode: mode, undatedRow: undatedRow, warm: warm[node.id], seed: seed, plan: plan)
+            bodies.append(body)
+            points.append(body.point)
+            indices[node.id] = index
+        }
+        if let onProgress, !points.isEmpty {
+            try await onProgress(positions(ordered, points, wait: wait))
         }
         try await checkpoint(wait)
-        let pairs = Set(
-            links.compactMap { link -> SIMD2<Int>? in
-                guard let a = indices[link.source], let b = indices[link.target], a != b else { return nil }
-                return SIMD2(a, b)
-            }
-        ).sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+        var uniquePairs = Set<SIMD2<Int>>()
+        for (index, link) in links.enumerated() {
+            if index.isMultiple(of: 1024) { try await checkpoint(wait) }
+            guard let a = indices[link.source], let b = indices[link.target], a != b else { continue }
+            uniquePairs.insert(SIMD2(a, b))
+        }
+        let pairs = uniquePairs.sorted { ($0.x, $0.y) < ($1.x, $1.y) }
         try await checkpoint(wait)
-        var points = bodies.map(\.point)
         var velocities = points.map { _ in SIMD2<Double>.zero }
         var alpha = 1.0
         let budget = plan?.tickLimit ?? 60
         if !points.isEmpty, bodies.contains(where: \.moves) {
-            for _ in 0..<budget {
+            for tick in 0..<budget {
                 try await checkpoint(wait)
                 alpha *= 1 - 0.0228
                 let tree = try await GraphForceTree.build(points, wait: wait)
@@ -146,10 +161,26 @@ public enum GraphLayout {
                     points[i] += velocities[i]
                     if let rowY = bodies[i].rowY { points[i].y = rowY }
                 }
+                if tick == 3, let onProgress {
+                    try await onProgress(positions(ordered, points, wait: wait))
+                    try await checkpoint(wait)
+                }
             }
         }
+        return try await positions(ordered, points, wait: wait)
+    }
+
+    private static func positions(
+        _ ordered: [Node], _ points: [SIMD2<Double>], wait: @Sendable () async throws -> Void
+    ) async throws -> [String: SIMD2<Double>] {
+        var result: [String: SIMD2<Double>] = [:]
+        result.reserveCapacity(ordered.count)
+        for (index, node) in ordered.enumerated() {
+            if index.isMultiple(of: 1024) { try await checkpoint(wait) }
+            result[node.id] = points[index]
+        }
         try await checkpoint(wait)
-        return Dictionary(uniqueKeysWithValues: zip(ordered.lazy.map(\.id), points))
+        return result
     }
 
     private struct Body {

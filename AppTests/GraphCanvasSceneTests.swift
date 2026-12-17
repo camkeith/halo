@@ -7,6 +7,11 @@ import Testing
 @testable import Halo
 
 @Suite @MainActor struct GraphCanvasSceneTests {
+    private actor Frames {
+        var values: [GraphCanvasScene] = []
+        func append(_ scene: GraphCanvasScene) { values.append(scene) }
+    }
+
     @Test func layoutSwitchRetiresEvenAnEarlierVisitToTheSameLayout() {
         let settings = GraphWindowSettings()
         let instant = Date(timeIntervalSince1970: 1_800_000_000)
@@ -47,8 +52,13 @@ import Testing
 
         let first = try #require(web.nodes.first)
         let pin = SIMD2<Double>(-23, 37)
+        let webFrames = Frames()
         let pinned = try await GraphCanvasScene.build(
-            snapshot: snapshot, calendar: .current, presentationID: id, layout: .web, webPins: [first.id: pin])
+            snapshot: snapshot, calendar: .current, presentationID: id, layout: .web, webPins: [first.id: pin],
+            onProgress: { await webFrames.append($0) })
+        let provisional = await webFrames.values
+        #expect(provisional.count == 2)
+        #expect(provisional.allSatisfy { $0.positions.first == pin && $0.strata == nil })
         #expect(pinned.positions.first == pin)
         let stillStrata = try await GraphCanvasScene.build(
             snapshot: snapshot, calendar: .current, presentationID: id, webPins: [first.id: pin])
@@ -74,7 +84,19 @@ import Testing
         let graph = GraphStore(store: store)
         let snapshot = try await graph.load(scope: scope, time: .asOf(cutoff))
         let id = UUID()
-        let scene = try await GraphCanvasScene.build(snapshot: snapshot, calendar: calendar, presentationID: id)
+        let frames = Frames()
+        let scene = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: calendar, presentationID: id, onProgress: { await frames.append($0) })
+        let provisional = await frames.values
+        #expect(provisional.count == 2)
+        #expect(scene.strata != nil)
+        for frame in provisional {
+            #expect(frame.strata == nil)
+            #expect(frame.presentationID == id)
+            #expect(frame.nodes == snapshot.nodes)
+            #expect(frame.edges.map(\.id) == snapshot.edges.map(\.id))
+            #expect(frame.positions.map(\.y) == scene.positions.map(\.y))
+        }
         #expect(scene.presentationID == id)
         #expect(scene.nodes == snapshot.nodes)
         #expect(scene.nodes.count == 3)
@@ -211,7 +233,8 @@ import Testing
         let after = try await graph.load(scope: scope, time: .asOf(edit.addingTimeInterval(1)))
         let old = try await GraphCanvasScene.build(snapshot: before, calendar: .current, presentationID: UUID())
         let scene = try await GraphCanvasScene.build(
-            snapshot: after, calendar: .current, presentationID: UUID(), previous: old.strata)
+            snapshot: after, calendar: .current, presentationID: UUID(), previous: old.strata,
+            onProgress: { _ in Issue.record("Warm Strata should only return a settled scene") })
         let original = Dictionary(uniqueKeysWithValues: zip(old.nodes.map(\.title), old.positions))
         let points = Dictionary(uniqueKeysWithValues: zip(scene.nodes.map(\.title), scene.positions))
         #expect(original.count == 5)
