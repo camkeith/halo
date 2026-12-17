@@ -97,6 +97,8 @@ import HaloPlatform
     }
 
     #if DEBUG
+        var onFixtureWorkReleased: (() -> Void)?
+
         func endFixture() {
             holdOver?.cancel()
             guardState = DictationGuard()
@@ -108,6 +110,9 @@ import HaloPlatform
         holdOver = nil
         guard !hasOpenSession else { return }
         workAdmission.setSessionHeld(false)
+        #if DEBUG
+            if !isHeld { onFixtureWorkReleased?() }
+        #endif
         inputDrained()
     }
 

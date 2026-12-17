@@ -41,6 +41,30 @@
             }
         }
 
+        @Test func vaultTrialKeepsGuardedStepsAndSeparatesWorkAfterRelease() {
+            let start = ContinuousClock.now
+            let meter = VaultG0Meter(start: start)
+            let plan = G0Plan(
+                fixtures: ["/tmp/g0/3s.wav"], pairs: 1, load: "vault-pack", gapMilliseconds: 1500,
+                output: "/tmp/g0/out.jsonl")
+            // These completions can reach the meter after the release callback.
+            meter.workReleased(at: start + .milliseconds(1350))
+            for (from, to) in [(90, 110), (101, 105), (1349, 1360), (1350, 1360), (1361, 1380)] {
+                meter.record(.step(start: start + .milliseconds(from), end: start + .milliseconds(to), cpuMs: 1))
+            }
+            for stamp in [90, 101, 1349, 1350, 1360] {
+                meter.record(.exchange(at: start + .milliseconds(stamp)))
+            }
+
+            let measured = meter.trial(
+                plan: plan, mode: .fresh, trial: G0Trial(pair: 0, underLoad: true, fixture: 0), session: UUID(),
+                keyDown: 100, settled: 350, outcome: "inserted", insertionMs: 200)
+            #expect(measured.steps.map(\.startMs) == [90, 101, 1349])
+            #expect(measured.steps.map(\.endMs) == [110, 105, 1360])
+            #expect(measured.exchangeMs == [90, 101, 1349])
+            #expect(meter.resumedSteps() == 2)
+        }
+
         @Test func decodesThePlan() throws {
             let plan = try G0Plan.read(Data(Self.planJSON.utf8))
             #expect(

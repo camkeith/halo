@@ -188,9 +188,11 @@
                 }
             }
             controller.onBackgroundInputDrained = { [gate = load.gate] in gate.inputDrained() }
+            load.gate.onFixtureWorkReleased = { [weak self] in self?.vaultMeter?.workReleased(at: .now) }
             controller.startListening()
             defer {
                 controller.stopListening()
+                load.gate.onFixtureWorkReleased = nil
                 vaultMeter = nil
             }
             var signals = controller.signals().makeAsyncIterator()
@@ -231,6 +233,11 @@
                     outcome: outcome, insertionMs: pulse.insertionMs)
                 try output.write(contentsOf: Data(G0Line.encode(result).utf8))
                 try output.synchronize()
+                let resumed = meter.resumedSteps()
+                if resumed > 0 {
+                    let line = "g0 vault resumed pair=\(trial.pair) steps=\(resumed)\n"
+                    try FileHandle.standardOutput.write(contentsOf: Data(line.utf8))
+                }
                 if let transition = guardTransition, transition.session == pulse.session,
                     result.steps.contains(where: { $0.startMs >= result.keyDownMs })
                 {

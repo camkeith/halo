@@ -17,6 +17,7 @@
             var steps: [G0Line.VaultStep] = []
             var counters: [(VaultWorkCounter, Int, Double)] = []
             var exchanges: [Double] = []
+            var releasedMs: Double?
             var cleanupMs: [UUID: Int] = [:]
             var writerChecks = 0
             var writerWaits: [WriterWait] = []
@@ -68,6 +69,19 @@
             state.withLock { $0.cleanupMs[session] = milliseconds }
         }
 
+        func workReleased(at time: ContinuousClock.Instant) {
+            state.withLock { state in
+                if state.releasedMs == nil { state.releasedMs = milliseconds(at: time) }
+            }
+        }
+
+        func resumedSteps() -> Int {
+            state.withLock { state in
+                guard let released = state.releasedMs else { return 0 }
+                return state.steps.count { $0.startMs >= released }
+            }
+        }
+
         func trial(
             plan: G0Plan, mode: G0VaultMode, trial: G0Trial, session: UUID, keyDown: Double, settled: Double,
             outcome: String, insertionMs: Int?
@@ -79,6 +93,9 @@
                 for (counter, amount, at) in state.counters where at < keyDown {
                     if let prior = work[counter.rawValue] { work[counter.rawValue] = prior + amount }
                 }
+                // An installed export can finish verification when the guard reopens.
+                // Keep every earlier start and its full duration in the measured trial.
+                let released = state.releasedMs ?? .infinity
                 return G0Line.VaultTrial(
                     runID: plan.runID ?? "", pair: trial.pair,
                     condition: trial.underLoad ? plan.load : "idle",
@@ -87,8 +104,8 @@
                     endToInsertMs: insertionMs, cleanupMs: state.cleanupMs[session],
                     writerChecks: state.writerChecks, writerWaits: state.writerWaits.count,
                     keyDownMs: keyDown, settledMs: settled,
-                    steps: state.steps.sorted { $0.startMs < $1.startMs }, work: work,
-                    exchangeMs: state.exchanges)
+                    steps: state.steps.filter { $0.startMs < released }.sorted { $0.startMs < $1.startMs }, work: work,
+                    exchangeMs: state.exchanges.filter { $0 < released })
             }
         }
     }
