@@ -2,7 +2,8 @@
 
 ## 1. Reconstruct the research harness independently
 
-- [ ] 1.1 Reconstruct the fixed world, generator, questions and grading in `Evals/brain/` from the design and published benchmark. Document reconstruction differences. Regenerate Corpus S twice in clean directories and compare bytes and hashes. Assert the base inventory, 60 additional linked notes, planted changes, recurring meetings, ≥150 paired questions, valid evidence IDs, all eleven strata and strict required/stale-answer fixtures.
+- [x] 1.1 Reconstruct the fixed world, generator, questions and grading in `Evals/brain/` from the design and published benchmark. Document reconstruction differences. Regenerate Corpus S twice in clean directories and compare bytes and hashes. Assert the base inventory, 60 additional linked notes, planted changes, recurring meetings, ≥150 paired questions, valid evidence IDs, all eleven strata and strict required/stale-answer fixtures.
+  - Verified with `cd Evals/brain && python3 -B -m unittest -v`. Two fresh generations matched committed fixture bytes and SHA-256 values, with 154 sources and 151 questions across eleven strata.
 - [ ] 1.2 Add an offline `make brain-check` with deterministic paired statistics and G1–G3 boundary cases. Reject duplicate/missing pairs and skipped strata. Check tied, all-win, stale-answer and one-stratum regression fixtures against independent hand calculations. Document seeds, model controls and aggregate reports.
 - [ ] 1.3 Build a synthetic-only CI entry point and workflow lint guard. Prove direct, aliased and parameterized real-corpus attempts fail before data access. Wire an explicit local-only Corpus R target with encrypted questions and per-question results. Test against a temporary encrypted store and scan logs and artifacts for planted private markers.
 
