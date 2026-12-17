@@ -176,6 +176,86 @@ import Testing
         }
     }
 
+    #if DEBUG
+        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        func admittedNoteWriterBlocksTheCurrentJournal(afterUpdates: Bool) async throws {
+            try await withIndexedStore { store, _ in
+                let time = Date()
+                try await store.beginVaultImport(sourceID: "batch", at: time)
+                let note = entry("held-note", body: "Held note transaction")
+                let pause = VaultNoteWriterBarrier()
+                let importing = Task {
+                    defer { pause.started.continuation.finish() }
+                    try await LocalStore.$vaultNoteTransactionProbe.withValue({ db in
+                        try #require(db.isInsideTransaction)
+                        if afterUpdates {
+                            db.add(transactionObserver: VaultNoteCommitObserver(pause: pause), extent: .nextTransaction)
+                        } else {
+                            try pause.hold()
+                        }
+                    }) {
+                        try await store.importVaultNote(note, at: time)
+                    }
+                }
+                defer { pause.resume.signal() }
+                var events = pause.started.stream.makeAsyncIterator()
+                try #require(await events.next() != nil)
+                #expect(store.isInWriteTransaction == !afterUpdates)
+
+                let dictation = UUID()
+                let transcript = "Durable journal after the writer releases"
+                let frame = Array(repeating: Float(0.25), count: 16_000)
+                let beginWaits = Mutex<[LocalStore.VaultJournalWait]>([])
+                await store.observeVaultJournal { stage, wait in
+                    if String(describing: stage) == "begin", let wait {
+                        beginWaits.withLock { $0.append(wait) }
+                    }
+                }
+                let recording = Task {
+                    try await beginJournal(store, id: dictation, at: time)
+                    try await store.appendJournal(id: dictation, samples: frame)
+                    try await store.appendJournal(id: dictation, samples: frame)
+                    try await store.finishDictationJournal(id: dictation, text: textFields(transcript))
+                    try await store.setDictationOutcome(id: dictation, .inserted)
+                }
+                let deadline = ContinuousClock.now + .seconds(3)
+                while !(await store.hasQueuedStoreOperation("begin")), ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(1))
+                }
+                #expect(await store.hasQueuedStoreOperation("begin"))
+                let id = LocalStore.key(dictation)
+                let beforeRelease = try await store.read { db in
+                    try Int.fetchOne(
+                        db, sql: "SELECT count(*) FROM dictation WHERE id = ?", arguments: [id])
+                }
+                #expect(beforeRelease == 0)
+
+                pause.resume.signal()
+                try await importing.value
+                try await recording.value
+                await store.observeVaultJournal(nil)
+                let waits = beginWaits.withLock { $0 }
+                try #require(waits.count == 1)
+                guard case .storeGate(let owner, let phase, let runningWrite, _, let admission) = waits[0] else {
+                    Issue.record("Expected a wait for the admitted Vault note writer")
+                    return
+                }
+                #expect(String(describing: owner) == "importVaultNote(_:attachments:at:canPublish:waitForWork:)")
+                #expect(phase.map { String(describing: $0) } == "databaseWrite")
+                #expect(runningWrite == !afterUpdates)
+                #expect(admission > .zero)
+
+                #expect(try await store.noteBody(id: note.noteID) == note.body)
+                let record = try #require(try await store.dictation(id: id))
+                #expect(record.state == .done)
+                #expect(record.rawText == transcript)
+                #expect(record.outcome == .inserted)
+                let recordingID = try #require(record.recordingID)
+                #expect(try await store.readSamples(recordingID: recordingID) == frame + frame)
+            }
+        }
+    #endif
+
     @Test func aDifferentSourceCannotSatisfyThePendingID() async throws {
         try await withIndexedStore { store, _ in
             try await store.beginVaultImport(sourceID: "batch", at: Date())
@@ -315,3 +395,29 @@ private final class PausedVaultNoteIndex: NoteIndexing {
         return indexer.index(title: title, body: body)
     }
 }
+
+#if DEBUG
+    private final class VaultNoteWriterBarrier: Sendable {
+        let started = AsyncStream<Void>.makeStream()
+        let resume = DispatchSemaphore(value: 0)
+
+        func hold() throws {
+            started.continuation.yield()
+            guard resume.wait(timeout: .now() + 5) == .success else { throw StoreError.fileSystem }
+        }
+    }
+
+    private final class VaultNoteCommitObserver: TransactionObserver {
+        let pause: VaultNoteWriterBarrier
+
+        init(pause: VaultNoteWriterBarrier) {
+            self.pause = pause
+        }
+
+        func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { false }
+        func databaseDidChange(with event: DatabaseEvent) {}
+        func databaseWillCommit() throws { try pause.hold() }
+        func databaseDidCommit(_ db: Database) {}
+        func databaseDidRollback(_ db: Database) {}
+    }
+#endif

@@ -178,6 +178,10 @@ extension LocalStore {
         }
     }
 
+    #if DEBUG
+        @TaskLocal static var vaultNoteTransactionProbe: (@Sendable (Database) throws -> Void)?
+    #endif
+
     /// One cancellation boundary per entry. A retry with the same review skips committed members.
     public func importVaultNote(
         _ note: VaultImportNote, attachments: [VaultImportAttachment] = [], at time: Date,
@@ -264,7 +268,13 @@ extension LocalStore {
                 #if DEBUG
                     self.vaultPublicationPhase = "databaseWrite"
                 #endif
+                #if DEBUG
+                    let transactionProbe = Self.vaultNoteTransactionProbe
+                #endif
                 try await self.writeNote { [preparedLinks] db in
+                    #if DEBUG
+                        try transactionProbe?(db)
+                    #endif
                     guard try note.missingFiles(db, files: files) == missing,
                         try note.pendingLinkVersions(db) == versions
                     else { throw StoreError.conflict }

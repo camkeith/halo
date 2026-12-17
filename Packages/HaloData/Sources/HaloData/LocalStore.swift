@@ -2579,6 +2579,10 @@ public actor LocalStore {
         ) {
             vaultJournalProbe = operation
         }
+
+        func hasQueuedStoreOperation(_ owner: StaticString) -> Bool {
+            operationWaiters.contains { String(describing: $0.0) == String(describing: owner) }
+        }
     #endif
 
     /// Preflight and file publication lend the dictation journal its own FIFO lane. Closing, sweeping,

@@ -2,7 +2,8 @@
 
 ## 1. Prove independent journal durability
 
-- [ ] 1.1 Add a deterministic test seam in real Vault note publication after primary write ownership. Hold it in the active transaction and separately after updates but before commit. Verify the unmodified store cannot durably finish begin, two frame appends, finish and outcome before release. Use bounded barriers and always release the writer on failure.
+- [x] 1.1 Add a deterministic test seam in real Vault note publication after primary write ownership. Hold it in the active transaction and separately after updates but before commit. Verify the unmodified store cannot durably finish begin, two frame appends, finish and outcome before release. Use bounded barriers and always release the writer on failure.
+  The package regression paused both inside the admitted Vault update and in GRDB’s `databaseWillCommit`, when the update flag was clear. Both cases observed a queued begin, no committed row before release, and a real `databaseWrite` wait. After release, the transcript, insertion outcome, and two authenticated frames were readable. All 44 tests in the focused Vault and dictation journal run passed.
 - [ ] 1.2 Implement the independent SQLCipher writer and route begin, append, finish, untranscribed, discard and settlement to it. Reuse the existing audio frame path while keeping meeting writes on the primary store. Verify committed dictation and recording rows from an independently keyed readback with actual Vault ownership still held. Assert `fullfsync`, `synchronous`, frame integrity, a finished transcript with metadata, and an empty writer-wait list. Run the journal, disk-full and secure-field test suites.
 
 ## 2. Publish and recover
