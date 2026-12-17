@@ -48,8 +48,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.present = present
         if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         if sources != nil { model.state.ownedSections.insert(.sources) }
-        if graphStore != nil, model.state.registry.shipped.contains(.people) {
-            model.state.ownedSections.insert(.people)
+        if graphStore != nil {
+            model.state.ownedSections.formUnion(model.state.registry.shipped.intersection([.people, .graph]))
         }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
@@ -57,8 +57,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
                     library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes,
-                    sources: sources,
-                    graphStore: model.state.ownedSections.contains(.people) ? graphStore : nil
+                    sources: sources, graphStore: graphStore
                 ),
                 ask: ask, homeShown: homeShown, needsRecovery: needsRecovery, enterRecovery: enterRecovery))
         // After the content and size are set, so a saved frame replaces the centered default one.

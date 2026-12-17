@@ -347,6 +347,8 @@ private struct LibraryDetailRoot: View {
         if let owned, state.section == .calendar {
             // Calendar draws its own period views, header and search list (add-calendar-views D2, D3).
             owned
+        } else if let owned, state.section == .graph {
+            owned
         } else if state.showsSearchResults {
             // Every section searches with the library's language and results, an owned one included (D9, D18). A
             // range or tags that narrow the results stay in view, with Clear, above them.

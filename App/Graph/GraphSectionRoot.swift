@@ -1,0 +1,221 @@
+import HaloCore
+import HaloData
+import HaloUI
+import SwiftUI
+
+/// The library's accessible Graph list and its Connections panel.
+@MainActor
+struct GraphSectionRoot: View {
+    let library: LibraryWindowModel
+    let store: LocalStore
+
+    @State private var model: GraphSectionModel
+    @State private var selectedID: String?
+    @State private var asOf: Date?
+    @State private var showingDates = false
+    @State private var retry = 0
+
+    init(library: LibraryWindowModel, store: LocalStore, reader: GraphStore) {
+        self.library = library
+        self.store = store
+        _model = State(initialValue: GraphSectionModel(store: store, reader: reader))
+    }
+
+    private struct Attempt: Equatable {
+        let request: GraphSectionModel.Request
+        let available: Bool
+        let retry: Int
+    }
+
+    private struct Connections: Hashable {
+        let node: String
+        let scope: GraphEvidenceScope
+        let time: GraphTimeFilter
+    }
+
+    var body: some View {
+        let state = library.state
+        let lens = state.effectiveLens
+        let time = asOf.map(GraphTimeFilter.asOf) ?? .during(lens.range)
+        let request = GraphSectionModel.Request(
+            query: lens.query, tagPaths: lens.tagPaths, includeNotes: state.registry.shipped.contains(.notes),
+            includeMeetings: state.registry.shipped.contains(.meetings),
+            ownerIdentities: state.registry.shipped.contains(.people), calendar: state.calendar, time: time)
+        let available = state.load == .ready
+        VStack(alignment: .leading, spacing: 0) {
+            if available {
+                HStack {
+                    Button(time.relationshipDateLabel) { showingDates = true }
+                        .accessibilityLabel("Graph dates")
+                        .accessibilityValue(time.relationshipDateLabel)
+                        .popover(isPresented: $showingDates, arrowEdge: .bottom) {
+                            GraphTimelineDateFilter(time: time, apply: apply)
+                        }
+                    Spacer()
+                }
+                .padding(.horizontal, HaloTokens.Spacing.lg)
+                .padding(.vertical, HaloTokens.Spacing.sm)
+                Divider()
+                content(model.phase(for: request), time: time)
+            } else {
+                EmptyStateView(title: "Graph unavailable", sentence: "Open your library to see its connections.")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .task(id: Attempt(request: request, available: available, retry: retry)) {
+            if available { await model.observe(request) } else { model.clear() }
+        }
+        .onDisappear { model.clear() }
+    }
+
+    private func apply(_ time: GraphTimeFilter) {
+        switch time {
+        case .during(let range):
+            asOf = nil
+            library.state.lens.range = range
+        case .asOf(let instant):
+            asOf = instant
+        }
+        showingDates = false
+    }
+
+    @ViewBuilder private func content(_ phase: GraphSectionModel.Phase, time: GraphTimeFilter) -> some View {
+        switch phase {
+        case .loading:
+            ProgressView("Loading Graph…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .invalidQuery(let problems):
+            EmptyStateView(title: "Check your search", sentence: problems.joined(separator: " "))
+        case .failed:
+            EmptyStateView(
+                title: "Couldn’t load Graph", sentence: "Try reading the connections again.", actionTitle: "Try Again",
+                action: { retry += 1 })
+        case .ready(let result):
+            if result.nodes.isEmpty {
+                EmptyStateView(title: "No matching connections", sentence: "Change the Graph dates or search.")
+            } else {
+                HSplitView {
+                    List(result.nodes, id: \.id, selection: $selectedID) { node in
+                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                            Text(node.title).haloTextStyle(HaloTokens.Typography.body)
+                            Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
+                        }
+                        .tag(node.id)
+                    }
+                    .accessibilityLabel("Graph as list")
+                    .frame(minWidth: 200, idealWidth: 260)
+                    ScrollView {
+                        if let selectedID, result.nodes.contains(where: { $0.id == selectedID }) {
+                            GraphOwnerTimelineView(
+                                store: store, identityID: selectedID, scope: result.scope, time: time,
+                                usesSharedDates: true
+                            ) { library.state.open($0) }
+                            .id(Connections(node: selectedID, scope: result.scope, time: time))
+                            .padding(HaloTokens.Spacing.lg)
+                        } else {
+                            Text("Select an item to see its connections.")
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(HaloTokens.Spacing.lg)
+                        }
+                    }
+                    .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+}
+
+@MainActor @Observable
+final class GraphSectionModel {
+    struct Request: Equatable {
+        let query: String
+        let tagPaths: Set<String>
+        let includeNotes: Bool
+        let includeMeetings: Bool
+        let ownerIdentities: Bool
+        let calendar: Calendar
+        let time: GraphTimeFilter
+    }
+
+    struct Content {
+        let scope: GraphEvidenceScope
+        let nodes: [GraphNodeSummary]
+    }
+
+    enum Phase {
+        case loading, failed
+        case invalidQuery([String])
+        case ready(Content)
+    }
+
+    private let store: LocalStore
+    private let reader: GraphStore
+    private var request: Request?
+    private var observation = UUID()
+    private var phase: Phase = .loading
+
+    init(store: LocalStore, reader: GraphStore) {
+        self.store = store
+        self.reader = reader
+    }
+
+    func phase(for request: Request) -> Phase { request == self.request ? phase : .loading }
+
+    func clear() {
+        observation = UUID()
+        request = nil
+        phase = .loading
+    }
+
+    func observe(_ request: Request) async {
+        guard !Task.isCancelled else { return }
+        clear()
+        self.request = request
+        let id = observation
+        do {
+            let updates = try await reader.snapshotUpdates()
+            for try await _ in updates {
+                guard observation == id, !Task.isCancelled else { return }
+                phase = .loading
+                let result = await load(request)
+                guard observation == id, !Task.isCancelled else { return }
+                phase = result
+            }
+        } catch {
+            guard observation == id, !Task.isCancelled else { return }
+            phase = .failed
+        }
+    }
+
+    private func load(_ request: Request) async -> Phase {
+        for _ in 0..<3 {
+            do {
+                let sources = try await store.graphSourceScope(
+                    query: request.query, tagPaths: request.tagPaths, includeNotes: request.includeNotes,
+                    includeMeetings: request.includeMeetings, ownerIdentities: request.ownerIdentities,
+                    calendar: request.calendar)
+                let snapshot = try await reader.load(scope: sources.scope, time: request.time)
+                guard snapshot.generation == sources.generation else { continue }
+                let nodes = await Self.sorted(snapshot.nodes)
+                try Task.checkCancellation()
+                guard try await store.vaultExportGeneration() == sources.generation else { continue }
+                return .ready(Content(scope: sources.scope, nodes: nodes))
+            } catch StoreError.conflict {
+                continue
+            } catch GraphSourceScopeError.invalidQuery(let problems) {
+                return .invalidQuery(problems)
+            } catch {
+                return .failed
+            }
+        }
+        return .failed
+    }
+
+    @concurrent private nonisolated static func sorted(_ nodes: [GraphNodeSummary]) async -> [GraphNodeSummary] {
+        nodes.sorted { left, right in
+            let compared = left.title.localizedStandardCompare(right.title)
+            return compared == .orderedSame ? left.id < right.id : compared == .orderedAscending
+        }
+    }
+}

@@ -161,6 +161,7 @@ actor GraphStore {
     private var observer: (id: UUID, task: Task<Void, Never>)?
     private var observationReady = false
     private var observationWaiters: [CheckedContinuation<Void, Error>] = []
+    private var snapshotListeners: [UUID: AsyncThrowingStream<Void, Error>.Continuation] = [:]
 
     init(store: LocalStore) {
         self.store = store
@@ -169,6 +170,7 @@ actor GraphStore {
     deinit {
         observer?.task.cancel()
         for flight in flights { flight.task.cancel() }
+        for listener in snapshotListeners.values { listener.finish() }
     }
 
     func invalidate() {
@@ -176,6 +178,25 @@ actor GraphStore {
         resident = nil
         for flight in flights { flight.task.cancel() }
         flights.removeAll()
+        for listener in snapshotListeners.values { listener.yield() }
+    }
+
+    /// Shares the cache's read invalidation stream with the active presentation.
+    func snapshotUpdates() async throws -> AsyncThrowingStream<Void, Error> {
+        try await waitForObservation()
+        try Task.checkCancellation()
+        let (stream, listener) = AsyncThrowingStream<Void, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        snapshotListeners[id] = listener
+        listener.onTermination = { [weak self] _ in
+            Task { await self?.removeSnapshotListener(id) }
+        }
+        listener.yield()
+        return stream
+    }
+
+    private func removeSnapshotListener(_ id: UUID) {
+        snapshotListeners[id] = nil
     }
 
     func load(
@@ -329,7 +350,10 @@ actor GraphStore {
         guard observer?.id == id else { return }
         observer = nil
         observationReady = false
+        let listeners = snapshotListeners.values
+        snapshotListeners.removeAll()
         invalidate()
+        for listener in listeners { listener.finish(throwing: error) }
         let waiters = observationWaiters
         observationWaiters.removeAll()
         for waiter in waiters { waiter.resume(throwing: error) }

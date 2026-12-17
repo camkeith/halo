@@ -24,6 +24,7 @@ enum LibraryOwnerViews {
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
+        let graph = library.state.ownedSections.contains(.graph) ? graphStore.map(GraphStore.init(store:)) : nil
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in
             guard let library, library.state.destination == .section(.dictations), library.state.path.isEmpty else {
@@ -42,14 +43,19 @@ enum LibraryOwnerViews {
                                 .id(segment)
                         }
                     })
+            case .section(.graph):
+                guard let graphStore, let graph, let library else { return nil }
+                return AnyView(GraphSectionRoot(library: library, store: graphStore, reader: graph))
             case .section(.people):
-                guard let graphStore, let library else { return nil }
+                guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return AnyView(GraphOwnerDirectoryRoot(store: graphStore, library: library))
             case .graphIdentity(let id):
-                guard let graphStore, let library else { return nil }
+                guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return AnyView(GraphOwnerIdentityView(id: id, store: graphStore, library: library).id(id))
             case .graphCitation(let evidenceID, let scope, let time):
-                guard let graphStore else { return nil }
+                guard let graphStore, let library,
+                    !library.state.ownedSections.isDisjoint(with: [.people, .graph])
+                else { return nil }
                 return AnyView(
                     GraphCitedSourceRoot(store: graphStore, evidenceID: evidenceID, scope: scope, time: time)
                         .id(ref))

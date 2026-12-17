@@ -7,27 +7,41 @@ import SwiftUI
 struct GraphOwnerTimelineView: View {
     let store: LocalStore
     let identityID: String
+    let usesSharedDates: Bool
     let open: (LibraryRoute) -> Void
 
-    @State private var timeline = GraphOwnerTimelineModel()
+    @State private var timeline: GraphOwnerTimelineModel
     @State private var showingDates = false
     @State private var retry = 0
+
+    init(
+        store: LocalStore, identityID: String, scope: GraphEvidenceScope = GraphOwnerTimelineModel.scope,
+        time: GraphTimeFilter = .during(nil), usesSharedDates: Bool = false, open: @escaping (LibraryRoute) -> Void
+    ) {
+        self.store = store
+        self.identityID = identityID
+        self.usesSharedDates = usesSharedDates
+        self.open = open
+        _timeline = State(initialValue: GraphOwnerTimelineModel(scope: scope, time: time))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             HStack {
-                Text("Relationships")
+                Text(usesSharedDates ? "Connections" : "Relationships")
                     .haloTextStyle(HaloTokens.Typography.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(dateLabel) { showingDates = true }
-                    .accessibilityHint("Change the relationship dates")
-                    .popover(isPresented: $showingDates, arrowEdge: .bottom) {
-                        GraphTimelineDateFilter(time: timeline.time) { time in
-                            timeline.apply(time)
-                            showingDates = false
+                if !usesSharedDates {
+                    Button(timeline.time.relationshipDateLabel) { showingDates = true }
+                        .accessibilityHint("Change the relationship dates")
+                        .popover(isPresented: $showingDates, arrowEdge: .bottom) {
+                            GraphTimelineDateFilter(time: timeline.time) { time in
+                                timeline.apply(time)
+                                showingDates = false
+                            }
                         }
-                    }
+                }
             }
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(timeline.rows, id: \.evidenceID) { row in
@@ -71,15 +85,6 @@ struct GraphOwnerTimelineView: View {
         .onDisappear { timeline.suspend() }
     }
 
-    private var dateLabel: String {
-        switch timeline.time {
-        case .during(nil): "All time"
-        case .during(let range?):
-            "\(range.start.formatted(date: .abbreviated, time: .shortened)) until \(range.end.formatted(date: .abbreviated, time: .shortened))"
-        case .asOf(let date): "As of \(date.formatted(date: .abbreviated, time: .shortened))"
-        }
-    }
-
     private func relationLabel(_ row: GraphNeighbor) -> String {
         let predicate = row.predicate.rawValue.replacingOccurrences(of: "_", with: " ").lowercased()
         return "\(row.source.title) · \(predicate) · \(row.target.title)"
@@ -102,8 +107,19 @@ struct GraphOwnerTimelineView: View {
     }
 }
 
+extension GraphTimeFilter {
+    var relationshipDateLabel: String {
+        switch self {
+        case .during(nil): "All time"
+        case .during(let range?):
+            "\(range.start.formatted(date: .abbreviated, time: .shortened)) until \(range.end.formatted(date: .abbreviated, time: .shortened))"
+        case .asOf(let date): "As of \(date.formatted(date: .abbreviated, time: .shortened))"
+        }
+    }
+}
+
 @MainActor
-private struct GraphTimelineDateFilter: View {
+struct GraphTimelineDateFilter: View {
     private enum Mode: Hashable { case allTime, during, asOf }
 
     let apply: (GraphTimeFilter) -> Void
@@ -166,7 +182,8 @@ final class GraphOwnerTimelineModel {
     /// People timelines may cite retained Notes and finalized Meetings in the local library.
     static let scope = GraphEvidenceScope(notes: .all, meetings: .all, ownerIdentities: true)
 
-    private(set) var time = GraphTimeFilter.during(nil)
+    private let readScope: GraphEvidenceScope
+    private(set) var time: GraphTimeFilter
     private(set) var rows: [GraphNeighbor] = []
     private(set) var loading = true
     private(set) var failed = false
@@ -175,6 +192,11 @@ final class GraphOwnerTimelineModel {
 
     private var next: GraphTimelineCursor?
     var hasMore: Bool { next != nil }
+
+    init(scope: GraphEvidenceScope = GraphOwnerTimelineModel.scope, time: GraphTimeFilter = .during(nil)) {
+        readScope = scope
+        self.time = time
+    }
 
     func observe(_ store: LocalStore) async {
         suspend()
@@ -200,7 +222,7 @@ final class GraphOwnerTimelineModel {
 
     func citation(for evidenceID: String) -> LibraryRoute? {
         guard rows.contains(where: { $0.evidenceID == evidenceID }) else { return nil }
-        return .graphCitation(evidenceID: evidenceID, scope: Self.scope, time: time)
+        return .graphCitation(evidenceID: evidenceID, scope: readScope, time: time)
     }
 
     func suspend() {
@@ -217,7 +239,7 @@ final class GraphOwnerTimelineModel {
     func load(_ requested: Int, from store: LocalStore, identityID: String) async {
         guard observing, loading, requested == request else { return }
         let query = GraphNeighborQuery(
-            nodeID: identityID, scope: Self.scope, time: time, includeMentions: true)
+            nodeID: identityID, scope: readScope, time: time, includeMentions: true)
         var cursor = next
         var restarts = 0
         while requested == request, !Task.isCancelled {
