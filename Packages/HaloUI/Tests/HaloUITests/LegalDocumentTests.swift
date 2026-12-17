@@ -128,7 +128,6 @@ import Testing
         #expect(terms.contains("[Privacy Policy](privacy.md)"))
         for text in [privacy, terms] {
             #expect(text.contains("encrypted library"))
-            #expect(text.contains("no recovery-key screen"))
             #expect(text.contains("Offline in Settings › Privacy pauses managed model downloads"))
             #expect(!text.contains("not written into that library"))
             #expect(!text.contains("does not keep the dictation audio"))
@@ -140,6 +139,9 @@ import Testing
             #expect(!text.contains("keep your recovery key"))
             #expect(!text.contains("only your recovery key"))
         }
+        #expect(privacy.contains("You can verify your recovery key in Settings › Privacy."))
+        #expect(privacy.contains("before the next time you save a note or import files"))
+        #expect(terms.contains("Save your verified recovery key separately from the encrypted backup."))
         // The privacy policy describes the journal, recovery that never types, the two windows and deletion
         // (add-dictation-history D2, D4, D5; gap-local-data-protection 9.6).
         #expect(privacy.contains("while you speak"))

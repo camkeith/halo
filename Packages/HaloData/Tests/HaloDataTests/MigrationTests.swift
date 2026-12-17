@@ -24,7 +24,7 @@ import Testing
     private let identifiers = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v6-ask",
         "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing", "v9-dictionary-snippet-trash",
-        "v10-dictation-field-groups", "v11-dictation-start-precision", "v12-trash",
+        "v10-dictation-field-groups", "v11-dictation-start-precision", "v12-trash", "v13-notes-vault",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -385,7 +385,7 @@ import Testing
         ]
         let gained = [
             "v6-retry-previous", "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
-            "v9-dictionary-snippet-trash", "v12-trash",
+            "v9-dictionary-snippet-trash", "v12-trash", "v13-notes-vault",
         ]
         for name in applied {
             let sql = try String(contentsOf: folder.appending(path: "\(name).sql"), encoding: .utf8)
@@ -593,7 +593,7 @@ import Testing
         let applied = try await store.migrationIdentifiers()
         #expect(applied == identifiers)
         #expect(applied.contains("v8-speech-timing"))
-        #expect(applied.last == "v12-trash")
+        #expect(applied.last == "v13-notes-vault")
         let columns = timingColumns
         let (kept, timing) = try await store.withDatabase { db -> ([String?], [Int?]) in
             let row = try #require(
@@ -644,6 +644,13 @@ import Testing
         let data = try Data(contentsOf: url)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         #expect(hash == v6Digest)
+    }
+
+    @Test func vaultTextMatchesThePin() throws {
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v13-notes-vault.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == "e7e0f7b97892f09c8e6566e2ff98eefcb20b99acb5fac897c95ae955c6247156")
     }
 
     @Test func trashTextMatchesThePin() throws {

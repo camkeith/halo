@@ -142,6 +142,47 @@
             state(registry: shipping, destination: destination, mode: mode)
         }
 
+        /// Never open this store. The locked form has no pending key and Sources has no folder capability.
+        private static func vaultStore() -> LocalStore {
+            LocalStore(
+                root: FileManager.default.temporaryDirectory.appending(path: "halo-snapshot-\(UUID().uuidString)"),
+                keys: MemoryKeyStore())
+        }
+
+        @MainActor static func vaultSources(_ phase: VaultImportCoordinator.Phase) -> NSWindow {
+            let registry = LibrarySectionRegistry(shipped: shipping.shipped.union([.sources]))
+            var state = state(registry: registry, destination: .section(.sources))
+            state.ownedSections.insert(.sources)
+            let coordinator = VaultImportCoordinator.snapshot(phase, store: vaultStore())
+            return window(state) { ref in
+                guard ref == .section(.sources) else { return nil }
+                return AnyView(
+                    VaultSourcesView(
+                        coordinator: coordinator, pick: {}, appleNotesHelp: {}, verifyRecovery: { false },
+                        forget: { _ in }))
+            }
+        }
+
+        @MainActor static func openLockedVault(in parent: NSWindow) async throws -> @MainActor () -> Void {
+            let recovery = VaultRecovery(store: vaultStore())
+            let presentation = Task { await recovery.verify(in: parent, locked: true) }
+            do {
+                for _ in 0..<100 where parent.attachedSheet == nil {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard let sheet = parent.attachedSheet, recovery.status == .locked else {
+                    throw WindowSnapshot.SnapshotError.missingWindow
+                }
+                return {
+                    presentation.cancel()
+                    if sheet.sheetParent === parent { parent.endSheet(sheet, returnCode: .cancel) }
+                }
+            } catch {
+                presentation.cancel()
+                throw error
+            }
+        }
+
         /// The shipping build with a library that loaded with no items.
         @MainActor static func emptyLibrary(_ section: LibrarySection) -> LibraryWindowState {
             var state = shipped(.section(section))

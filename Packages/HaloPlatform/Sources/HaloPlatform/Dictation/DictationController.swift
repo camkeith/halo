@@ -472,6 +472,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var captureEventsTask: Task<Void, Never>?
     @ObservationIgnored private var subscribers: [UUID: AsyncStream<DictationSignal>.Continuation] = [:]
+    /// Lets the app close background-work admission before handing the session to the journal.
+    @ObservationIgnored public var onBackgroundWorkSignal: (@MainActor (DictationSignal) -> Void)?
     /// Last measured transcription real-time factor; seeds the processing estimate (D3 input 6).
     @ObservationIgnored private var measuredRealtimeFactor = 0.4
 
@@ -1003,6 +1005,7 @@ public struct InputEnvironment: Sendable, Equatable {
             number: number, mode: mode, language: settings.language,
             keyMachTime: pendingKeyMachTime ?? mach_absolute_time())
         sessions[number] = session
+        onBackgroundWorkSignal?(keyDownSignal(for: session))
         HaloLog.app.notice(
             "dictation start mode=\(mode.rawValue, privacy: .public) language=\(session.language.rawValue, privacy: .public)"
         )
@@ -1839,10 +1842,11 @@ public struct InputEnvironment: Sendable, Equatable {
             }
         }
         let endToInsert = endToInsertMilliseconds(session)
-        publish(
-            .settled(
-                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
-                cleanupModel: session.cleaned?.modelID))
+        let signal = DictationSignal.settled(
+            sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
+            cleanupModel: session.cleaned?.modelID)
+        onBackgroundWorkSignal?(signal)
+        publish(signal)
         recordOutcome(outcome, session: session.id)
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))

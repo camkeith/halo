@@ -1013,6 +1013,43 @@ import Testing
         try await waitUntil { model.state.trash.map(\.id) == [note] }
     }
 
+    @Test func folderWritesPromptForRecoveryButDeletionStaysAvailable() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let note = try await store.store.insertNote(title: "Existing", body: "", createdAt: LibraryFixtures.now)
+        try await store.store.createFolder(name: "Work", parentID: nil, at: LibraryFixtures.now)
+        let folder = try #require(try await store.store.folders().first)
+        let (model, undo) = await notesModel(store)
+        let coordinator = try #require(model.notes)
+        var prompts = 0
+        coordinator.canWriteNotes = { false }
+        coordinator.verifyRecovery = {
+            prompts += 1
+            return false
+        }
+        let actions = model.makeActions()
+        actions.createFolder("New", nil)
+        actions.renameFolder(folder.id, "Changed")
+        actions.fileNotes([note], folder.id)
+        try await waitUntil { prompts == 3 }
+        #expect(try await store.store.folders() == [folder])
+        #expect(try await store.store.libraryRows(.note).first?.folderID == nil)
+        #expect(!undo.canUndo)
+
+        actions.deleteFolder(folder.id)
+        try await waitUntil { try await store.store.folders().isEmpty }
+        #expect(prompts == 3)
+
+        coordinator.verifyRecovery = { [weak coordinator] in
+            prompts += 1
+            coordinator?.canWriteNotes = { true }
+            return true
+        }
+        actions.createFolder("Confirmed", nil)
+        try await waitUntil { try await store.store.folders().first?.name == "Confirmed" }
+        #expect(prompts == 4)
+    }
+
     @Test func undoRedoUndoMoveToFolder() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }
@@ -1553,7 +1590,11 @@ actor FailingOnceKeyStore: KeyStore {
     func recoverySecret() async throws -> Data? { await inner.recoverySecret() }
     func saveDatabaseKey(_ data: Data) async throws { await inner.saveDatabaseKey(data) }
     func saveAudioKey(_ data: Data) async throws { await inner.saveAudioKey(data) }
+    func installRecoveredKeys(database: Data, audio: Data) async throws {
+        try await inner.installRecoveredKeys(database: database, audio: audio)
+    }
     func saveRecoverySecret(_ data: Data) async throws { await inner.saveRecoverySecret(data) }
+    func retireRecoverySecret(matching secret: Data) async { await inner.retireRecoverySecret(matching: secret) }
     func removeDatabaseKey() async throws { await inner.removeDatabaseKey() }
     func removeAudioKey() async throws { await inner.removeAudioKey() }
 }

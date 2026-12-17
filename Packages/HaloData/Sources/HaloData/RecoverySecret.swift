@@ -35,6 +35,30 @@ public enum RecoverySecret {
         return text
     }
 
+    /// Decodes exactly the canonical text emitted for a 128-bit key.
+    public static func decode(_ text: String) throws -> Data {
+        guard text.utf8.count == zeroVector.utf8.count else { throw StoreError.wrongRecoverySecret }
+        var secret = Data()
+        var buffer: UInt32 = 0
+        var bits = 0
+        for symbol in text.utf8 where symbol != UInt8(ascii: "-") {
+            let value: UInt8
+            switch symbol {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"): value = symbol - UInt8(ascii: "a")
+            case UInt8(ascii: "2")...UInt8(ascii: "7"): value = symbol - UInt8(ascii: "2") + 26
+            default: throw StoreError.wrongRecoverySecret
+            }
+            buffer = (buffer << 5) | UInt32(value)
+            bits += 5
+            if bits >= 8 {
+                bits -= 8
+                secret.append(UInt8(truncatingIfNeeded: buffer >> bits))
+            }
+        }
+        guard secret.count == 16, Self.text(from: secret) == text else { throw StoreError.wrongRecoverySecret }
+        return secret
+    }
+
     public static func seal(databaseKey: Data, audioKey: Data, secret: Data) throws -> Data {
         guard databaseKey.count == 32, audioKey.count == 32, secret.count == 16 else {
             throw StoreError.fileSystem

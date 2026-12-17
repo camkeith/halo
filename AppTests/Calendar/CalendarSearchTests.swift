@@ -36,6 +36,7 @@ import Testing
         // The time grid lives in a separate AppKit scroll view and hosting hierarchy.
         try #require(window.makeFirstResponder(strip), "\(responderReport(window))")
         let initialRequest = library.state.focusSearchRequest
+        #expect(!calendar.section.handleViewKey("f"))
         sendFind(to: window)
         #expect(library.state.focusSearchRequest == initialRequest + 1, "Calendar did not handle Command-F")
         let calendarFocused = await eventually { toolbarSearchFieldIsEditing(window) }
@@ -64,6 +65,7 @@ import Testing
         try #require(window.makeFirstResponder(detail.textView))
         try #require(!toolbarSearchFieldIsEditing(window))
         let detailRequest = library.state.focusSearchRequest
+        #expect(!calendar.section.handleViewKey("f", command: true))
         sendFind(to: window)
         #expect(library.state.focusSearchRequest == detailRequest)
         #expect(!toolbarSearchFieldIsEditing(window))

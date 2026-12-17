@@ -1,0 +1,317 @@
+import Foundation
+import GRDB
+import Synchronization
+import Testing
+
+@testable import HaloData
+
+@Suite struct VaultImportStoreTests {
+    private func entry(
+        _ id: String, source: String = "batch", title: String? = nil, body: String = "",
+        folders: [String] = [], clipping: Bool = false, trustedText: Bool = false,
+        occurrences: [VaultImportNote.Occurrence] = []
+    ) -> VaultImportNote {
+        VaultImportNote(
+            sourceID: source, entryID: "entry-\(id)", noteID: id, title: title ?? id, body: body,
+            folders: folders, clipping: clipping, trustedText: trustedText, occurrences: occurrences)
+    }
+
+    @Test func removedSourceCannotBeRecreatedByNextEntryOrRetry() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let first = entry("first")
+            try await store.importVaultNote(first, at: Date())
+            try await store.withWrite { db in
+                try db.execute(sql: "DELETE FROM source WHERE id = 'batch'")
+            }
+            for note in [entry("next"), first] {
+                await #expect(throws: StoreError.conflict) {
+                    try await store.importVaultNote(note, at: Date())
+                }
+            }
+            await #expect(throws: StoreError.conflict) { try await store.finishVaultImport(sourceID: "batch") }
+            #expect(try await store.vaultImportStatuses().isEmpty)
+            #expect(try await store.noteVersionID(id: "next") == nil)
+        }
+    }
+
+    @Test func finishedSourceReportsOnlyCommittedMembersAndRefusesWrites() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let note = entry("first")
+            try await store.importVaultNote(note, at: Date())
+            try await store.importVaultNote(note, at: Date())
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: "INSERT INTO source_asset VALUES ('a','batch','asset','board.base','base',1,'sha',X'02')")
+            }
+            try await store.finishVaultImport(sourceID: "batch")
+            for next in [note, entry("next")] {
+                await #expect(throws: StoreError.conflict) {
+                    try await store.importVaultNote(next, at: Date())
+                }
+            }
+            #expect(
+                try await store.vaultImportStatuses() == [
+                    VaultImportStatus(sourceID: "batch", complete: true, noteCount: 1, assetCount: 1)
+                ])
+        }
+    }
+
+    @Test func retryPreservesVersionFolderAndForeignOrigin() async throws {
+        try await withIndexedStore { store, indexer in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            _ = try await store.createFolder(name: "Inbox", parentID: nil, at: Date())
+            let note = entry("a", body: "🌲 Redwoods", folders: ["inbox", "Trees"], clipping: true)
+            try await store.importVaultNote(note, at: Date())
+            let version = try #require(try await store.noteVersionID(id: "a"))
+            try await store.importVaultNote(note, at: Date())
+            try await store.importVaultNote(entry("b", folders: ["Inbox", "trees"]), at: Date())
+            #expect(try await store.noteVersionID(id: "a") == version)
+            let folders = try await store.folders()
+            #expect(folders.count == 2)
+            let parent = try #require(folders.first { $0.name == "Inbox" })
+            #expect(folders.first { $0.parentID == parent.id }?.noteCount == 2)
+            #expect(try await store.search(.note, query: "Redwoods") == ["a"])
+            #expect(try await store.noteTaintRuns(id: "a") == [TaintRun(start: 0, end: 11, label: .thirdParty)])
+            let provenance = try await store.withDatabase { db in
+                try Data.fetchOne(
+                    db,
+                    sql: """
+                        SELECT v.provenance FROM source_version v JOIN source_item i ON i.note_id = v.note_id
+                        WHERE i.clipping = 1 AND v.version_id = ?
+                        """, arguments: [version])
+            }
+            #expect(provenance == Data(TaintLabel.thirdParty.rawValue.utf8))
+            #expect(!indexer.calls.contains { $0.insideWrite })
+        }
+    }
+
+    @Test func trustAppliesToEligibleTextAndClippingOriginSurvivesAnEdit() async throws {
+        try await withIndexedStore { store, _ in
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            try await store.importVaultNote(entry("owned", body: "My text", trustedText: true), at: time)
+            try await store.importVaultNote(entry("untrusted", body: "Foreign"), at: time)
+            let source = "---\nsource: https://example.com\n---\n"
+            let pasted = "Imported excerpt."
+            try await store.importVaultNote(
+                entry("clip", body: source + pasted, clipping: true, trustedText: true), at: time)
+            let initialVersion = try #require(try await store.noteVersionID(id: "clip"))
+            let initialTaint = try await store.noteTaintRuns(id: "clip")
+            #expect(try await store.noteTaintRuns(id: "owned").isEmpty)
+            #expect(
+                try await store.noteTaintRuns(id: "untrusted") == [
+                    .init(start: 0, end: 7, label: .thirdParty)
+                ])
+            #expect(initialTaint == [.init(start: 0, end: (source + pasted).utf16.count, label: .thirdParty)])
+
+            let edited = pasted + "\nMy comment."
+            _ = try await store.commitNote(
+                id: "clip", title: "clip", body: edited, author: .owner,
+                runs: [.init(start: 0, end: pasted.utf16.count, label: .thirdParty)], at: time)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.markNoteAsOwn(id: "clip", start: 0, end: pasted.utf16.count, at: time)
+            }
+            let labels = try TaintRuns.labels(for: edited, runs: await store.noteTaintRuns(id: "clip"))
+            #expect(labels.prefix(pasted.utf16.count).allSatisfy { $0 == .thirdParty })
+            #expect(labels.last == .firstParty)
+            let restored = try await store.restoreNoteVersion(id: "clip", versionID: initialVersion, at: time)
+            #expect(try await store.noteTaintRuns(id: "clip") == initialTaint)
+            _ = try await store.undoChangeSet(id: restored, at: time)
+            #expect(try await store.noteBody(id: "clip") == edited)
+        }
+    }
+
+    @Test func cancelledEntryLeavesNoMembershipAndCanRetry() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let note = entry("cancelled", body: "retry")
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await store.importVaultNote(note, at: Date())
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
+            #expect(try await store.noteVersionID(id: note.noteID) == nil)
+            try await store.importVaultNote(note, at: Date())
+            #expect(try await store.noteBody(id: note.noteID) == "retry")
+        }
+    }
+
+    @Test func importPreparationLetsTheJournalWriteAndRejectsAChangedLinkVersion() async throws {
+        try await withIndexedStore { store, indexer in
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            let origin = entry(
+                "origin", body: "[[Target]]",
+                occurrences: [.init(targetRange: NSRange(location: 2, length: 6), targetNoteID: "target")])
+            try await store.importVaultNote(origin, at: time)
+            let target = entry("target", title: "Target")
+            let pause = PausedVaultNoteIndex(indexer: indexer, body: origin.body)
+            await store.setNoteIndexer(pause)
+            let importing = Task {
+                defer { pause.started.continuation.finish() }
+                try await store.importVaultNote(target, at: time)
+            }
+            defer { pause.resume.signal() }
+            var events = pause.started.stream.makeAsyncIterator()
+            try #require(await events.next() != nil)
+
+            let dictation = UUID()
+            try await store.beginDictationJournal(
+                id: dictation, createdAt: time, language: nil, mode: nil, appName: nil,
+                bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+            #expect(!pause.timedOut.withLock { $0 })
+            _ = try await store.commitNote(
+                id: origin.noteID, title: origin.title, body: "Updated",
+                author: .owner, at: time.addingTimeInterval(1))
+
+            pause.resume.signal()
+            await #expect(throws: StoreError.conflict) { try await importing.value }
+            #expect(try await store.noteVersionID(id: target.noteID) == nil)
+            await store.setNoteIndexer(indexer)
+            try await store.importVaultNote(target, at: time)
+            #expect(try await store.backlinks(noteID: target.noteID).isEmpty)
+            try await store.discardDictation(id: dictation)
+        }
+    }
+
+    @Test func aDifferentSourceCannotSatisfyThePendingID() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let origin = entry(
+                "origin", body: "[[Target]]",
+                occurrences: [
+                    .init(targetRange: NSRange(location: 2, length: 6), targetNoteID: "target")
+                ])
+            try await store.importVaultNote(origin, at: Date())
+            try await store.beginVaultImport(sourceID: "other", at: Date())
+            try await store.importVaultNote(entry("target", source: "other"), at: Date())
+            try await store.reindexNote(id: origin.noteID)
+            #expect(try await store.outgoingLinks(noteID: origin.noteID).isEmpty)
+            let sameSource = entry("later", source: "other", body: "[[Target]]", occurrences: origin.occurrences)
+            try await store.importVaultNote(sameSource, at: Date())
+            #expect(try await store.backlinks(noteID: "target").map(\.sourceNoteID) == ["later"])
+        }
+    }
+
+    @Test func importedDecisionsSurviveShiftedEditsRestoresAndUndo() async throws {
+        try await withIndexedStore { store, _ in
+            let time = Date()
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+            let ambient = try await store.createNote(title: "Missing", at: time)
+            let added = try await store.createNote(title: "Added", at: time)
+            let original = "[[Twin]] [[Missing]]"
+            let note = entry(
+                "origin", body: original,
+                occurrences: [
+                    .init(targetRange: NSRange(location: 2, length: 4), targetNoteID: "planned"),
+                    .init(targetRange: NSRange(location: 11, length: 7), targetNoteID: nil),
+                ])
+            try await store.importVaultNote(note, at: time)
+            let initial = try #require(try await store.noteVersionID(id: note.noteID))
+            let edited = "📌\n" + original + "\n[[Added]]"
+            _ = try await store.commitNote(id: note.noteID, title: note.title, body: edited, author: .owner, at: time)
+            try await store.importVaultNote(entry("planned", title: "Elsewhere"), at: time)
+            try await store.finishVaultImport(sourceID: "batch")
+            try await store.reindexNote(id: note.noteID)
+            #expect(try await store.backlinks(noteID: ambient).isEmpty)
+            #expect(try await store.backlinks(noteID: "planned").map(\.sourceNoteID) == [note.noteID])
+            #expect(try await store.backlinks(noteID: added).map(\.sourceNoteID) == [note.noteID])
+
+            let restored = try await store.restoreNoteVersion(id: note.noteID, versionID: initial, at: time)
+            #expect(try await store.backlinks(noteID: ambient).isEmpty)
+            #expect(try await store.backlinks(noteID: "planned").map(\.sourceNoteID) == [note.noteID])
+            #expect(try await store.backlinks(noteID: added).isEmpty)
+            _ = try await store.undoChangeSet(id: restored, at: time)
+            #expect(try await store.noteBody(id: note.noteID) == edited)
+            #expect(try await store.backlinks(noteID: ambient).isEmpty)
+            #expect(try await store.backlinks(noteID: "planned").map(\.sourceNoteID) == [note.noteID])
+            #expect(try await store.backlinks(noteID: added).map(\.sourceNoteID) == [note.noteID])
+        }
+    }
+
+    @Test func titleCollisionRollsBackMembershipAndFolders() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let original = try await store.createNote(title: "Existing", body: "untouched", at: Date())
+            await #expect(throws: StoreError.titleTaken) {
+                try await store.importVaultNote(entry("new", title: "existing", folders: ["New"]), at: Date())
+            }
+            #expect(try await store.folders().isEmpty)
+            #expect(try await store.noteBody(id: original) == "untouched")
+            let count = try await store.withDatabase { db in
+                try Int.fetchOne(db, sql: "SELECT count(*) FROM source_item")
+            }
+            #expect(count == 0)
+        }
+    }
+
+    @Test func onlyPlannedOccurrencePromotesAcrossReopenRenameAndReindex() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let first = fixture.store()
+        try await first.open()
+        try await first.beginVaultImport(sourceID: "batch", at: Date())
+        await first.setNoteIndexer(FakeNoteIndexer())
+        let ambient = try await first.createNote(title: "Name", at: Date())
+        let note = entry(
+            "origin", body: "[[Name]] [[Name]] [[Missing]]",
+            occurrences: [
+                .init(targetRange: NSRange(location: 2, length: 4), targetNoteID: "planned"),
+                .init(targetRange: NSRange(location: 11, length: 4), targetNoteID: nil),
+                .init(targetRange: NSRange(location: 20, length: 7), targetNoteID: nil),
+            ])
+        try await first.importVaultNote(note, at: Date())
+        try await first.reindexNote(id: note.noteID)
+        #expect(try await first.outgoingLinks(noteID: note.noteID).isEmpty)
+        await first.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(
+            try await store.vaultImportStatuses() == [
+                VaultImportStatus(sourceID: "batch", complete: false, noteCount: 1, assetCount: 0)
+            ])
+        let indexer = FakeNoteIndexer()
+        indexer.watch(store)
+        await store.setNoteIndexer(indexer)
+        try await store.importVaultNote(note, at: Date())
+        let alias = try await store.createNote(title: "Other", body: "---\naliases: Missing\n---\n", at: Date())
+        #expect(try await store.outgoingLinks(noteID: note.noteID).isEmpty)
+        try await store.importVaultNote(entry("planned"), at: Date())
+        #expect(try await store.backlinks(noteID: "planned").map(\.sourceNoteID) == [note.noteID])
+        _ = try await store.commitNote(id: "planned", title: "Renamed", body: "", author: .owner, at: Date())
+        try await store.reindexNote(id: note.noteID)
+        #expect(try await store.outgoingLinks(noteID: note.noteID).map(\.targetNoteID) == ["planned"])
+        #expect(try await store.backlinks(noteID: ambient).isEmpty)
+        #expect(try await store.backlinks(noteID: alias).isEmpty)
+        let native = try await store.createNote(title: "Native", body: "[[Name]]", at: Date())
+        #expect(try await store.backlinks(noteID: ambient).map(\.sourceNoteID) == [native])
+        #expect(!indexer.calls.contains { $0.insideWrite })
+        await store.close()
+    }
+}
+
+private final class PausedVaultNoteIndex: NoteIndexing {
+    let started = AsyncStream<Void>.makeStream()
+    let resume = DispatchSemaphore(value: 0)
+    let timedOut = Mutex(false)
+    let indexer: FakeNoteIndexer
+    let body: String
+
+    init(indexer: FakeNoteIndexer, body: String) {
+        self.indexer = indexer
+        self.body = body
+    }
+
+    func index(title: String, body: String) -> NoteIndexInput {
+        if body == self.body {
+            started.continuation.yield()
+            if resume.wait(timeout: .now() + 5) == .timedOut {
+                timedOut.withLock { $0 = true }
+            }
+        }
+        return indexer.index(title: title, body: body)
+    }
+}

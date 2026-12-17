@@ -72,8 +72,7 @@ import Testing
 
         try await store.unlock(secret: secret)
         #expect(!FileManager.default.fileExists(atPath: export.path))
-        #expect(await keys.calls.contains("saveDatabaseKey"))
-        #expect(await keys.calls.contains("saveAudioKey"))
+        #expect(await keys.calls.contains("installRecoveredKeys"))
         let busy = try ChildLease(root: fixture.root)
         #expect(busy.status == "busy")
         try busy.finish()
@@ -120,9 +119,9 @@ import Testing
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let keys = LeaseProbeKeys()
-        let seed = LocalStore(root: fixture.root, keys: keys, migrationTarget: "v5-personalization")
-        try await seed.open()
-        await seed.close()
+        try FileManager.default.createDirectory(
+            at: fixture.root.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try privateDirectory(fixture.root)
         #expect(!FileManager.default.fileExists(atPath: fixture.recoveryURL.path))
         let store = participatingStore(fixture, keys: keys)
         await keys.refuseRecoverySeal()
@@ -142,6 +141,7 @@ import Testing
         try afterFailedUnlock.finish()
         try await store.open()
         #expect(await store.pool != nil)
+        #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithoutPendingKey)
         await store.close()
     }
 
@@ -957,6 +957,7 @@ import Testing
             let receipt = destination.appending(path: ShippingActivationReceipt.name)
             let receiptBytes = try Data(contentsOf: receipt)
             let recovery = library.appending(path: "recovery.bin")
+            let envelope = try Data(contentsOf: recovery)
             try FileManager.default.removeItem(at: recovery)
             var barriers: [ShippingStagingWorkspace.ActivationStep] = []
             let store = try await ShippingStagingWorkspace.openCommittedStore(
@@ -974,6 +975,12 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: recovery.path))
             #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: library) }
             _ = try ShippingLibraryLease.open(at: destination)
+            await #expect(throws: StoreError.recoveryRequired) {
+                try await store.insertNote(title: "Unconfirmed", body: "fixture", createdAt: Date())
+            }
+            try envelope.write(to: recovery, options: .atomic)
+            let secret = try #require(await keys.recoverySecret())
+            try await store.confirmVaultRecovery(key: RecoverySecret.text(from: secret))
             let note = try await store.insertNote(title: "Admitted writer", body: "fixture", createdAt: Date())
             await store.close()
             _ = try ShippingLibraryLease.open(at: library)
@@ -1455,6 +1462,40 @@ import Testing
         #expect(await installed.recoverySecret() == secret)
         #expect(
             FileManager.default.fileExists(atPath: destination.appending(path: "storage-layout-v1").path) == activated)
+    }
+
+    @Test(arguments: [false, true])
+    func relocateAConfirmedLibraryWithNoAudio(stalePending: Bool) async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let database = try #require(await fixture.keys.databaseKey())
+        let audio = try #require(await fixture.keys.audioKey())
+        let secret = try #require(await fixture.keys.recoverySecret())
+        let envelope = try Data(contentsOf: fixture.recoveryURL)
+        try await store.durableWrite { db in
+            try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: audio)
+            #expect(try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audio))
+            #expect(try !VaultRecoveryConfirmation.verifies(in: db, envelope: Data(), audioKey: audio))
+        }
+        await store.close()
+        await fixture.keys.retireRecoverySecret(matching: secret)
+        if stalePending { await fixture.keys.saveRecoverySecret(Data(repeating: 0, count: 16)) }
+
+        let destination = fixture.support.appending(path: "relocation-destination")
+        let workspace = destination.appending(path: "relocation-workspace")
+        try privateDirectory(destination)
+        try privateDirectory(workspace)
+        let source = try relocationSource(fixture)
+        _ = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: database)
+        await fixture.keys.saveAudioKey(Data(repeating: 0, count: 32))
+        await #expect(throws: stalePending ? StoreError.wrongRecoverySecret : .wrongKey) {
+            try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: fixture.keys)
+        }
+        await fixture.keys.saveAudioKey(audio)
+        let placed = try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: fixture.keys)
+        #expect(FileManager.default.fileExists(atPath: placed.path))
     }
 
     @Test func precommitPlacementRejectsWrongKeysAndConflictingNames() async throws {
@@ -2485,10 +2526,20 @@ private actor LeaseProbeKeys: KeyStore {
         await memory.saveAudioKey(data)
     }
 
+    func installRecoveredKeys(database: Data, audio: Data) async throws {
+        calls.append("installRecoveredKeys")
+        try await memory.installRecoveredKeys(database: database, audio: audio)
+    }
+
     func saveRecoverySecret(_ data: Data) async throws {
         calls.append("saveRecoverySecret")
         if refuseSeal { throw POSIXError(.EWOULDBLOCK) }
         await memory.saveRecoverySecret(data)
+    }
+
+    func retireRecoverySecret(matching secret: Data) async {
+        calls.append("retireRecoverySecret")
+        await memory.retireRecoverySecret(matching: secret)
     }
 
     func removeDatabaseKey() async {

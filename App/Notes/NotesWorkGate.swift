@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import HaloPlatform
+import Synchronization
 
 /// Background notes work never slows dictation (add-notes-editor D22): the gate is `add-llm-service`'s
 /// `DictationGuard` (task 17.1), held from each dictation's `keyDown` until 1 s after the last open session's
@@ -12,9 +13,14 @@ import HaloPlatform
 
     private let clock: any Clock<Duration>
     private var guardState = DictationGuard()
+    nonisolated private let vaultWriteAllowed = Mutex(true)
+
+    /// Synchronous admission point for a Vault write that already holds the store's publication lease.
+    nonisolated var canPublishVaultWrite: Bool { vaultWriteAllowed.withLock { $0 } }
     /// The hold-over after the last open session settled; nil when none is running.
     private var holdOver: Task<Void, Never>?
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var vaultWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
 
     init(clock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
@@ -28,17 +34,16 @@ import HaloPlatform
         guardState.isHeld(at: guardState.releaseTime ?? ContinuousClock.now)
     }
 
-    /// Follows the controller's published signals until the stream ends.
-    func follow(_ signals: AsyncStream<DictationSignal>) async {
-        for await signal in signals {
-            switch signal {
-            case .keyDown(let id, _): keyDown(id)
-            case .settled(let id, _, _, _, _): settled(id)
-            }
+    /// The controller calls this on the session transition before handing off journal work.
+    func receive(_ signal: DictationSignal) {
+        switch signal {
+        case .keyDown(let id, _): keyDown(id)
+        case .settled(let id, _, _, _, _): settled(id)
         }
     }
 
     func keyDown(_ session: UUID) {
+        vaultWriteAllowed.withLock { $0 = false }
         guardState.keyDown(session: session)
         holdOver?.cancel()
         holdOver = nil
@@ -68,11 +73,46 @@ import HaloPlatform
         await withCheckedContinuation { waiters.append($0) }
     }
 
+    /// Vault work may be cancelled while the capture gate is still held.
+    func waitForVaultWork() async throws {
+        try Task.checkCancellation()
+        guard isHeld else { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    waiter.resume(throwing: CancellationError())
+                } else if isHeld {
+                    vaultWaiters[id] = waiter
+                } else {
+                    waiter.resume()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.vaultWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+            }
+        }
+        try Task.checkCancellation()
+    }
+
+    #if DEBUG
+        func endFixture() {
+            holdOver?.cancel()
+            guardState = DictationGuard()
+            endHoldOver()
+        }
+    #endif
+
     private func endHoldOver() {
         holdOver = nil
         guard !isHeld else { return }
+        vaultWriteAllowed.withLock { $0 = true }
         let ready = waiters
         waiters = []
         for waiter in ready { waiter.resume() }
+        let vaultReady = vaultWaiters.values
+        vaultWaiters.removeAll()
+        for waiter in vaultReady { waiter.resume() }
     }
 }

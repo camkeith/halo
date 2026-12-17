@@ -119,6 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notesGate = NotesWorkGate()
     /// Every note write the App makes (D15); created when the library opens, never for a test host.
     private(set) var notesCoordinator: NotesCoordinator?
+    private(set) var vaultRecovery: VaultRecovery?
+    private var vaultImports: VaultImportCoordinator?
+    private let vaultExports = VaultExportPanel()
+    private(set) var needsLibraryRecovery = false
+    private var notesBackfillStarted = false
     private var noteTermination: NoteTermination?
     /// No-field dictation into today's note (D17); created with dictation.
     private var today: TodayDictation?
@@ -383,7 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         identifier: String = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo",
         keys: (String) -> any KeyStore = { LoginKeychainStore(bundleIdentifier: $0) }
     ) -> LocalStore {
-        LocalStore(root: root, keys: keys(identifier))
+        LocalStore(root: root, keys: keys(identifier), requiresNotesRecovery: true)
     }
 
     /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated
@@ -401,6 +406,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.languageModels = languageModels
         let store = makeStore()
         localStore = store
+        vaultRecovery = VaultRecovery(store: store)
+        let imports = VaultImportCoordinator(store: store, gate: notesGate)
+        imports.libraryChanged = { [weak self] in await self?.libraryModel.reload() }
+        vaultImports = imports
         let settings = AskSettings(defaults: defaults)
         askSettings = settings
         let notices = AskNotices(
@@ -460,11 +469,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
+            needsLibraryRecovery = (error as? StoreError) == .recoveryRequired
+            await vaultRecovery?.refresh()
             libraryModel.storeOpenFailed(outOfSpace: store.isLowOnSpace)
             notices?.storeOpened(false)
             await dictations?.attach(nil)
             return
         }
+        needsLibraryRecovery = false
+        await vaultRecovery?.refresh()
         #if DEBUG
             do {
                 try await seedStoreIfRequested(store)
@@ -476,6 +489,175 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The library first, so Home draws without waiting for the Dictations model's full reload.
         await libraryModel.storeOpened()
         await storeDidOpen(store)
+        offerRecoveryOnHome()
+    }
+
+    @discardableResult
+    func verifyVaultRecovery(in window: NSWindow? = nil) async -> Bool {
+        guard let vaultRecovery, let parent = window ?? mainWindowController?.window else { return false }
+        let wasLocked = needsLibraryRecovery
+        let verified = await vaultRecovery.verify(in: parent, locked: wasLocked)
+        if verified, wasLocked, needsLibraryRecovery {
+            needsLibraryRecovery = false
+            await openStore()
+        } else if verified, let store = localStore {
+            startNotesBackfill(store)
+        }
+        return verified
+    }
+
+    private func offerRecoveryOnHome() {
+        let seen = "vault.recoveryHomeOfferSeen"
+        guard !libraryDefaults.bool(forKey: seen), let recovery = vaultRecovery,
+            let window = mainWindowController?.window, window.isKeyWindow, window.attachedSheet == nil,
+            libraryModel.state.destination == .section(.home), libraryModel.state.path.isEmpty,
+            libraryModel.state.load == .ready
+        else { return }
+        libraryDefaults.set(true, forKey: seen)
+        let offer = NSAlert()
+        offer.messageText = "Build your brain"
+        offer.informativeText = "Save a recovery key and bring your notes into your library."
+        var actions: [@MainActor () -> Void] = []
+        if !recovery.canWriteNotes {
+            offer.addButton(withTitle: "Verify Recovery Key…")
+            actions.append { [weak self, weak window] in Task { await self?.verifyVaultRecovery(in: window) } }
+        }
+        offer.addButton(withTitle: "Import Markdown Notes…")
+        actions.append { [weak self] in self?.importMarkdownNotes(nil) }
+        offer.addButton(withTitle: "Bring in Apple Notes…")
+        actions.append { [weak self] in self?.showAppleNotesHelp() }
+        offer.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
+        offer.beginSheetModal(for: window) { answer in
+            let index = answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            if actions.indices.contains(index) { actions[index]() }
+        }
+    }
+
+    @objc func importMarkdownNotes(_ sender: Any?) {
+        guard let store = localStore, let imports = vaultImports, libraryModel.state.load == .ready,
+            imports.phase != .scanning, imports.phase != .importing
+        else { return }
+        showMainWindow()
+        guard let window = mainWindowController?.window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Markdown Folder"
+        panel.message = "Choose an Obsidian vault or a folder of Markdown notes. Halo copies the reviewed files."
+        panel.prompt = "Review"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        Task {
+            guard await panel.beginSheetModal(for: window) == .OK, let picked = panel.url else { return }
+            libraryModel.state.select(.section(.sources))
+            imports.prepare(picked: picked, protecting: vaultProtectedRoots(store))
+        }
+    }
+
+    @objc func exportObsidianVault(_ sender: Any?) {
+        showVaultExport(.markdown)
+    }
+
+    @objc func exportEverything(_ sender: Any?) {
+        showVaultExport(.jsonl)
+    }
+
+    private func showVaultExport(_ kind: VaultExportKind, in parent: NSWindow? = nil) {
+        guard vaultImports != nil, let store = localStore, libraryModel.state.load == .ready else { return }
+        if parent == nil { showMainWindow() }
+        guard let window = parent ?? mainWindowController?.window else { return }
+        vaultExports.present(
+            kind, in: window, using: store, protecting: vaultProtectedRoots(store), gate: notesGate,
+            meetingIsRecording: { [weak self] in
+                if case .recording? = self?.meetings?.activity { return true }
+                return false
+            })
+    }
+
+    private func vaultProtectedRoots(_ store: LocalStore) -> [URL] {
+        let library = store.storageRoot
+        let storage = [library.lastPathComponent == "HaloData.noindex" ? library.deletingLastPathComponent() : library]
+        let models = ModelStoreLocation.defaultRoot()
+        return FileManager.default.fileExists(atPath: models.path) ? storage + [models] : storage
+    }
+
+    private func showAppleNotesHelp() {
+        guard let window = mainWindowController?.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Bring in Apple Notes"
+        alert.informativeText = """
+            For one note, open it in Apple Notes and choose File › Export as Markdown. Save the note and any adjacent attachment folder together. Import their parent folder in Halo.
+
+            For a bulk conversion, install the Importer plugin in Obsidian and choose Apple Notes in the plugin. After conversion, choose the resulting Obsidian vault in Halo.
+            """
+        alert.addButton(withTitle: "Done")
+        alert.beginSheetModal(for: window)
+    }
+
+    private func forgetVaultSource(_ sourceID: String) {
+        guard let store = localStore, let imports = vaultImports, let window = mainWindowController?.window,
+            window.attachedSheet == nil
+        else { return }
+        Task {
+            do {
+                var preview = try await store.vaultForgetPreview(sourceID: sourceID)
+                var message = "Forget this source?"
+                while let current = preview {
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = message
+                    alert.informativeText =
+                        "Halo will permanently remove \(current.noteCount) imported notes, including later edits, "
+                        + "\(current.versionCount) retained versions, and \(current.opaqueAssetCount) Canvas or Base files. "
+                        + "Your original files stay where they are."
+                    alert.addButton(withTitle: "Cancel")
+                    alert.addButton(withTitle: "Forget Source").hasDestructiveAction = true
+                    guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
+                    switch try await store.forgetVaultSource(confirming: current) {
+                    case .changed(let updated):
+                        preview = updated
+                        message = "This source changed. Review before forgetting."
+                    case .missing:
+                        preview = nil
+                    case .forgotten(let ids, let cleanupPending):
+                        preview = nil
+                        let doomed = Set(ids)
+                        libraryModel.state.path.removeAll { route in
+                            guard case .item(.note, let id) = route else { return false }
+                            return doomed.contains(id)
+                        }
+                        await libraryModel.reload()
+                        if cleanupPending {
+                            await showVaultMessage(
+                                "Source removed",
+                                detail: "Halo will finish cleaning up its files when the library reopens.",
+                                in: window)
+                        }
+                    }
+                }
+                await imports.refreshSources()
+            } catch {
+                await showVaultMessage("Couldn’t forget this source", detail: "Try again from Sources.", in: window)
+            }
+        }
+    }
+
+    private func showVaultMessage(_ title: String, detail: String, in window: NSWindow) async {
+        guard window.isVisible, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        _ = await alert.beginSheetModal(for: window)
+    }
+
+    private func vaultSourcesView() -> AnyView? {
+        guard let imports = vaultImports else { return nil }
+        return AnyView(
+            VaultSourcesView(
+                coordinator: imports, pick: { [weak self] in self?.importMarkdownNotes(nil) },
+                appleNotesHelp: { [weak self] in self?.showAppleNotesHelp() },
+                verifyRecovery: { [weak self] in await self?.verifyVaultRecovery() == true },
+                forget: { [weak self] in self?.forgetVaultSource($0) }))
     }
 
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
@@ -496,6 +678,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startNotes(_ store: LocalStore) {
         guard notesCoordinator == nil else { return }
         let coordinator = NotesCoordinator(store: store, settings: notesSettings, gate: notesGate)
+        coordinator.canWriteNotes = { [weak self] in self?.vaultRecovery?.canWriteNotes == true }
+        coordinator.verifyRecovery = { [weak self] in await self?.verifyVaultRecovery() == true }
         coordinator.undoManager = { [weak self] in self?.mainWindowController?.window.undoManager }
         coordinator.notesChanged = { [weak self] in
             guard let self else { return }
@@ -509,6 +693,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LibrarySectionRegistry.shipping.showsNoteActions {
             statusItemController?.menu.openToday = { [weak self] in self?.openToday() }
         }
+        startNotesBackfill(store)
+    }
+
+    private func startNotesBackfill(_ store: LocalStore) {
+        guard !notesBackfillStarted, vaultRecovery?.canWriteNotes == true else { return }
+        notesBackfillStarted = true
         NotesBackfill(store: store, gate: notesGate).start()
     }
 
@@ -1124,8 +1314,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let chatsTrashedToast = "ask.chats-trashed"
 
     private func makeLibraryModel() -> LibraryWindowModel {
-        let registry: LibrarySectionRegistry =
+        let base: LibrarySectionRegistry =
             asksEnabled && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
+        let registry = vaultImports == nil ? base : LibrarySectionRegistry(shipped: base.shipped.union([.sources]))
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
         model.observeCalendar()
         model.host = LibraryWindowModel.Host(
@@ -1158,7 +1349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
                 self.notices?.storeOpened(true)
-                Task { await self.storeDidOpen(store) }
+                Task {
+                    self.needsLibraryRecovery = false
+                    await self.vaultRecovery?.refresh()
+                    await self.storeDidOpen(store)
+                    self.offerRecoveryOnHome()
+                }
             },
             dictationsSelection: { [weak self] range in self?.dictations?.state.within(range).selection },
             eraseDictation: { [weak self] id in _ = await self?.dictations?.erase(id: id) },
@@ -1410,6 +1606,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 commonWords: dictation.commonWords,
                 history: historySettingsModel,
                 notes: notesSettings,
+                recovery: vaultRecovery,
+                verifyRecovery: { [weak self] in
+                    guard let self else { return }
+                    Task { await self.verifyVaultRecovery(in: self.settingsWindowController?.window) }
+                },
+                exportVault: { [weak self] kind in
+                    self?.showVaultExport(kind, in: self?.settingsWindowController?.window)
+                },
                 templates: { [weak self] in
                     guard let store = self?.notesCoordinator?.store, let rows = try? await store.templates() else {
                         return []
@@ -1694,6 +1898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// D11).
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
+        controller.onBackgroundWorkSignal = { [gate = notesGate] in gate.receive($0) }
         wiring.openToday = { [weak self] in self?.openToday() }
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)
@@ -1780,9 +1985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         askRing.attach(island.host)
         bar.start()
         island.start()
-        // Notes work waits while a dictation runs (D22); a no-field dictation goes into Today after its outcome (D17).
-        let gate = notesGate
-        Task { await gate.follow(controller.signals()) }
+        // A no-field dictation goes into Today after its published outcome (D17).
         Task {
             await today.follow(controller.signals()) { id in
                 controller.lastTranscript?.sessionID == id ? controller.lastTranscript?.text : nil
@@ -2088,9 +2291,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func makeMainWindowController() -> MainWindowController {
-        MainWindowController(
+        let sources: (@MainActor () -> AnyView?)?
+        if vaultImports != nil {
+            sources = { @MainActor [weak self] in self?.vaultSourcesView() }
+        } else {
+            sources = nil
+        }
+        return MainWindowController(
             model: libraryModel, dictations: dictations, calendar: makeCalendarSection(), ask: askSession,
-            notes: { [weak self] in self?.noteViews },
+            notes: { [weak self] in self?.noteViews }, sources: sources,
+            homeShown: { [weak self] in self?.offerRecoveryOnHome() },
+            needsRecovery: { [weak self] in self?.needsLibraryRecovery == true },
+            enterRecovery: { [weak self] in Task { await self?.verifyVaultRecovery() } },
             savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
     }
 

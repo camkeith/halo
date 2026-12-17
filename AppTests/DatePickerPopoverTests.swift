@@ -37,7 +37,8 @@ import Testing
         #expect(rig.editedText == "")
     }
 
-    @Test func returnOpensStartAndTypingTomorrowCommitsWithItsTime() async throws {
+    @Test(arguments: [("tomorrow", 0), ("tomorrow 3:07pm", 7)])
+    func returnOpensStartAndTypingTomorrowCommitsWithItsTime(_ text: String, _ minute: Int) async throws {
         let host = PickerHost()
         host.focusStartOnOpen = true
         let rig = try await PickerRig(host: host)
@@ -52,12 +53,13 @@ import Testing
         #expect(field.currentEditor() === picker.firstResponder)
         #expect(field.accessibilityLabel() == "Type a date")
         #expect(field.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
-        for character in "tomorrow" {
+        for character in text {
             picker.sendEvent(Key.character(String(character)).event(in: picker))
         }
+        try #require((field.currentEditor() as? NSTextView)?.string == text)
         #expect(host.startWrites == 0)
         picker.sendEvent(Key.returnKey.event(in: picker))
-        try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, 0) }
+        try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, minute) }
         #expect(host.startWrites == 1)
     }
 
@@ -197,7 +199,7 @@ import Testing
         let message = DatePickerState.unreadableDate
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == message } }
 
-        try await rig.press(.character("s"))
+        try await rig.type("s")
         #expect(rig.editedText == "tomorrow blues")
         #expect(!rig.pickerItems.contains { $0.label == message })
 
@@ -822,7 +824,7 @@ import Testing
         try await rig.clickItem(DatePickerIdentifier.typedLine)
         try await rig.waitForTypedLine()
         for character in "blue moonx" {
-            try await rig.press(.character(String(character)))
+            try await rig.type(String(character))
             #expect(rig.pickerWindow?.frame == frame)
         }
         try await requirePickerCondition {
@@ -1628,7 +1630,8 @@ private enum PickerKeyRoute: String {
     /// Delivered to the window directly. A posted click is dropped while the test host is not frontmost,
     /// which leaves the time field unfocused and Apply unpressed.
     func clickItem(_ id: String? = nil, label: String? = nil) async throws {
-        let picker = try #require(pickerWindow, "no picker")
+        let picker = try #require(
+            pickerWindow, "No picker before click. Recent focus events:\n\(TestHostFocus.focusTrace)")
         let point: NSPoint
         if !AXIsProcessTrusted(), let content = pickerContent, let id, let field = textField(id, in: content) {
             point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
@@ -1723,7 +1726,13 @@ private enum PickerKeyRoute: String {
     }
 
     func type(_ text: String) async throws {
-        for character in text { try await press(.character(String(character))) }
+        // The host may still be NSApp.keyWindow while its visible child owns the field editor.
+        let picker = try #require(pickerWindow)
+        let editor = try #require(picker.firstResponder as? NSTextView)
+        for character in text {
+            try #require(pickerWindow === picker && picker.firstResponder === editor, "\(focusEvidence)")
+            try await pressFocusKey(.character(String(character)), owner: picker, route: .ownedWindow)
+        }
     }
 
     /// Make the draft visibly different from the fields' initial Friday at 3 PM before testing a close path.
@@ -1745,7 +1754,7 @@ private enum PickerKeyRoute: String {
         let editor = try #require(pickerWindow?.firstResponder as? NSTextView)
         editor.selectAll(nil)
         try await type(text)
-        #expect(editedText == text)
+        #expect(editedText == text, "Recent focus events:\n\(TestHostFocus.focusTrace)")
     }
 
     // MARK: Nested
@@ -1791,7 +1800,7 @@ private enum PickerKeyRoute: String {
     }
     let satisfied = condition()
     guard !satisfied else { return }
-    let failure = "Timed out waiting for \(expectation())"
+    let failure = "Timed out waiting for \(expectation())\nRecent focus events:\n\(TestHostFocus.focusTrace)"
     try #require(satisfied, "\(failure)", sourceLocation: sourceLocation)
 }
 

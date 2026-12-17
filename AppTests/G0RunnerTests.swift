@@ -1,6 +1,7 @@
 #if DEBUG
     import CoreGraphics
     import Foundation
+    import HaloData
     import HaloPlatform
     import Testing
 
@@ -13,6 +14,32 @@
             {"fixtures": ["/tmp/g0/3s.wav", "/tmp/g0/6s.wav", "/tmp/g0/10s.wav"], "pairs": 4, "load": "spin",
              "gapMilliseconds": 1500, "output": "/tmp/g0/g0.jsonl"}
             """
+
+        @Test func vaultImportWorkloadUsesItsRealTemporaryDirectory() async throws {
+            let load = try VaultG0Load(mode: .import)
+            do {
+                try await load.prepare()
+                try await load.start(meter: VaultG0Meter(start: .now))
+                let deadline = ContinuousClock.now + .seconds(5)
+                var imported = false
+                while ContinuousClock.now < deadline {
+                    if try await load.store.vaultImportStatuses().contains(where: {
+                        $0.complete && $0.noteCount == 8 && $0.assetCount == 1
+                    }) {
+                        imported = true
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                try await load.stop()
+                #expect(imported)
+                #expect(try await load.store.vaultImportStatuses().isEmpty)
+                await load.close()
+            } catch {
+                await load.close()
+                throw error
+            }
+        }
 
         @Test func decodesThePlan() throws {
             let plan = try G0Plan.read(Data(Self.planJSON.utf8))
@@ -41,6 +68,21 @@
             // An empty store has no model to load.
             let empty = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             #expect(LLMConditionLoad.installedModel(root: empty) == nil)
+        }
+
+        @Test func vaultPlansRequireAnExactLoadModeAndNeverResolveToSpin() throws {
+            let sha = String(repeating: "a", count: 64)
+            let text = """
+                {"version":1,"runID":"01234567-89ab-cdef-0123-456789abcdef","load":"vault-pack","mode":"managed",
+                 "pairs":200,"gapMilliseconds":1500,"output":"/tmp/g0/out.jsonl",
+                 "manifest":"/tmp/g0/fixtures.json","manifestSHA256":"\(sha)","fixtureSHA256":["\(sha)","\(sha)"],
+                 "fixtures":["/tmp/g0/3s.wav","/tmp/g0/6.5s.wav"],"fixtureIDs":["3s","6.5s"]}
+                """
+            let plan = try G0Plan.read(Data(text.utf8))
+            #expect(plan.vaultMode == .managed)
+            #expect(G0Plan.makeLoad(plan.load) == nil)
+            let mismatched = text.replacingOccurrences(of: "vault-pack", with: "vault-import")
+            #expect(throws: G0PlanError.self) { try G0Plan.read(Data(mismatched.utf8)) }
         }
 
         @Test func refusesAnUnusablePlan() {

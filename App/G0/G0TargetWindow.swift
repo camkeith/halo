@@ -29,6 +29,15 @@
             NSApp.activate()
         }
 
+        /// Give macOS time to activate a newly shown test window before the measured trials start.
+        func waitForInitialFocus() async throws {
+            let deadline = ContinuousClock.now + .seconds(15)
+            while let refusal = refusal(frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
+                guard ContinuousClock.now < deadline else { throw refusal }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+
         /// Empties the text view and puts focus back on it, so every trial inserts into the same state.
         func reset() {
             textView.string = ""

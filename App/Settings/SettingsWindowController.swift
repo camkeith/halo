@@ -38,6 +38,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// The notes preferences: Settings › Notes, Dictation's "Also add to Today" and Privacy's text services
         /// switch (add-notes-editor D21).
         var notes: NotesSettings
+        var recovery: VaultRecovery? = nil
+        var verifyRecovery: @MainActor () -> Void = {}
+        var exportVault: (@MainActor (VaultExportKind) -> Void)? = nil
         /// The library's templates for "Daily note template"; empty while the library is not open.
         var templates: @MainActor () async -> [NotesSettingsViewState.Template]
         /// The Open Today shortcut's recorder.
@@ -1075,7 +1078,39 @@ struct PrivacyHost: View {
                 confirmMeetingChange: { Task { await meetings?.confirm() } },
                 cancelMeetingChange: { meetings?.cancel() },
                 deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }),
-            offline: offline, askWebAvailable: askWebAvailable)
+            offline: offline, askWebAvailable: askWebAvailable, recoverySection: recoverySection)
+    }
+
+    private var recoverySection: AnyView? {
+        guard let recovery = sources.recovery else { return nil }
+        return AnyView(
+            Group {
+                Section {
+                    HStack {
+                        Text("Recovery Key")
+                        Spacer()
+                        switch recovery.status {
+                        case .confirmed:
+                            Text("Verified").foregroundStyle(.secondary)
+                        case .locked:
+                            Button("Enter Key…", action: sources.verifyRecovery)
+                        default:
+                            Button("Verify Key…", action: sources.verifyRecovery)
+                        }
+                    }
+                } header: {
+                    Text("Library Recovery")
+                }
+                if let export = sources.exportVault {
+                    Section {
+                        Button("Export as Obsidian Vault…") { export(.markdown) }
+                        Button("Export Everything…") { export(.jsonl) }
+                    } header: {
+                        Text("Export")
+                    }
+                    .disabled(recovery.status == nil || recovery.status == .locked)
+                }
+            })
     }
 }
 

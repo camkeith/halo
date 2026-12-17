@@ -171,6 +171,7 @@ public actor LocalStore {
     /// `v12-trash.sql` (add-trash-everywhere D1, D14). It registers after `v11-dictation-start-precision`. A library that applied
     /// the former `v6-trash` name keeps that schema when it matches the pin.
     static let trashMigration = "v12-trash"
+    private static let migrationVaultDigest = "e7e0f7b97892f09c8e6566e2ff98eefcb20b99acb5fac897c95ae955c6247156"
     private static let migrationTrashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
     /// The name the trash migration had on its branch before it took its final slot (D14).
     static let trashMigrationFormerNames: Set<String> = ["v6-trash"]
@@ -193,10 +194,13 @@ public actor LocalStore {
     // The files and the live blob rows are the durable inputs for this sweep; open also reconstructs it.
     var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
+    private let requiresNotesRecovery: Bool
     private var relocationWriterLease: ShippingLibraryLease?
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
+    var vaultAssetStages: Set<String> = []
     var pool: DatabasePool?
+    private(set) var vaultExportSession = UUID()
     /// The Ask observations started on `pool`, which a close stops first (issue #220).
     let askObservations = AskObservations()
     /// True while a close waits for those observations; no observation starts then.
@@ -222,21 +226,39 @@ public actor LocalStore {
     /// Parses bodies for the index (add-notes-editor D6). Nil in store unit tests: body writes leave `indexed_at` NULL.
     var noteIndexer: (any NoteIndexing)?
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
-    private var operationInFlight = false
-    private var operationWaiters: [CheckedContinuation<Void, Never>] = []
+    private var operationOwner: StaticString?
+    private var vaultAdmitsJournal = false
+    private var vaultJournalOwner: StaticString?
+    private var vaultJournalWaiters: [(StaticString, CheckedContinuation<Void, Never>)] = []
+    private var vaultJournalDrained: CheckedContinuation<Void, Never>?
+    #if DEBUG
+        public enum VaultJournalWait: Sendable {
+            case storeGate(
+                StaticString, vaultPhase: StaticString?, runningWrite: Bool,
+                queuedAt: ContinuousClock.Instant, admission: Duration)
+            case databaseBusy
+        }
+
+        private var vaultJournalProbe: (@Sendable (StaticString, VaultJournalWait?) -> Void)?
+        var vaultPublicationPhase: StaticString?
+    #endif
+    private var operationWaiters: [(StaticString, CheckedContinuation<Void, Never>)] = []
     private(set) var openedLog: String?
     /// Search statements run since open, for tests of cancellation.
     private(set) var searchStatementCount = 0
 
     /// Every library runs the full schema, `v6-ask` included (add-ask D3).
-    public init(root: URL, keys: any KeyStore) {
-        self.init(root: root, keys: keys, migrationTarget: nil, includesAsk: true)
+    public init(root: URL, keys: any KeyStore, requiresNotesRecovery: Bool = false) {
+        self.init(
+            root: root, keys: keys, migrationTarget: nil, includesAsk: true,
+            requiresNotesRecovery: requiresNotesRecovery)
     }
 
     /// Tests only: `includesAsk` false builds a library from before `v6-ask`, to check the upgrade path.
     init(
         root: URL, keys: (any KeyStore)?, migrationTarget: String?, includesAsk: Bool = true,
         requiresRelocationWriterLease: Bool = false,
+        requiresNotesRecovery: Bool = false,
         beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in },
         beforeAskDeleteCheckpoint: @escaping @Sendable () throws -> Void = {}
     ) {
@@ -247,6 +269,7 @@ public actor LocalStore {
         self.beforeAskAttachmentDirectorySync = beforeAskAttachmentDirectorySync
         self.beforeAskDeleteCheckpoint = beforeAskDeleteCheckpoint
         self.requiresRelocationWriterLease = requiresRelocationWriterLease
+        self.requiresNotesRecovery = requiresNotesRecovery
     }
 
     static func openCommitted(
@@ -254,7 +277,7 @@ public actor LocalStore {
     ) async throws -> LocalStore {
         let store = LocalStore(
             root: library.databaseURL.deletingLastPathComponent(), keys: nil, migrationTarget: nil,
-            requiresRelocationWriterLease: true)
+            requiresRelocationWriterLease: true, requiresNotesRecovery: true)
         try await store.openCommitted(library)
         return store
     }
@@ -327,6 +350,10 @@ public actor LocalStore {
         for key in Array(openJournals.keys) {
             closeJournal(key)
         }
+        for stage in vaultAssetStages {
+            try? removeRelative("Staging/\(stage)")
+        }
+        vaultAssetStages.removeAll()
         // A pool alias can outlive this actor: a value observation releases its pool later, on the writer queue.
         // Close the connections now, before unlocking, so the last close (a WAL checkpoint under an exclusive lock)
         // never runs during the next open, which fails at once on a busy lock (issue #214).
@@ -340,6 +367,7 @@ public actor LocalStore {
             HaloLog.store.notice("store close deferred reason=fileSystem")
         }
         pool = nil
+        vaultExportSession = UUID()
         databaseKey = nil
         audioKey = nil
         lastMeetingRecoveryBatch = nil
@@ -348,7 +376,7 @@ public actor LocalStore {
     }
 
     public func close() async {
-        await acquire()
+        await acquire(#function)
         await closeStorageAfterObservations()
         release()
     }
@@ -357,12 +385,94 @@ public actor LocalStore {
     public func unlock(secret: Data) async throws {
         try await exclusive {
             guard self.keys != nil else { throw StoreError.notOpen }
-            if !self.requiresRelocationWriterLease {
-                try await self.unlockNow(secret: secret)
-                return
-            }
             guard self.pool == nil else { return }
             try await self.openWithWriterLease { try await self.unlockNow(secret: secret) }
+        }
+    }
+
+    public func vaultRecoveryStatus() async throws -> VaultRecoveryStatus {
+        try await exclusive {
+            guard self.pool != nil, let databaseKey = self.databaseKey, let audioKey = self.audioKey else {
+                return .locked
+            }
+            guard let envelope = try self.availableRecoveryEnvelope() else { return .unconfirmedWithoutPendingKey }
+            let confirmed = try await self.read { db in
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+            }
+            if confirmed { return .confirmed }
+            guard let secret = try await self.keys?.recoverySecret(),
+                let recovered = try? RecoverySecret.open(envelope: envelope, secret: secret),
+                recovered.database == databaseKey, recovered.audio == audioKey
+            else { return .unconfirmedWithoutPendingKey }
+            return .unconfirmedWithPendingKey
+        }
+    }
+
+    /// Confirms the envelope against both keys of the open library before retiring
+    /// the matching pending key. An owner can also enter a key kept outside Halo.
+    public func confirmVaultRecovery(key text: String) async throws {
+        var secret = try RecoverySecret.decode(text)
+        defer { secret.resetBytes(in: secret.startIndex..<secret.endIndex) }
+        try await exclusive {
+            guard self.pool != nil, let databaseKey = self.databaseKey, let audioKey = self.audioKey else {
+                throw StoreError.notOpen
+            }
+            guard let envelope = try self.readRecoveryEnvelope() else { throw StoreError.wrongRecoverySecret }
+            let recovered = try RecoverySecret.open(envelope: envelope, secret: secret)
+            guard recovered.database == databaseKey, recovered.audio == audioKey else { throw StoreError.wrongKey }
+            try await self.durableWrite { db in
+                try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: audioKey)
+            }
+            try await self.keys?.retireRecoverySecret(matching: secret)
+        }
+    }
+
+    /// Offers the pending key when it opens the current envelope for the live library.
+    public func pendingVaultRecoveryKey() async throws -> String? {
+        try await exclusive {
+            guard self.pool != nil, let databaseKey = self.databaseKey, let audioKey = self.audioKey,
+                let envelope = try self.availableRecoveryEnvelope(), let secret = try await self.keys?.recoverySecret(),
+                let recovered = try? RecoverySecret.open(envelope: envelope, secret: secret),
+                recovered.database == databaseKey, recovered.audio == audioKey
+            else { return nil }
+            let confirmed = try await self.read { db in
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+            }
+            return confirmed ? nil : RecoverySecret.text(from: secret)
+        }
+    }
+
+    /// Explicitly replaces an unavailable recovery envelope while keeping the open library's keys.
+    public func reissueVaultRecovery() async throws -> String {
+        try await exclusive {
+            guard self.pool != nil, let keys = self.keys, let databaseKey = self.databaseKey,
+                let audioKey = self.audioKey
+            else { throw StoreError.notOpen }
+            if let current = try self.availableRecoveryEnvelope() {
+                let confirmed = try await self.read { db in
+                    try VaultRecoveryConfirmation.verifies(in: db, envelope: current, audioKey: audioKey)
+                }
+                guard !confirmed else { throw StoreError.conflict }
+                if let pending = try await keys.recoverySecret(),
+                    let recovered = try? RecoverySecret.open(envelope: current, secret: pending),
+                    recovered.database == databaseKey, recovered.audio == audioKey
+                {
+                    throw StoreError.conflict
+                }
+            }
+            try await self.read { db in
+                try Self.validateRecoveryEvidence(in: db, audioKey: audioKey)
+            }
+            var secret = try RecoverySecret.random()
+            defer { secret.resetBytes(in: secret.startIndex..<secret.endIndex) }
+            let replacement = try RecoverySecret.seal(databaseKey: databaseKey, audioKey: audioKey, secret: secret)
+            let verified = try RecoverySecret.open(envelope: replacement, secret: secret)
+            guard verified.database == databaseKey, verified.audio == audioKey else { throw StoreError.wrongKey }
+            // An interruption here leaves the old envelope active. After the atomic replacement, the new pending
+            // key opens the new envelope and can be shown again until the owner confirms it.
+            try await keys.saveRecoverySecret(secret)
+            try self.writePrivate(replacement, to: self.recoveryURL)
+            return RecoverySecret.text(from: secret)
         }
     }
 
@@ -616,11 +726,10 @@ public actor LocalStore {
     public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
         let handlers = derivedHandlers
         return try await exclusive {
-            let ids = try await self.read { db in
-                try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
-            }
-            for id in ids {
-                try await self.purgeNoteNow(id: id)
+            let ids = try await self.write { db in
+                let ids = try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
+                try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
+                return ids
             }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
@@ -783,7 +892,7 @@ public actor LocalStore {
     public func createFolder(name: String, parentID: String?, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
+            try await self.writeNote { db in
                 try Folders.create(db, name: name, parentID: parentID, createdAt: stamp)
             }
         }
@@ -794,7 +903,7 @@ public actor LocalStore {
     public func renameFolder(id: String, name: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in try Folders.rename(db, id: id, name: name, createdAt: stamp) }
+            try await self.writeNote { db in try Folders.rename(db, id: id, name: name, createdAt: stamp) }
         }
     }
 
@@ -814,7 +923,7 @@ public actor LocalStore {
     public func fileNotes(ids: [String], folderID: String?, at time: Date) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
+            try await self.writeNote { db in
                 try Folders.file(db, noteIDs: ids, folderID: folderID, createdAt: stamp)
             }
         }
@@ -1030,26 +1139,87 @@ public actor LocalStore {
         }
     }
 
-    private func unlockNow(secret: Data) async throws {
-        guard let keys else { throw StoreError.notOpen }
-        let envelope: Data
-        do {
-            envelope = try Data(contentsOf: recoveryURL)
-        } catch {
+    private func readRecoveryEnvelope() throws -> Data? {
+        guard fileManager.fileExists(atPath: recoveryURL.path) else { return nil }
+        let handle = try FileHandle(forReadingFrom: recoveryURL)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: 4097), !data.isEmpty, data.count <= 4096 else {
             throw StoreError.wrongRecoverySecret
         }
-        let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
-        let before = try? Data(contentsOf: databaseURL)
+        return data
+    }
+
+    private func availableRecoveryEnvelope() throws -> Data? {
         do {
-            try await keys.saveDatabaseKey(opened.database)
-            try await keys.saveAudioKey(opened.audio)
-            try await openNow()
-        } catch {
-            let after = try? Data(contentsOf: databaseURL)
-            if before != after {
-                throw StoreError.fileSystem
+            return try readRecoveryEnvelope()
+        } catch StoreError.wrongRecoverySecret {
+            return nil
+        }
+    }
+
+    private func retryVaultRecoveryRetirement() async {
+        do {
+            guard let keys, let databaseKey, let audioKey, let envelope = try readRecoveryEnvelope() else { return }
+            let confirmed = try await read { db in
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
             }
-            throw error
+            guard confirmed, let secret = try await keys.recoverySecret(),
+                let recovered = try? RecoverySecret.open(envelope: envelope, secret: secret),
+                recovered.database == databaseKey, recovered.audio == audioKey
+            else { return }
+            try await keys.retireRecoverySecret(matching: secret)
+        } catch {
+            HaloLog.store.notice("recovery pending key retirement deferred")
+        }
+    }
+
+    private func unlockNow(secret: Data) async throws {
+        guard let keys else { throw StoreError.notOpen }
+        guard let envelope = try readRecoveryEnvelope() else { throw StoreError.wrongRecoverySecret }
+        let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
+        try validateRecoveryCandidate(databaseKey: opened.database, audioKey: opened.audio)
+        try await keys.installRecoveredKeys(database: opened.database, audio: opened.audio)
+        try await openNow()
+        if migrationTarget == nil {
+            try await durableWrite { db in
+                try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: opened.audio)
+            }
+            await retryVaultRecoveryRetirement()
+        }
+    }
+
+    private func validateRecoveryCandidate(databaseKey: Data, audioKey: Data) throws {
+        guard fileManager.fileExists(atPath: databaseURL.path) else { throw StoreError.recoveryRequired }
+        if try headerIsPlaintext() { throw StoreError.plaintextDatabase }
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.prepareDatabase { db in
+            try Self.prepareCipher(db, key: databaseKey)
+            try db.execute(sql: "PRAGMA query_only = ON")
+        }
+        do {
+            let candidate = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
+            try candidate.read { db in
+                guard try db.tableExists("recording"), try db.tableExists("grdb_migrations"),
+                    try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM grdb_migrations") ?? 0 > 0
+                else { throw StoreError.wrongKey }
+                try Self.validateRecoveryEvidence(in: db, audioKey: audioKey)
+            }
+            try candidate.close()
+        } catch let error as DatabaseError where Self.isNotADatabase(error) {
+            throw StoreError.wrongKey
+        }
+    }
+
+    private static func validateRecoveryEvidence(in db: Database, audioKey: Data) throws {
+        guard try VaultRecoveryConfirmation.audioKeyMatches(in: db, envelope: nil, audioKey: audioKey) != false
+        else { throw StoreError.wrongKey }
+        for table in ["recording", "ask_blob"] where try db.tableExists(table) {
+            guard let wrapped = try Data.fetchOne(db, sql: "SELECT wrapped_file_key FROM \(table) LIMIT 1")
+            else { continue }
+            guard var fileKey = try? Self.unwrap(wrapped, audioKey: audioKey) else { throw StoreError.wrongKey }
+            defer { fileKey.resetBytes(in: fileKey.startIndex..<fileKey.endIndex) }
+            guard fileKey.count == 32 else { throw StoreError.wrongKey }
         }
     }
 
@@ -1112,7 +1282,7 @@ public actor LocalStore {
     private func insertNoteNow(title: String?, body: String, createdAt: Date) async throws -> String {
         let stamp = StoreTime.string(from: createdAt)
         let input = noteIndexer?.index(title: title ?? "", body: body)
-        return try await write { db in
+        return try await writeNote { db in
             let id = try ChangeJournal.createNote(
                 db, title: title, body: body, createdAt: stamp, indexedAt: input == nil ? nil : stamp)
             if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
@@ -1127,7 +1297,7 @@ public actor LocalStore {
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
         let input = noteIndexer?.index(title: title ?? "", body: body)
-        return try await write { db in
+        return try await writeNote { db in
             let set = try ChangeJournal.commit(
                 db, noteID: id, title: title, body: body, author: author, turnID: turnID, runs: runs,
                 createdAt: stamp, indexedAt: input == nil ? nil : stamp)
@@ -1141,7 +1311,7 @@ public actor LocalStore {
     {
         let stamp = StoreTime.string(from: time)
         let input = try await currentIndexInput(noteID: id)
-        return try await write { db in
+        return try await writeNote { db in
             let set = try ChangeJournal.markOwn(
                 db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
             if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
@@ -1154,8 +1324,10 @@ public actor LocalStore {
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
+        let checkRecovery = notesRecoveryCheck()
         return try await write { db in
             let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: [id])
+            if !noteIDs.isEmpty { try checkRecovery(db) }
             let result = try ChangeJournal.undo(
                 db, changeSetID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
                 includesAsk: includesAsk)
@@ -1170,10 +1342,12 @@ public actor LocalStore {
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
+        let checkRecovery = notesRecoveryCheck()
         return try await write { db in
             let setIDs = try String.fetchAll(
                 db, sql: "SELECT id FROM change_set WHERE turn_id = ? AND undo_state = 'available'", arguments: [id])
             let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: setIDs)
+            if !noteIDs.isEmpty { try checkRecovery(db) }
             let results = try ChangeJournal.undoTurn(
                 db, turnID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
                 includesAsk: includesAsk)
@@ -1220,7 +1394,7 @@ public actor LocalStore {
     private func restoreNoteNow(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
         let input = try await currentIndexInput(noteID: id)
-        return try await write { db in
+        return try await writeNote { db in
             let set = try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
             if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
             return set
@@ -1708,9 +1882,7 @@ public actor LocalStore {
                 sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
                 arguments: [trashCutoff]
             )
-            for noteID in trashedNotes {
-                try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
-            }
+            try ChangeJournal.purgeNotes(db, noteIDs: trashedNotes, handlers: handlers)
             let trashedMeetings = try String.fetchAll(
                 db,
                 sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
@@ -1749,8 +1921,7 @@ public actor LocalStore {
         let databaseExists = fileManager.fileExists(atPath: databaseURL.path)
         let recoveryExists = fileManager.fileExists(atPath: recoveryURL.path)
         if databaseExists, try headerIsPlaintext() { throw StoreError.plaintextDatabase }
-        let storedDatabase = try await keys.databaseKey()
-        let storedAudio = try await keys.audioKey()
+        let (storedDatabase, storedAudio) = try await keys.libraryKeys()
         if databaseExists, storedDatabase == nil || storedAudio == nil { throw StoreError.recoveryRequired }
         if !databaseExists, recoveryExists { throw StoreError.recoveryRequired }
 
@@ -1760,7 +1931,7 @@ public actor LocalStore {
         if let storedDatabase, let storedAudio {
             keyDB = storedDatabase
             keyAudio = storedAudio
-            sealRecovery = !recoveryExists
+            sealRecovery = !databaseExists
         } else {
             keyDB = try randomBytes(32)
             keyAudio = try randomBytes(32)
@@ -1802,6 +1973,7 @@ public actor LocalStore {
             try await keys.saveRecoverySecret(secret)
             HaloLog.store.notice("recovery sealed")
         }
+        await retryVaultRecoveryRetirement()
         registerJournalHandler()
         lastRecoveryCounts = try await recoverDictationsNow()
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
@@ -1925,6 +2097,7 @@ public actor LocalStore {
         let v8 = try migrationSQL(name: "v8-speech-timing")
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
+        let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1939,6 +2112,7 @@ public actor LocalStore {
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
+        let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
@@ -1949,7 +2123,7 @@ public actor LocalStore {
             v8Digest == Self.migrationV8Digest,
             dictionaryTrashDigest == Self.migrationDictionaryTrashDigest,
             fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest,
-            trashDigest == Self.migrationTrashDigest
+            trashDigest == Self.migrationTrashDigest, vaultDigest == Self.migrationVaultDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1983,7 +2157,7 @@ public actor LocalStore {
         }
         // Registration order: v6-retry-previous, v6-ask, v6-meeting-capture, v7-notes-editor,
         // v8-speech-timing, v9-dictionary-snippet-trash, then v10-dictation-field-groups
-        // and v11-dictation-start-precision, then v12-trash.
+        // and v11-dictation-start-precision, then v12-trash and v13-notes-vault.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -2048,6 +2222,9 @@ public actor LocalStore {
             let digest = SHA256.hash(data: Data(definitions.joined(separator: "\u{0}").utf8))
                 .map { String(format: "%02x", $0) }.joined()
             guard column, digest == Self.trashFormerSchemaDigest else { throw StoreError.cipherMismatch }
+        }
+        migrator.registerMigration("v13-notes-vault") { db in
+            try db.execute(sql: vault)
         }
         return migrator
     }
@@ -2114,6 +2291,51 @@ public actor LocalStore {
         }
     }
 
+    /// Call under `exclusive`. The same envelope proof that controls recovery is checked in the write transaction.
+    func writeNote<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
+        let check = notesRecoveryCheck()
+        #if DEBUG
+            if let observer = VaultWorkTrace.observer {
+                return try await write { db in
+                    try VaultWorkTrace.$observer.withValue(observer) {
+                        try VaultWorkTrace.measure {
+                            try check(db)
+                            return try updates(db)
+                        }
+                    }
+                }
+            }
+        #endif
+        return try await write { db in
+            try check(db)
+            return try updates(db)
+        }
+    }
+
+    func requireNotesWriteAccess() async throws {
+        if requiresNotesRecovery { try await read(notesRecoveryCheck()) }
+    }
+
+    /// Preflight a file publication in the same snapshot as its recovery check.
+    func readForNotesWrite<T: Sendable>(_ value: @Sendable (Database) throws -> T) async throws -> T {
+        let check = notesRecoveryCheck()
+        return try await read { db in
+            try check(db)
+            return try value(db)
+        }
+    }
+
+    private func notesRecoveryCheck() -> @Sendable (Database) throws -> Void {
+        guard requiresNotesRecovery else { return { _ in } }
+        let envelope = try? availableRecoveryEnvelope()
+        let audioKey = audioKey
+        return { db in
+            guard let envelope, let audioKey,
+                try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audioKey)
+            else { throw StoreError.recoveryRequired }
+        }
+    }
+
     func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
         guard let pool else { throw StoreError.notOpen }
         let flag = writeFlag
@@ -2134,8 +2356,10 @@ public actor LocalStore {
         return try await pool.read(value)
     }
 
-    func exclusive<T: Sendable>(_ body: () async throws -> T) async throws -> T {
-        await acquire()
+    func exclusive<T: Sendable>(
+        _ owner: StaticString = #function, _ body: () async throws -> T
+    ) async throws -> T {
+        await acquire(owner)
         do {
             let value = try await body()
             release()
@@ -2146,22 +2370,155 @@ public actor LocalStore {
         }
     }
 
-    private func acquire() async {
-        if !operationInFlight {
-            operationInFlight = true
+    #if DEBUG
+        /// Only the synthetic G0 store installs a probe. It observes the real journal admissions.
+        public func observeVaultJournal(
+            _ operation: (@Sendable (StaticString, VaultJournalWait?) -> Void)?
+        ) {
+            vaultJournalProbe = operation
+        }
+    #endif
+
+    /// Preflight and file publication lend the dictation journal its own FIFO lane. Closing, sweeping,
+    /// and unrelated writes still wait for the publication lease.
+    func vaultPublication(_ owner: StaticString = #function, _ work: () async throws -> Void) async throws {
+        try await exclusive(owner) {
+            precondition(!vaultAdmitsJournal && vaultJournalOwner == nil)
+            vaultAdmitsJournal = true
+            do {
+                try await work()
+            } catch {
+                await closeVaultJournalAdmission()
+                throw error
+            }
+            await closeVaultJournalAdmission()
+        }
+    }
+
+    /// At the last synchronous admission check, close the lane to keep both writers serialized. A key-down
+    /// after this point can collide with an admitted writer and remains visible to the qualification probe.
+    func admitVaultDatabaseWrite(
+        waiting waitForWork: @Sendable () async throws -> Void, allowed: @Sendable () -> Bool
+    ) async throws {
+        precondition(vaultAdmitsJournal)
+        while true {
+            try await waitForWork()
+            try Task.checkCancellation()
+            if vaultJournalOwner == nil, allowed() {
+                vaultAdmitsJournal = false
+                return
+            }
+            await drainVaultJournal()
+        }
+    }
+
+    private func closeVaultJournalAdmission() async {
+        vaultAdmitsJournal = false
+        await drainVaultJournal()
+    }
+
+    private func drainVaultJournal() async {
+        if vaultJournalOwner != nil {
+            await withCheckedContinuation { vaultJournalDrained = $0 }
+        }
+    }
+
+    private func acquireVaultJournal(_ stage: StaticString) async {
+        if vaultJournalOwner == nil {
+            vaultJournalOwner = stage
+        } else {
+            await withCheckedContinuation { vaultJournalWaiters.append((stage, $0)) }
+        }
+    }
+
+    private func releaseVaultJournal() {
+        if vaultJournalWaiters.isEmpty {
+            vaultJournalOwner = nil
+            vaultJournalDrained?.resume()
+            vaultJournalDrained = nil
+        } else {
+            let (owner, next) = vaultJournalWaiters.removeFirst()
+            vaultJournalOwner = owner
+            next.resume()
+        }
+    }
+
+    /// Cleanup can need both a reader and a checkpoint, so it must finish even when the import was cancelled.
+    func sweepFailedVaultPublication() async {
+        await closeVaultJournalAdmission()
+        let cleanup = Task { try? await sweepAttachmentFiles() }
+        _ = await cleanup.value
+    }
+
+    @concurrent nonisolated static func syncVaultPublication(_ flush: @Sendable () throws -> Void) async throws {
+        try flush()
+    }
+
+    func journalExclusive<Value: Sendable>(
+        _ stage: StaticString, _ body: () async throws -> Value
+    ) async throws -> Value {
+        let usesVaultLane = vaultAdmitsJournal
+        #if DEBUG
+            let probe = vaultJournalProbe
+            let collision:
+                (
+                    owner: StaticString, phase: StaticString?, writing: Bool, queuedAt: ContinuousClock.Instant
+                )?
+            if probe != nil, let owner = usesVaultLane ? vaultJournalOwner : operationOwner {
+                collision = (owner, vaultPublicationPhase, isInWriteTransaction, .now)
+            } else {
+                collision = nil
+            }
+        #endif
+        func run() async throws -> Value {
+            #if DEBUG
+                probe?(
+                    stage,
+                    collision.map {
+                        .storeGate(
+                            $0.owner, vaultPhase: $0.phase, runningWrite: $0.writing, queuedAt: $0.queuedAt,
+                            admission: $0.queuedAt.duration(to: .now))
+                    })
+            #endif
+            return try await body()
+        }
+        do {
+            if usesVaultLane {
+                await acquireVaultJournal(stage)
+                defer { releaseVaultJournal() }
+                return try await run()
+            }
+            return try await exclusive(stage, run)
+        } catch {
+            #if DEBUG
+                if let database = error as? DatabaseError,
+                    database.resultCode == .SQLITE_BUSY || database.resultCode == .SQLITE_LOCKED
+                {
+                    probe?(stage, .databaseBusy)
+                }
+            #endif
+            throw error
+        }
+    }
+
+    private func acquire(_ owner: StaticString) async {
+        if operationOwner == nil {
+            operationOwner = owner
             return
         }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            operationWaiters.append(continuation)
+            operationWaiters.append((owner, continuation))
         }
     }
 
     private func release() {
         if operationWaiters.isEmpty {
-            operationInFlight = false
+            operationOwner = nil
             return
         }
-        operationWaiters.removeFirst().resume()
+        let (owner, waiter) = operationWaiters.removeFirst()
+        operationOwner = owner
+        waiter.resume()
     }
 
     /// Points a row at the file that exists. A rename that landed before the path update must not look unreferenced.
@@ -2287,6 +2644,16 @@ public actor LocalStore {
             let name = child.lastPathComponent
             let recordingID = name.hasSuffix(".haloaudio") ? String(name.dropLast(".haloaudio".count)) : nil
             if !paths.contains(relative), !(recordingID.map(ids.contains) ?? false) {
+                if prefix == "Staging", name.hasSuffix(Self.vaultAssetStageSuffix) {
+                    // A second store can open the same root while a utility task is sealing this payload.
+                    let fd = Darwin.open(child.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK)
+                    if fd < 0, errno == EWOULDBLOCK { continue }
+                    if fd >= 0 {
+                        defer { _ = Darwin.close(fd) }
+                        try fileManager.removeItem(at: child)
+                        continue
+                    }
+                }
                 try fileManager.removeItem(at: child)
             }
         }

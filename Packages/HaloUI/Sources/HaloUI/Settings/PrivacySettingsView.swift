@@ -392,17 +392,19 @@ public struct PrivacySettingsView: View {
     private let offline: Binding<Bool>?
     private let askWebAvailable: Bool
     private let scrollToMeetings: Bool
+    private let recoverySection: AnyView?
     @State private var confirm: Confirm?
 
     public init(
         state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil,
-        askWebAvailable: Bool = false, scrollToMeetings: Bool = false
+        askWebAvailable: Bool = false, scrollToMeetings: Bool = false, recoverySection: AnyView? = nil
     ) {
         self.state = state
         self.actions = actions
         self.offline = offline
         self.askWebAvailable = askWebAvailable
         self.scrollToMeetings = scrollToMeetings
+        self.recoverySection = recoverySection
     }
 
     private var offlineDetail: String {
@@ -457,6 +459,7 @@ public struct PrivacySettingsView: View {
             } header: {
                 Text(S.permissionsTitle)
             }
+            if let recoverySection { recoverySection }
             history
             meetings
             Section {

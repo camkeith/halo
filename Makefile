@@ -70,6 +70,12 @@ clean:
 build test test-tsan:
 	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
 
+# Synthetic data only. Never part of test or CI. Leave the Mac on AC and idle during packing.
+.PHONY: vault-acceptance
+vault-acceptance:
+	TEST_RUNNER_HALO_VAULT_ACCEPTANCE=1 $(PYTHON) -I -B Scripts/prepare-mlx-build.py test "$(CONFIG)" "$(DERIVED)" \
+		$(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloAppTests/VaultScaleAcceptanceTests
+
 test-mlx-preparation:
 	$(PYTHON) -I -B Scripts/test-prepare-mlx-build.py
 
@@ -199,7 +205,15 @@ catalog:
 # the recipe checks the app's own output.
 G0_LOAD ?= spin
 G0_PAIRS ?= 200
+G0_MODE ?=
+G0_FIXTURE_MANIFEST ?=
 G0_DIR := build/g0
+ifneq ($(strip $(G0_MODE)),)
+g0:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: g0 is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	$(PYTHON) -I Evals/dictation-load/vault_run.py --load "$(G0_LOAD)" --mode "$(G0_MODE)" \
+		--pairs "$(G0_PAIRS)" --root "$(G0_DIR)" --app "$(APP)" --manifest "$(G0_FIXTURE_MANIFEST)"
+else
 g0:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: g0 is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
@@ -221,6 +235,8 @@ g0:
 	@grep -qx 'g0 done' $(G0_DIR)/g0.log || { echo "error: the g0 run failed" >&2; exit 1; }
 	@status=0; $(PYTHON) -I Evals/dictation-load/g0.py report $(G0_DIR)/g0.jsonl > $(G0_DIR)/report.txt || status=$$?; \
 	cat $(G0_DIR)/report.txt; exit $$status
+
+endif
 
 # The g0 report's percentiles and gate clauses on in-memory cases and the committed samples; no app (D13).
 g0-check:

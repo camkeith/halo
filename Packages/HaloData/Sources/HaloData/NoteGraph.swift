@@ -143,11 +143,12 @@ enum NoteGraph {
         var taint: TaintLabel
     }
 
-    private static func writeEdges(
+    static func writeEdges(
         _ db: Database, noteID: String, links: [IndexedLink], versionID: String?, instant: String, author: String
     ) throws {
         let source = noteKey(noteID)
         let runs = try TaintRuns.load(db, versionID: versionID)
+        let imported = links.isEmpty ? [:] : try VaultImportProvenance.decisions(db, versionID: versionID)
         var resolved: [String: String] = [:]
         var order: [String] = []
         var desired: [String: (destination: String, type: String, first: IndexedLink, all: [Occurrence])] = [:]
@@ -155,7 +156,18 @@ enum NoteGraph {
             let embed = link.kind == .embed
             let cacheKey = (embed ? "embed\u{0}" : "") + link.targetKey
             let destination: String
-            if let known = resolved[cacheKey] {
+            let range = NSRange(location: link.start, length: link.end - link.start)
+            if let decision = imported[range] {
+                // A reviewed unresolved link never falls back to a title, alias, ghost or attachment name.
+                if let id = decision.targetAttachmentID {
+                    destination = attachmentKey(id)
+                    try ensureNode(db, key: destination, kind: "attachment", noteID: nil, label: nil, at: instant)
+                } else if let target = decision.targetNoteID {
+                    destination = noteKey(target)
+                } else {
+                    continue
+                }
+            } else if let known = resolved[cacheKey] {
                 destination = known
             } else {
                 destination =
@@ -352,6 +364,7 @@ enum NoteGraph {
     /// Drops evidence whose version is gone, then expired edges left with no evidence, then ghosts left with no
     /// edge. `noteID` limits it to that note's edges; nil covers the library (after thinning).
     static func dropStaleEvidence(_ db: Database, noteID: String?) throws {
+        let touched = try noteID.map { try referencedAttachments(db, noteID: $0) }
         let scope = noteID == nil ? "" : "AND edge_id IN (SELECT id FROM edge WHERE src_key = :source)"
         let edgeScope = noteID == nil ? "" : "AND src_key = :source"
         let arguments: StatementArguments = noteID.map { ["source": noteKey($0)] } ?? [:]
@@ -373,6 +386,7 @@ enum NoteGraph {
             arguments: arguments)
         try deleteOrphanGhosts(db)
         try deleteUnusedAttachments(db, noteID: noteID)
+        if let touched { try deleteUnusedAttachments(db, ids: touched) }
     }
 
     /// Deletes the attachment rows (of one note, or of every note) that no live `EMBEDS` edge and no remaining
@@ -395,8 +409,74 @@ enum NoteGraph {
                   )
                 """,
             arguments: [noteID])
-        for id in ids { try deleteAttachmentRow(db, id: id) }
-        return ids.count
+        var deleted = 0
+        for id in ids where try !hasSidecar(db, id: id) {
+            try deleteAttachmentRow(db, id: id)
+            deleted += 1
+        }
+        return deleted
+    }
+
+    static func hasSidecar(_ db: Database, id: String) throws -> Bool {
+        guard try db.tableExists("source_attachment") else { return false }
+        return try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM source_attachment WHERE attachment_id = ? AND sidecar = 1)",
+            arguments: [id]) == true
+    }
+
+    static func referencedAttachments(_ db: Database, noteID: String) throws -> Set<String> {
+        try String.fetchSet(
+            db,
+            sql: """
+                SELECT a.id FROM edge e JOIN attachment a ON e.dst_key = 'attachment:' || a.id
+                WHERE e.src_key = ?
+                """, arguments: [noteKey(noteID)])
+    }
+
+    static func rehomeAttachments(_ db: Database, noteID: String, excluding doomed: Set<String>) throws {
+        var rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT a.id, n.id AS survivor FROM attachment a
+                JOIN edge e ON e.dst_key = 'attachment:' || a.id
+                JOIN graph_node g ON g.key = e.src_key JOIN note n ON n.id = g.note_id
+                WHERE a.note_id = ?
+                  AND (e.expired_at IS NULL OR EXISTS (
+                    SELECT 1 FROM edge_evidence ev JOIN note_version v ON v.id = ev.episode_id
+                    WHERE ev.edge_id = e.id AND ev.episode_kind = 'note_version' AND v.note_id = n.id
+                  ))
+                ORDER BY a.id, n.id
+                """, arguments: [noteID])
+        if try db.tableExists("source_attachment") {
+            rows += try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT a.id, s.note_id AS survivor FROM attachment a
+                    JOIN source_attachment s ON s.attachment_id = a.id
+                    WHERE a.note_id = ? AND s.sidecar = 1 ORDER BY a.id, s.note_id
+                    """, arguments: [noteID])
+        }
+        var transferred = Set<String>()
+        for row in rows {
+            let id: String = row["id"]
+            let survivor: String = row["survivor"]
+            guard !doomed.contains(survivor), transferred.insert(id).inserted else { continue }
+            try db.execute(sql: "UPDATE attachment SET note_id = ? WHERE id = ?", arguments: [survivor, id])
+        }
+    }
+
+    static func deleteUnusedAttachments(_ db: Database, ids: Set<String>) throws {
+        for id in ids.sorted() {
+            let unused = try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (SELECT 1 FROM attachment WHERE id = ?) AND NOT EXISTS (
+                      SELECT 1 FROM edge WHERE dst_key = ?
+                        AND (expired_at IS NULL OR EXISTS (SELECT 1 FROM edge_evidence WHERE edge_id = edge.id))
+                    )
+                    """, arguments: [id, attachmentKey(id)])
+            if unused == true, try !hasSidecar(db, id: id) { try deleteAttachmentRow(db, id: id) }
+        }
     }
 
     /// The attachment row and its node. Edges still pointing at it become ghosts of their link text.

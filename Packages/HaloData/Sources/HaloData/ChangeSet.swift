@@ -37,7 +37,8 @@ enum ChangeJournal {
     /// ordinary note (add-notes-editor D16).
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
-        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
+        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil,
+        noteID: String = LocalStore.newID()
     ) throws -> String {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
         try Folders.requireFolder(db, id: folderID)
@@ -58,7 +59,6 @@ enum ChangeJournal {
                     try TaintRuns.stored(
                         previousBody: "", previousRuns: [], nextBody: body, claimed: $0, author: .owner))
             } ?? "[]"
-        let noteID = UUID().uuidString.lowercased()
         try db.execute(
             sql: """
                 INSERT INTO note (
@@ -136,11 +136,10 @@ enum ChangeJournal {
     /// Several notes' titles and bodies as one change set and one Undo (add-notes-editor D15). Every note must
     /// still be at its expected version, or `StoreError.conflict` is thrown before anything is written. Returns the
     /// fields to record; the caller indexes the bodies and records the set with `record`.
-    /// `exactRuns` stores each edit's runs as given (a restored version's own runs, D14) instead of merging them
-    /// with the current labels, so a restore can bring back first-party text.
+    /// With a restored version ID, preserve that version's exact runs and imported link decisions.
     static func applyEdits(
         _ db: Database, _ edits: [NoteEdit], author: ChangeAuthor, createdAt: String, indexedAt: String?,
-        exactRuns: Bool = false
+        restoringVersionID: String? = nil
     ) throws -> [Field] {
         guard !edits.isEmpty, Set(edits.map(\.id)).count == edits.count else { throw StoreError.invalidJournal }
         for edit in edits {
@@ -155,7 +154,7 @@ enum ChangeJournal {
         for edit in edits {
             fields += try applyEdit(
                 db, noteID: edit.id, title: edit.title, body: edit.body, author: author, runs: edit.runs,
-                createdAt: createdAt, indexedAt: indexedAt, exactRuns: exactRuns)
+                createdAt: createdAt, indexedAt: indexedAt, restoringVersionID: restoringVersionID)
         }
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         return fields
@@ -183,7 +182,7 @@ enum ChangeJournal {
     /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
     private static func applyEdit(
         _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
-        createdAt: String, indexedAt: String?, exactRuns: Bool = false
+        createdAt: String, indexedAt: String?, restoringVersionID: String? = nil
     ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
@@ -204,7 +203,7 @@ enum ChangeJournal {
         let bodyChanged = !currentBody.utf8.elementsEqual(body.utf8)
         let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
         let nextRuns: [TaintRun]
-        if exactRuns {
+        if restoringVersionID != nil {
             // A restored version's own stored runs (D14), checked against its text, not merged with the current ones.
             _ = try TaintRuns.labels(for: body, runs: runs ?? [])
             nextRuns = runs ?? []
@@ -214,7 +213,9 @@ enum ChangeJournal {
                 previousRuns: previousRuns,
                 nextBody: body,
                 claimed: runs,
-                author: author
+                author: author,
+                preservingClippedLines: try bodyChanged && !previousRuns.isEmpty
+                    && VaultImportProvenance.isClipping(db, noteID: noteID)
             )
         }
         let taintChanged = nextRuns != previousRuns
@@ -241,6 +242,9 @@ enum ChangeJournal {
                 createdAt: createdAt,
                 taintRuns: TaintRuns.encode(nextRuns)
             )
+            try VaultImportProvenance.carry(
+                db, noteID: noteID, from: restoringVersionID ?? currentVersion,
+                oldBody: restoringVersionID == nil ? currentBody : body, to: afterID, newBody: body)
             fields.append(
                 Field(objectID: noteID, name: "body", beforeVersionID: beforeID, afterVersionID: afterID)
             )
@@ -261,7 +265,9 @@ enum ChangeJournal {
     static func markOwn(
         _ db: Database, noteID: String, start: Int, end: Int, author: ChangeAuthor, createdAt: String
     ) throws -> String {
-        guard author == .owner else { throw StoreError.invalidJournal }
+        guard author == .owner, try !VaultImportProvenance.isClipping(db, noteID: noteID) else {
+            throw StoreError.invalidJournal
+        }
         guard
             let row = try Row.fetchOne(
                 db, sql: "SELECT body, current_version_id FROM note WHERE id = ?", arguments: [noteID])
@@ -278,6 +284,8 @@ enum ChangeJournal {
             createdAt: createdAt,
             taintRuns: TaintRuns.encode(nextRuns)
         )
+        try VaultImportProvenance.carry(
+            db, noteID: noteID, from: currentVersion, oldBody: body, to: afterID, newBody: body)
         return try insertSet(
             db,
             refs: noteRefs(noteID),
@@ -402,8 +410,28 @@ enum ChangeJournal {
     /// Calls every handler with `purge`, then deletes the note. The journal handler drops the versions.
     /// `pin_until` does not keep a version. The note delete tombstones change sets and clears stored titles.
     static func purge(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
-        try walk(db, event: .purge, noteID: noteID, handlers: handlers)
-        try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+        try purgeNotes(db, noteIDs: [noteID], handlers: handlers)
+    }
+
+    static func purgeNotes(_ db: Database, noteIDs: [String], handlers: [any DerivedDataHandler]) throws {
+        guard !noteIDs.isEmpty else { return }
+        let doomed = Set(noteIDs)
+        var touchedAttachments = Set<String>()
+        let hasSourceOccurrences = try db.tableExists("source_occurrence")
+        for noteID in noteIDs {
+            touchedAttachments.formUnion(try NoteGraph.referencedAttachments(db, noteID: noteID))
+            try NoteGraph.rehomeAttachments(db, noteID: noteID, excluding: doomed)
+        }
+        for noteID in noteIDs {
+            if hasSourceOccurrences {
+                try db.execute(
+                    sql: "UPDATE source_occurrence SET pending_note_id = NULL WHERE pending_note_id = ?",
+                    arguments: [noteID])
+            }
+            try walk(db, event: .purge, noteID: noteID, handlers: handlers)
+            try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+        }
+        try NoteGraph.deleteUnusedAttachments(db, ids: touchedAttachments)
     }
 
     /// Drops non-current versions through the handlers, then tombstones change sets whose body fields pointed at one.
@@ -1294,6 +1322,21 @@ extension ChangeJournal {
                 let afterID = try SectionManifest.insertVersion(
                     db, noteID: noteID, body: merged.body, createdAt: createdAt,
                     taintRuns: TaintRuns.encode(merged.runs))
+                var originVersion = version
+                var originBody = body
+                if let restored = fields.first(where: { $0.name == "body" })?.beforeVersionID,
+                    restored != version,
+                    try db.tableExists("source_version"),
+                    try Bool.fetchOne(
+                        db, sql: "SELECT EXISTS (SELECT 1 FROM source_version WHERE version_id = ?)",
+                        arguments: [restored]) == true,
+                    try SectionManifest.body(db, versionID: restored).utf8.elementsEqual(merged.body.utf8)
+                {
+                    originVersion = restored
+                    originBody = merged.body
+                }
+                try VaultImportProvenance.carry(
+                    db, noteID: noteID, from: originVersion, oldBody: originBody, to: afterID, newBody: merged.body)
                 inverse.append(
                     Field(objectID: noteID, name: "body", beforeVersionID: version, afterVersionID: afterID))
             }

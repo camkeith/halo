@@ -321,7 +321,9 @@ private struct SeededGenerator: RandomNumberGenerator {
         #expect(!isFlat(view))
         level.value = -55
         view.sampleMeterFrame(at: 1.5)
-        #expect(view.hasRunningDisplayLink == false)
+        #if DEBUG
+            #expect(view.hasRunningDisplayLink == false)
+        #endif
         #expect(isFlat(view))
         #expect(view.surface == LiquidSurface(), "Waking starts from a flat edge")
     }

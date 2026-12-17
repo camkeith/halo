@@ -32,6 +32,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         model: LibraryWindowModel, dictations: DictationsModel? = nil, calendar: CalendarSection? = nil,
         ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
+        sources: (@MainActor () -> AnyView?)? = nil,
+        homeShown: @escaping @MainActor () -> Void = {},
+        needsRecovery: @escaping @MainActor () -> Bool = { false },
+        enterRecovery: @escaping @MainActor () -> Void = {},
         present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) },
         savesWindowFrame: Bool = false
     ) {
@@ -42,13 +46,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.ask = ask
         self.present = present
         if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
+        if sources != nil { model.state.ownedSections.insert(.sources) }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
-                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes),
-                ask: ask))
+                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes, sources: sources
+                ),
+                ask: ask, homeShown: homeShown, needsRecovery: needsRecovery, enterRecovery: enterRecovery))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         if savesWindowFrame { window.setFrameAutosaveName("HaloMainWindow") }
@@ -58,6 +64,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         calendar?.revealCalendarSidebar = { [weak self] in
             self?.model.columnVisibility = .all
             self?.window.makeKey()
+        }
+        calendar?.focusToolbarSearch = { [weak self] in
+            guard let self, calendarForMenuActions != nil, self.model.state.path.isEmpty else { return false }
+            perform(.search)
+            return true
         }
         calendar?.setWindowVisible(window.occlusionState.contains(.visible))
         model.undoManager = { [weak window] in window?.undoManager }
@@ -655,6 +666,15 @@ private struct MainWindowHost: View {
     let calendar: CalendarSection?
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
     let ask: AskSession?
+    let homeShown: @MainActor () -> Void
+    let needsRecovery: @MainActor () -> Bool
+    let enterRecovery: @MainActor () -> Void
+
+    private var homeIsShown: Bool {
+        model.state.destination == .section(.home) && model.state.path.isEmpty
+    }
+
+    private var homeIsReady: Bool { homeIsShown && model.state.load == .ready }
 
     var body: some View {
         MainWindowView(
@@ -664,6 +684,17 @@ private struct MainWindowHost: View {
         )
         .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
         .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
+        .onChange(of: homeIsReady, initial: true) { if homeIsReady { homeShown() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            if homeIsReady { homeShown() }
+        }
+        .toolbar {
+            if homeIsShown, model.state.load == .unavailable, needsRecovery() {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Enter Recovery Key…", action: enterRecovery)
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             ask?.notices?.refreshVisibility()
         }
@@ -740,9 +771,7 @@ private struct FixedWindowHost: View {
                 let context = self.context
                 Task {
                     do {
-                        let title = try await context.store.nextUntitledTitle()
-                        let id = try await context.store.createNote(
-                            title: title, isTemplate: true, at: context.coordinator.now())
+                        let id = try await context.coordinator.newNote(folderID: nil, isTemplate: true)
                         context.openNote(id)
                     } catch {
                         HaloLog.notes.notice(

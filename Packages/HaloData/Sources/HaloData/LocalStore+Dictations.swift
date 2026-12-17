@@ -55,7 +55,7 @@ extension LocalStore {
         id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
         expiresAt: Date?, audioExpiresAt: Date?, timeZone: TimeZone = .current
     ) async throws {
-        try await exclusive {
+        try await journalExclusive("begin") {
             try await self.beginJournalNow(
                 id: Self.key(id), createdAt: createdAt, language: language, mode: mode, appName: appName,
                 bundleID: bundleID, expiresAt: expiresAt, audioExpiresAt: audioExpiresAt,
@@ -66,7 +66,7 @@ extension LocalStore {
     /// Buffers samples and seals one synced frame each time a second of audio is complete. After a failed write the
     /// journal stops taking audio; the failure is thrown once.
     public func appendJournal(id: UUID, samples: [Float]) async throws {
-        try await exclusive {
+        try await journalExclusive("append") {
             try self.appendJournalNow(id: Self.key(id), samples: samples)
         }
     }
@@ -75,7 +75,7 @@ extension LocalStore {
     /// commit. A journal with no audio (none captured, or a failed write) keeps the text without audio; after a
     /// failed write its file is unlinked before the commit, so the words have the audio's space.
     public func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
-        try await exclusive {
+        try await journalExclusive("finish") {
             try await self.finishJournalNow(id: Self.key(id), text: text)
         }
     }
@@ -99,7 +99,7 @@ extension LocalStore {
     /// Stores how the session settled.
     public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID? = nil) async throws {
         let key = Self.key(id)
-        try await exclusive {
+        try await journalExclusive("outcome") {
             try await self.write { db in
                 try db.execute(
                     sql: "UPDATE dictation SET outcome = ?, field_group_id = ? WHERE id = ?",
@@ -661,8 +661,8 @@ extension LocalStore {
 
     /// The dictations recording right now: their journal is open in this process. Every other `recording` row is
     /// stale, left by a recovery or a finish that could not write its file (#176), and Delete All and retention
-    /// treat it as any other dictation. `exclusive` serializes every journal operation, so the set cannot change
-    /// under a delete or a sweep.
+    /// treat it as any other dictation. Journal operations cannot change this set under a delete or a sweep.
+    /// Vault preflight can lend the journal a separate lane before admitting its own database write.
     var liveJournalIDs: [String] { Array(openJournals.keys) }
 
     /// A condition true when `column` is not one of `live`, whose ids bind to its placeholders in order.
@@ -1182,7 +1182,7 @@ extension LocalStore {
         ]
     }
 
-    private static func dictationStartDate(_ row: Row) throws -> Date {
+    static func dictationStartDate(_ row: Row) throws -> Date {
         guard let second = StoreTime.date(from: row["created_at"]) else { throw StoreError.fileSystem }
         let fraction: TimeInterval? = row["created_at_fraction"]
         return second.addingTimeInterval(fraction ?? 0)

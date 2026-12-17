@@ -17,6 +17,9 @@ import Synchronization
     let gate: NotesWorkGate
     var days: DailyNoteCalendar
     var now: @MainActor () -> Date
+    /// The app supplies its shared recovery status and explicit verification action.
+    var canWriteNotes: @MainActor () -> Bool = { true }
+    var verifyRecovery: @MainActor () async -> Bool = { false }
     /// Where a write's Undo goes: the window that made it.
     var undoManager: @MainActor () -> UndoManager? = { nil }
     /// A note's text, title or links changed in the store (the library list, the inspector).
@@ -159,9 +162,10 @@ import Synchronization
     // MARK: Creation (D7, D16)
 
     /// "Untitled", then "Untitled 2" and so on, in `folderID`.
-    func newNote(folderID: String?) async throws -> String {
+    func newNote(folderID: String?, isTemplate: Bool = false) async throws -> String {
+        try await requireRecovery()
         let title = try await store.nextUntitledTitle()
-        let id = try await store.createNote(title: title, folderID: folderID, at: now())
+        let id = try await store.createNote(title: title, folderID: folderID, isTemplate: isTemplate, at: now())
         notesChanged()
         return id
     }
@@ -194,6 +198,7 @@ import Synchronization
     }
 
     private func createLinkTarget(title: String) async throws -> Created {
+        try await requireRecovery()
         let id = try await store.createNote(title: title, at: now())
         let version = try await store.noteVersionID(id: id)
         notesChanged()
@@ -229,9 +234,10 @@ import Synchronization
         try await resolveDailyNote(for: day).id
     }
 
-    private func resolveDailyNote(for day: Date) async throws -> LinkTarget {
+    private func resolveDailyNote(for day: Date, interactive: Bool = true) async throws -> LinkTarget {
         let key = days.dateKey(day)
         if let id = try await store.dailyNoteID(for: key) { return .existing(id) }
+        try await requireRecovery(interactive: interactive)
         let format = settings.effectiveDailyTitleFormat
         let base = days.title(day, format: format)
         var (body, runs) = ("", [TaintRun]?.none)
@@ -298,6 +304,7 @@ import Synchronization
     func rename(noteID: String, to newTitle: String) async throws {
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let record = try await store.noteRecord(id: noteID), record.title != title else { return }
+        try await requireRecovery()
         // An open draft can acquire its first backlink before the index knows about it.
         let result = try await held([noteID] + Array(sessions.keys)) {
             try await retryingConflict { () -> (setID: String, editedIDs: [String])? in
@@ -331,9 +338,10 @@ import Synchronization
     /// needed (D17). Returns the note.
     @discardableResult
     func appendToToday(text: String, at time: Date) async throws -> String {
-        let id = try await dailyNote(for: time)
+        try await requireRecovery(interactive: false)
+        let id = try await resolveDailyNote(for: time, interactive: false).id
         let clock = MomentFormat.clockTime(date: time, calendar: days.calendar, locale: days.locale)
-        try await write("Add to Today", touching: [id]) { store, now in
+        try await write("Add to Today", touching: [id], interactive: false) { store, now in
             guard let note = try await store.noteRecord(id: id) else { throw StoreError.invalidJournal }
             let change = TodayAppend.appending(TodayAppend.line(text: text, time: clock), to: note.body)
             return try await store.commitNotes(
@@ -565,14 +573,21 @@ import Synchronization
     /// One store write: open notes it touches are saved and held, the write runs (once more after a conflict), the
     /// editors reload, and the change set gets one Undo named `name`.
     private func write(
-        _ name: String, touching noteIDs: [String],
+        _ name: String, touching noteIDs: [String], interactive: Bool = true,
         _ operation: @escaping @MainActor (LocalStore, Date) async throws -> String?
     ) async throws {
+        try await requireRecovery(interactive: interactive)
         let setID = try await held(noteIDs) {
             try await retryingConflict { try await operation(self.store, self.now()) }
         }
         notesChanged()
         if let setID { registerUndo(name: name, notes: noteIDs) { [setID] } }
+    }
+
+    private func requireRecovery(interactive: Bool = true) async throws {
+        if canWriteNotes() { return }
+        if interactive, await verifyRecovery(), canWriteNotes() { return }
+        throw StoreError.recoveryRequired
     }
 
     private func retryingConflict<T>(_ operation: @MainActor () async throws -> T) async throws -> T {

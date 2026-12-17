@@ -548,8 +548,9 @@ extension ShippingStagingWorkspace {
         }
 
         init(reading keys: any KeyStore) async throws {
-            guard let database = try await keys.databaseKey(), database.count == 32,
-                let audio = try await keys.audioKey(), audio.count == 32
+            let installed = try await keys.libraryKeys()
+            guard let database = installed.database, database.count == 32,
+                let audio = installed.audio, audio.count == 32
             else { throw StoreError.wrongKey }
             self.database = database
             self.audio = audio
@@ -702,15 +703,26 @@ extension ShippingStagingWorkspace {
 
     private static func verifyPair(_ pair: Pair, entries: [Entry], at location: URL) throws {
         var audioVerified = false
-        if let secret = pair.secret, let envelope = entries.first(where: { $0.name == "recovery.bin" }) {
-            let file = try envelope.openFile()
+        var pendingFailure: StoreError?
+        var envelope: Data?
+        if let entry = entries.first(where: { $0.name == "recovery.bin" }) {
+            let file = try entry.openFile()
             // Version, GCM nonce/tag and two 32-byte keys make the recovery envelope small.
-            guard let size = envelope.fileGeneration?.size, (1...4096).contains(size),
+            guard let size = entry.fileGeneration?.size, (1...4096).contains(size),
                 let bytes = try file.read(upToCount: Int(size)), bytes.count == Int(size)
             else { throw StoreError.wrongRecoverySecret }
-            let recovered = try RecoverySecret.open(envelope: bytes, secret: secret)
-            guard recovered.database == pair.database, recovered.audio == pair.audio else { throw StoreError.wrongKey }
-            audioVerified = true
+            envelope = bytes
+            if let secret = pair.secret {
+                do {
+                    let recovered = try RecoverySecret.open(envelope: bytes, secret: secret)
+                    guard recovered.database == pair.database, recovered.audio == pair.audio else {
+                        throw StoreError.wrongKey
+                    }
+                    audioVerified = true
+                } catch let error as StoreError {
+                    pendingFailure = error
+                }
+            }
         }
         var configuration = Configuration()
         configuration.readonly = true
@@ -723,6 +735,11 @@ extension ShippingStagingWorkspace {
             guard try Int.fetchOne(db, sql: "PRAGMA query_only") == 1,
                 try db.tableExists("grdb_migrations"), try String.fetchOne(db, sql: "PRAGMA journal_mode") == "delete"
             else { throw StoreError.cipherMismatch }
+            if let envelope, try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: pair.audio) {
+                audioVerified = true
+            } else if let pendingFailure {
+                throw pendingFailure
+            }
             for entry in entries where ShippingRelocationSource.isAudioFile(entry.name) {
                 let id = String(entry.name.dropLast(".haloaudio".count))
                 guard let uuid = UUID(uuidString: id),

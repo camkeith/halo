@@ -887,12 +887,12 @@ extension LocalStore {
     /// library's only writer, and `exclusive` already orders its sends and sweeps. BSD locks on two open file
     /// descriptions conflict within one process too, so the shared and exclusive attachment locks would wait on, or be
     /// refused by, this store's own lease. Such a store publishes and sweeps through a plain root handle instead.
-    private func attachmentPublicationLease() async throws -> FileHandle {
+    func attachmentPublicationLease() async throws -> FileHandle {
         if holdsWriterLease { return try AskAttachmentCleanup.openRoot(at: root) }
         return try await AskAttachmentCleanup.publicationLease(at: root)
     }
 
-    private func attachmentSweepLease() throws -> FileHandle? {
+    func attachmentSweepLease() throws -> FileHandle? {
         if holdsWriterLease { return try AskAttachmentCleanup.openRoot(at: root) }
         return try AskAttachmentCleanup.sweepLease(at: root)
     }

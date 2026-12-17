@@ -31,6 +31,17 @@ import Testing
         #expect(stated.pngs == 2 * stated.entries)
     }
 
+    @Test func vaultStatesUseTheLibraryAndRequireTheLockedSheet() throws {
+        let entries = WindowSnapshot.windows.filter { $0.name.hasPrefix("library-vault-") }
+        #expect(
+            Set(entries.map(\.name)) == [
+                "library-vault-review", "library-vault-importing", "library-vault-interrupted",
+                "library-vault-changed", "library-vault-locked",
+            ])
+        let locked = try #require(entries.first { $0.name == "library-vault-locked" })
+        #expect(locked.afterShow != nil && locked.opensChild)
+    }
+
     @Test func calendarPopoverEntriesOpenARealPopover() {
         let popovers = WindowSnapshot.windows.filter { $0.name.hasPrefix("calendar-popover-") }
         #expect(!popovers.isEmpty)

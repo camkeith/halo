@@ -53,7 +53,7 @@ extension LocalStore {
         let body = body.nativeUTF8
         return try await exclusive {
             let input = self.noteIndexer?.index(title: title, body: body)
-            return try await self.write { db in
+            return try await self.writeNote { db in
                 let id = try ChangeJournal.createNote(
                     db, title: title, body: body, createdAt: stamp, runs: runs, folderID: folderID,
                     dailyDate: dailyDate, isTemplate: isTemplate, indexedAt: input == nil ? nil : stamp)
@@ -89,7 +89,7 @@ extension LocalStore {
         return try await exclusive {
             let indexer = self.noteIndexer
             let inputs = edits.map { indexer?.index(title: $0.title ?? "", body: $0.body) }
-            return try await self.write { db in
+            return try await self.writeNote { db in
                 let fields = try ChangeJournal.applyEdits(
                     db, edits, author: author, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp)
                 for (edit, input) in zip(edits, inputs) {
@@ -114,7 +114,7 @@ extension LocalStore {
         let body = body.nativeUTF8
         return try await exclusive {
             let input = self.noteIndexer?.index(title: base.title ?? "", body: body)
-            return try await self.write { db in
+            return try await self.writeNote { db in
                 guard
                     let row = try Row.fetchOne(
                         db, sql: "SELECT title, current_version_id FROM note WHERE id = ?", arguments: [id])
