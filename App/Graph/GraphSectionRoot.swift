@@ -48,7 +48,7 @@ struct GraphSectionRoot: View {
         _model = State(initialValue: GraphSectionModel(store: store, reader: reader, admission: admission))
     }
 
-    private struct Attempt: Equatable {
+    fileprivate struct Attempt: Equatable {
         let request: GraphSectionModel.Request
         let available: Bool
         let retry: Int
@@ -154,7 +154,7 @@ struct GraphSectionRoot: View {
     }
 
     private func apply(_ time: GraphTimeFilter) {
-        guard access?.isCurrent != false else { return }
+        guard access?.isCurrent != false, ownsCurrentRoute else { return }
         draft = nil
         initialTime = nil
         switch time {
@@ -167,8 +167,14 @@ struct GraphSectionRoot: View {
         showingDates = false
     }
 
+    private var ownsCurrentRoute: Bool {
+        guard let focus else { return true }
+        if case .localGraph(let current, _)? = library.state.path.last { return current == focus }
+        return false
+    }
+
     private func isCurrent(_ id: UUID) -> Bool {
-        guard access?.isCurrent != false, library.state.load == .ready,
+        guard access?.isCurrent != false, library.state.load == .ready, ownsCurrentRoute,
             case .ready(let current) = model.phase(for: request)
         else {
             return false
@@ -465,6 +471,7 @@ struct GraphLocalInspector: View {
     @State private var model: GraphSectionModel
     @State private var showsCanvas = true
     @State private var selectedID: String?
+    @State private var retry = 0
 
     init(
         library: LibraryWindowModel, store: LocalStore, reader: GraphStore, settings: GraphWindowSettings,
@@ -507,14 +514,22 @@ struct GraphLocalInspector: View {
                     GraphRankLimits(rank: result.rank)
                 }
                 .padding(HaloTokens.Spacing.sm)
-            } else if available, case .loading = model.phase(for: request) {
-                ProgressView("Loading Graph…")
             } else if available {
-                Text("No matching connections for this item.")
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                switch model.phase(for: request) {
+                case .loading: ProgressView("Loading Graph…")
+                case .invalidQuery(let problems): Text(problems.joined(separator: " "))
+                case .failed:
+                    VStack {
+                        Text("Couldn’t load Graph")
+                        Button("Try Again") { retry += 1 }
+                    }
+                case .focusUnavailable, .ready:
+                    Text("No matching connections for this item.")
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                }
             }
         }
-        .task(id: available ? request : nil) {
+        .task(id: GraphSectionRoot.Attempt(request: request, available: available, retry: retry)) {
             if available { await model.observe(request) } else { model.clear() }
         }
         .onDisappear { model.clear() }

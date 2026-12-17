@@ -296,11 +296,12 @@ private struct MeetingItemRoot: View {
     var body: some View {
         Group {
             if let state = model.state {
+                let panel = model.input?.phase == .done ? graphInspector?() : nil
                 MeetingItemColumn(
                     state: state, actions: model.actions, playback: model.playback, citedSegmentID: citedSegmentID
                 )
                 .toolbar {
-                    if !state.isLive, state.progress == nil, graphInspector?() != nil {
+                    if panel != nil {
                         ToolbarItem(placement: .primaryAction) {
                             Button("Graph", systemImage: "sidebar.trailing") { showingGraph.toggle() }
                                 .help("Show the meeting’s Graph inspector")
@@ -308,7 +309,7 @@ private struct MeetingItemRoot: View {
                     }
                 }
                 .inspector(isPresented: $showingGraph) {
-                    graphInspector?()
+                    panel
                         .inspectorColumnWidth(
                             min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
                             max: HaloTokens.Layout.inspectorMax)
