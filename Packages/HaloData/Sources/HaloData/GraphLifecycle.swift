@@ -168,6 +168,17 @@ enum GraphLifecycle {
         lineages.formUnion(revisions.map { $0["lineage_id"] as String })
         var changeIDs = Set(revisions.map { $0["change_id"] as String })
 
+        if try db.tableExists("graph_alias_revision") {
+            let aliases = try Row.fetchAll(
+                db,
+                sql: """
+                    DELETE FROM graph_alias_revision WHERE lineage_id IN (SELECT value FROM json_each(?))
+                        OR entity_id IN (SELECT value FROM json_each(?)) RETURNING lineage_id,change_id
+                    """, arguments: [lineageIDs, entityIDs])
+            lineages.formUnion(aliases.map { $0["lineage_id"] as String })
+            changeIDs.formUnion(aliases.map { $0["change_id"] as String })
+        }
+
         let endpoints = try json(
             String.fetchAll(
                 db,

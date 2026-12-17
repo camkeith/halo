@@ -40,7 +40,7 @@ import Testing
             #expect(
                 applied.suffix(6) == [
                     "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
-                    "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication",
+                    "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication", "v29-graph-alias",
                 ])
             try await store.withWrite { db in
                 let link = "SELECT dst_key FROM edge JOIN edge_evidence ON edge.id=edge_id WHERE edge_evidence.id='ev'"

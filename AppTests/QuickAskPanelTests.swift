@@ -135,6 +135,7 @@ import Testing
             "v20-context-retrieval", "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
             "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
             "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication",
+            "v29-graph-alias",
         ]
         #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
         #expect(FileManager.default.fileExists(atPath: root.appending(path: "dictation-journal.db").path))

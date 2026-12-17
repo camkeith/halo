@@ -1,0 +1,222 @@
+import Foundation
+import GRDB
+import HaloCore
+
+public struct GraphOwnerAlias: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let ownerID: String
+    public let spelling: String
+    public let revision: String
+}
+
+extension LocalStore {
+    /// Owner names only. This never confirms an address or grants recipient authority.
+    public func confirmGraphAlias(_ spelling: String, for owner: GraphOwnerIdentity, at time: Date) async throws
+        -> GraphOwnerAlias
+    {
+        let name = try GraphIdentityJournal.validatedName(spelling)
+        guard !GraphResolver.nameKey(name).isEmpty else { throw StoreError.invalidText }
+        let alias = GraphOwnerAlias(id: UUID().uuidString, ownerID: owner.id, spelling: name, revision: "")
+        return try await exclusive {
+            try await self.write { db in
+                try GraphAliasJournal.apply(
+                    db, owner: owner, alias: alias, active: true,
+                    stamp: StoreTime.retrievalStamp(from: time))
+            }
+        }
+    }
+
+    public func removeGraphAlias(_ alias: GraphOwnerAlias, from owner: GraphOwnerIdentity, at time: Date) async throws
+        -> String
+    {
+        try await exclusiveWithGraphWithdrawal {
+            try await self.write { db in
+                try GraphAliasJournal.apply(
+                    db, owner: owner, alias: alias, active: false,
+                    stamp: StoreTime.retrievalStamp(from: time)
+                ).revision
+            }
+        }
+    }
+
+    public func graphAliases(for ids: Set<String>, scope: GraphEvidenceScope, time: GraphTimeFilter) async throws
+        -> [GraphOwnerAlias]
+    {
+        guard scope.ownerIdentities, !ids.isEmpty else { return [] }
+        let instant: Date?
+        switch time {
+        case .asOf(let date): instant = date
+        case .during(nil): instant = nil
+        case .during(.some): return []
+        }
+        guard let presentation = await graphPresentationFence.presentationID else { throw StoreError.conflict }
+        let generation = try await vaultExportGeneration()
+        let aliases = try await read { db -> [GraphOwnerAlias] in
+            guard try db.tableExists("graph_alias_revision") else { return [] }
+            var result = [GraphOwnerAlias]()
+            for id in ids.sorted() {
+                try Task.checkCancellation()
+                guard let owner = try GraphIdentityJournal.visibleOwner(db, nodeKey: id, asOf: instant),
+                    let node = try GraphNeighborReader.node(db, id: id, scope: scope, time: time),
+                    node.title == owner.displayName, node.kind.rawValue == owner.kind.rawValue
+                else { continue }
+                result += try GraphAliasJournal.visible(db, id: id, instant: instant)
+            }
+            return result
+        }
+        guard try await vaultExportGeneration() == generation,
+            await graphPresentationFence.presentationID == presentation
+        else { throw StoreError.conflict }
+        try Task.checkCancellation()
+        return aliases
+    }
+}
+
+enum GraphAliasJournal {
+    static let objectKind = "graphAlias"
+
+    private static let revisions = """
+        SELECT r.*,e.node_key,c.seq,c.created_at FROM graph_alias_revision r
+        JOIN entity e ON e.id=r.entity_id AND e.lineage_id=r.lineage_id
+        JOIN change_set c ON c.id=r.change_id WHERE c.undo_state<>'tombstone'
+        """
+
+    private static func alias(_ row: Row) -> GraphOwnerAlias {
+        GraphOwnerAlias(
+            id: row["alias_id"], ownerID: row["node_key"], spelling: row["spelling"],
+            revision: row["change_id"])
+    }
+
+    static func visible(_ db: Database, id: String, instant: Date?) throws -> [GraphOwnerAlias] {
+        let cutoff = instant.map { StoreTime.retrievalStamp(from: $0, rounding: .down) }
+        return try Row.fetchAll(
+            db,
+            sql: """
+                WITH eligible AS (\(revisions) AND e.node_key=?1 AND (?2 IS NULL OR c.created_at<=?2)),
+                ranked AS (SELECT *,row_number() OVER (PARTITION BY lookup_key ORDER BY seq DESC) AS rank FROM eligible)
+                SELECT * FROM ranked WHERE rank=1 AND active=1 ORDER BY lookup_key
+                """, arguments: [id, cutoff]
+        ).map(alias)
+    }
+
+    static func apply(
+        _ db: Database, owner: GraphOwnerIdentity, alias value: GraphOwnerAlias, active: Bool,
+        stamp: String
+    ) throws -> GraphOwnerAlias {
+        guard owner.id == value.ownerID,
+            try GraphIdentityJournal.endpointMember(
+                db, key: owner.id, kind: owner.kind, expected: owner,
+                stamp: stamp) != nil
+        else { throw StoreError.conflict }
+        let key = GraphResolver.nameKey(value.spelling)
+        let head = try Row.fetchOne(
+            db,
+            sql: revisions + " AND e.node_key=? AND r.lookup_key=? ORDER BY c.seq DESC LIMIT 1",
+            arguments: [owner.id, key])
+        if let head {
+            guard (head["active"] as Bool) != active, (head["created_at"] as String) <= stamp,
+                active ? value.revision.isEmpty : alias(head) == value
+            else { throw StoreError.conflict }
+        } else if !value.revision.isEmpty || !active {
+            throw StoreError.conflict
+        }
+        let id = head.map { alias($0).id } ?? value.id
+        return try record(
+            db, owner: owner, id: id, before: head.map(state),
+            after: State(revision: UUID().uuidString, spelling: value.spelling, active: active), stamp: stamp)
+    }
+
+    // Undo restores the logical state. Direct editor operations still compare the physical change ID.
+    private struct State: Codable, Equatable {
+        let revision: String
+        let spelling: String
+        let active: Bool
+    }
+
+    private static func state(_ row: Row) -> State {
+        State(revision: row["logical_revision"], spelling: row["spelling"], active: row["active"])
+    }
+
+    private static func record(
+        _ db: Database, owner: GraphOwnerIdentity, id: String, before: State?,
+        after: State, stamp: String
+    ) throws -> GraphOwnerAlias {
+        func encode(_ state: State) throws -> String {
+            String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+        }
+        let set = try ChangeJournal.insertSet(
+            db,
+            refs: "[{\"kind\":\"\(objectKind)\",\"id\":\"\(id)\"}]", author: .owner, turnID: nil,
+            messageKey: "graph.alias.edit", createdAt: stamp,
+            fields: [
+                ChangeJournal.Field(
+                    kind: objectKind, objectID: id, name: "alias",
+                    beforeValue: try before.map(encode), afterValue: try encode(after))
+            ])
+        try db.execute(
+            sql: """
+                INSERT INTO graph_alias_revision(change_id,logical_revision,alias_id,entity_id,lineage_id,
+                                                 spelling,lookup_key,active)
+                SELECT ?,?,?,id,lineage_id,?,?,? FROM entity WHERE node_key=?
+                """,
+            arguments: [
+                set, after.revision, id, after.spelling, GraphResolver.nameKey(after.spelling),
+                after.active, owner.id,
+            ])
+        if after.active {
+            try db.execute(
+                sql: """
+                    INSERT INTO entity_alias(id,entity_id,kind,spelling,lookup_key,scope,confirmed,lineage_id)
+                    SELECT alias_id,entity_id,'alias',spelling,lookup_key,'owner',1,lineage_id
+                    FROM graph_alias_revision WHERE change_id=?
+                    """, arguments: [set])
+        } else {
+            try db.execute(sql: "DELETE FROM entity_alias WHERE id=?", arguments: [id])
+            guard db.changesCount == 1 else { throw StoreError.conflict }
+        }
+        return GraphOwnerAlias(id: id, ownerID: owner.id, spelling: after.spelling, revision: set)
+    }
+
+    static func undo(_ db: Database, set: String, stamp: String) throws -> UndoResult {
+        guard let row = try Row.fetchOne(db, sql: revisions + " AND r.change_id=?", arguments: [set])
+        else { throw StoreError.invalidJournal }
+        let value = alias(row)
+        let expected = state(row)
+        var inverse: String?
+        if let owner = try GraphIdentityJournal.visibleOwner(db, nodeKey: value.ownerID, asOf: nil),
+            let head = try Row.fetchOne(
+                db,
+                sql: revisions + " AND e.node_key=? AND r.alias_id=? ORDER BY c.seq DESC LIMIT 1",
+                arguments: [owner.id, value.id]), state(head) == expected
+        {
+            guard (head["created_at"] as String) <= stamp,
+                try GraphIdentityJournal.endpointMember(
+                    db, key: owner.id, kind: owner.kind, expected: owner,
+                    stamp: stamp) != nil
+            else { throw StoreError.conflict }
+            guard
+                let field = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT before_value,after_value FROM change_field
+                        WHERE change_set_id=? AND object_kind=? AND object_id=? AND field_name='alias'
+                        """, arguments: [set, objectKind, value.id]),
+                let encoded: String = field["after_value"],
+                try JSONDecoder().decode(State.self, from: Data(encoded.utf8)) == expected
+            else { throw StoreError.invalidJournal }
+            let before: String? = field["before_value"]
+            let previous =
+                try before.map { try JSONDecoder().decode(State.self, from: Data($0.utf8)) }
+                ?? State(revision: UUID().uuidString, spelling: expected.spelling, active: false)
+            guard previous.active != expected.active,
+                GraphResolver.nameKey(previous.spelling) == GraphResolver.nameKey(expected.spelling)
+            else { throw StoreError.invalidJournal }
+            inverse = try record(db, owner: owner, id: value.id, before: expected, after: previous, stamp: stamp)
+                .revision
+        }
+        try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])
+        return UndoResult(
+            changeSetID: set, state: .undone, keptFields: inverse == nil ? ["alias"] : [],
+            recordedChangeSetID: inverse)
+    }
+}

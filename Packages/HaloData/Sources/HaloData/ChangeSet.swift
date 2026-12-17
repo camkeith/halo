@@ -513,13 +513,15 @@ enum ChangeJournal {
                 isChatTombstone: state == .tombstone && isChatSet)
         }
         let relationship = objects?.contains { $0.kind == GraphRelationshipJournal.objectKind } == true
-        if relationship || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
+        let alias = objects?.contains { $0.kind == GraphAliasJournal.objectKind } == true
+        if alias || relationship || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
             guard
                 let stamp = graphCreatedAt
                     ?? StoreTime.date(from: createdAt).map({
                         StoreTime.retrievalStamp(from: $0)
                     })
             else { throw StoreError.invalidJournal }
+            if alias { return try GraphAliasJournal.undo(db, set: changeSetID, stamp: stamp) }
             if relationship { return try GraphRelationshipJournal.undo(db, set: changeSetID, stamp: stamp) }
             return try GraphIdentityJournal.undo(db, set: changeSetID, stamp: stamp)
         }
@@ -1463,6 +1465,7 @@ public enum ChangeMessage {
         case "restored-chat": "Put Back Chat"
         case "renamed-chat": "Rename Chat"
         case "branched-chat": "Branch into New Chat"
+        case "graph.alias.edit": "Edit Alias"
         case "graph.relationship.create": "Add Workplace"
         case "graph.relationship.end": "End Workplace"
         case "graph.relationship.remove": "Remove Workplace"
@@ -1564,6 +1567,7 @@ public enum ChangeMessage {
         case "renamed-chat": "Renamed a chat"
         case "branched-chat": "Branched a chat into a new chat"
         case "undone-chat": "Undid a chat change"
+        case "graph.alias.edit": "Edited an alias"
         case "graph.relationship.create": "Added a workplace"
         case "graph.relationship.end": "Ended a workplace"
         case "graph.relationship.remove": "Removed a workplace"
