@@ -52,6 +52,8 @@ For every SwiftPM verification below, record the expected case IDs and count per
 
   - The native canvas now shapes scoped titles with Core Text and draws bounded labels in Metal. Six signed tests passed, including a timed presentation with label quads, texture readback, reuse after resize, and withdrawal during preview and retirement. An offscreen run through the production label shaders matched all pixels against five multilingual Core Text samples at 2×. Dense label placement, readability and the hardware performance matrix remain open.
 
+  - Candidate `87cf00e4e` passed all seven signed Graph canvas and atlas tests. The hosted fixture exercised keyboard zoom and fit, drag to pan, selection at the displayed coordinates, and matching accessibility bounds after the next frame presented. It also checked idle submission, preview withdrawal and dictation admission. Physical trackpad and VoiceOver checks and the dense production workload remain open.
+
 ## 4. Design, docs and whole-window review
 
 - [ ] 4.1 Amend `DESIGN.md` and any needed token definitions, add fixtures for local/global, first open/settled, dense/clipped, list, history, high-contrast, lock and error. **Snapshot and live review wait on O3.** Verify: `make design && make lint && make snapshots` succeeds in the reserved GUI slot. Manual receipt, not a Verify pass: inspect whole-window light/dark PNGs, verify key window per entry, token contrast and no gold beyond anchors. Record live contrast/AX/keyboard results separately from screenshots.
