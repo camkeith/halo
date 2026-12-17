@@ -7,11 +7,11 @@ Halo is a native macOS app for system-wide dictation, meeting capture, and a loc
 1. **Dictation everywhere.** Hold a key, speak, and release it to insert clean text into the app you are using. Transcription and cleanup run on your Mac.
 2. **Meetings and notes.** Capture calls locally without a meeting bot, read the transcripts, organize your notes, and ask questions about your library with a local assistant.
 
-**Release status.** Halo 0.0.2 is a draft on GitHub. The signed and notarized installer is pending. People pages and the timeline-filterable graph are part of the 0.0.2 scope and are still in development. TestFlight remains on hold until system-wide dictation works in the macOS App Sandbox.
+**Install.** [Build this revision from source](#build-from-source) to try the features below. Halo 0.0.2 is a draft and its installer is pending. When the release is published, open the Developer ID-signed and notarized `Halo-0.0.2.dmg` and drag Halo to Applications. [GitHub Releases](https://github.com/camkeith/halo/releases)
 
-**Install.** To try the features described here, [build this branch from source](#build-from-source). Once 0.0.2 is published, download the Developer ID-signed, notarized `Halo-0.0.2.dmg` from GitHub Releases, open it, and drag Halo to Applications. [GitHub Releases](https://github.com/camkeith/halo/releases)
+**Second brain.** This source build includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. People and Company pages, dated source timelines, and exact citations are implemented behind the People feature gate. The timeline-filterable Graph and Inbox are in development. The full second-brain scope is planned for 0.0.2 and still has open acceptance checks. [Vault checklist](openspec/changes/add-notes-vault/tasks.md) · [People checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Graph checklist](openspec/changes/add-graph-view/tasks.md)
 
-> **Source preview.** This branch includes linked Markdown notes with version history, Vault import and export, and local Ask with source citations. It also includes system-wide dictation with on-device cleanup, encrypted dictation history, and local meeting capture with live captions, final transcripts, and audio replay. Meeting summaries and speaker diarization are in development. [Vault acceptance checklist](openspec/changes/add-notes-vault/tasks.md) · [People checklist](openspec/changes/add-knowledge-graph/tasks.md) · [Graph view checklist](openspec/changes/add-graph-view/tasks.md) · [Product roadmap](docs/research/00-synthesis.md)
+**TestFlight.** The macOS beta is on hold until a signed App Sandbox build can start dictation with a global shortcut and insert text into supported apps.
 
 ## What’s in this source build
 
@@ -348,6 +348,8 @@ Debug builds are signed with the local identity once `make dev-signing` has run;
 Create a GitHub Release for each shipped version. Prepare the release notes in a draft while qualification runs. Use the matching `v<version>` tag on the qualified `main` commit, attach the signed and notarized DMG, and publish the release after verifying a clean install. Before tagging, check that the README’s feature status and download instructions match the build being released.
 
 For a direct release, record the clean `main` commit before building. Keep the notarization receipts and the DMG SHA-256. Confirm the mounted app's version and build number, then verify that the release tag resolves to the recorded commit. After upload, download the release asset and compare its SHA-256 with the verified local DMG.
+
+TestFlight uses a separate sandboxed build uploaded to App Store Connect.
 
 The automatic lane (`add-release-pipeline`: a Distribution build with Sparkle updates, signed in CI) waits for the owner's provisioning profiles, protected environments and feed keys (tasks 7.1 and 7.2). Until then each of its commands that would sign, notarize or publish refuses before it runs a tool. Its credential-free parts exist:
 
