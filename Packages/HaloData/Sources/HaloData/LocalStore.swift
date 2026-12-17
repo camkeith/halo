@@ -208,7 +208,7 @@ public actor LocalStore {
     public func setMeetingPlaybackInvalidationHandler(
         _ handler: (@MainActor @Sendable (Set<String>?) -> Void)?
     ) async {
-        await acquire()
+        await acquire(#function)
         meetingPlaybackInvalidation = handler
         release()
     }
