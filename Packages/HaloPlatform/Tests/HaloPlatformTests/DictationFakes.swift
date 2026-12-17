@@ -26,6 +26,12 @@ final class ManualClock: InsertionClock {
     /// Sleeps waiting for the clock to move.
     var sleepers: Int { state.withLock { $0.sleepers.count } }
 
+    func hasPendingSleep(dueIn delay: Duration) -> Bool {
+        state.withLock { state in
+            state.sleepers.values.contains { $0.deadline == state.now + delay }
+        }
+    }
+
     func sleep(for duration: Duration) async {
         let id = UUID()
         await withTaskCancellationHandler {
