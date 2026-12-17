@@ -7,6 +7,7 @@
 - [x] 1.2 Add an offline `make brain-check` with deterministic paired statistics and G1–G3 boundary cases. Reject duplicate/missing pairs and skipped strata. Check tied, all-win, stale-answer and one-stratum regression fixtures against independent hand calculations. Document seeds, model controls and aggregate reports.
   - Verified with `make brain-check`, `make docs-check` and strict OpenSpec validation. The scorer passed paired completeness, deterministic output, McNemar and G1–G3 arithmetic fixtures. The report exercises the G3 formulas on Corpus S only.
 - [ ] 1.3 Build a synthetic-only CI entry point and workflow lint guard. Prove direct, aliased and parameterized real-corpus attempts fail before data access. Wire an explicit local-only Corpus R target with encrypted questions and per-question results. Test against a temporary encrypted store and scan logs and artifacts for planted private markers.
+  - The fixed synthetic CI step and offline workflow guard are implemented. Fixtures cover both YAML extensions, referenced local composite actions, private entry points, Make aliases and parameterized commands. The lexical check does not interpret arbitrary shell. The encrypted local runner, native refusal before store access and private-marker acceptance remain open.
 
 ## 2. Qualify dependencies and persistence
 

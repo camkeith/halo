@@ -383,6 +383,7 @@ lint:
 	$(PYTHON) -I -S Scripts/design-contrast/check.py > /dev/null || status=1; \
 	Scripts/lint-guards.sh || status=1; \
 	$(PYTHON) -I Scripts/release_storage_lint.py || status=1; \
+	$(PYTHON) -I -B Evals/brain/workflow_guard.py || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	$(PYTHON) -I -B Scripts/release_rehearsal.py notices-lint || status=1; \
 	exit $$status

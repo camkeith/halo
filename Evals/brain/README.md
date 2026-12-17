@@ -36,3 +36,12 @@ known-item section computes Find@5 and MRR using the first relevant evidence ID.
 It exercises the G3 thresholds on Corpus S. Release G3 requires a separate
 owner-local Corpus R run. Exit status 0 means the complete synthetic comparison
 passed G1 and G2, 1 means a synthetic gate failed, and 2 means invalid input.
+
+## CI inputs
+
+CI runs the literal `make brain-check` step against the checked-in Corpus S.
+Both `make lint` and the offline suite check workflow files, composite actions and the Makefile. The required CI workflow declares one literal `make brain-check` step.
+It flags private evaluation references, benchmark aliases and recognizable
+parameterized invocations. The guard reads source text, so it cannot resolve
+arbitrary shell expressions or external actions. The native local runner's
+refusal before opening Corpus R is tracked separately.
