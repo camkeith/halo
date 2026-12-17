@@ -70,6 +70,11 @@ public final class DictationWorkAdmission: Sendable {
         state.withLock { !$0.sessionHeld && $0.pending == 0 }
     }
 
+    /// Sample admission while serialized with key delivery. The caller does the work after unlocking.
+    public func admitExchange() -> ContinuousClock.Instant? {
+        state.withLock { !$0.sessionHeld && $0.pending == 0 ? .now : nil }
+    }
+
     public func setSessionHeld(_ held: Bool) {
         state.withLock { $0.sessionHeld = held }
     }

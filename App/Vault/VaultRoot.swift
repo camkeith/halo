@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HaloCore
 import os
 
 nonisolated final class VaultRoot: Sendable {
@@ -468,11 +469,15 @@ nonisolated extension VaultRoot {
         }
     }
 
-    func install(_ stage: Staging, as visible: String, replacing old: VaultRoot?) throws {
+    @discardableResult
+    func install(
+        _ stage: Staging, as visible: String, replacing old: VaultRoot?,
+        admit: () throws -> ContinuousClock.Instant = { .now }
+    ) throws -> ContinuousClock.Instant {
         guard !staging, stage.root.boundary == boundary, VaultNameAllocator.isPortable(visible) else {
             throw VaultPathError.invalidPath
         }
-        try Self.withoutMaterializing {
+        return try Self.withoutMaterializing {
             try validateAncestry(of: directory)
             guard try Self.ownedStamp(metadata(stage.name, in: directory)) == stage.root.directoryStamp() else {
                 throw VaultPathError.unsupportedObject
@@ -483,12 +488,16 @@ nonisolated extension VaultRoot {
                 }
             }
             let operation = UInt32(old == nil ? RENAME_EXCL : RENAME_SWAP)
-            guard renameatx_np(directory.fd, stage.name, directory.fd, visible, operation) == 0 else {
-                let failure = errno
-                if old != nil, failure == ENOTSUP || failure == EOPNOTSUPP {
-                    throw VaultPathError.unsupportedReplacement
+            let time = try admit()
+            return try VaultWorkTrace.measure(startingAt: time) {
+                guard renameatx_np(directory.fd, stage.name, directory.fd, visible, operation) == 0 else {
+                    let failure = errno
+                    if old != nil, failure == ENOTSUP || failure == EOPNOTSUPP {
+                        throw VaultPathError.unsupportedReplacement
+                    }
+                    throw VaultPathError.io
                 }
-                throw VaultPathError.io
+                return time
             }
         }
     }

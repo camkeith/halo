@@ -22,6 +22,8 @@ nonisolated struct VaultPublication: Sendable {
     /// The rename succeeded, so a failure now requires receipt-based recovery on repick.
     struct InstalledNeedsRecovery: Error {}
 
+    private struct AdmissionDeferred: Error {}
+
     enum Step: Sendable, Equatable { case prepared, installed, retired }
     private let checkpoint: @Sendable (Step) async throws -> Void
 
@@ -125,6 +127,7 @@ nonisolated struct VaultPublication: Sendable {
     func publish(
         stage: VaultRoot.Staging, generation: VaultExportGeneration,
         expiresAt: Date? = nil, now: @escaping @Sendable () -> Date = { Date() },
+        admitExchange: @escaping @Sendable () -> ContinuousClock.Instant? = { .now },
         waitForWork: @escaping Wait = {}
     ) async throws {
         try claim()
@@ -163,21 +166,40 @@ nonisolated struct VaultPublication: Sendable {
             prepared = true
             try await checkpoint(.prepared)
             do {
-                try await verify(stage.root, against: sealed, waitForWork: waitForWork)
-                if let old { try await verify(old, against: previous, waitForWork: waitForWork) }
-                try await waitForWork()
-                #if DEBUG
-                    let observer = VaultWorkTrace.observer
-                #endif
-                try await store.publishVaultExport(generation: token) {
-                    if let expiresAt, now() >= expiresAt { throw VaultExportError.invalidated }
-                    try root.install(stage, as: visible, replacing: old)
-                    installed.withLock { $0 = true }
+                while true {
+                    try await verify(stage.root, against: sealed, waitForWork: waitForWork)
+                    if let old { try await verify(old, against: previous, waitForWork: waitForWork) }
+                    try await waitForWork()
                     #if DEBUG
-                        let instant = ContinuousClock.now
-                        observer?(.exchange(at: instant))
-                        observer?(.count(.published, 1, at: instant))
+                        let observer = VaultWorkTrace.observer
                     #endif
+                    do {
+                        try await store.publishVaultExport(generation: token) {
+                            func install() throws -> ContinuousClock.Instant {
+                                try root.install(stage, as: visible, replacing: old) {
+                                    if let expiresAt, now() >= expiresAt { throw VaultExportError.invalidated }
+                                    guard let time = admitExchange() else { throw AdmissionDeferred() }
+                                    return time
+                                }
+                            }
+                            #if DEBUG
+                                // GRDB runs outside the exporting task. Restore its trace for the rename.
+                                let time = try VaultWorkTrace.$observer.withValue(observer) { try install() }
+                            #else
+                                _ = try install()
+                            #endif
+                            installed.withLock { $0 = true }
+                            #if DEBUG
+                                observer?(.exchange(at: time))
+                                observer?(.count(.published, 1, at: time))
+                            #endif
+                        }
+                        break
+                    } catch is AdmissionDeferred {
+                        // The writer has rolled back. Wait outside it and verify both trees again.
+                        try Task.checkCancellation()
+                        try await waitForWork()
+                    }
                 }
             } catch {
                 // A failed commit can follow a successful rename. Never remove the outgoing tree here.

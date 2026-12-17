@@ -30,6 +30,7 @@ nonisolated enum VaultExchange {
     static func export(
         _ selection: VaultExportSelection, from store: LocalStore, into picked: URL,
         protecting: [URL], at time: Date, now: @escaping @Sendable () -> Date = { Date() },
+        admitExchange: @escaping @Sendable () -> ContinuousClock.Instant? = { .now },
         waitForWork: @escaping Wait, waitForHistory: @escaping Wait
     ) async throws -> URL {
         try await waitForWork()
@@ -62,7 +63,8 @@ nonisolated enum VaultExchange {
             throw failure
         }
         try await target.publish(
-            stage: staging, generation: generation, expiresAt: expiresAt, now: now, waitForWork: waitForWork)
+            stage: staging, generation: generation, expiresAt: expiresAt, now: now,
+            admitExchange: admitExchange, waitForWork: waitForWork)
         return picked.appending(path: selection.folderName, directoryHint: .isDirectory)
     }
 

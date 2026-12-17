@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HaloData
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -50,6 +51,48 @@ import Testing
         }
 
         func remove() { try? FileManager.default.removeItem(at: base) }
+    }
+
+    @Test(arguments: [false, true])
+    func refusedExchangeReleasesWriterAndRechecksGeneration(_ mutate: Bool) async throws {
+        let f = try await Fixture()
+        defer { f.remove() }
+        try await f.publish("Old")
+        let stage = try f.stage("New")
+        let attempts = Mutex(0)
+        let waited = Mutex(false)
+        do {
+            try await f.target().publish(
+                stage: stage, generation: f.store.vaultExportGeneration(),
+                admitExchange: {
+                    attempts.withLock { count in
+                        count += 1
+                        return count == 1 ? nil : .now
+                    }
+                },
+                waitForWork: {
+                    guard attempts.withLock({ $0 }) == 1,
+                        waited.withLock({ value in
+                            defer { value = true }
+                            return !value
+                        })
+                    else { return }
+                    try f.verify("Old")
+                    #expect(FileManager.default.fileExists(atPath: f.base.appending(path: stage.name).path))
+                    if mutate {
+                        _ = try await f.store.createNote(title: "Changed", body: "new generation", at: Date())
+                    }
+                })
+            #expect(!mutate)
+        } catch VaultExportError.invalidated {
+            #expect(mutate)
+        }
+        #expect(waited.withLock { $0 })
+        #expect(attempts.withLock { $0 } == (mutate ? 1 : 2))
+        try f.verify(mutate ? "Old" : "New")
+        #expect(!FileManager.default.fileExists(atPath: f.base.appending(path: stage.name).path))
+        try await f.target().recover()
+        await f.store.close()
     }
 
     @Test func exchangeRetiresObsoleteFilesAndMissingOutputCanBeCreatedAgain() async throws {

@@ -40,6 +40,7 @@ import HaloData
             let background = Task.detached(priority: selection.includesHistory ? .background : .utility) {
                 try await VaultExchange.export(
                     selection, from: store, into: picked, protecting: roots, at: time,
+                    admitExchange: { gate.workAdmission.admitExchange() },
                     waitForWork: waitForWork, waitForHistory: waitForHistory)
             }
             let progress = NSAlert()

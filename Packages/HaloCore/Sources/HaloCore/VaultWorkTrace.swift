@@ -21,10 +21,12 @@ public enum VaultWorkTrace {
 
     /// The CPU clock is sampled on both sides of a synchronous unit, on the same thread.
     @inline(__always)
-    public static func measure<Value>(_ body: () throws -> Value) rethrows -> Value {
+    public static func measure<Value>(
+        startingAt admission: ContinuousClock.Instant? = nil, _ body: () throws -> Value
+    ) rethrows -> Value {
         #if DEBUG
             if let observer, let cpuBefore = threadMilliseconds() {
-                let start = ContinuousClock.now
+                let start = admission ?? ContinuousClock.now
                 defer {
                     if let cpuAfter = threadMilliseconds(), cpuAfter > cpuBefore {
                         observer(.step(start: start, end: .now, cpuMs: cpuAfter - cpuBefore))

@@ -291,6 +291,7 @@
             let gate = self.gate
             return try await VaultExchange.export(
                 selection, from: store, into: destination, protecting: [library], at: Date(),
+                admitExchange: { gate.workAdmission.admitExchange() },
                 waitForWork: { try await gate.waitForVaultWork() },
                 waitForHistory: { [weak self] in
                     guard let self else { throw CancellationError() }
