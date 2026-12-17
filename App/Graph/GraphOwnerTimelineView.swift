@@ -8,19 +8,23 @@ struct GraphOwnerTimelineView: View {
     let store: LocalStore
     let identityID: String
     let usesSharedDates: Bool
+    let onDateChange: (GraphTimeFilter) -> Void
     let open: (LibraryRoute) -> Void
 
+    @Environment(\.graphPresentationAccess) private var access
     @State private var timeline: GraphOwnerTimelineModel
     @State private var showingDates = false
     @State private var retry = 0
 
     init(
         store: LocalStore, identityID: String, scope: GraphEvidenceScope = GraphOwnerTimelineModel.scope,
-        time: GraphTimeFilter = .during(nil), usesSharedDates: Bool = false, open: @escaping (LibraryRoute) -> Void
+        time: GraphTimeFilter = .during(nil), usesSharedDates: Bool = false,
+        onDateChange: @escaping (GraphTimeFilter) -> Void = { _ in }, open: @escaping (LibraryRoute) -> Void
     ) {
         self.store = store
         self.identityID = identityID
         self.usesSharedDates = usesSharedDates
+        self.onDateChange = onDateChange
         self.open = open
         _timeline = State(initialValue: GraphOwnerTimelineModel(scope: scope, time: time))
     }
@@ -37,9 +41,12 @@ struct GraphOwnerTimelineView: View {
                         .accessibilityHint("Change the relationship dates")
                         .popover(isPresented: $showingDates, arrowEdge: .bottom) {
                             GraphTimelineDateFilter(time: timeline.time) { time in
+                                guard access?.isCurrent != false else { return }
                                 timeline.apply(time)
+                                onDateChange(time)
                                 showingDates = false
                             }
+                            .background(GraphProtectedTransient())
                         }
                 }
             }

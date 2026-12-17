@@ -203,6 +203,7 @@ public actor LocalStore {
     private(set) var vaultExportSession = UUID()
     private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?
 
+    public nonisolated let graphPresentationFence = GraphPresentationFence()
     /// Stop and wipe playback for the supplied meetings, or all meetings on close. This synchronous callback
     /// runs under the exclusive store gate, before a mutation that may still fail. Never re-enter the store.
     public func setMeetingPlaybackInvalidationHandler(
@@ -264,6 +265,7 @@ public actor LocalStore {
 
         private var vaultJournalProbe: (@Sendable (StaticString, VaultJournalWait?) -> Void)?
         var vaultPublicationPhase: StaticString?
+        var graphWithdrawalProbe: (@Sendable () async -> Void)?
     #endif
     private var operationWaiters: [(StaticString, CheckedContinuation<Void, Never>)] = []
     private(set) var openedLog: String?
@@ -362,9 +364,11 @@ public actor LocalStore {
     /// Stops the store observations and waits for their queued reads, then closes the library (issue #220).
     private func closeStorageAfterObservations() async {
         closingPool = true
-        if pool != nil { await meetingPlaybackInvalidation?(nil) }
-        await stopLibraryObservations()
-        closeStorage()
+        await withGraphPresentationWithdrawal {
+            if pool != nil { await meetingPlaybackInvalidation?(nil) }
+            await stopLibraryObservations()
+            closeStorage()
+        }
     }
 
     private func closeStorage() {
@@ -553,14 +557,14 @@ public actor LocalStore {
     /// reported. Expired, tombstone, and undone write nothing. Redo is undo of `recordedChangeSetID`.
     @discardableResult
     public func undoChangeSet(id: String, at time: Date) async throws -> UndoResult {
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             try await self.undoChangeSetNow(id: id, at: time)
         }
     }
 
     /// Undoes every available change set with this turn id, newest first. An unknown turn returns an empty list.
     public func undoTurn(id: String, at time: Date) async throws -> [UndoResult] {
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             try await self.undoTurnNow(id: id, at: time)
         }
     }
@@ -568,7 +572,7 @@ public actor LocalStore {
     /// Moves a note to Trash and returns the change set id. Search hides it. The body stays readable until purge.
     @discardableResult
     public func trashNote(id: String, at time: Date) async throws -> String {
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             try await self.trashNoteNow(id: id, at: time)
         }
     }
@@ -584,7 +588,7 @@ public actor LocalStore {
 
     /// Purges the note and its versions now. An agent pin does not keep them.
     public func deleteNoteNow(id: String) async throws {
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             try await self.purgeNoteNow(id: id)
             try await self.requireFullTruncate()
             try await self.sweepAttachmentFiles()
@@ -600,7 +604,7 @@ public actor LocalStore {
         async throws -> Bool
     {
         let handlers = derivedHandlers
-        return try await exclusive {
+        return try await exclusiveWithGraphWithdrawal {
             let purged = try await self.write { db -> Bool in
                 guard
                     let row = try Row.fetchOne(
@@ -632,7 +636,7 @@ public actor LocalStore {
             }
         }
         let handlers = derivedHandlers
-        return try await exclusive {
+        return try await exclusiveWithGraphWithdrawal(when: kind == .note || kind == .meeting) {
             if kind == .meeting {
                 try await self.invalidateMeetingPlayback(
                     sql: "SELECT id FROM meeting WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
@@ -754,7 +758,7 @@ public actor LocalStore {
     @discardableResult
     public func emptyTrash(onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil) async throws -> [String] {
         let handlers = derivedHandlers
-        return try await exclusive {
+        return try await exclusiveWithGraphWithdrawal {
             let ids = try await self.write { db in
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
                 try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
@@ -816,7 +820,7 @@ public actor LocalStore {
     /// Drops every non-current version. The current body stays. A change set that pointed at a removed version
     /// becomes a tombstone, so Undo skips it. Attachments that only the removed versions embedded are deleted.
     public func removeNoteHistory(id: String) async throws {
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             try await self.removeNoteHistoryNow(id: id)
         }
     }
@@ -1067,7 +1071,7 @@ public actor LocalStore {
     /// thinned versions embedded are deleted.
     @discardableResult
     public func thinHistory(at instant: Date, capBytes: Int? = nil) async throws -> StorageReport {
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             let report = try await self.thinNow(at: instant, capBytes: capBytes)
             try await self.requireFullTruncate()
             try await self.sweepAttachmentFiles()
@@ -1175,7 +1179,7 @@ public actor LocalStore {
 
     /// Drops every version of the note. The note row stays. Unreferenced blobs go with the cascade.
     func purgeNoteVersions(noteID: String) async throws {
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             try await self.write { db in
                 try GraphLifecycle.removeNote(db, id: noteID, keepingCurrent: false)
                 try db.execute(sql: "DELETE FROM note_version WHERE note_id = ?", arguments: [noteID])
@@ -1907,12 +1911,30 @@ public actor LocalStore {
     func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
+        let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
+        let purgesGraphSources = try await read { db in
+            try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS(SELECT 1 FROM note WHERE trashed_at <= ?)
+                        OR EXISTS(SELECT 1 FROM meeting WHERE trashed_at <= ?)
+                    """,
+                arguments: [trashCutoff, trashCutoff]) == true
+        }
+        if purgesGraphSources {
+            try await withGraphPresentationWithdrawal {
+                try await self.sweepRetention(stamp: stamp, trashCutoff: trashCutoff)
+            }
+        } else {
+            try await sweepRetention(stamp: stamp, trashCutoff: trashCutoff)
+        }
+    }
+
+    private func sweepRetention(stamp: String, trashCutoff: String) async throws {
         let live = liveJournalIDs
         let notLive = Self.notLive("id", live)
         let handlers = derivedHandlers
         let includesAsk = includesAsk
-        // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
-        let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         // A track with no frame count is a journal not yet finished or salvaged (a finish whose commit failed);
         // the next open salvages it and queues the final pass again, so its audio waits until then.
         let meetingAudio = """

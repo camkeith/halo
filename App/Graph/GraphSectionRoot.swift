@@ -3,23 +3,35 @@ import HaloData
 import HaloUI
 import SwiftUI
 
+/// Keep committed dates outside the protected view. Rebuilding a view must not widen its time scope.
+@MainActor @Observable
+final class GraphWindowSettings {
+    var showsCanvas = true
+    var asOf: Date?
+    var relationshipDates: (identity: String, filter: GraphTimeFilter)?
+}
+
 /// The canvas and accessible Graph list share one selection and Connections panel.
 @MainActor
 struct GraphSectionRoot: View {
     let library: LibraryWindowModel
     let store: LocalStore
     let admission: GraphCanvasAdmission?
-    @State private var showsCanvas = true
+    @Environment(\.graphPresentationAccess) private var access
+    @Bindable var settings: GraphWindowSettings
 
     @State private var model: GraphSectionModel
     @State private var selectedID: String?
-    @State private var asOf: Date?
     @State private var showingDates = false
     @State private var retry = 0
     @State private var draft: Draft?
 
-    init(library: LibraryWindowModel, store: LocalStore, reader: GraphStore, admission: GraphCanvasAdmission? = nil) {
+    init(
+        library: LibraryWindowModel, store: LocalStore, reader: GraphStore, settings: GraphWindowSettings,
+        admission: GraphCanvasAdmission? = nil
+    ) {
         self.admission = admission
+        self.settings = settings
         self.library = library
         self.store = store
         _model = State(initialValue: GraphSectionModel(store: store, reader: reader))
@@ -45,7 +57,7 @@ struct GraphSectionRoot: View {
     private var request: GraphSectionModel.Request {
         let state = library.state
         let lens = state.effectiveLens
-        let time = asOf.map(GraphTimeFilter.asOf) ?? .during(lens.range)
+        let time = settings.asOf.map(GraphTimeFilter.asOf) ?? .during(lens.range)
         return GraphSectionModel.Request(
             query: lens.query, tagPaths: lens.tagPaths, includeNotes: state.registry.shipped.contains(.notes),
             includeMeetings: state.registry.shipped.contains(.meetings),
@@ -64,10 +76,11 @@ struct GraphSectionRoot: View {
                         .accessibilityValue(time.relationshipDateLabel)
                         .popover(isPresented: $showingDates, arrowEdge: .bottom) {
                             GraphTimelineDateFilter(time: time, apply: apply)
+                                .background(GraphProtectedTransient())
                         }
                     Spacer()
                     if admission != nil {
-                        Picker("Graph view", selection: $showsCanvas) {
+                        Picker("Graph view", selection: $settings.showsCanvas) {
                             Text("Canvas").tag(true)
                             Text("List").tag(false)
                         }
@@ -115,19 +128,22 @@ struct GraphSectionRoot: View {
     }
 
     private func apply(_ time: GraphTimeFilter) {
+        guard access?.isCurrent != false else { return }
         draft = nil
         switch time {
         case .during(let range):
-            asOf = nil
+            settings.asOf = nil
             library.state.lens.range = range
         case .asOf(let instant):
-            asOf = instant
+            settings.asOf = instant
         }
         showingDates = false
     }
 
     private func isCurrent(_ id: UUID) -> Bool {
-        guard library.state.load == .ready, case .ready(let current) = model.phase(for: request) else {
+        guard access?.isCurrent != false, library.state.load == .ready,
+            case .ready(let current) = model.phase(for: request)
+        else {
             return false
         }
         return current.presentationID == id
@@ -151,7 +167,7 @@ struct GraphSectionRoot: View {
                     GraphBrowser(
                         result: result, admission: admission, calendar: library.state.calendar,
                         preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
-                        showsCanvas: $showsCanvas,
+                        showsCanvas: $settings.showsCanvas,
                         selectedID: $selectedID
                     ) {
                         isCurrent(result.presentationID)
@@ -163,7 +179,9 @@ struct GraphSectionRoot: View {
                             GraphOwnerTimelineView(
                                 store: store, identityID: selectedID, scope: result.scope, time: time,
                                 usesSharedDates: true
-                            ) { library.state.open($0) }
+                            ) { route in
+                                if isCurrent(result.presentationID) { library.state.open(route) }
+                            }
                             .id(Connections(node: selectedID, scope: result.scope, time: time))
                             .padding(HaloTokens.Spacing.lg)
                         } else {

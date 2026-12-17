@@ -155,7 +155,7 @@ extension LocalStore {
     @discardableResult
     public func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int {
         let span = MeetingSpan(track: nil, startMs: gapStartMs, endMs: gapEndMs, reason: .paused)
-        return try await exclusive {
+        return try await exclusiveWithMeetingGraphWithdrawal(id: id) {
             await self.invalidateMeetingPlayback(id)
             return try await self.durableWrite { db in
                 try db.execute(
@@ -202,7 +202,7 @@ extension LocalStore {
               duration_ms = COALESCE(?, duration_ms), auto_stop_reason = COALESCE(?, auto_stop_reason)
             WHERE id = ?
             """
-        try await exclusive {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id, when: state != .done) {
             if state == .recording || state == .paused || state == .processing {
                 await self.invalidateMeetingPlayback(id)
             }
@@ -254,7 +254,7 @@ extension LocalStore {
 
     /// Atomically request another pass without taking a recording or a trashed meeting out of its state.
     public func prepareFinalTranscript(id: String, language: String?) async throws {
-        try await exclusive {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id) {
             await self.invalidateMeetingPlayback(id)
             try await durableWrite { db in
                 try db.execute(
@@ -282,7 +282,7 @@ extension LocalStore {
                 WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
                   AND redaction_generation = ?
                 """,
-            [stoppedMs, id, redactionGeneration])
+            [stoppedMs, id, redactionGeneration], withdrawGraph: true)
     }
 
     /// Publishes all decoded tracks, metadata and `done` in one durable transaction. A track without kept audio
@@ -292,7 +292,7 @@ extension LocalStore {
     ) async throws {
         let now = Date()
         let stamp = StoreTime.string(from: now)
-        try await exclusive {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id, when: !tracks.isEmpty) {
             try Task.checkCancellation()
             let (due, erased) = try await self.durableWrite { db -> (Bool, Bool) in
                 let indexed = try Self.hasMeetingChunks(db, id)
@@ -339,7 +339,7 @@ extension LocalStore {
         meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int,
         redactionGeneration: Int = 0
     ) async throws {
-        try await exclusive {
+        try await exclusiveWithMeetingGraphWithdrawal(id: meetingID) {
             let erased = try await self.write { db in
                 let indexed = try Self.hasMeetingChunks(db, meetingID)
                 try Self.checkMeetingRedaction(db, meeting: meetingID, generation: redactionGeneration)
@@ -444,7 +444,7 @@ extension LocalStore {
     @discardableResult
     public func trashMeeting(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        return try await exclusive {
+        return try await exclusiveWithGraphWithdrawal {
             await self.invalidateMeetingPlayback(id)
             return try await self.write { db in
                 try MeetingJournal.trash(db, meetingID: id, createdAt: stamp)
@@ -467,7 +467,7 @@ extension LocalStore {
     /// Purges the meeting now: its recordings, segments, spans and FTS rows, then the row itself.
     public func deleteMeetingNow(id: String) async throws {
         let handlers = derivedHandlers
-        try await exclusive {
+        try await exclusiveWithGraphWithdrawal {
             await self.invalidateMeetingPlayback(id)
             try await self.write { db in
                 try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
@@ -1024,12 +1024,32 @@ extension LocalStore {
         }
     }
 
-    private func updateMeeting(id: String, sql: String, _ arguments: StatementArguments) async throws {
-        try await exclusive {
+    private func updateMeeting(id: String, sql: String, _ arguments: StatementArguments, withdrawGraph: Bool = false)
+        async throws
+    {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id, when: withdrawGraph) {
             try await self.write { db in
                 try db.execute(sql: sql, arguments: arguments)
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
             }
+        }
+    }
+
+    /// Read eligibility under the same store lease as the write. Initial capture has no final evidence to revoke.
+    private func exclusiveWithMeetingGraphWithdrawal<T: Sendable>(
+        _ owner: StaticString = #function, id: String, when needed: Bool = true, _ body: () async throws -> T
+    ) async throws -> T {
+        try await exclusive(owner) {
+            let eligible =
+                needed
+                ? try await self.read { db in
+                    try Bool.fetchOne(
+                        db,
+                        sql: "SELECT EXISTS(SELECT 1 FROM meeting WHERE id=? AND state='done' AND trashed_at IS NULL)",
+                        arguments: [id]) == true
+                } : false
+            if eligible { return try await self.withGraphPresentationWithdrawal(body) }
+            return try await body()
         }
     }
 

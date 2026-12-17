@@ -7,18 +7,23 @@ struct GraphOwnerDirectoryRoot: View {
     let store: LocalStore
     let library: LibraryWindowModel
 
+    @Environment(\.graphPresentationAccess) private var access
     @State private var newIdentity: GraphIdentityNameEdit?
 
     var body: some View {
         GraphOwnerDirectoryView(store: store) { identity in
+            guard access?.isCurrent != false else { return }
             library.state.open(.graphIdentity(identity.id))
         } create: { kind in
+            guard access?.isCurrent != false else { return }
             newIdentity = GraphIdentityNameEdit(kind: kind, existing: nil)
         }
         .sheet(item: $newIdentity) { edit in
             GraphIdentityNameSheet(edit: edit, store: store, library: library) { identity in
+                guard access?.isCurrent != false else { return }
                 library.state.open(.graphIdentity(identity.id))
             }
+            .background(GraphProtectedTransient())
         }
     }
 }
@@ -28,7 +33,9 @@ struct GraphOwnerIdentityView: View {
     let id: String
     let store: LocalStore
     let library: LibraryWindowModel
+    let settings: GraphWindowSettings
 
+    @Environment(\.graphPresentationAccess) private var access
     private enum Record {
         case loading, missing, failed
         case available(GraphOwnerIdentity)
@@ -48,9 +55,16 @@ struct GraphOwnerIdentityView: View {
                             .haloTextStyle(HaloTokens.Typography.headline)
                             .accessibilityAddTraits(.isHeader)
                         Button("Rename…") {
+                            guard access?.isCurrent != false else { return }
                             rename = GraphIdentityNameEdit(kind: identity.kind, existing: identity)
                         }
-                        GraphOwnerTimelineView(store: store, identityID: identity.id) { route in
+                        GraphOwnerTimelineView(
+                            store: store, identityID: identity.id,
+                            time: settings.relationshipDates?.identity == id
+                                ? settings.relationshipDates?.filter ?? .during(nil) : .during(nil),
+                            onDateChange: { settings.relationshipDates = (id, $0) }
+                        ) { route in
+                            guard access?.isCurrent != false else { return }
                             library.state.open(route)
                         }
                     }
@@ -71,19 +85,22 @@ struct GraphOwnerIdentityView: View {
         .task(id: retry) { await observeIdentity() }
         .sheet(item: $rename) { edit in
             GraphIdentityNameSheet(edit: edit, store: store, library: library) { _ in }
+                .background(GraphProtectedTransient())
         }
     }
 
     private func observeIdentity() async {
+        let access = self.access
         record = .loading
+        guard access?.isCurrent != false else { return }
         do {
             for try await item in try await store.observeOwnerGraphIdentity(id: id) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, access?.isCurrent != false else { return }
                 record = item.map(Record.available) ?? .missing
                 if item == nil { rename = nil }
             }
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, access?.isCurrent != false else { return }
             record = .failed
             rename = nil
         }
@@ -113,6 +130,7 @@ private struct GraphIdentityNameSheet: View {
     let onSave: (GraphOwnerIdentity) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.graphPresentationAccess) private var access
     @FocusState private var focused: Bool
     @State private var name = ""
     @State private var error: String?
@@ -132,6 +150,7 @@ private struct GraphIdentityNameSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .disabled(saving)
                 Button("Save") {
+                    guard access?.isCurrent != false else { return }
                     saving = true
                     Task { await save() }
                 }
@@ -149,6 +168,7 @@ private struct GraphIdentityNameSheet: View {
 
     private func save() async {
         defer { saving = false }
+        guard access?.isCurrent != false else { return }
         do {
             let result: GraphIdentityEdit?
             if let existing = edit.existing {
@@ -158,6 +178,7 @@ private struct GraphIdentityNameSheet: View {
                 result = try await store.createGraphIdentity(kind: edit.kind, displayName: name, at: Date())
             }
             if let result { library.registerGraphIdentityUndo(changeSetID: result.changeSetID, name: edit.title) }
+            guard access?.isCurrent != false else { return }
             dismiss()
             if let result { onSave(result.identity) }
         } catch StoreError.conflict {

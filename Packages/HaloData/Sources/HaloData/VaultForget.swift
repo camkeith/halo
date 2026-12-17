@@ -33,7 +33,7 @@ extension LocalStore {
 
     public func forgetVaultSource(confirming preview: VaultForgetPreview) async throws -> VaultForgetResult {
         let handlers = derivedHandlers
-        return try await exclusive {
+        return try await exclusiveWithGraphWithdrawal {
             let result = try await self.write { db -> VaultForgetResult in
                 guard let current = try Self.vaultForgetPreview(db, sourceID: preview.sourceID) else {
                     return .missing

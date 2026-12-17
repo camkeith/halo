@@ -26,6 +26,7 @@ enum LibraryOwnerViews {
         graphAdmission: GraphCanvasAdmission? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let graph = library.state.ownedSections.contains(.graph) ? graphStore.map(GraphStore.init(store:)) : nil
+        let graphSettings = GraphWindowSettings()
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in
             guard let library, library.state.destination == .section(.dictations), library.state.path.isEmpty else {
@@ -46,21 +47,27 @@ enum LibraryOwnerViews {
                     })
             case .section(.graph):
                 guard let graphStore, let graph, let library else { return nil }
-                return AnyView(
-                    GraphSectionRoot(library: library, store: graphStore, reader: graph, admission: graphAdmission))
+                return protected(graphStore, ref: ref) {
+                    GraphSectionRoot(
+                        library: library, store: graphStore, reader: graph, settings: graphSettings,
+                        admission: graphAdmission)
+                }
             case .section(.people):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
-                return AnyView(GraphOwnerDirectoryRoot(store: graphStore, library: library))
+                return protected(graphStore, ref: ref) { GraphOwnerDirectoryRoot(store: graphStore, library: library) }
             case .graphIdentity(let id):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
-                return AnyView(GraphOwnerIdentityView(id: id, store: graphStore, library: library).id(id))
+                return protected(graphStore, ref: ref) {
+                    GraphOwnerIdentityView(id: id, store: graphStore, library: library, settings: graphSettings)
+                }
             case .graphCitation(let evidenceID, let scope, let time):
                 guard let graphStore, let library,
                     !library.state.ownedSections.isDisjoint(with: [.people, .graph])
                 else { return nil }
-                return AnyView(
+                return protected(graphStore, ref: ref) {
                     GraphCitedSourceRoot(store: graphStore, evidenceID: evidenceID, scope: scope, time: time)
-                        .id(ref))
+                        .id(ref)
+                }
             case .section(.sources):
                 return sources?()
             case .section(.ask):
@@ -91,6 +98,12 @@ enum LibraryOwnerViews {
                 return nil
             }
         }
+    }
+
+    private static func protected<Content: View>(
+        _ store: LocalStore, ref: LibraryItemRef, @ViewBuilder content: @escaping () -> Content
+    ) -> AnyView {
+        AnyView(GraphProtectedPresentation(fence: store.graphPresentationFence) { AnyView(content()) }.id(ref))
     }
 
     /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store.
