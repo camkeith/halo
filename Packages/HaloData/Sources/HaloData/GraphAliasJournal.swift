@@ -43,12 +43,7 @@ extension LocalStore {
         -> [GraphOwnerAlias]
     {
         guard scope.ownerIdentities, !ids.isEmpty else { return [] }
-        let instant: Date?
-        switch time {
-        case .asOf(let date): instant = date
-        case .during(nil): instant = nil
-        case .during(.some): return []
-        }
+        let instant: Date? = if case .asOf(let date) = time { date } else { nil }
         guard let presentation = await graphPresentationFence.presentationID else { throw StoreError.conflict }
         let generation = try await vaultExportGeneration()
         let aliases = try await read { db -> [GraphOwnerAlias] in
@@ -60,7 +55,7 @@ extension LocalStore {
                     let node = try GraphNeighborReader.node(db, id: id, scope: scope, time: time),
                     node.title == owner.displayName, node.kind.rawValue == owner.kind.rawValue
                 else { continue }
-                result += try GraphAliasJournal.visible(db, id: id, instant: instant)
+                result += try GraphAliasJournal.visible(db, id: id, time: time)
             }
             return result
         }
@@ -87,8 +82,42 @@ enum GraphAliasJournal {
             revision: row["change_id"])
     }
 
-    static func visible(_ db: Database, id: String, instant: Date?) throws -> [GraphOwnerAlias] {
-        let cutoff = instant.map { StoreTime.retrievalStamp(from: $0, rounding: .down) }
+    static func visible(_ db: Database, id: String, time: GraphTimeFilter) throws -> [GraphOwnerAlias] {
+        if case .during(let range?) = time {
+            guard range.start < range.end else { return [] }
+            let start = StoreTime.retrievalStamp(from: range.start, rounding: .down)
+            let end = StoreTime.retrievalStamp(from: range.end, rounding: .up)
+            return try Row.fetchAll(
+                db,
+                sql: """
+                    WITH history AS (
+                        SELECT *,lead(created_at) OVER (PARTITION BY alias_id ORDER BY seq) AS ended
+                        FROM (\(revisions) AND e.node_key=?1)
+                    ),
+                    owner_history AS (
+                        SELECT r.status,c.undo_state,c.created_at AS started,
+                               lead(c.created_at) OVER (ORDER BY c.seq) AS ended
+                        FROM graph_identity_revision r
+                        JOIN change_set c ON c.id=r.change_id
+                        JOIN entity e ON e.id=r.entity_id AND e.lineage_id=r.lineage_id
+                        WHERE e.node_key=?1 AND r.operation='status'
+                    ),
+                    ranked AS (
+                        SELECT *,row_number() OVER (PARTITION BY lookup_key ORDER BY seq DESC) AS rank
+                        FROM history h WHERE h.active=1 AND EXISTS (
+                            SELECT 1 FROM owner_history o
+                            WHERE o.status='active' AND o.undo_state<>'tombstone'
+                                AND max(o.started,h.created_at)<?3
+                                AND (o.ended IS NULL OR (max(o.started,h.created_at)<o.ended AND ?2<o.ended))
+                                AND (h.ended IS NULL OR (max(o.started,h.created_at)<h.ended AND ?2<h.ended))
+                        )
+                    )
+                    SELECT * FROM ranked WHERE rank=1 ORDER BY lookup_key
+                    """, arguments: [id, start, end]
+            ).map(alias)
+        }
+        let cutoff: String? =
+            if case .asOf(let date) = time { StoreTime.retrievalStamp(from: date, rounding: .down) } else { nil }
         return try Row.fetchAll(
             db,
             sql: """
