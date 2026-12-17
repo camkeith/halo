@@ -214,7 +214,9 @@
                     let summary = "g0 vault writer wait pair=\(trial.pair) condition=\(result.condition)"
                     let cause: String
                     switch wait.cause {
-                    case .storeGate(let owner): cause = "storeGate holder=\(owner)"
+                    case .storeGate(let owner, let phase, let writing):
+                        let phaseName = phase.map { String(describing: $0) } ?? "none"
+                        cause = "storeGate holder=\(owner) phase=\(phaseName) runningWrite=\(writing)"
                     case .databaseBusy: cause = "databaseBusy"
                     }
                     let detail = "stage=\(wait.stage) cause=\(cause)"

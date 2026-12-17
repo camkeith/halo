@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 
 @testable import HaloData
@@ -45,6 +46,63 @@ import Testing
         }
         #expect(counts == [0, 0])
         #expect(try await store.attachmentData(name: "Board.canvas") == nil)
+        await store.close()
+    }
+
+    @Test(arguments: [false, true])
+    func dictationJournalCommitsDuringAssetDirectorySync(cancelImport: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await store.beginVaultImport(sourceID: "batch", at: Date())
+        let canvas = asset()
+        let reachedSync = AsyncStream<Void>.makeStream()
+        let allowSync = DispatchSemaphore(value: 0)
+        let paused = Mutex(false)
+        let publishing = Task {
+            defer { reachedSync.continuation.finish() }
+            try await store.importVaultSourceAsset(
+                canvas, bytes: bytes, didStage: {},
+                beforeSync: { _ in
+                    let first = paused.withLock {
+                        if $0 { return false }
+                        $0 = true
+                        return true
+                    }
+                    guard first else { return }
+                    reachedSync.continuation.yield()
+                    guard allowSync.wait(timeout: .now() + 5) == .success else { throw StoreError.fileSystem }
+                })
+        }
+        defer { allowSync.signal() }
+        var events = reachedSync.stream.makeAsyncIterator()
+        try #require(await events.next() != nil)
+
+        let journal = UUID()
+        try await store.beginDictationJournal(
+            id: journal, createdAt: Date(), language: nil, mode: nil, appName: nil, bundleID: nil, expiresAt: nil,
+            audioExpiresAt: nil)
+        #expect(
+            try await store.read { db in
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM source_asset")
+            } == 0)
+        if cancelImport { publishing.cancel() }
+
+        allowSync.signal()
+        if cancelImport {
+            await #expect(throws: CancellationError.self) { try await publishing.value }
+            #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == nil)
+            let directory = await store.attachmentsURL
+            let destination = directory.appending(path: canvas.id.uuidString.lowercased())
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+            try await store.importVaultSourceAsset(canvas, bytes: bytes)
+        } else {
+            try await publishing.value
+        }
+        #expect(try await store.vaultSourceAssetBytes(id: canvas.id) == bytes)
+        #expect(try await store.dictation(id: LocalStore.key(journal))?.state == .recording)
+        try await store.discardDictation(id: journal)
         await store.close()
     }
 
