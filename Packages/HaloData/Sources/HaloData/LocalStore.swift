@@ -201,6 +201,29 @@ public actor LocalStore {
     var vaultAssetStages: Set<String> = []
     var pool: DatabasePool?
     private(set) var vaultExportSession = UUID()
+    private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?
+
+    /// Stop and wipe playback for the supplied meetings, or all meetings on close. This synchronous callback
+    /// runs under the exclusive store gate, before a mutation that may still fail. Never re-enter the store.
+    public func setMeetingPlaybackInvalidationHandler(
+        _ handler: (@MainActor @Sendable (Set<String>?) -> Void)?
+    ) async {
+        await acquire()
+        meetingPlaybackInvalidation = handler
+        release()
+    }
+
+    func invalidateMeetingPlayback(_ id: String) async {
+        await meetingPlaybackInvalidation?([id])
+    }
+
+    /// Select under the same exclusive gate as the following write. An idle sweep must leave playback alone.
+    func invalidateMeetingPlayback(sql: String, arguments: StatementArguments = []) async throws {
+        guard let handler = meetingPlaybackInvalidation else { return }
+        let ids = try await read { db in Set(try String.fetchAll(db, sql: sql, arguments: arguments)) }
+        if !ids.isEmpty { await handler(ids) }
+    }
+
     /// The Ask observations started on `pool`, which a close stops first (issue #220).
     let askObservations = AskObservations()
     /// True while a close waits for those observations; no observation starts then.
@@ -327,6 +350,7 @@ public actor LocalStore {
     /// Stops the Ask observations and waits for their queued reads, then closes the library (issue #220).
     private func closeStorageAfterObservations() async {
         closingPool = true
+        if pool != nil { await meetingPlaybackInvalidation?(nil) }
         await stopAskObservations()
         closeStorage()
     }
@@ -597,6 +621,10 @@ public actor LocalStore {
         }
         let handlers = derivedHandlers
         return try await exclusive {
+            if kind == .meeting {
+                try await self.invalidateMeetingPlayback(
+                    sql: "SELECT id FROM meeting WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
+            }
             let deleted = try await self.write { db -> Bool in
                 switch kind {
                 case .note:
@@ -722,8 +750,10 @@ public actor LocalStore {
             }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
+            let trashedMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL"
+            try await self.invalidateMeetingPlayback(sql: trashedMeetings)
             let meetings = try await self.write { db -> [String] in
-                let meetings = try String.fetchAll(db, sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL")
+                let meetings = try String.fetchAll(db, sql: trashedMeetings)
                 for id in meetings {
                     try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
                 }
@@ -809,6 +839,8 @@ public actor LocalStore {
 
     public func deleteRecording(id: String) async throws {
         try await exclusive {
+            try await self.invalidateMeetingPlayback(
+                sql: "SELECT subject_id FROM recording WHERE subject_kind = 'meeting' AND id = ?", arguments: [id])
             try await self.deleteRecordingNow(id: id)
         }
     }
@@ -929,7 +961,8 @@ public actor LocalStore {
         -> String
     {
         try await exclusive {
-            try await self.writeRecordingNow(
+            if subject == .meeting { await self.invalidateMeetingPlayback(subjectID) }
+            return try await self.writeRecordingNow(
                 subject: subject, subjectID: subjectID, samples: samples, createdAt: createdAt)
         }
     }
@@ -1337,8 +1370,22 @@ public actor LocalStore {
         }
     }
 
+    /// Undoing a restore can put a visible meeting back into Trash. Renames and stale restores leave it alone.
+    private func invalidateMeetingPlaybackForUndo(id: String, turn: Bool) async throws {
+        let key = turn ? "turn_id" : "id"
+        try await invalidateMeetingPlayback(
+            sql: """
+                SELECT m.id FROM change_set c JOIN change_field f ON f.change_set_id = c.id
+                JOIN meeting m ON m.id = f.object_id
+                WHERE c.\(key) = ? AND c.undo_state = 'available' AND f.object_kind = 'meeting'
+                  AND f.field_name = 'trashed_at' AND f.before_value IS NOT NULL AND f.after_value IS NULL
+                  AND m.trashed_at IS NULL AND m.state NOT IN ('recording', 'paused')
+                """, arguments: [id])
+    }
+
     /// Undo's body is a three-way merge known only inside the transaction, so it is parsed there (D6).
     private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
+        try await invalidateMeetingPlaybackForUndo(id: id, turn: false)
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
@@ -1357,6 +1404,7 @@ public actor LocalStore {
     }
 
     private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
+        try await invalidateMeetingPlaybackForUndo(id: id, turn: true)
         let stamp = StoreTime.string(from: time)
         let indexer = noteIndexer
         let includesAsk = includesAsk
@@ -1850,6 +1898,16 @@ public actor LocalStore {
         let includesAsk = includesAsk
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
+        // A track with no frame count is a journal not yet finished or salvaged (a finish whose commit failed);
+        // the next open salvages it and queues the final pass again, so its audio waits until then.
+        let meetingAudio = """
+            FROM recording
+            WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+              AND frame_count > 0 AND subject_id IN (\(Self.sweepableMeetingsSQL))
+            """
+        let expiredMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?"
+        try await invalidateMeetingPlayback(
+            sql: "\(expiredMeetings) UNION SELECT subject_id \(meetingAudio)", arguments: [trashCutoff, stamp, stamp])
         let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
             // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
             // row still expires with its window (#176).
@@ -1888,19 +1946,11 @@ public actor LocalStore {
             paths += dictationAudio
             let trashedMeetings = try String.fetchAll(
                 db,
-                sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
-                arguments: [trashCutoff]
+                sql: expiredMeetings, arguments: [trashCutoff]
             )
             for meetingID in trashedMeetings {
                 try MeetingJournal.purge(db, meetingID: meetingID, handlers: handlers)
             }
-            // A track with no frame count is a journal not yet finished or salvaged (a finish whose commit failed);
-            // the next open salvages it and queues the final pass again, so its audio waits until then.
-            let meetingAudio = """
-                FROM recording
-                WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                  AND frame_count > 0 AND subject_id IN (\(Self.sweepableMeetingsSQL))
-                """
             paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp, stamp])
             try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp, stamp])
             let trashedNotes = try String.fetchAll(

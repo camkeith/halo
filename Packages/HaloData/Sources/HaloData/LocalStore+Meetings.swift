@@ -59,6 +59,7 @@ extension LocalStore {
         id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?
     ) async throws {
         try await exclusive {
+            await self.invalidateMeetingPlayback(id)
             try await self.beginMeetingJournalNow(
                 id: id, track: track, startOffsetMs: startOffsetMs, createdAt: createdAt,
                 audioExpiresAt: audioExpiresAt)
@@ -155,7 +156,8 @@ extension LocalStore {
     public func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int {
         let span = MeetingSpan(track: nil, startMs: gapStartMs, endMs: gapEndMs, reason: .paused)
         return try await exclusive {
-            try await self.durableWrite { db in
+            await self.invalidateMeetingPlayback(id)
+            return try await self.durableWrite { db in
                 try db.execute(
                     sql: """
                         UPDATE meeting SET state = 'recording', ended_at = NULL, duration_ms = NULL,
@@ -201,6 +203,9 @@ extension LocalStore {
             WHERE id = ?
             """
         try await exclusive {
+            if state == .recording || state == .paused || state == .processing {
+                await self.invalidateMeetingPlayback(id)
+            }
             let due = try await self.durableWrite { db -> Bool in
                 try db.execute(sql: sql, arguments: [state.rawValue, ended, durationMs, autoStopReason, id])
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
@@ -250,6 +255,7 @@ extension LocalStore {
     /// Atomically request another pass without taking a recording or a trashed meeting out of its state.
     public func prepareFinalTranscript(id: String, language: String?) async throws {
         try await exclusive {
+            await self.invalidateMeetingPlayback(id)
             try await durableWrite { db in
                 try db.execute(
                     sql: """
@@ -415,7 +421,8 @@ extension LocalStore {
     public func trashMeeting(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
+            await self.invalidateMeetingPlayback(id)
+            return try await self.write { db in
                 try MeetingJournal.trash(db, meetingID: id, createdAt: stamp)
             }
         }
@@ -437,6 +444,7 @@ extension LocalStore {
     public func deleteMeetingNow(id: String) async throws {
         let handlers = derivedHandlers
         try await exclusive {
+            await self.invalidateMeetingPlayback(id)
             try await self.write { db in
                 try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
             }
@@ -581,6 +589,7 @@ extension LocalStore {
                 OR (trashed_at IS NULL AND state IN ('processing', 'interrupted')))
             """
         try await exclusive {
+            try await self.invalidateMeetingPlayback(sql: "SELECT subject_id FROM recording WHERE \(filter)")
             try await self.shred(pathsSQL: "SELECT relative_path FROM recording WHERE \(filter)", arguments: []) { db in
                 try db.execute(sql: "DELETE FROM recording WHERE \(filter)")
             }

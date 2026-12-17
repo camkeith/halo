@@ -52,6 +52,7 @@ extension LocalStore {
                     }
                 }
                 try Task.checkCancellation()
+                await invalidateMeetingPlayback(meetingID)
                 let replacements = staged
                 try await durableWrite { db in
                     let (currentSpan, currentRecordings) = try Self.redactionInputs(
