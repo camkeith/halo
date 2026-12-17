@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import HaloCore
 import HaloData
 import HaloUI
 import Testing
@@ -9,6 +10,72 @@ import Testing
 #if DEBUG
     @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct GraphTransientWithdrawalTests {
         enum Panel: Sendable { case rename, dates }
+
+        @Test(.timeLimit(.minutes(1))) func endWorkplaceSheetCommitsTheDefaultUntilDay() async throws {
+            let fixture = try await LibraryTestStore()
+            defer { fixture.remove() }
+            let store = fixture.store
+            let now = Date()
+            let person = try await store.createGraphIdentity(kind: .person, displayName: "Taylor", at: now).identity
+            let company = try await store.createGraphIdentity(kind: .company, displayName: "Fir", at: now).identity
+            let registry = LibrarySectionRegistry(shipped: LibrarySectionRegistry.shipping.shipped.union([.people]))
+            let library = LibraryWindowModel(store: store, registry: registry, defaults: LibraryTestStore.defaults())
+            let calendar = library.state.calendar
+            let start = try #require(calendar.date(byAdding: .day, value: -3, to: calendar.startOfDay(for: now)))
+            let edit = try await store.createWorksAt(
+                person: person, company: company,
+                start: .init(instant: start, zone: calendar.timeZone.identifier, precision: .day), at: now)
+            await library.storeOpened()
+            let controller = MainWindowController(model: library, graphStore: store)
+            library.state.select(.section(.people))
+            library.state.open(.graphIdentity(person.id))
+            let owner = controller.window
+            defer { owner.close() }
+            let identifier = "graph-end-\(UUID())"
+            let childID = "graph-end-sheet-\(UUID())"
+            owner.setAccessibilityIdentifier(identifier)
+            NSApp.activate()
+            owner.makeKeyAndOrderFront(nil)
+
+            func button(_ label: String, in ids: [String]) -> AXUIElement? {
+                for id in ids {
+                    if let match = AXFrames.read(windowIdentifier: id).first(where: {
+                        $0.role == "AXButton" && $0.label == label && !$0.frame.isEmpty
+                    }) {
+                        return match.element
+                    }
+                }
+                return nil
+            }
+
+            try await waitUntil { button("End Workplace…", in: [identifier]) != nil }
+            let open = try #require(button("End Workplace…", in: [identifier]))
+            // The sheet captures Date() when mounted. Bracket that instant in case midnight passes.
+            let before = calendar.startOfDay(for: Date())
+            try #require(AXUIElementPerformAction(open, kAXPressAction as CFString) == .success)
+            try await waitUntil { owner.attachedSheet?.isVisible == true }
+            let sheet = try #require(owner.attachedSheet)
+            try #require(sheet.sheetParent === owner)
+            sheet.setAccessibilityIdentifier(childID)
+            try await waitUntil { button("End Workplace", in: [childID, identifier]) != nil }
+            let confirm = try #require(button("End Workplace", in: [childID, identifier]))
+            let after = calendar.startOfDay(for: Date())
+            try #require(AXUIElementPerformAction(confirm, kAXPressAction as CFString) == .success)
+            try await waitUntil {
+                owner.attachedSheet == nil
+                    && AXFrames.read(windowIdentifier: identifier).contains {
+                        $0.label.contains("Ended")
+                    }
+            }
+            #expect(button("End Workplace…", in: [identifier]) == nil)
+            let scope = GraphOwnerTimelineModel.scope
+            let rows = try await store.graphViewProjection(scope: scope, time: .during(nil)).rows
+            let row = try #require(rows.first { $0.id == edit.relationship.id })
+            #expect(row.status == .ended)
+            #expect(row.time == .interval(start: start, end: before) || row.time == .interval(start: start, end: after))
+            #expect(
+                try await store.workplaceEndTarget(evidenceID: row.evidenceID, scope: scope, time: .during(nil)) == nil)
+        }
 
         @Test(.timeLimit(.minutes(1))) func peopleTrashWithdrawsNamesAndConfirmationBeforeErasure() async throws {
             let fixture = try await LibraryTestStore()
