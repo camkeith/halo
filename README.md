@@ -338,7 +338,9 @@ Other targets:
 
 Debug builds are signed with the local identity once `make dev-signing` has run; `make build` signs every other build ad hoc and needs no credentials. `make release-local` is the one command that signs with Developer ID: the maintainer runs it on their own Mac, and it notarizes and staples a plain Release build and its disk image (`build/release-local/Halo-<version>.dmg`) without publishing anything. That build has no updater, so it never checks for updates.
 
-Create a GitHub Release for each shipped version. Prepare the release notes in a draft while qualification runs. Use the matching `v<version>` tag on the qualified `main` commit, attach the signed and notarized DMG, and publish the release after verifying a clean install. Check that the published release points to the expected tag and serves the verified DMG.
+Create a GitHub Release for each shipped version. Prepare the release notes in a draft while qualification runs. Use the matching `v<version>` tag on the qualified `main` commit, attach the signed and notarized DMG, and publish the release after verifying a clean install.
+
+For a direct release, record the clean `main` commit before building. Keep the notarization receipts and the DMG SHA-256. Confirm the mounted app's version and build number, then verify that the release tag resolves to the recorded commit. After upload, download the release asset and compare its SHA-256 with the verified local DMG.
 
 The automatic lane (`add-release-pipeline`: a Distribution build with Sparkle updates, signed in CI) waits for the owner's provisioning profiles, protected environments and feed keys (tasks 7.1 and 7.2). Until then each of its commands that would sign, notarize or publish refuses before it runs a tool. Its credential-free parts exist:
 
