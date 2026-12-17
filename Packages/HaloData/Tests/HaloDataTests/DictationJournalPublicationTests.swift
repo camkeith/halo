@@ -206,6 +206,34 @@
             await store.close()
         }
 
+        @Test func applicationStoresCreateAndLeaseTheJournalWithoutAFixtureFlag() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = LocalStore(root: fixture.root, keys: fixture.keys, independentDictationJournal: true)
+            let second = LocalStore(root: fixture.root, keys: fixture.keys, independentDictationJournal: true)
+            try await store.open()
+            let journal = try #require(await store.dictationJournalDatabase)
+            #expect(await store.holdsWriterLease)
+            await #expect(throws: POSIXError(.EWOULDBLOCK)) { try await second.open() }
+            let audio = sineSamples(16_000)
+            try await beginJournal(store, id: session)
+            try await appendInChunks(store, id: session, samples: audio)
+            try await store.finishDictationJournal(id: session, text: textFields("ordinary journal"))
+            try await store.setDictationOutcome(id: session, .inserted)
+            let recording = try await journal.read { db in
+                try #require(try String.fetchOne(db, sql: "SELECT id FROM recording"))
+            }
+            #expect(try await store.dictation(id: id) == nil)
+            #expect(
+                try await store.historyDictation(id: id, verifyingRetryAudio: false)?.cleanedText == "ordinary journal")
+            await store.close()
+
+            try await second.open()
+            #expect(try await second.search(.dictation, query: "ordinary") == [id])
+            #expect(try await second.readSamples(recordingID: recording) == audio)
+            await second.close()
+        }
+
         @Test func aRecoveryKeyRestoresPendingAudioWithAnEmptyKeychain() async throws {
             let fixture = StoreFixture()
             defer { fixture.remove() }

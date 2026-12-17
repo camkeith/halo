@@ -126,12 +126,18 @@ import Testing
         let (app, store) = try await launch()
         #expect(namespaces == [identifier])
         #expect(app.libraryModel.state.registry.shipped.contains(.ask))
-        #expect(
-            try await store.migrationIdentifiers().suffix(9) == [
-                "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
-                "v9-dictionary-snippet-trash", "v10-dictation-field-groups",
-                "v11-dictation-start-precision", "v12-trash", "v13-notes-vault",
-            ])
+        let expectedMigrations = [
+            "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
+            "v9-dictionary-snippet-trash", "v10-dictation-field-groups",
+            "v11-dictation-start-precision", "v12-trash", "v13-notes-vault",
+            "v14-meeting-notes", "v15-meeting-purge", "v16-meeting-redaction",
+            "v17-ask-meeting-sources", "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes",
+            "v20-context-retrieval", "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
+            "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
+            "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication",
+        ]
+        #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
+        #expect(FileManager.default.fileExists(atPath: root.appending(path: "dictation-journal.db").path))
         #expect(try await store.dictationRawText(id: sourceID) == quote)
         let window = app.makeMainWindowController().window
         window.setFrameAutosaveName("")

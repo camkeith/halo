@@ -195,6 +195,7 @@ public actor LocalStore {
     var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
     private let requiresNotesRecovery: Bool
+    private let createsDictationJournal: Bool
     private var relocationWriterLease: ShippingLibraryLease?
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
@@ -280,17 +281,21 @@ public actor LocalStore {
     private(set) var searchStatementCount = 0
 
     /// Every library runs the full schema, `v6-ask` included (add-ask D3).
-    public init(root: URL, keys: any KeyStore, requiresNotesRecovery: Bool = false) {
+    public init(
+        root: URL, keys: any KeyStore, requiresNotesRecovery: Bool = false,
+        independentDictationJournal: Bool = false
+    ) {
         self.init(
             root: root, keys: keys, migrationTarget: nil, includesAsk: true,
-            requiresNotesRecovery: requiresNotesRecovery)
+            requiresRelocationWriterLease: independentDictationJournal,
+            requiresNotesRecovery: requiresNotesRecovery, createsDictationJournal: independentDictationJournal)
     }
 
     /// Tests only: `includesAsk` false builds a library from before `v6-ask`, to check the upgrade path.
     init(
         root: URL, keys: (any KeyStore)?, migrationTarget: String?, includesAsk: Bool = true,
         requiresRelocationWriterLease: Bool = false,
-        requiresNotesRecovery: Bool = false,
+        requiresNotesRecovery: Bool = false, createsDictationJournal: Bool = false,
         beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in },
         beforeAskDeleteCheckpoint: @escaping @Sendable () throws -> Void = {}
     ) {
@@ -302,6 +307,7 @@ public actor LocalStore {
         self.beforeAskDeleteCheckpoint = beforeAskDeleteCheckpoint
         self.requiresRelocationWriterLease = requiresRelocationWriterLease
         self.requiresNotesRecovery = requiresNotesRecovery
+        self.createsDictationJournal = createsDictationJournal
     }
 
     static func openCommitted(
@@ -309,7 +315,7 @@ public actor LocalStore {
     ) async throws -> LocalStore {
         let store = LocalStore(
             root: library.databaseURL.deletingLastPathComponent(), keys: nil, migrationTarget: nil,
-            requiresRelocationWriterLease: true, requiresNotesRecovery: true)
+            requiresRelocationWriterLease: true, requiresNotesRecovery: true, createsDictationJournal: true)
         try await store.openCommitted(library)
         return store
     }
@@ -354,6 +360,11 @@ public actor LocalStore {
 
     private func openWithWriterLease(_ load: () async throws -> Void) async throws {
         if requiresRelocationWriterLease {
+            if createsDictationJournal {
+                // First launch needs a root to lease. All database preparation follows the lock.
+                try fileManager.createDirectory(
+                    at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
             relocationWriterLease = try ShippingLibraryLease.open(at: root)
         }
         do {
@@ -2119,21 +2130,28 @@ public actor LocalStore {
             try await requireFullTruncate()
             try await finishMeetingPurgesAfterTruncate()
         }
-        #if DEBUG
-            let journal =
-                try existingJournal
-                ?? (independentJournalFixture
-                    ? DictationJournalDatabase(root: root, databaseKey: keyDB, lease: relocationWriterLease) : nil)
-        #else
-            let journal = existingJournal
-        #endif
-        if let journal {
-            try await replayDictationJournal(journal)
-        } else if includesAsk {
-            let pending = try await read { db in
-                try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dictation_publication)") == true
+        let journal: DictationJournalDatabase?
+        if let existingJournal {
+            try await replayDictationJournal(existingJournal)
+            journal = existingJournal
+        } else {
+            if includesAsk {
+                let pending = try await read { db in
+                    try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dictation_publication)") == true
+                }
+                guard !pending else { throw StoreError.invalidJournal }
             }
-            guard !pending else { throw StoreError.invalidJournal }
+            #if DEBUG
+                let createJournal = createsDictationJournal || independentJournalFixture
+            #else
+                let createJournal = createsDictationJournal
+            #endif
+            if createJournal {
+                try preparePendingAudio()
+                journal = try DictationJournalDatabase(root: root, databaseKey: keyDB, lease: relocationWriterLease)
+            } else {
+                journal = nil
+            }
         }
         try await repairRecordingPaths()
         if let keys {

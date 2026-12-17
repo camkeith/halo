@@ -418,7 +418,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         identifier: String = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo",
         keys: (String) -> any KeyStore = { LoginKeychainStore(bundleIdentifier: $0) }
     ) -> LocalStore {
-        LocalStore(root: root, keys: keys(identifier), requiresNotesRecovery: true)
+        LocalStore(
+            root: root, keys: keys(identifier), requiresNotesRecovery: true, independentDictationJournal: true)
     }
 
     /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated

@@ -134,7 +134,8 @@
                 .appending(path: "halo-vault-g0-\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)
             library = root.appending(path: "Library", directoryHint: .isDirectory)
             source = root.appending(path: "Input", directoryHint: .isDirectory)
-            store = LocalStore(root: library, keys: MemoryKeyStore(), requiresNotesRecovery: true)
+            store = LocalStore(
+                root: library, keys: MemoryKeyStore(), requiresNotesRecovery: true, independentDictationJournal: true)
             try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         }
 
