@@ -311,7 +311,9 @@ enum GraphIdentityJournal {
         """
 
     /// The same owner and visibility checks as visibleOwner, with revision heads selected in a batch.
-    static func visiblePeople(_ db: Database, asOf instant: Date?, mayProceed: () -> Bool) throws
+    static func visibleOwners(
+        _ db: Database, kind: GraphOwnerIdentity.Kind, asOf instant: Date?, mayProceed: () -> Bool
+    ) throws
         -> [GraphOwnerIdentity]
     {
         guard mayProceed() else { throw CancellationError() }
@@ -319,7 +321,7 @@ enum GraphIdentityJournal {
         let rows = try Row.fetchCursor(
             db,
             sql: """
-                WITH owners AS MATERIALIZED (\(ownerOrigins) AND e.kind='person'),
+                WITH owners AS MATERIALIZED (\(ownerOrigins) AND e.kind=:ownerKind),
                 revisions AS (
                     SELECT r.entity_id, MAX(c.seq) AS current_seq,
                            MAX(CASE WHEN c.created_at<=:cutoff THEN c.seq END) AS historical_seq
@@ -343,7 +345,7 @@ enum GraphIdentityJournal {
                 LEFT JOIN change_field hf ON hf.change_set_id=hc.id AND hf.object_id=o.id
                    AND hf.object_kind=:kind AND hf.field_name=:field
                 ORDER BY o.node_key
-                """, arguments: ["cutoff": cutoff, "kind": objectKind, "field": fieldName])
+                """, arguments: ["cutoff": cutoff, "ownerKind": kind.rawValue, "kind": objectKind, "field": fieldName])
         var visible: [GraphOwnerIdentity] = []
         while let row = try rows.next() {
             guard mayProceed() else { throw CancellationError() }
@@ -352,7 +354,7 @@ enum GraphIdentityJournal {
             else { continue }
             visible.append(
                 GraphOwnerIdentity(
-                    id: row["node_key"], kind: .person, displayName: selected.name, revision: selected.revision))
+                    id: row["node_key"], kind: kind, displayName: selected.name, revision: selected.revision))
         }
         return visible
     }

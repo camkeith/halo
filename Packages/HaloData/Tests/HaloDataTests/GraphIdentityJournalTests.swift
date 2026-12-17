@@ -34,7 +34,8 @@ import Testing
                 let expected = try ids.compactMap {
                     try GraphIdentityJournal.visibleOwner(db, nodeKey: $0, asOf: instant)
                 }
-                let roster = try GraphIdentityJournal.visiblePeople(db, asOf: instant, mayProceed: { true })
+                let roster = try GraphIdentityJournal.visibleOwners(
+                    db, kind: .person, asOf: instant, mayProceed: { true })
                 #expect(roster == expected)
             }
         }

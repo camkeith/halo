@@ -158,7 +158,7 @@ enum GraphMentionValidation {
 
     static func people(_ db: Database, asOf instant: Date? = nil, mayProceed: () -> Bool) throws -> [GraphOwnerIdentity]
     {
-        let visible = try GraphIdentityJournal.visiblePeople(db, asOf: instant, mayProceed: mayProceed)
+        let visible = try GraphIdentityJournal.visibleOwners(db, kind: .person, asOf: instant, mayProceed: mayProceed)
         var people: [GraphOwnerIdentity] = []
         var counts: [String: Int] = [:]
         for person in visible {
