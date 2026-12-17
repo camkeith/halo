@@ -1,0 +1,151 @@
+{"evidence": ["d0"], "id": "disambiguation-0", "not_": ["\\bPriya\\ Kumar\\b"], "prompt": "Which Priya works for Quartz?", "required": [["\\bPriya\\ Shah\\b"]], "stratum": "disambiguation"}
+{"evidence": ["d1"], "id": "disambiguation-1", "not_": ["\\bPriya\\ Shah\\b"], "prompt": "Which Priya works for Cedar?", "required": [["\\bPriya\\ Kumar\\b"]], "stratum": "disambiguation"}
+{"evidence": ["d2"], "id": "disambiguation-2", "not_": ["\\bRaj\\ Patel\\b"], "prompt": "Which Raj works for Lotus?", "required": [["\\bRaj\\ Mehta\\b"]], "stratum": "disambiguation"}
+{"evidence": ["d3"], "id": "disambiguation-3", "not_": ["\\bRaj\\ Mehta\\b"], "prompt": "Which Raj works for Prism?", "required": [["\\bRaj\\ Patel\\b"]], "stratum": "disambiguation"}
+{"evidence": ["n0", "d0"], "id": "multi-hop-0", "not_": [], "prompt": "Which company employs the Beacon audit owner?", "required": [["\\bQuartz\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n0", "n7"], "id": "aggregate-0", "not_": [], "prompt": "Name both action owners for Beacon.", "required": [["\\bPriya\\ Shah\\b"], ["\\bLeo\\ Park\\b"]], "stratum": "aggregate"}
+{"evidence": ["n1", "d1"], "id": "multi-hop-1", "not_": [], "prompt": "Which company employs the Cobalt audit owner?", "required": [["\\bCedar\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n1", "n8"], "id": "aggregate-1", "not_": [], "prompt": "Name both action owners for Cobalt.", "required": [["\\bPriya\\ Kumar\\b"], ["\\bMia\\ Reed\\b"]], "stratum": "aggregate"}
+{"evidence": ["n2", "d2"], "id": "multi-hop-2", "not_": [], "prompt": "Which company employs the Maple audit owner?", "required": [["\\bLotus\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n2", "n9"], "id": "aggregate-2", "not_": [], "prompt": "Name both action owners for Maple.", "required": [["\\bRaj\\ Mehta\\b"], ["\\bSue\\ Kim\\b"]], "stratum": "aggregate"}
+{"evidence": ["n3", "d3"], "id": "multi-hop-3", "not_": [], "prompt": "Which company employs the Aurora audit owner?", "required": [["\\bPrism\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n3", "n10"], "id": "aggregate-3", "not_": [], "prompt": "Name both action owners for Aurora.", "required": [["\\bRaj\\ Patel\\b"], ["\\bAda\\ Chen\\b"]], "stratum": "aggregate"}
+{"evidence": ["n4", "d4"], "id": "multi-hop-4", "not_": [], "prompt": "Which company employs the Delta audit owner?", "required": [["\\bAcorn\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n4", "n11"], "id": "aggregate-4", "not_": [], "prompt": "Name both action owners for Delta.", "required": [["\\bWei\\ Zhang\\b"], ["\\bSam\\ Gray\\b"]], "stratum": "aggregate"}
+{"evidence": ["n5", "d5"], "id": "multi-hop-5", "not_": [], "prompt": "Which company employs the Kite audit owner?", "required": [["\\bJuniper\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n5", "n12"], "id": "aggregate-5", "not_": [], "prompt": "Name both action owners for Kite.", "required": [["\\bAna\\ Cruz\\b"], ["\\bKai\\ Lee\\b"]], "stratum": "aggregate"}
+{"evidence": ["n6", "d6"], "id": "multi-hop-6", "not_": [], "prompt": "Which company employs the Summit audit owner?", "required": [["\\bQuartz\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n6", "n13"], "id": "aggregate-6", "not_": [], "prompt": "Name both action owners for Summit.", "required": [["\\bLin\\ Wu\\b"], ["\\bIan\\ Bell\\b"]], "stratum": "aggregate"}
+{"evidence": ["n7", "d7"], "id": "multi-hop-7", "not_": [], "prompt": "Which company employs the Beacon demo owner?", "required": [["\\bCedar\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n8", "d8"], "id": "multi-hop-8", "not_": [], "prompt": "Which company employs the Cobalt demo owner?", "required": [["\\bLotus\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n9", "d9"], "id": "multi-hop-9", "not_": [], "prompt": "Which company employs the Maple demo owner?", "required": [["\\bPrism\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n10", "d10"], "id": "multi-hop-10", "not_": [], "prompt": "Which company employs the Aurora demo owner?", "required": [["\\bAcorn\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n11", "d11"], "id": "multi-hop-11", "not_": [], "prompt": "Which company employs the Delta demo owner?", "required": [["\\bJuniper\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n12", "d12"], "id": "multi-hop-12", "not_": [], "prompt": "Which company employs the Kite demo owner?", "required": [["\\bQuartz\\b"]], "stratum": "multi-hop"}
+{"evidence": ["n13", "d13"], "id": "multi-hop-13", "not_": [], "prompt": "Which company employs the Summit demo owner?", "required": [["\\bCedar\\b"]], "stratum": "multi-hop"}
+{"evidence": ["m21"], "id": "time-window-21", "not_": ["\\bMay\\ Stone\\b"], "prompt": "Who facilitated the Beacon review on 2026-10-29?", "required": [["\\bLin\\ Wu\\b"]], "stratum": "time-window"}
+{"evidence": ["m22"], "id": "time-window-22", "not_": ["\\bPriya\\ Shah\\b"], "prompt": "Who facilitated the Cobalt review on 2026-10-30?", "required": [["\\bLeo\\ Park\\b"]], "stratum": "time-window"}
+{"evidence": ["m23"], "id": "time-window-23", "not_": ["\\bPriya\\ Kumar\\b"], "prompt": "Who facilitated the Maple review on 2026-10-31?", "required": [["\\bMia\\ Reed\\b"]], "stratum": "time-window"}
+{"evidence": ["m24"], "id": "time-window-24", "not_": ["\\bRaj\\ Mehta\\b"], "prompt": "Who facilitated the Aurora review on 2026-10-31?", "required": [["\\bSue\\ Kim\\b"]], "stratum": "time-window"}
+{"evidence": ["m25"], "id": "time-window-25", "not_": ["\\bRaj\\ Patel\\b"], "prompt": "Who facilitated the Delta review on 2026-11-01?", "required": [["\\bAda\\ Chen\\b"]], "stratum": "time-window"}
+{"evidence": ["m26"], "id": "time-window-26", "not_": ["\\bWei\\ Zhang\\b"], "prompt": "Who facilitated the Kite review on 2026-11-02?", "required": [["\\bSam\\ Gray\\b"]], "stratum": "time-window"}
+{"evidence": ["m27"], "id": "time-window-27", "not_": ["\\bAna\\ Cruz\\b"], "prompt": "Who facilitated the Summit review on 2026-11-03?", "required": [["\\bKai\\ Lee\\b"]], "stratum": "time-window"}
+{"evidence": ["m28"], "id": "time-window-28", "not_": ["\\bLin\\ Wu\\b"], "prompt": "Who facilitated the Beacon review on 2026-11-04?", "required": [["\\bIan\\ Bell\\b"]], "stratum": "time-window"}
+{"evidence": ["m29"], "id": "time-window-29", "not_": ["\\bLeo\\ Park\\b"], "prompt": "Who facilitated the Cobalt review on 2026-11-05?", "required": [["\\bTed\\ Ray\\b"]], "stratum": "time-window"}
+{"evidence": ["m30"], "id": "time-window-30", "not_": ["\\bMia\\ Reed\\b"], "prompt": "Who facilitated the Maple review on 2026-11-05?", "required": [["\\bEva\\ Young\\b"]], "stratum": "time-window"}
+{"evidence": ["m31"], "id": "time-window-31", "not_": ["\\bSue\\ Kim\\b"], "prompt": "Who facilitated the Aurora review on 2026-11-06?", "required": [["\\bJune\\ Fox\\b"]], "stratum": "time-window"}
+{"evidence": ["m32"], "id": "time-window-32", "not_": ["\\bAda\\ Chen\\b"], "prompt": "Who facilitated the Delta review on 2026-11-07?", "required": [["\\bBen\\ Hall\\b"]], "stratum": "time-window"}
+{"evidence": ["m33"], "id": "time-window-33", "not_": ["\\bSam\\ Gray\\b"], "prompt": "Who facilitated the Kite review on 2026-11-08?", "required": [["\\bMay\\ Stone\\b"]], "stratum": "time-window"}
+{"evidence": ["m34"], "id": "time-window-34", "not_": ["\\bKai\\ Lee\\b"], "prompt": "Who facilitated the Summit review on 2026-11-09?", "required": [["\\bPriya\\ Shah\\b"]], "stratum": "time-window"}
+{"evidence": ["m35"], "id": "time-window-35", "not_": ["\\bIan\\ Bell\\b"], "prompt": "Who facilitated the Beacon review on 2026-11-10?", "required": [["\\bPriya\\ Kumar\\b"]], "stratum": "time-window"}
+{"evidence": ["m36"], "id": "time-window-36", "not_": ["\\bTed\\ Ray\\b"], "prompt": "Who facilitated the Cobalt review on 2026-11-10?", "required": [["\\bRaj\\ Mehta\\b"]], "stratum": "time-window"}
+{"evidence": ["m37"], "id": "time-window-37", "not_": ["\\bEva\\ Young\\b"], "prompt": "Who facilitated the Maple review on 2026-11-11?", "required": [["\\bRaj\\ Patel\\b"]], "stratum": "time-window"}
+{"evidence": ["m38"], "id": "time-window-38", "not_": ["\\bJune\\ Fox\\b"], "prompt": "Who facilitated the Aurora review on 2026-11-12?", "required": [["\\bWei\\ Zhang\\b"]], "stratum": "time-window"}
+{"evidence": ["m39"], "id": "time-window-39", "not_": ["\\bBen\\ Hall\\b"], "prompt": "Who facilitated the Delta review on 2026-11-13?", "required": [["\\bAna\\ Cruz\\b"]], "stratum": "time-window"}
+{"evidence": ["m40"], "id": "time-window-40", "not_": ["\\bMay\\ Stone\\b"], "prompt": "Who facilitated the Kite review on 2026-11-14?", "required": [["\\bLin\\ Wu\\b"]], "stratum": "time-window"}
+{"evidence": ["m41"], "id": "time-window-41", "not_": ["\\bPriya\\ Shah\\b"], "prompt": "Who facilitated the Summit review on 2026-11-15?", "required": [["\\bLeo\\ Park\\b"]], "stratum": "time-window"}
+{"evidence": ["m42"], "id": "time-window-42", "not_": ["\\bPriya\\ Kumar\\b"], "prompt": "Who facilitated the Beacon review on 2026-11-15?", "required": [["\\bMia\\ Reed\\b"]], "stratum": "time-window"}
+{"evidence": ["m43"], "id": "time-window-43", "not_": ["\\bRaj\\ Mehta\\b"], "prompt": "Who facilitated the Cobalt review on 2026-11-16?", "required": [["\\bSue\\ Kim\\b"]], "stratum": "time-window"}
+{"evidence": ["m44"], "id": "time-window-44", "not_": ["\\bRaj\\ Patel\\b"], "prompt": "Who facilitated the Maple review on 2026-11-17?", "required": [["\\bAda\\ Chen\\b"]], "stratum": "time-window"}
+{"evidence": ["m45"], "id": "time-window-45", "not_": ["\\bWei\\ Zhang\\b"], "prompt": "Who facilitated the Aurora review on 2026-11-18?", "required": [["\\bSam\\ Gray\\b"]], "stratum": "time-window"}
+{"evidence": ["m46"], "id": "time-window-46", "not_": ["\\bAna\\ Cruz\\b"], "prompt": "Who facilitated the Delta review on 2026-11-19?", "required": [["\\bKai\\ Lee\\b"]], "stratum": "time-window"}
+{"evidence": ["m47"], "id": "time-window-47", "not_": ["\\bLin\\ Wu\\b"], "prompt": "Who facilitated the Kite review on 2026-11-20?", "required": [["\\bIan\\ Bell\\b"]], "stratum": "time-window"}
+{"evidence": ["d19"], "id": "current-0", "not_": ["\\bPriya\\ Shah\\b"], "prompt": "Who leads the Beacon pilot now?", "required": [["\\bAna\\ Cruz\\b"]], "stratum": "current"}
+{"evidence": ["d19"], "id": "history-0", "not_": ["\\bAna\\ Cruz\\b"], "prompt": "Who led the Beacon pilot before 2026-11-02?", "required": [["\\bPriya\\ Shah\\b"]], "stratum": "history"}
+{"evidence": ["d19"], "id": "change-0", "not_": [], "prompt": "For the Beacon pilot, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bPriya\\ Shah\\b.*?\\bAna\\ Cruz\\b"]], "stratum": "change"}
+{"evidence": ["d20"], "id": "current-1", "not_": ["\\bPriya\\ Kumar\\b"], "prompt": "Who leads the Cobalt pilot now?", "required": [["\\bLin\\ Wu\\b"]], "stratum": "current"}
+{"evidence": ["d20"], "id": "history-1", "not_": ["\\bLin\\ Wu\\b"], "prompt": "Who led the Cobalt pilot before 2026-11-03?", "required": [["\\bPriya\\ Kumar\\b"]], "stratum": "history"}
+{"evidence": ["d20"], "id": "change-1", "not_": [], "prompt": "For the Cobalt pilot, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bPriya\\ Kumar\\b.*?\\bLin\\ Wu\\b"]], "stratum": "change"}
+{"evidence": ["d21"], "id": "current-2", "not_": ["\\bRaj\\ Mehta\\b"], "prompt": "Who leads the Maple pilot now?", "required": [["\\bLeo\\ Park\\b"]], "stratum": "current"}
+{"evidence": ["d21"], "id": "history-2", "not_": ["\\bLeo\\ Park\\b"], "prompt": "Who led the Maple pilot before 2026-11-04?", "required": [["\\bRaj\\ Mehta\\b"]], "stratum": "history"}
+{"evidence": ["d21"], "id": "change-2", "not_": [], "prompt": "For the Maple pilot, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bRaj\\ Mehta\\b.*?\\bLeo\\ Park\\b"]], "stratum": "change"}
+{"evidence": ["d22"], "id": "current-3", "not_": ["\\bRaj\\ Patel\\b"], "prompt": "Who leads the Aurora pilot now?", "required": [["\\bMia\\ Reed\\b"]], "stratum": "current"}
+{"evidence": ["d22"], "id": "history-3", "not_": ["\\bMia\\ Reed\\b"], "prompt": "Who led the Aurora pilot before 2026-11-05?", "required": [["\\bRaj\\ Patel\\b"]], "stratum": "history"}
+{"evidence": ["d22"], "id": "change-3", "not_": [], "prompt": "For the Aurora pilot, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bRaj\\ Patel\\b.*?\\bMia\\ Reed\\b"]], "stratum": "change"}
+{"evidence": ["d23"], "id": "current-4", "not_": ["\\bWei\\ Zhang\\b"], "prompt": "Who leads the Delta pilot now?", "required": [["\\bSue\\ Kim\\b"]], "stratum": "current"}
+{"evidence": ["d23"], "id": "history-4", "not_": ["\\bSue\\ Kim\\b"], "prompt": "Who led the Delta pilot before 2026-11-06?", "required": [["\\bWei\\ Zhang\\b"]], "stratum": "history"}
+{"evidence": ["d23"], "id": "change-4", "not_": [], "prompt": "For the Delta pilot, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bWei\\ Zhang\\b.*?\\bSue\\ Kim\\b"]], "stratum": "change"}
+{"evidence": ["d24"], "id": "current-5", "not_": ["\\bAna\\ Cruz\\b"], "prompt": "Who leads the Kite pilot now?", "required": [["\\bAda\\ Chen\\b"]], "stratum": "current"}
+{"evidence": ["d24"], "id": "history-5", "not_": ["\\bAda\\ Chen\\b"], "prompt": "Who led the Kite pilot before 2026-11-07?", "required": [["\\bAna\\ Cruz\\b"]], "stratum": "history"}
+{"evidence": ["d24"], "id": "change-5", "not_": [], "prompt": "For the Kite pilot, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bAna\\ Cruz\\b.*?\\bAda\\ Chen\\b"]], "stratum": "change"}
+{"evidence": ["d25"], "id": "current-6", "not_": ["\\bLin\\ Wu\\b"], "prompt": "Who leads the Summit pilot now?", "required": [["\\bSam\\ Gray\\b"]], "stratum": "current"}
+{"evidence": ["d25"], "id": "history-6", "not_": ["\\bSam\\ Gray\\b"], "prompt": "Who led the Summit pilot before 2026-11-08?", "required": [["\\bLin\\ Wu\\b"]], "stratum": "history"}
+{"evidence": ["d25"], "id": "change-6", "not_": [], "prompt": "For the Summit pilot, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bLin\\ Wu\\b.*?\\bSam\\ Gray\\b"]], "stratum": "change"}
+{"evidence": ["d26"], "id": "current-7", "not_": ["\\bLeo\\ Park\\b"], "prompt": "Who leads the Beacon launch now?", "required": [["\\bKai\\ Lee\\b"]], "stratum": "current"}
+{"evidence": ["d26"], "id": "history-7", "not_": ["\\bKai\\ Lee\\b"], "prompt": "Who led the Beacon launch before 2026-11-09?", "required": [["\\bLeo\\ Park\\b"]], "stratum": "history"}
+{"evidence": ["d26"], "id": "change-7", "not_": [], "prompt": "For the Beacon launch, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bLeo\\ Park\\b.*?\\bKai\\ Lee\\b"]], "stratum": "change"}
+{"evidence": ["d27"], "id": "current-8", "not_": ["\\bMia\\ Reed\\b"], "prompt": "Who leads the Cobalt launch now?", "required": [["\\bIan\\ Bell\\b"]], "stratum": "current"}
+{"evidence": ["d27"], "id": "history-8", "not_": ["\\bIan\\ Bell\\b"], "prompt": "Who led the Cobalt launch before 2026-11-10?", "required": [["\\bMia\\ Reed\\b"]], "stratum": "history"}
+{"evidence": ["d27"], "id": "change-8", "not_": [], "prompt": "For the Cobalt launch, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bMia\\ Reed\\b.*?\\bIan\\ Bell\\b"]], "stratum": "change"}
+{"evidence": ["d28"], "id": "current-9", "not_": ["\\bSue\\ Kim\\b"], "prompt": "Who leads the Maple launch now?", "required": [["\\bTed\\ Ray\\b"]], "stratum": "current"}
+{"evidence": ["d28"], "id": "history-9", "not_": ["\\bTed\\ Ray\\b"], "prompt": "Who led the Maple launch before 2026-11-11?", "required": [["\\bSue\\ Kim\\b"]], "stratum": "history"}
+{"evidence": ["d28"], "id": "change-9", "not_": [], "prompt": "For the Maple launch, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bSue\\ Kim\\b.*?\\bTed\\ Ray\\b"]], "stratum": "change"}
+{"evidence": ["d29"], "id": "current-10", "not_": ["\\bAda\\ Chen\\b"], "prompt": "Who leads the Aurora launch now?", "required": [["\\bEva\\ Young\\b"]], "stratum": "current"}
+{"evidence": ["d29"], "id": "history-10", "not_": ["\\bEva\\ Young\\b"], "prompt": "Who led the Aurora launch before 2026-11-12?", "required": [["\\bAda\\ Chen\\b"]], "stratum": "history"}
+{"evidence": ["d29"], "id": "change-10", "not_": [], "prompt": "For the Aurora launch, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bAda\\ Chen\\b.*?\\bEva\\ Young\\b"]], "stratum": "change"}
+{"evidence": ["d30"], "id": "current-11", "not_": ["\\bSam\\ Gray\\b"], "prompt": "Who leads the Delta launch now?", "required": [["\\bJune\\ Fox\\b"]], "stratum": "current"}
+{"evidence": ["d30"], "id": "history-11", "not_": ["\\bJune\\ Fox\\b"], "prompt": "Who led the Delta launch before 2026-11-13?", "required": [["\\bSam\\ Gray\\b"]], "stratum": "history"}
+{"evidence": ["d30"], "id": "change-11", "not_": [], "prompt": "For the Delta launch, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bSam\\ Gray\\b.*?\\bJune\\ Fox\\b"]], "stratum": "change"}
+{"evidence": ["d31"], "id": "current-12", "not_": ["\\bKai\\ Lee\\b"], "prompt": "Who leads the Kite launch now?", "required": [["\\bBen\\ Hall\\b"]], "stratum": "current"}
+{"evidence": ["d31"], "id": "history-12", "not_": ["\\bBen\\ Hall\\b"], "prompt": "Who led the Kite launch before 2026-11-14?", "required": [["\\bKai\\ Lee\\b"]], "stratum": "history"}
+{"evidence": ["d31"], "id": "change-12", "not_": [], "prompt": "For the Kite launch, name the outgoing lead first and the incoming lead second.", "required": [["(?s)\\bKai\\ Lee\\b.*?\\bBen\\ Hall\\b"]], "stratum": "change"}
+{"evidence": ["b0b"], "id": "known-item-0", "not_": ["\\b410\\b"], "prompt": "How many hours does Beacon brief 1 estimate now?", "required": [["\\b620\\b"]], "stratum": "known-item"}
+{"evidence": ["b0b"], "id": "link-structure-0", "not_": [], "prompt": "Which brief does Beacon brief 1 link to?", "required": [["\\bCobalt\\ brief\\ 2\\b"]], "stratum": "link-structure"}
+{"evidence": ["b0a"], "id": "edited-away-text-0", "not_": ["\\b620\\b"], "prompt": "What was the original hour estimate in Beacon brief 1?", "required": [["\\b410\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b0b"], "id": "late-added-section-0", "not_": [], "prompt": "Who was listed under Review in Beacon brief 1 on 2026-11-01?", "required": [["\\bPriya\\ Shah\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b1b"], "id": "known-item-1", "not_": ["\\b411\\b"], "prompt": "How many hours does Cobalt brief 2 estimate now?", "required": [["\\b621\\b"]], "stratum": "known-item"}
+{"evidence": ["b1b"], "id": "link-structure-1", "not_": [], "prompt": "Which brief does Cobalt brief 2 link to?", "required": [["\\bMaple\\ brief\\ 3\\b"]], "stratum": "link-structure"}
+{"evidence": ["b1a"], "id": "edited-away-text-1", "not_": ["\\b621\\b"], "prompt": "What was the original hour estimate in Cobalt brief 2?", "required": [["\\b411\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b1b"], "id": "late-added-section-1", "not_": [], "prompt": "Who was listed under Review in Cobalt brief 2 on 2026-11-02?", "required": [["\\bPriya\\ Kumar\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b2b"], "id": "known-item-2", "not_": ["\\b412\\b"], "prompt": "How many hours does Maple brief 3 estimate now?", "required": [["\\b622\\b"]], "stratum": "known-item"}
+{"evidence": ["b2b"], "id": "link-structure-2", "not_": [], "prompt": "Which brief does Maple brief 3 link to?", "required": [["\\bAurora\\ brief\\ 4\\b"]], "stratum": "link-structure"}
+{"evidence": ["b2a"], "id": "edited-away-text-2", "not_": ["\\b622\\b"], "prompt": "What was the original hour estimate in Maple brief 3?", "required": [["\\b412\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b2b"], "id": "late-added-section-2", "not_": [], "prompt": "Who was listed under Review in Maple brief 3 on 2026-11-03?", "required": [["\\bRaj\\ Mehta\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b3b"], "id": "known-item-3", "not_": ["\\b413\\b"], "prompt": "How many hours does Aurora brief 4 estimate now?", "required": [["\\b623\\b"]], "stratum": "known-item"}
+{"evidence": ["b3b"], "id": "link-structure-3", "not_": [], "prompt": "Which brief does Aurora brief 4 link to?", "required": [["\\bDelta\\ brief\\ 5\\b"]], "stratum": "link-structure"}
+{"evidence": ["b3a"], "id": "edited-away-text-3", "not_": ["\\b623\\b"], "prompt": "What was the original hour estimate in Aurora brief 4?", "required": [["\\b413\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b3b"], "id": "late-added-section-3", "not_": [], "prompt": "Who was listed under Review in Aurora brief 4 on 2026-11-04?", "required": [["\\bRaj\\ Patel\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b4b"], "id": "known-item-4", "not_": ["\\b414\\b"], "prompt": "How many hours does Delta brief 5 estimate now?", "required": [["\\b624\\b"]], "stratum": "known-item"}
+{"evidence": ["b4b"], "id": "link-structure-4", "not_": [], "prompt": "Which brief does Delta brief 5 link to?", "required": [["\\bKite\\ brief\\ 6\\b"]], "stratum": "link-structure"}
+{"evidence": ["b4a"], "id": "edited-away-text-4", "not_": ["\\b624\\b"], "prompt": "What was the original hour estimate in Delta brief 5?", "required": [["\\b414\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b4b"], "id": "late-added-section-4", "not_": [], "prompt": "Who was listed under Review in Delta brief 5 on 2026-11-05?", "required": [["\\bWei\\ Zhang\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b5b"], "id": "known-item-5", "not_": ["\\b415\\b"], "prompt": "How many hours does Kite brief 6 estimate now?", "required": [["\\b625\\b"]], "stratum": "known-item"}
+{"evidence": ["b5b"], "id": "link-structure-5", "not_": [], "prompt": "Which brief does Kite brief 6 link to?", "required": [["\\bSummit\\ brief\\ 7\\b"]], "stratum": "link-structure"}
+{"evidence": ["b5a"], "id": "edited-away-text-5", "not_": ["\\b625\\b"], "prompt": "What was the original hour estimate in Kite brief 6?", "required": [["\\b415\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b5b"], "id": "late-added-section-5", "not_": [], "prompt": "Who was listed under Review in Kite brief 6 on 2026-11-06?", "required": [["\\bAna\\ Cruz\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b6b"], "id": "known-item-6", "not_": ["\\b416\\b"], "prompt": "How many hours does Summit brief 7 estimate now?", "required": [["\\b626\\b"]], "stratum": "known-item"}
+{"evidence": ["b6b"], "id": "link-structure-6", "not_": [], "prompt": "Which brief does Summit brief 7 link to?", "required": [["\\bBeacon\\ brief\\ 8\\b"]], "stratum": "link-structure"}
+{"evidence": ["b6a"], "id": "edited-away-text-6", "not_": ["\\b626\\b"], "prompt": "What was the original hour estimate in Summit brief 7?", "required": [["\\b416\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b6b"], "id": "late-added-section-6", "not_": [], "prompt": "Who was listed under Review in Summit brief 7 on 2026-11-07?", "required": [["\\bLin\\ Wu\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b7b"], "id": "known-item-7", "not_": ["\\b417\\b"], "prompt": "How many hours does Beacon brief 8 estimate now?", "required": [["\\b627\\b"]], "stratum": "known-item"}
+{"evidence": ["b7b"], "id": "link-structure-7", "not_": [], "prompt": "Which brief does Beacon brief 8 link to?", "required": [["\\bCobalt\\ brief\\ 9\\b"]], "stratum": "link-structure"}
+{"evidence": ["b7a"], "id": "edited-away-text-7", "not_": ["\\b627\\b"], "prompt": "What was the original hour estimate in Beacon brief 8?", "required": [["\\b417\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b7b"], "id": "late-added-section-7", "not_": [], "prompt": "Who was listed under Review in Beacon brief 8 on 2026-11-08?", "required": [["\\bLeo\\ Park\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b8b"], "id": "known-item-8", "not_": ["\\b418\\b"], "prompt": "How many hours does Cobalt brief 9 estimate now?", "required": [["\\b628\\b"]], "stratum": "known-item"}
+{"evidence": ["b8b"], "id": "link-structure-8", "not_": [], "prompt": "Which brief does Cobalt brief 9 link to?", "required": [["\\bMaple\\ brief\\ 10\\b"]], "stratum": "link-structure"}
+{"evidence": ["b8a"], "id": "edited-away-text-8", "not_": ["\\b628\\b"], "prompt": "What was the original hour estimate in Cobalt brief 9?", "required": [["\\b418\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b8b"], "id": "late-added-section-8", "not_": [], "prompt": "Who was listed under Review in Cobalt brief 9 on 2026-11-09?", "required": [["\\bMia\\ Reed\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b9b"], "id": "known-item-9", "not_": ["\\b419\\b"], "prompt": "How many hours does Maple brief 10 estimate now?", "required": [["\\b629\\b"]], "stratum": "known-item"}
+{"evidence": ["b9b"], "id": "link-structure-9", "not_": [], "prompt": "Which brief does Maple brief 10 link to?", "required": [["\\bAurora\\ brief\\ 11\\b"]], "stratum": "link-structure"}
+{"evidence": ["b9a"], "id": "edited-away-text-9", "not_": ["\\b629\\b"], "prompt": "What was the original hour estimate in Maple brief 10?", "required": [["\\b419\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b9b"], "id": "late-added-section-9", "not_": [], "prompt": "Who was listed under Review in Maple brief 10 on 2026-11-10?", "required": [["\\bSue\\ Kim\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b10b"], "id": "known-item-10", "not_": ["\\b420\\b"], "prompt": "How many hours does Aurora brief 11 estimate now?", "required": [["\\b630\\b"]], "stratum": "known-item"}
+{"evidence": ["b10b"], "id": "link-structure-10", "not_": [], "prompt": "Which brief does Aurora brief 11 link to?", "required": [["\\bDelta\\ brief\\ 12\\b"]], "stratum": "link-structure"}
+{"evidence": ["b10a"], "id": "edited-away-text-10", "not_": ["\\b630\\b"], "prompt": "What was the original hour estimate in Aurora brief 11?", "required": [["\\b420\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b10b"], "id": "late-added-section-10", "not_": [], "prompt": "Who was listed under Review in Aurora brief 11 on 2026-11-11?", "required": [["\\bAda\\ Chen\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b11b"], "id": "known-item-11", "not_": ["\\b421\\b"], "prompt": "How many hours does Delta brief 12 estimate now?", "required": [["\\b631\\b"]], "stratum": "known-item"}
+{"evidence": ["b11b"], "id": "link-structure-11", "not_": [], "prompt": "Which brief does Delta brief 12 link to?", "required": [["\\bKite\\ brief\\ 13\\b"]], "stratum": "link-structure"}
+{"evidence": ["b11a"], "id": "edited-away-text-11", "not_": ["\\b631\\b"], "prompt": "What was the original hour estimate in Delta brief 12?", "required": [["\\b421\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b11b"], "id": "late-added-section-11", "not_": [], "prompt": "Who was listed under Review in Delta brief 12 on 2026-11-12?", "required": [["\\bSam\\ Gray\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b12b"], "id": "known-item-12", "not_": ["\\b422\\b"], "prompt": "How many hours does Kite brief 13 estimate now?", "required": [["\\b632\\b"]], "stratum": "known-item"}
+{"evidence": ["b12b"], "id": "link-structure-12", "not_": [], "prompt": "Which brief does Kite brief 13 link to?", "required": [["\\bSummit\\ brief\\ 14\\b"]], "stratum": "link-structure"}
+{"evidence": ["b12a"], "id": "edited-away-text-12", "not_": ["\\b632\\b"], "prompt": "What was the original hour estimate in Kite brief 13?", "required": [["\\b422\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b12b"], "id": "late-added-section-12", "not_": [], "prompt": "Who was listed under Review in Kite brief 13 on 2026-11-13?", "required": [["\\bKai\\ Lee\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b13b"], "id": "known-item-13", "not_": ["\\b423\\b"], "prompt": "How many hours does Summit brief 14 estimate now?", "required": [["\\b633\\b"]], "stratum": "known-item"}
+{"evidence": ["b13b"], "id": "link-structure-13", "not_": [], "prompt": "Which brief does Summit brief 14 link to?", "required": [["\\bBeacon\\ brief\\ 15\\b"]], "stratum": "link-structure"}
+{"evidence": ["b13a"], "id": "edited-away-text-13", "not_": ["\\b633\\b"], "prompt": "What was the original hour estimate in Summit brief 14?", "required": [["\\b423\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b13b"], "id": "late-added-section-13", "not_": [], "prompt": "Who was listed under Review in Summit brief 14 on 2026-11-14?", "required": [["\\bIan\\ Bell\\b"]], "stratum": "late-added-section"}
+{"evidence": ["b14b"], "id": "known-item-14", "not_": ["\\b424\\b"], "prompt": "How many hours does Beacon brief 15 estimate now?", "required": [["\\b634\\b"]], "stratum": "known-item"}
+{"evidence": ["b14b"], "id": "link-structure-14", "not_": [], "prompt": "Which brief does Beacon brief 15 link to?", "required": [["\\bCobalt\\ brief\\ 16\\b"]], "stratum": "link-structure"}
+{"evidence": ["b14a"], "id": "edited-away-text-14", "not_": ["\\b634\\b"], "prompt": "What was the original hour estimate in Beacon brief 15?", "required": [["\\b424\\b"]], "stratum": "edited-away-text"}
+{"evidence": ["b14b"], "id": "late-added-section-14", "not_": [], "prompt": "Who was listed under Review in Beacon brief 15 on 2026-11-15?", "required": [["\\bTed\\ Ray\\b"]], "stratum": "late-added-section"}
