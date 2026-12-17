@@ -6,7 +6,7 @@ import Testing
 
 @testable import Halo
 
-/// Run with make vault-acceptance. Manual offline Obsidian and Apple Notes checks remain separate.
+/// Run with make vault-acceptance. Set HALO_VAULT_KEEP_OBSIDIAN_FIXTURE=1 to keep the synthetic Markdown export.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["HALO_VAULT_ACCEPTANCE"] == "1"))
 struct VaultScaleAcceptanceTests {
     @Test func portableRoundTrip() async throws {
@@ -38,6 +38,11 @@ struct VaultScaleAcceptanceTests {
                 throw error
             }
             receipt("roundTrip notes=1000 links=1000 attachments=1 skipped=0 bytes=\(bytes)", since: start)
+            if ProcessInfo.processInfo.environment["HALO_VAULT_KEEP_OBSIDIAN_FIXTURE"] == "1" {
+                let retained = base.deletingLastPathComponent().appending(path: "halo-obsidian-\(UUID().uuidString)")
+                try FileManager.default.moveItem(at: output, to: retained)
+                print("vault-acceptance offlineObsidianFixture=\(retained.path)")
+            }
         }
     }
 
