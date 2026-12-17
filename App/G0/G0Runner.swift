@@ -70,6 +70,11 @@
                 try? await Task.sleep(for: .seconds(budget))
                 Self.fail("timeout")
             }
+            if plan.vaultMode != nil {
+                // Claim the dedicated test window during launch, before the model and Vault fixture warm up.
+                target.show()
+                try await target.waitForInitialFocus()
+            }
             try await waitForModels()
 
             guard FileManager.default.createFile(atPath: plan.output, contents: nil),
@@ -175,7 +180,6 @@
                 )
             }
             let controller = makeController(defaults: defaults, history: sink)
-            target.show()
             try await target.waitForInitialFocus()
             var guardTransition: (session: UUID, before: ContinuousClock.Instant, after: ContinuousClock.Instant)?
             controller.onBackgroundWorkSignal = { [weak self, gate = load.gate] signal in
