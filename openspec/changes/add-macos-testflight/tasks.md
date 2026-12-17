@@ -3,6 +3,7 @@
 ## 1. Sandbox and signing
 
 - [ ] 1.1 Verify Apple team access, the macOS app record and its identifiers, and whether the beta must coexist with direct Halo. Record the selected identity and first available build number.
+  - The local macOS 26.1 machine with Xcode 26.0.1 has one Apple Development identity and one Developer ID Application identity. No Apple Distribution identity or locally cached provisioning profiles were found. App Store Connect access, the registered identifiers and app group, coexistence and the next build number still need verification.
 - [ ] 1.2 Generate the TestFlight archive configuration with explicit app and service profiles and entitlements. Inspect the resolved build settings and archive, including each embedded service’s identifier and sandbox grants.
 - [ ] 1.3 Give the app and services access to their verified shared models, and test the beta’s XPC identity checks, encrypted library, keychain access and model access under development signing. Verify denial of wrong-team, wrong-ID and unsigned peers.
 
