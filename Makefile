@@ -32,7 +32,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
 	notices notices-check release-notices release-dmg-rehearsal \
-	release-archive release-export release-local store-build store-check store-archive store-snapshots test-store
+	release-archive release-export release-local store-build store-check store-archive store-snapshots store-probe test-store
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -463,12 +463,17 @@ store-build:
 STORE_TEST = swift test -Xswiftc -DHALO_APP_STORE --scratch-path build/store-tests
 test-store:
 	$(STORE_TEST)/core --package-path Packages/HaloCore --filter ModelStoreLocationTests
+	$(STORE_TEST)/data --package-path Packages/HaloData --filter StoreEdition
 	$(STORE_TEST)/platform --package-path Packages/HaloPlatform --filter StoreEdition
 	$(STORE_TEST)/ui --package-path Packages/HaloUI --filter StoreEdition
 
 # The store edition's windows into build/store-snapshots, with ONLY as in `make snapshots`. Run `make store-build` first.
 store-snapshots:
 	Scripts/store-snapshots.sh "$(STORE_APP)" '$(ONLY)'
+
+# Import and export on a granted folder, inside the real sandbox. Run `make store-build` first; needs a GUI session.
+store-probe:
+	Scripts/store-probe.sh "$(STORE_APP)"
 
 # STORE_CHECK_APP names another copy, for example the app inside the archive.
 STORE_CHECK_APP ?= $(STORE_APP)
