@@ -129,7 +129,14 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         defer { window.close() }
         window.appearance = NSAppearance(named: name)
         window.center()
-        window.orderFront(nil)
+        if #available(macOS 27, *) {
+            // macOS 27 draws its own toolbar band and hairline in every inactive window, a plain SwiftUI one included,
+            // and only a window-level override hides it (support-macos-27-3 D2). The active window has none.
+            window.makeKeyAndOrderFront(nil)
+            try #require(await eventually { window.isKeyWindow }, "the window is not key")
+        } else {
+            window.orderFront(nil)
+        }
         try await Task.sleep(for: .seconds(1.5))
         guard let image = try await captureForCheck(window) else { return }
         let bitmap = NSBitmapImageRep(cgImage: image)
