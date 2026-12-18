@@ -1034,7 +1034,9 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
 .strata-a { fill: var(--ground); }
 .strata-b { fill: var(--strata-band-b); }
 .strata-name { font: var(--f-meta); fill: var(--ink-3); }
-.edge { stroke: var(--border); stroke-width: 1; animation: edge-in var(--dur-quick) var(--ease-out) calc(var(--dur-snap) * 0.7) backwards; } /* after its ends have moved */
+.edge { stroke: var(--border); stroke-width: 1; }
+/* A moved edge waits for its ends. Only where the demonstration runs: still pages draw the edges at once. */
+@media screen and (prefers-reduced-motion: no-preference) { .graph-demo.is-armed .edge { animation: edge-in var(--dur-quick) var(--ease-out) calc(var(--dur-snap) * 0.7) backwards; } }
 .edge.is-near { stroke: var(--ink); stroke-width: 1.5; }
 .edge.is-ended { stroke: var(--ink-3); stroke-dasharray: 4 4; }
 @keyframes edge-in { from { opacity: 0; } }
