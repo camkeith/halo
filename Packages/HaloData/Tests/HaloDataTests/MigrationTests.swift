@@ -31,6 +31,8 @@ import Testing
         "v24-retrieval-projection", "v25-ask-retrieval-lineage", "v26-graph-note-work", "v27-graph-meeting-work",
         "v28-dictation-publication", "v29-graph-alias", "v30-calendar-graph-grant",
         "v31-graph-meeting-roots",
+        "v32-graph-layout",
+        "v33-graph-sources",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",

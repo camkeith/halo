@@ -512,6 +512,9 @@ enum ChangeJournal {
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
                 isChatTombstone: state == .tombstone && isChatSet)
         }
+        if objects?.contains(where: { $0.kind == GraphPinJournal.objectKind }) == true {
+            return try GraphPinJournal.undo(db, set: changeSetID, stamp: createdAt)
+        }
         let relationship = objects?.contains { $0.kind == GraphRelationshipJournal.objectKind } == true
         let alias = objects?.contains { $0.kind == GraphAliasJournal.objectKind } == true
         if alias || relationship || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
@@ -1465,6 +1468,8 @@ public enum ChangeMessage {
         case "restored-chat": "Put Back Chat"
         case "renamed-chat": "Rename Chat"
         case "branched-chat": "Branch into New Chat"
+        case "graph.pin": "Pin Node"
+        case "graph.unpin": "Unpin Node"
         case "graph.alias.edit": "Edit Alias"
         case "graph.relationship.create": "Add Workplace"
         case "graph.relationship.end": "End Workplace"
@@ -1567,6 +1572,8 @@ public enum ChangeMessage {
         case "renamed-chat": "Renamed a chat"
         case "branched-chat": "Branched a chat into a new chat"
         case "undone-chat": "Undid a chat change"
+        case "graph.pin": "Pinned a graph node"
+        case "graph.unpin": "Unpinned a graph node"
         case "graph.alias.edit": "Edited an alias"
         case "graph.relationship.create": "Added a workplace"
         case "graph.relationship.end": "Ended a workplace"

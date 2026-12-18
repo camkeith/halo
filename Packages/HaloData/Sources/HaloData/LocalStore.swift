@@ -259,6 +259,7 @@ public actor LocalStore {
     /// Parses bodies for the index (add-notes-editor D6). Nil in store unit tests: body writes leave `indexed_at` NULL.
     var noteIndexer: (any NoteIndexing)?
     let calendarGraphReadGate = CalendarGraphReadGate()
+    let contactsGraphReadGate = CalendarGraphReadGate()
     private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationOwner: StaticString?
     private var vaultAdmitsJournal = false
@@ -336,6 +337,7 @@ public actor LocalStore {
 
     isolated deinit {
         calendarGraphReadGate.invalidate()
+        contactsGraphReadGate.invalidate()
         if relocationWriterLease != nil { closeStorage() }
     }
 
@@ -386,6 +388,7 @@ public actor LocalStore {
     /// Stops the store observations and waits for their queued reads, then closes the library (issue #220).
     private func closeStorageAfterObservations() async {
         calendarGraphReadGate.invalidate()
+        contactsGraphReadGate.invalidate()
         closingPool = true
         if dictationJournalDatabase != nil { await drainVaultJournal() }
         await withGraphPresentationWithdrawal {
@@ -530,6 +533,7 @@ public actor LocalStore {
             // An interruption here leaves the old envelope active. After the atomic replacement, the new pending
             // key opens the new envelope and can be shown again until the owner confirms it.
             self.calendarGraphReadGate.invalidate()
+            self.contactsGraphReadGate.invalidate()
             try await keys.saveRecoverySecret(secret)
             try self.writePrivate(replacement, to: self.recoveryURL)
             return RecoverySecret.text(from: secret)
@@ -2336,6 +2340,8 @@ public actor LocalStore {
         let publication = try migrationSQL(name: "v28-dictation-publication")
         let calendarGraphGrant = try migrationSQL(name: "v30-calendar-graph-grant")
         let graphMeetingRoots = try migrationSQL(name: "v31-graph-meeting-roots")
+        let graphLayout = try migrationSQL(name: "v32-graph-layout")
+        let graphSources = try migrationSQL(name: "v33-graph-sources")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
         let graphNoteWork = try migrationSQL(name: "v26-graph-note-work")
@@ -2572,6 +2578,12 @@ public actor LocalStore {
             }
             migrator.registerMigration("v31-graph-meeting-roots") { db in
                 try db.execute(sql: graphMeetingRoots)
+            }
+            migrator.registerMigration("v32-graph-layout") { db in
+                try db.execute(sql: graphLayout)
+            }
+            migrator.registerMigration("v33-graph-sources") { db in
+                try db.execute(sql: graphSources)
             }
         }
         return migrator

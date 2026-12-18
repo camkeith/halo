@@ -136,6 +136,8 @@ import Testing
             "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
             "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication",
             "v29-graph-alias", "v30-calendar-graph-grant", "v31-graph-meeting-roots",
+            "v32-graph-layout",
+            "v33-graph-sources",
         ]
         #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
         #expect(FileManager.default.fileExists(atPath: root.appending(path: "dictation-journal.db").path))

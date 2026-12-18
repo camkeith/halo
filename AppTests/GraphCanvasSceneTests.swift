@@ -64,6 +64,96 @@ import Testing
         let stillStrata = try await GraphCanvasScene.build(
             snapshot: snapshot, calendar: .current, presentationID: id, webPins: [first.id: pin])
         #expect(stillStrata.positions == strata.positions)
+        let pinnedStrata = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: .current, presentationID: id, webPins: [first.id: pin],
+            strataPins: [first.id: 51], strataPositions: [first.id: SIMD2(-10, 900)])
+        #expect(pinnedStrata.positions.first == SIMD2(51, 0))
+    }
+
+    @Test func settledCheckpointAllowsPinAndUndoAcrossPresentationChanges() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = try await store.createNote(title: "Alpha", body: "Outline", at: start)
+        _ = try await store.createNote(title: "Bravo", body: "[[Alpha]]", at: start)
+        let model = GraphSectionModel(store: store, reader: GraphStore(store: store))
+        let request = GraphSectionModel.Request(
+            query: "", tagPaths: [], includeNotes: true, includeMeetings: false, ownerIdentities: false,
+            calendar: .current, time: .during(nil))
+        func content() -> GraphSectionModel.Content? {
+            guard case .ready(let result) = model.phase(for: request) else { return nil }
+            return result
+        }
+        let reading = Task { await model.observe(request) }
+        defer {
+            reading.cancel()
+            model.clear()
+        }
+        try await waitUntil { content() != nil }
+        let initial = try #require(content())
+        let id = try #require(initial.nodes.first?.id)
+        let peer = GraphSectionModel(store: store, reader: GraphStore(store: store))
+        let readingPeer = Task { await peer.observe(request) }
+        defer {
+            readingPeer.cancel()
+            peer.clear()
+        }
+        func peerContent() -> GraphSectionModel.Content? {
+            guard case .ready(let result) = peer.phase(for: request) else { return nil }
+            return result
+        }
+        try await waitUntil { peerContent() != nil }
+        let peerBefore = try #require(peerContent())
+        let scene = try await GraphCanvasScene.build(
+            snapshot: initial.snapshot, calendar: request.calendar, presentationID: initial.presentationID)
+        model.remember(scene)
+        model.saveSettled(scene) { true }
+        try await waitUntil { try await store.vaultExportGeneration() != initial.snapshot.generation }
+        #expect(content()?.presentationID == initial.presentationID)
+        try await peer.restore(.strata, content: peerBefore, selection: id)
+        #expect(peer.strataPositions[id]?.x == scene.strata?.points[id]?.x)
+        #expect(peer.strataPositions.count == 1)
+        #expect(peer.webPositions.isEmpty)
+        var changes = [String]()
+        #expect(
+            model.savePin(
+                .strata, node: id, position: SIMD2(101, 999), presentationID: initial.presentationID,
+                current: { true }, undo: { change, _ in changes.append(change) }))
+        try await waitUntil {
+            changes.count == 1 && content() != nil && content()?.presentationID != initial.presentationID
+        }
+        let second = try #require(content())
+        #expect(model.strataPins.isEmpty)
+        try await model.restore(.strata, content: second, selection: id)
+        #expect(model.strataPins[id] == 101)
+        #expect(model.webPins.isEmpty)
+        #expect(
+            !model.savePin(
+                .strata, node: id, position: nil, presentationID: initial.presentationID,
+                current: { true }, undo: { _, _ in Issue.record("Stale pin was committed") }))
+        #expect(
+            model.savePin(
+                .web, node: id, position: SIMD2(14, 9), presentationID: second.presentationID,
+                current: { true }, undo: { change, _ in changes.append(change) }))
+        try await waitUntil {
+            changes.count == 2 && content() != nil && content()?.presentationID != second.presentationID
+        }
+        let third = try #require(content())
+        try await model.restore(.web, content: third)
+        #expect(model.strataPins.isEmpty)
+        try await model.restore(.strata, content: third)
+        #expect(model.webPins[id] == SIMD2(14, 9))
+        #expect(model.strataPins[id] == 101)
+        let change = try #require(changes.last)
+        _ = try await store.undoChangeSet(id: change, at: Date())
+        try await waitUntil { content() != nil && content()?.presentationID != third.presentationID }
+        let undone = try #require(content())
+        try await model.restore(.web, content: undone)
+        try await model.restore(.strata, content: undone)
+        #expect(model.webPins.isEmpty)
+        #expect(model.strataPins[id] == 101)
     }
 
     @Test func occupiedMonthsUseScopedProofStartsInTheViewingZone() async throws {

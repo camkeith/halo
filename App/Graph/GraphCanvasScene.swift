@@ -35,6 +35,7 @@ nonisolated struct GraphCanvasScene: Sendable {
         snapshot: GraphSnapshot, calendar: Calendar, presentationID: UUID, layout: Layout = .strata,
         previous: Strata? = nil, webPins: [String: SIMD2<Double>] = [:],
         webPositions: [String: SIMD2<Double>] = [:],
+        strataPins: [String: Double] = [:], strataPositions: [String: SIMD2<Double>] = [:],
         onProgress: (@Sendable (GraphCanvasScene) async throws -> Void)? = nil,
         wait: @escaping @Sendable () async throws -> Void = {}
     ) async throws -> Self {
@@ -70,7 +71,8 @@ nonisolated struct GraphCanvasScene: Sendable {
                 nodes: nodes, links: links, mode: .web, warm: webPositions, onProgress: progress, wait: wait)
         case .strata:
             let result = try await solveStrata(
-                snapshot: snapshot, calendar: calendar, links: links, previous: previous, onProgress: progress,
+                snapshot: snapshot, calendar: calendar, links: links, previous: previous,
+                pins: strataPins, warm: strataPositions, onProgress: progress,
                 wait: wait)
             strata = result
             solved = result.points
@@ -107,7 +109,7 @@ nonisolated struct GraphCanvasScene: Sendable {
 
     private static func solveStrata(
         snapshot: GraphSnapshot, calendar: Calendar, links: [GraphLayout.Link], previous: Strata?,
-        onProgress: GraphLayout.Progress?,
+        pins: [String: Double], warm: [String: SIMD2<Double>], onProgress: GraphLayout.Progress?,
         wait: @escaping @Sendable () async throws -> Void
     ) async throws -> Strata {
         let end: Date? =
@@ -128,7 +130,9 @@ nonisolated struct GraphCanvasScene: Sendable {
         nodes.reserveCapacity(snapshot.nodes.count)
         for (index, node) in snapshot.nodes.enumerated() {
             if index.isMultiple(of: 256) { try await checkpoint(wait) }
-            nodes.append(GraphLayout.Node(id: node.id, activity: latest[index].map { [$0] } ?? []))
+            nodes.append(
+                GraphLayout.Node(
+                    id: node.id, activity: latest[index].map { [$0] } ?? [], strataPinX: pins[node.id]))
         }
         try await checkpoint(wait)
         let bandEnd = end ?? latest.compactMap { $0 }.max() ?? .distantPast
@@ -156,14 +160,15 @@ nonisolated struct GraphCanvasScene: Sendable {
             try await checkpoint(wait)
             if let plan = GraphLayout.settlePlan(from: stable, to: bands, links: neighbors, phase: .commit) {
                 solved = try await GraphLayout.solve(
-                    nodes: nodes, links: links, mode: .strata(rows: rows), warm: previous.points, plan: plan, wait: wait
+                    nodes: nodes, links: links, mode: .strata(rows: rows),
+                    warm: previous.points.merging(warm) { old, _ in old }, plan: plan, wait: wait
                 )
             } else {
                 solved = previous.points
             }
         } else {
             solved = try await GraphLayout.solve(
-                nodes: nodes, links: links, mode: .strata(rows: rows), onProgress: onProgress, wait: wait)
+                nodes: nodes, links: links, mode: .strata(rows: rows), warm: warm, onProgress: onProgress, wait: wait)
         }
         return Strata(pairs: pairs, bands: bands, points: solved)
     }

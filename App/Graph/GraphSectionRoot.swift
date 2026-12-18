@@ -105,16 +105,14 @@ struct GraphSectionRoot: View {
                         .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
                     }
                     if admission != nil {
-                        if settings.showsCanvas {
-                            Picker("Graph layout", selection: $settings.layout) {
-                                Text("Strata").tag(GraphCanvasScene.Layout.strata)
-                                Text("Web").tag(GraphCanvasScene.Layout.web)
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .fixedSize()
-                            .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
+                        Picker("Graph layout", selection: $settings.layout) {
+                            Text("Strata").tag(GraphCanvasScene.Layout.strata)
+                            Text("Web").tag(GraphCanvasScene.Layout.web)
                         }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
                         Picker("Graph view", selection: $settings.showsCanvas) {
                             Text("Canvas").tag(true)
                             Text("List").tag(false)
@@ -215,7 +213,8 @@ struct GraphSectionRoot: View {
                     set: { selectedID = $0 })
                 HSplitView {
                     GraphBrowser(
-                        result: result, model: model, admission: admission, calendar: library.state.calendar,
+                        result: result, model: model, library: library, admission: admission,
+                        calendar: library.state.calendar,
                         layout: settings.layout,
                         preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
                         showsCanvas: $settings.showsCanvas,
@@ -280,6 +279,7 @@ final class GraphSectionModel {
 
     struct Content {
         let presentationID = UUID()
+        let fenceID: UUID
         let scope: GraphEvidenceScope
         let snapshot: GraphSnapshot
         let nodes: [GraphNodeSummary]
@@ -306,6 +306,7 @@ final class GraphSectionModel {
         self.store = store
         self.reader = reader
         self.admission = admission
+        Self.routes.add(self)
     }
 
     func phase(for request: Request) -> Phase { request == self.request ? phase : .loading }
@@ -314,6 +315,178 @@ final class GraphSectionModel {
     @ObservationIgnored private(set) var previous: GraphCanvasScene.Strata?
     @ObservationIgnored private(set) var webPins: [String: SIMD2<Double>] = [:]
     @ObservationIgnored private(set) var webPositions: [String: SIMD2<Double>] = [:]
+
+    @ObservationIgnored private(set) var strataPins: [String: Double] = [:]
+    @ObservationIgnored private(set) var strataPositions: [String: SIMD2<Double>] = [:]
+    @ObservationIgnored private var layoutGeneration: VaultExportGeneration?
+    @ObservationIgnored private var checkpoint: Task<Void, Never>?
+    @ObservationIgnored private var pin: Task<Void, Never>?
+    @ObservationIgnored var cameras: [GraphCanvasScene.Layout: GraphCamera] = [:]
+    private(set) var pinFailed = false
+
+    private func access(_ content: Content) -> GraphLayoutAccess {
+        GraphLayoutAccess(
+            scope: content.scope, time: content.snapshot.time,
+            generation: layoutGeneration ?? content.snapshot.generation, presentationID: content.fenceID)
+    }
+
+    // Vault generations include cache writes. Only advance peers that held the exact pre-write
+    // generation, and only for a successful non-journaled checkpoint on their own store.
+    private static let routes = NSHashTable<GraphSectionModel>.weakObjects()
+    private var peers: [GraphSectionModel] { Self.routes.allObjects.filter { $0.store === store } }
+    @ObservationIgnored private var foregroundReads = 0
+    @ObservationIgnored private var writing = false
+    @ObservationIgnored private var restored = Set<GraphCanvasScene.Layout>()
+
+    private func waitForCheckpoint() async {
+        for peer in peers where peer.writing { await peer.checkpoint?.value }
+    }
+
+    func restore(_ layout: GraphCanvasScene.Layout, content: Content, selection: String? = nil) async throws {
+        foregroundReads += 1
+        defer { foregroundReads -= 1 }
+        await waitForCheckpoint()
+        try Task.checkCancellation()
+        guard case .ready(let live) = phase, live.presentationID == content.presentationID,
+            content.fenceID == store.graphPresentationFence.presentationID
+        else { throw CancellationError() }
+        if restored.contains(layout) {
+            try await admission?.wait()
+            guard try await store.vaultExportGeneration() == (layoutGeneration ?? content.snapshot.generation),
+                store.graphPresentationFence.presentationID == content.fenceID
+            else { throw StoreError.conflict }
+            return
+        }
+        let grant = access(content)
+        var positions = [String: SIMD2<Double>]()
+        var pins = positions
+        let count = selection == nil ? content.nodes.count : 1
+        for start in stride(from: 0, to: count, by: 64) {
+            try await admission?.wait()
+            let ids: Set<String>
+            if let selection {
+                guard content.nodes.contains(where: { $0.id == selection }) else { throw CancellationError() }
+                ids = [selection]
+            } else {
+                ids = Set(content.nodes[start..<min(start + 64, count)].map(\.id))
+            }
+            let rows = try await store.graphLayout(layout == .web ? .web : .strata, ids: ids, access: grant)
+            for row in rows {
+                positions[row.id] = SIMD2(row.x, row.y ?? 0)
+                if row.pinned { pins[row.id] = positions[row.id] }
+            }
+        }
+        try Task.checkCancellation()
+        guard case .ready(let current) = phase, current.presentationID == content.presentationID,
+            store.graphPresentationFence.presentationID == content.fenceID, pin == nil
+        else { throw CancellationError() }
+        if layout == .web {
+            webPositions.merge(positions) { prior, _ in prior }
+            webPins.merge(pins) { _, saved in saved }
+        } else {
+            strataPositions.merge(positions) { prior, _ in prior }
+            strataPins.merge(pins.mapValues { $0.x }) { _, saved in saved }
+        }
+        if selection == nil { restored.insert(layout) }
+    }
+
+    private func cancelCheckpoint() {
+        checkpoint?.cancel()
+    }
+
+    func saveSettled(_ scene: GraphCanvasScene, current: @escaping () -> Bool) {
+        guard case .ready(let content) = phase, content.presentationID == scene.presentationID,
+            pin == nil, current()
+        else { return }
+        let prior = checkpoint
+        prior?.cancel()
+        checkpoint = Task(priority: .utility) {
+            await prior?.value
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                let web = scene.webPositions != nil
+                for start in stride(from: 0, to: scene.nodes.count, by: 64) {
+                    guard current(), !peers.contains(where: { $0.foregroundReads > 0 || $0.pin != nil }) else {
+                        return
+                    }
+                    try await admission?.wait()
+                    try Task.checkCancellation()
+                    guard current() else { return }
+                    var batch = [GraphLayoutPosition]()
+                    for i in start..<min(start + 64, scene.nodes.count) {
+                        let id = scene.nodes[i].id
+                        if web ? webPins[id] != nil : strataPins[id] != nil { continue }
+                        let point = scene.positions[i]
+                        batch.append(GraphLayoutPosition(id: id, x: point.x, y: web ? point.y : nil, pinned: false))
+                    }
+                    if batch.isEmpty { continue }
+                    guard !peers.contains(where: { $0.foregroundReads > 0 || $0.writing || $0.pin != nil }) else {
+                        return
+                    }
+                    let before = layoutGeneration ?? content.snapshot.generation
+                    writing = true
+                    defer { writing = false }
+                    let next = try await store.checkpointGraphLayout(
+                        web ? .web : .strata, positions: batch, access: access(content))
+                    for peer in peers {
+                        guard case .ready(let live) = peer.phase, live.fenceID == content.fenceID,
+                            (peer.layoutGeneration ?? live.snapshot.generation) == before
+                        else { continue }
+                        peer.layoutGeneration = next
+                    }
+                }
+            } catch {
+                // Optional warm starts stop at the first cancellation or generation conflict.
+            }
+        }
+    }
+
+    func savePin(
+        _ layout: GraphCanvasScene.Layout, node: String, position: SIMD2<Double>?, presentationID: UUID,
+        current: @escaping () -> Bool, undo: @escaping (String, String) -> Void
+    ) -> Bool {
+        guard pin == nil, case .ready(let content) = phase, content.presentationID == presentationID,
+            content.nodes.contains(where: { $0.id == node }), current(), admission?.allowed != false,
+            content.fenceID == store.graphPresentationFence.presentationID
+        else { return false }
+        let web = layout == .web
+        let old = web ? webPins[node] : strataPins[node].map { SIMD2($0, 0) }
+        guard let point = position ?? old, GraphLayout.isValidPosition(point),
+            position == nil || old == nil || old?.x != point.x || (web && old?.y != point.y)
+        else { return false }
+        let row = GraphLayoutPosition(id: node, x: point.x, y: web ? point.y : nil, pinned: position != nil)
+        if web {
+            guard commitWebPin(node: node, position: position, presentationID: presentationID) else { return false }
+        } else {
+            strataPins[node] = position?.x
+        }
+        // Let a transaction already on the writer return its generation before submitting the pin.
+        if !writing { cancelCheckpoint() }
+        let pending = checkpoint
+        pinFailed = false
+        pin = Task {
+            defer {
+                if case .ready(let live) = phase, live.presentationID == presentationID { pin = nil }
+            }
+            await pending?.value
+            await waitForCheckpoint()
+            do {
+                guard current(), admission?.allowed != false else { throw CancellationError() }
+                try Task.checkCancellation()
+                let receipt = try await store.setGraphPin(
+                    web ? .web : .strata, position: row, access: access(content), at: Date())
+                if case .ready(let live) = phase, live.presentationID == presentationID {
+                    layoutGeneration = receipt.generation
+                }
+                undo(receipt.changeSetID, row.pinned ? "Pin Position" : "Unpin Position")
+            } catch {
+                guard case .ready(let live) = phase, live.presentationID == presentationID else { return }
+                pinFailed = true
+                await reader.invalidate()
+            }
+        }
+        return true
+    }
 
     func commitWebPin(node: String, position: SIMD2<Double>?, presentationID: UUID) -> Bool {
         guard position.map(GraphLayout.isValidPosition) != false, case .ready(let current) = phase,
@@ -327,13 +500,27 @@ final class GraphSectionModel {
     func remember(_ scene: GraphCanvasScene) {
         guard case .ready(let current) = phase, current.presentationID == scene.presentationID else { return }
         if let strata = scene.strata {
+            strataPositions = strata.points
             settled = strata
             previous = nil
         }
         if let points = scene.webPositions { webPositions = points }
     }
 
+    private func retireLayout() {
+        cancelCheckpoint()
+        pin?.cancel()
+        pin = nil
+        layoutGeneration = nil
+        restored.removeAll()
+        strataPins.removeAll()
+        strataPositions.removeAll()
+    }
+
     func clear() {
+        retireLayout()
+        cameras.removeAll()
+        pinFailed = false
         settled = nil
         previous = nil
         webPins.removeAll()
@@ -352,8 +539,10 @@ final class GraphSectionModel {
             )?
         if var prior = self.request, prior.time != request.time, case .ready(let current) = phase {
             prior.time = request.time
-            if prior == request {
-                candidate = (current.scope, current.snapshot.generation, settled, webPins, webPositions)
+            if prior == request, pin == nil, current.fenceID == store.graphPresentationFence.presentationID {
+                candidate = (
+                    current.scope, layoutGeneration ?? current.snapshot.generation, settled, webPins, webPositions
+                )
             }
         }
         clear()
@@ -363,6 +552,7 @@ final class GraphSectionModel {
             let updates = try await reader.snapshotUpdates()
             for try await _ in updates {
                 guard observation == id, !Task.isCancelled else { return }
+                retireLayout()
                 settled = nil
                 previous = nil
                 webPins.removeAll()
@@ -374,8 +564,10 @@ final class GraphSectionModel {
                     content.scope == candidate.scope, content.snapshot.generation == candidate.generation
                 {
                     previous = content.nodes.isEmpty ? nil : candidate.strata
-                    webPins = candidate.pins
-                    webPositions = candidate.webPositions
+                    for node in content.nodes {
+                        if let point = candidate.webPositions[node.id] { webPositions[node.id] = point }
+                        if webPins[node.id] == nil { webPins[node.id] = candidate.pins[node.id] }
+                    }
                 }
                 candidate = nil
                 phase = result
@@ -389,9 +581,14 @@ final class GraphSectionModel {
     }
 
     private func load(_ request: Request) async -> Phase {
+        foregroundReads += 1
+        defer { foregroundReads -= 1 }
+        await waitForCheckpoint()
         for _ in 0..<3 {
             do {
+                // Undo can notify observers before withdrawal ends. Scope reads await exclusive admission.
                 let sources = try await request.sourceScope(in: store)
+                guard let fenceID = store.graphPresentationFence.presentationID else { continue }
                 let snapshot: GraphSnapshot
                 let rank: GraphLocalRank.Result?
                 if let focus = request.focus {
@@ -425,10 +622,11 @@ final class GraphSectionModel {
                 let activity = try await GraphActivityTimeline.build(snapshot: snapshot, calendar: request.calendar)
                 try Task.checkCancellation()
                 guard try await store.vaultExportGeneration() == sources.generation else { continue }
-                return .ready(
-                    Content(
-                        scope: sources.scope, snapshot: snapshot, nodes: nodes, aliases: aliases, activity: activity,
-                        focusID: request.focus?.nodeID, rank: rank))
+                let content = Content(
+                    fenceID: fenceID, scope: sources.scope, snapshot: snapshot, nodes: nodes, aliases: aliases,
+                    activity: activity, focusID: request.focus?.nodeID, rank: rank)
+                guard store.graphPresentationFence.presentationID == fenceID else { continue }
+                return .ready(content)
             } catch StoreError.conflict {
                 continue
             } catch GraphSourceScopeError.invalidQuery(let problems) {
@@ -536,7 +734,8 @@ struct GraphLocalInspector: View {
                     }
                     .accessibilityIdentifier("graph.local.open")
                     GraphBrowser(
-                        result: result, model: model, admission: admission, calendar: request.calendar,
+                        result: result, model: model, library: library, admission: admission,
+                        calendar: request.calendar,
                         layout: .strata, preview: nil, showsCanvas: $showsCanvas,
                         selectedID: Binding(
                             get: { result.nodes.contains { $0.id == selectedID } ? selectedID : focusID },

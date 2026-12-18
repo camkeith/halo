@@ -508,7 +508,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     private var retriesLeft = 0
     private var inFlight = false
     private var dirty = true
-    private var camera = GraphCamera()
+    fileprivate var horizontalOnly = false
+    fileprivate var cameraChanged: ((GraphCamera) -> Void)?
+    fileprivate var camera = GraphCamera()
     fileprivate var commitWebPin: ((String, SIMD2<Double>?) -> Bool)?
     private var pinnedIDs: Set<String>
     private var movedPositions: [Int: SIMD2<Double>] = [:]
@@ -921,6 +923,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             invalidateFrame()
         }
         camera = next
+        cameraChanged?(next)
         hover = nil
         retriesLeft = 4
         cancelPresentationRetry()
@@ -957,7 +960,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         guard let dragStart, let viewport, viewport.camera == dragCamera, camera == dragCamera,
             viewport.pointsPerUnit > 0, bounds.contains(point), admission.allowed
         else { return nil }
-        let delta = SIMD2<Double>(point.x - dragStart.x, point.y - dragStart.y)
+        let delta = SIMD2<Double>(point.x - dragStart.x, horizontalOnly ? 0 : point.y - dragStart.y)
         let result = (movedPositions[index] ?? renderer.scene.positions[index]) + delta / viewport.pointsPerUnit
         return GraphLayout.isValidPosition(result) ? result : nil
     }
@@ -1214,6 +1217,9 @@ struct GraphCanvasSurface: NSViewRepresentable {
     var hasPreview: () -> Bool = { false }
     var commitWebPin: ((String, SIMD2<Double>?) -> Bool)? = nil
     var pinnedIDs: Set<String> = []
+    var horizontalOnly = false
+    var camera = GraphCamera()
+    var cameraChanged: ((GraphCamera) -> Void)? = nil
     var revealAction: UUID? = nil
     var clearHighlight: (() -> Void)? = nil
 
@@ -1221,6 +1227,9 @@ struct GraphCanvasSurface: NSViewRepresentable {
         let view = GraphCanvasView(
             renderer: renderer, admission: admission, isCurrent: isCurrent, select: { selectedID = $0 }, failed: failed,
             commitWebPin: commitWebPin, pinnedIDs: pinnedIDs)
+        view.horizontalOnly = horizontalOnly
+        view.camera = camera
+        view.cameraChanged = cameraChanged
         presentation.view = view
         view.presentation = presentation
         view.pausedChanged = pausedChanged
@@ -1276,6 +1285,7 @@ nonisolated struct GraphFind: Equatable, Sendable {
 struct GraphBrowser: View {
     let result: GraphSectionModel.Content
     let model: GraphSectionModel
+    let library: LibraryWindowModel
     let admission: GraphCanvasAdmission?
     let calendar: Calendar
     let layout: GraphCanvasScene.Layout
@@ -1346,6 +1356,9 @@ struct GraphBrowser: View {
             HStack {
                 TextField("Find in Graph", text: $search)
                 connectionButton
+                if !showsCanvas || admission == nil || unavailable {
+                    listPin
+                }
                 if !search.isEmpty {
                     Button("Clear") { search = "" }
                 }
@@ -1391,23 +1404,71 @@ struct GraphBrowser: View {
         }
     }
 
-    private func commitPin(_ node: String, _ position: SIMD2<Double>?) -> Bool {
-        guard layout == .web, isCurrent(), preview == nil else { return false }
-        guard model.commitWebPin(node: node, position: position, presentationID: result.presentationID) else {
-            return false
+    private var pinnedIDs: Set<String> {
+        layout == .web ? Set(model.webPins.keys) : Set(model.strataPins.keys)
+    }
+
+    @State private var pinSelection: String?
+    @State private var locating = false
+    @State private var locate: String?
+
+    private var listPin: some View {
+        let pinned = selectedID.map { layout == .web ? model.webPins[$0] != nil : model.strataPins[$0] != nil } ?? false
+        let label = pinned ? "Unpin Position" : "Pin Position"
+        return Button(label, systemImage: pinned ? "pin.slash" : "pin") {
+            guard let selectedID, isCurrent(), !hasPreview() else { return }
+            if pinned {
+                _ = commitPin(selectedID, nil)
+            } else {
+                locate = selectedID
+            }
         }
-        if !settled { generation += 1 }
-        return true
+        .labelStyle(.iconOnly)
+        .help(label)
+        .disabled(selectedID == nil || pinSelection != selectedID || locating || guarded)
+        .task(id: preview == nil ? selectedID : nil) {
+            pinSelection = nil
+            guard let selectedID, isCurrent(), !hasPreview() else { return }
+            do {
+                try await model.restore(layout, content: result, selection: selectedID)
+                if !Task.isCancelled, isCurrent(), !hasPreview() { pinSelection = selectedID }
+            } catch {
+                // Leave pin actions disabled for a retired or inaccessible selection.
+            }
+        }
+        .task(id: locate) {
+            guard let id = locate else { return }
+            locating = true
+            defer {
+                locating = false
+                locate = nil
+            }
+            var point = layout == .web ? model.webPositions[id] : model.strataPositions[id]
+            if point == nil {
+                guard (try? await model.restore(layout, content: result)) != nil else { return }
+                let scene = try? await GraphCanvasScene.build(
+                    snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
+                    layout: layout, webPins: model.webPins, webPositions: model.webPositions,
+                    strataPins: model.strataPins, strataPositions: model.strataPositions,
+                    wait: { [admission] in try await admission?.wait() })
+                if let scene, let index = scene.nodes.firstIndex(where: { $0.id == id }) {
+                    point = scene.positions[index]
+                }
+            }
+            guard !Task.isCancelled, selectedID == id, let point else { return }
+            _ = commitPin(id, point)
+        }
+    }
+
+    private func commitPin(_ node: String, _ position: SIMD2<Double>?) -> Bool {
+        guard isCurrent(), preview == nil, !hasPreview() else { return false }
+        return model.savePin(
+            layout, node: node, position: position, presentationID: result.presentationID,
+            current: { isCurrent() && !hasPreview() },
+            undo: { library.registerGraphIdentityUndo(changeSetID: $0, name: $1) })
     }
 
     private func canvasSurface(renderer: GraphCanvasRenderer, admission: GraphCanvasAdmission) -> GraphCanvasSurface {
-        let onPin: ((String, SIMD2<Double>?) -> Bool)?
-        if layout == .web {
-            onPin = { node, position in commitPin(node, position) }
-        } else {
-            onPin = nil
-        }
-        let pinnedIDs: Set<String> = layout == .web ? Set(model.webPins.keys) : []
         let revealAction = findSelection.flatMap { $0.id == selectedID ? $0.action : nil }
         return GraphCanvasSurface(
             presentation: presentation,
@@ -1419,14 +1480,18 @@ struct GraphBrowser: View {
             },
             renderer: renderer, admission: admission, isCurrent: isCurrent, preview: preview,
             selectedID: $selectedID, failed: fallback, hasPreview: hasPreview,
-            commitWebPin: onPin, pinnedIDs: pinnedIDs,
+            commitWebPin: commitPin, pinnedIDs: pinnedIDs, horizontalOnly: layout == .strata,
+            camera: model.cameras[layout] ?? GraphCamera(), cameraChanged: { model.cameras[layout] = $0 },
             revealAction: revealAction, clearHighlight: highlighting ? { highlight = nil } : nil)
     }
 
     var body: some View {
         let request = solveRequest
         return VStack(spacing: 0) {
-            if isCurrent() { findBar }
+            if isCurrent() {
+                findBar
+                if model.pinFailed { Text("Couldn’t save the graph position. Try again.") }
+            }
             if showsCanvas, settled || !reduceMotion, let renderer, let admission {
                 ZStack(alignment: .topLeading) {
                     canvasSurface(renderer: renderer, admission: admission)
@@ -1499,9 +1564,7 @@ struct GraphBrowser: View {
     private func solve(_ request: Request) async {
         guard request.active, !settled, let admission else { return }
         unavailable = false
-        let pins = model.webPins
         let previous = layout == .strata ? model.previous : nil
-        let webPositions = layout == .web ? model.webPositions : [:]
         let progress: (@Sendable (GraphCanvasScene) async throws -> Void)?
         if !request.reduced, renderer == nil, previous == nil {
             progress = { frame in
@@ -1517,9 +1580,12 @@ struct GraphBrowser: View {
                 try await admission.wait()
             }
             guard request == solveRequest, isCurrent(), !hasPreview() else { return }
+            try await model.restore(layout, content: result)
+            guard request == solveRequest, isCurrent(), !hasPreview() else { return }
             let scene = try await GraphCanvasScene.build(
                 snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                layout: layout, previous: previous, webPins: pins, webPositions: webPositions, onProgress: progress,
+                layout: layout, previous: previous, webPins: model.webPins, webPositions: model.webPositions,
+                strataPins: model.strataPins, strataPositions: model.strataPositions, onProgress: progress,
                 wait: admission.layoutWait)
             try await publish(scene, request: request, admission: admission, final: true)
         } catch is CancellationError {
@@ -1551,6 +1617,7 @@ struct GraphBrowser: View {
         renderer = candidate
         if final {
             model.remember(scene)
+            model.saveSettled(scene) { isCurrent() && !hasPreview() && showsCanvas }
             settled = true
         } else {
             try await presentation.waitForFrame()

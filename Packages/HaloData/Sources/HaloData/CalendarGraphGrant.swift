@@ -10,7 +10,7 @@ public struct CalendarGraphGrant: Equatable, Sendable {
     public let interval: DateInterval
     public let timeZone: String
 
-    fileprivate static func read(_ db: Database) throws -> Self? {
+    static func read(_ db: Database) throws -> Self? {
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM calendar_graph_grant WHERE id = 1") else {
             return nil
         }
@@ -43,8 +43,9 @@ public enum CalendarGraphGrantError: Error, Equatable, Sendable {
 public struct CalendarGraphReadPermit: Sendable {
     public let scope: CalendarGraphScope
     public let interval: DateInterval
-    fileprivate let gate: CalendarGraphReadGate
-    fileprivate let generation: UUID
+    let gate: CalendarGraphReadGate
+    let generation: UUID
+    let refreshID: UUID?
 
     public func check() throws {
         try Task.checkCancellation()
@@ -56,6 +57,10 @@ final class CalendarGraphReadGate: Sendable {
     private let value = Mutex(UUID())
 
     var current: UUID { value.withLock { $0 } }
+
+    func replace(with generation: UUID) {
+        value.withLock { $0 = generation }
+    }
 
     func invalidate() {
         value.withLock { $0 = UUID() }
@@ -113,29 +118,12 @@ extension LocalStore {
             try Task.checkCancellation()
             return CalendarGraphReadPermit(
                 scope: scope, interval: interval, gate: self.calendarGraphReadGate,
-                generation: self.calendarGraphReadGate.current)
+                generation: self.calendarGraphReadGate.current, refreshID: nil)
         }
     }
 
     /// An unlocked library can revoke consent even if recovery verification is pending.
     @discardableResult public func revokeCalendarGraphAccess(revision: UUID) async throws -> Bool {
-        try await exclusive {
-            guard let current = try await self.read(CalendarGraphGrant.read) else {
-                try await self.requireFullTruncate()
-                return false
-            }
-            guard current.revision == revision else { throw StoreError.conflict }
-            self.calendarGraphReadGate.invalidate()
-            try await self.withGraphPresentationWithdrawal {
-                try await self.write { db in
-                    try db.execute(
-                        sql: "DELETE FROM calendar_graph_grant WHERE id = 1 AND revision = ?",
-                        arguments: [revision.uuidString])
-                    guard db.changesCount == 1 else { throw StoreError.conflict }
-                }
-                try await self.requireFullTruncate()
-            }
-            return true
-        }
+        try await withdrawGraphSource(.calendar, revision: revision, forget: true)
     }
 }
