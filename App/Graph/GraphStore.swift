@@ -132,6 +132,54 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         private var nodeIndices: [String: Int] = [:]
         private var edgeIndices: [String: Int] = [:]
 
+        struct Variant: Hashable {
+            let id: String
+            let source: Int
+            let target: Int
+            let layer: GraphNeighbor.Layer
+            let predicate: GraphNeighbor.Predicate
+            let status: GraphNeighbor.Status
+        }
+
+        /// A single logical edge can have different endpoints or presentation across historical projections.
+        mutating func merge(
+            _ frame: GraphSnapshot, variants: inout [Variant: Int], wait: @Sendable () async throws -> Void
+        ) async throws -> [Int] {
+            var slots = [Int]()
+            for (i, edge) in frame.edges.enumerated() {
+                if i.isMultiple(of: 512) {
+                    try Task.checkCancellation()
+                    try await wait()
+                }
+                let source = index(frame.nodes[edge.source])
+                let target = index(frame.nodes[edge.target])
+                let key = Variant(
+                    id: edge.id, source: source, target: target, layer: edge.layer, predicate: edge.predicate,
+                    status: edge.status)
+                if let slot = variants[key] {
+                    slots.append(slot)
+                } else {
+                    variants[key] = edges.count
+                    slots.append(edges.count)
+                    edges.append(
+                        Edge(
+                            id: edge.id, source: source, target: target, layer: edge.layer,
+                            predicate: edge.predicate, status: edge.status))
+                }
+            }
+            for (i, proof) in frame.proofs.enumerated() {
+                if i.isMultiple(of: 1024) {
+                    try Task.checkCancellation()
+                    try await wait()
+                }
+                proofs.append(
+                    Proof(
+                        id: proof.id, edge: slots[proof.edge], source: proof.source, observedAt: proof.observedAt,
+                        time: proof.time, taint: proof.taint))
+            }
+            return slots
+        }
+
         mutating func append(_ rows: [GraphNeighbor]) {
             for row in rows {
                 let edge: Int
@@ -509,4 +557,117 @@ actor GraphStore {
     }
 
     var hasResidentSnapshot: Bool { resident != nil }
+}
+
+/// Exact global projections only. A local route must rerank at each instant.
+nonisolated struct GraphPlay: Sendable {
+    static let cadence: Duration = .milliseconds(120)
+    let presentationID: UUID
+    let window: DateInterval
+    let union: GraphSnapshot
+    let masks: [Date: GraphSnapshot.Visibility]
+    fileprivate let frames: [GraphSnapshot]
+    private(set) var index = 0
+    fileprivate(set) var playing: Bool
+
+    var current: GraphSnapshot { frames[index] }
+    var atEnd: Bool { index == frames.count - 1 }
+
+    mutating func step(forward: Bool) {
+        playing = false
+        index = min(frames.count - 1, max(0, index + (forward ? 1 : -1)))
+    }
+
+    mutating func tick() {
+        guard playing, !atEnd else { return }
+        index += 1
+        if atEnd { playing = false }
+    }
+
+    mutating func toggle() {
+        if atEnd { index = 0 }
+        playing.toggle()
+    }
+
+    fileprivate init(
+        presentationID: UUID, window: DateInterval, frames: [GraphSnapshot], reduceMotion: Bool,
+        wait: @Sendable () async throws -> Void
+    ) async throws {
+        var builder = GraphSnapshot.Builder()
+        var variants = [GraphSnapshot.Builder.Variant: Int]()
+        var memberships = [Date: [Int]]()
+        for frame in frames.reversed() {
+            guard case .asOf(let instant) = frame.time else { throw StoreError.conflict }
+            memberships[instant] = try await builder.merge(frame, variants: &variants, wait: wait)
+        }
+        try await wait()
+        let union = try builder.finish(generation: frames[0].generation, time: .asOf(window.end))
+        var masks = [Date: GraphSnapshot.Visibility]()
+        for (instant, slots) in memberships {
+            try await wait()
+            try Task.checkCancellation()
+            var nodes = [Bool](repeating: false, count: union.nodes.count)
+            var edges = [Bool](repeating: false, count: union.edges.count)
+            for slot in slots {
+                let edge = union.edges[slot]
+                nodes[edge.source] = true
+                nodes[edge.target] = true
+                edges[slot] = true
+            }
+            masks[instant] = GraphSnapshot.Visibility(nodes: nodes, edges: edges)
+        }
+        self.union = union
+        self.masks = masks
+        self.presentationID = presentationID
+        self.window = window
+        self.frames = frames
+        playing = !reduceMotion
+    }
+}
+
+extension GraphStore {
+    /// Keep playback out of the committed snapshot cache. Reject oversized timelines as a unit.
+    func preparePlay(
+        scope: GraphEvidenceScope, generation: VaultExportGeneration, presentationID: UUID,
+        window: DateInterval, reduceMotion: Bool, wait: @Sendable () async throws -> Void
+    ) async throws -> GraphPlay {
+        let request = revision
+        try await wait()
+        try await waitForObservation()
+        try check(request)
+        guard window.duration.isFinite, window.duration > 0 else { throw StoreError.conflict }
+        let intervals = max(1, Int(min(30, ceil(window.duration / 86400))))
+        var frames = [GraphSnapshot]()
+        var remaining = 125_000
+        for index in 0...intervals {
+            let instant =
+                index == intervals
+                ? window.end
+                : window.start.addingTimeInterval(
+                    window.duration * Double(index) / Double(intervals))
+            let time = GraphTimeFilter.asOf(instant)
+            var builder = GraphSnapshot.Builder()
+            var cursor: GraphViewProjectionCursor?
+            repeat {
+                try await wait()
+                try check(request)
+                let page = try await store.graphViewProjection(scope: scope, time: time, after: cursor)
+                try check(request)
+                remaining -= page.rows.count
+                guard page.generation == generation, remaining >= 0 else { throw StoreError.conflict }
+                builder.append(page.rows)
+                cursor = page.next
+            } while cursor != nil
+            try await wait()
+            try check(request)
+            frames.append(try builder.finish(generation: generation, time: time))
+        }
+        let play = try await GraphPlay(
+            presentationID: presentationID, window: window, frames: frames, reduceMotion: reduceMotion, wait: wait)
+        try await wait()
+        try check(request)
+        guard try await store.vaultExportGeneration() == generation else { throw StoreError.conflict }
+        try check(request)
+        return play
+    }
 }

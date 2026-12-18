@@ -291,7 +291,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     let ranked: [Int]
     var device: any MTLDevice { pipelines.queue.device }
 
-    init(scene: GraphCanvasScene, snapshot: GraphSnapshot) async throws {
+    private let playMasks: [Date: GraphSnapshot.Visibility]?
+
+    init(
+        scene: GraphCanvasScene, snapshot: GraphSnapshot, playMasks: [Date: GraphSnapshot.Visibility]? = nil
+    ) async throws {
+        self.playMasks = playMasks
         self.scene = scene
         self.snapshot = snapshot
         (pipelines, edgeBuffer, ranked) = try await Self.prepare(scene, degree: snapshot.acceptedDegrees)
@@ -347,9 +352,14 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         #if DEBUG
             let filterStart = CACurrentMediaTime()
         #endif
-        let mask: GraphSnapshot.Visibility? = try preview.flatMap { filter in
-            guard snapshot.canPreview(filter) else { return nil }
-            return try snapshot.preview(filter, checking: { try Task.checkCancellation() })
+        let mask: GraphSnapshot.Visibility?
+        if let playMasks {
+            guard case .asOf(let instant)? = preview, let frame = playMasks[instant] else { throw Failure.unavailable }
+            mask = frame
+        } else if let preview, snapshot.canPreview(preview) {
+            mask = try snapshot.preview(preview, checking: { try Task.checkCancellation() })
+        } else {
+            mask = nil
         }
         #if DEBUG
             let filterMS = (CACurrentMediaTime() - filterStart) * 1_000
@@ -444,6 +454,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
 @MainActor final class GraphPresentation {
     weak var view: GraphCanvasView?
+    var previewPresented: ((GraphTimeFilter) -> Void)?
     private var receipt: AsyncStream<Void>.Continuation?
 
     func waitForFrame() async throws {
@@ -1133,7 +1144,11 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                         viewport = hitMap
                         if sequence == submittedFrames {
                             presentedRevision = version
-                            if preview == nil, !hasPreview() { presentation?.presented() }
+                            if let preview {
+                                presentation?.previewPresented?(preview)
+                            } else if !hasPreview() {
+                                presentation?.presented()
+                            }
                             cancelPresentationRetry()
                         }
                         presentedFrames += 1

@@ -41,11 +41,20 @@ struct GraphSectionRoot: View {
     @State private var showingDates = false
     @State private var retry = 0
     @State private var draft: Draft?
+    @State private var playback: Playback?
+
+    private struct Playback: Equatable {
+        let presentationID: UUID
+        let id = UUID()
+    }
+
+    private let playReader: GraphStore
 
     init(
         library: LibraryWindowModel, store: LocalStore, reader: GraphStore, settings: GraphWindowSettings,
         admission: GraphCanvasAdmission? = nil, local: LocalGraphRoute? = nil
     ) {
+        playReader = reader
         self.local = local
         self.admission = admission
         self.settings = settings
@@ -83,6 +92,15 @@ struct GraphSectionRoot: View {
         let request = self.request
         let time = request.time
         let available = library.state.load == .ready && ownsCurrentRoute
+        let phase = model.phase(for: request)
+        let playID: UUID? = {
+            guard available, local == nil, admission != nil, settings.showsCanvas,
+                library.state.section == .graph, library.state.path.isEmpty,
+                case .ready(let result) = phase, !result.nodes.isEmpty
+            else { return nil }
+            return result.presentationID
+        }()
+        let previewing = playback != nil && playback?.presentationID == playID
         VStack(alignment: .leading, spacing: 0) {
             if available {
                 HStack {
@@ -93,6 +111,22 @@ struct GraphSectionRoot: View {
                             GraphTimelineDateFilter(time: time, apply: apply)
                                 .background(GraphProtectedTransient())
                         }
+                    if let playID {
+                        Button("Play", systemImage: "play.fill") {
+                            guard isCurrent(playID) else { return }
+                            playback = Playback(presentationID: playID)
+                        }
+                        .disabled(draft?.presentationID == playID)
+                    }
+                    if local == nil, library.state.section == .graph, library.state.path.isEmpty {
+                        GraphNamedViewsButton(
+                            store: store, presentationID: namedViewPresentationID,
+                            prepare: { try await model.preparePlayback(presentationID: $0) },
+                            isCurrent: isCurrentNamedView,
+                            capture: { GraphNamedViewSettings(name: $0, lens: library.state.lens, window: settings) },
+                            apply: openNamedView,
+                            registerUndo: { library.registerGraphIdentityUndo(changeSetID: $0, name: $1) })
+                    }
                     Spacer()
                     if local != nil {
                         Picker("Connection depth", selection: $depth) {
@@ -125,7 +159,6 @@ struct GraphSectionRoot: View {
                 .padding(.horizontal, HaloTokens.Spacing.lg)
                 .padding(.vertical, HaloTokens.Spacing.sm)
                 Divider()
-                let phase = model.phase(for: request)
                 content(phase, time: time)
                     .frame(maxHeight: .infinity)
                 if case .ready(let result) = phase {
@@ -154,13 +187,59 @@ struct GraphSectionRoot: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .disabled(previewing)
+        .accessibilityHidden(previewing)
+        .overlay {
+            if previewing, let session = playback, let admission, case .ready(let result) = phase {
+                let layoutID = settings.layoutID
+                GraphPlayOverlay(
+                    result: result, reader: playReader, admission: admission,
+                    generation: { try await model.preparePlayback(presentationID: result.presentationID) },
+                    calendar: request.calendar, layout: settings.layout, now: library.state.clock,
+                    isCurrent: {
+                        playback == session && settings.layoutID == layoutID && settings.showsCanvas
+                            && library.state.path.isEmpty && library.state.section == .graph
+                            && isCurrent(result.presentationID)
+                    },
+                    finish: { filter in
+                        guard playback == session else { return }
+                        playback = nil
+                        if let filter, isCurrent(result.presentationID) { apply(filter) }
+                    }
+                )
+                .id(session.id)
+            }
+        }
+        .onChange(of: playID) { _, _ in playback = nil }
+        .onChange(of: settings.layoutID) { _, _ in playback = nil }
         .task(id: Attempt(request: request, available: available, retry: retry)) {
             if available { await model.observe(request) } else { model.clear() }
         }
         .onDisappear {
+            playback = nil
             model.clear()
             if let local, !library.state.path.contains(.localGraph(local)) { settings.localDates[local.id] = nil }
         }
+    }
+
+    private var namedViewPresentationID: UUID? {
+        guard case .ready(let result) = model.phase(for: request), isCurrentNamedView(result.presentationID)
+        else { return nil }
+        return result.presentationID
+    }
+
+    private func isCurrentNamedView(_ id: UUID) -> Bool {
+        local == nil && draft == nil && playback == nil && library.state.section == .graph
+            && library.state.path.isEmpty && isCurrent(id)
+    }
+
+    private func openNamedView(_ view: GraphNamedViewSettings) {
+        draft = nil
+        selectedID = nil
+        settings.asOf = view.asOf
+        settings.layout = view.layout == .web ? .web : .strata
+        settings.showsCanvas = view.mode == .canvas
+        library.state.lens = view.lens
     }
 
     private func apply(_ time: GraphTimeFilter) {
@@ -216,10 +295,15 @@ struct GraphSectionRoot: View {
                         result: result, model: model, library: library, admission: admission,
                         calendar: library.state.calendar,
                         layout: settings.layout,
-                        preview: draft?.presentationID == result.presentationID ? draft?.filter : nil,
+                        preview: playback?.presentationID == result.presentationID
+                            ? result.snapshot.time
+                            : (draft?.presentationID == result.presentationID ? draft?.filter : nil),
                         showsCanvas: $settings.showsCanvas,
                         selectedID: selection,
-                        hasPreview: { draft?.presentationID == result.presentationID }
+                        hasPreview: {
+                            playback?.presentationID == result.presentationID
+                                || draft?.presentationID == result.presentationID
+                        }
                     ) {
                         settings.layoutID == layoutID && isCurrent(result.presentationID)
                     }
@@ -243,7 +327,7 @@ struct GraphSectionRoot: View {
                                 store: store, identityID: selectedID, scope: result.scope, time: time,
                                 usesSharedDates: true
                             ) { route in
-                                if isCurrent(result.presentationID) { library.state.open(route) }
+                                if playback == nil, isCurrent(result.presentationID) { library.state.open(route) }
                             }
                             .id(Connections(node: selectedID, scope: result.scope, time: time))
                             .padding(HaloTokens.Spacing.lg)
@@ -388,6 +472,17 @@ final class GraphSectionModel {
             strataPins.merge(pins.mapValues { $0.x }) { _, saved in saved }
         }
         if selection == nil { restored.insert(layout) }
+    }
+
+    func preparePlayback(presentationID: UUID) async throws -> VaultExportGeneration {
+        let pending = checkpoint
+        cancelCheckpoint()
+        await pending?.value
+        try Task.checkCancellation()
+        guard case .ready(let live) = phase, live.presentationID == presentationID,
+            live.fenceID == store.graphPresentationFence.presentationID, pin == nil
+        else { throw StoreError.conflict }
+        return layoutGeneration ?? live.snapshot.generation
     }
 
     private func cancelCheckpoint() {
@@ -841,5 +936,125 @@ private struct GraphLocalConnections: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A separate surface keeps the committed camera and pins intact. Only Apply crosses into Lens.
+private struct GraphPlayOverlay: View {
+    let result: GraphSectionModel.Content
+    let reader: GraphStore
+    let admission: GraphCanvasAdmission
+    let generation: @MainActor () async throws -> VaultExportGeneration
+    let calendar: Calendar
+    let layout: GraphCanvasScene.Layout
+    let now: Date
+    let isCurrent: @MainActor @Sendable () -> Bool
+    let finish: (GraphTimeFilter?) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var presentation = GraphPresentation()
+    @State private var play: GraphPlay?
+    @State private var renderer: GraphCanvasRenderer?
+    @State private var displayed: GraphTimeFilter?
+    @State private var failed = false
+
+    var body: some View {
+        VStack {
+            HStack {
+                Text("Preview")
+                if let displayed { Text(displayed.relationshipDateLabel) }
+                Spacer()
+                Button("Cancel") { finish(nil) }
+                    .keyboardShortcut(.cancelAction)
+            }
+            if failed {
+                Text("Couldn’t preview these dates. Try a shorter range.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let play, let renderer {
+                GraphCanvasSurface(
+                    presentation: presentation, pausedChanged: { _ in }, renderer: renderer,
+                    admission: admission, isCurrent: isCurrent, preview: play.current.time,
+                    selectedID: .constant(nil), failed: { failed = true }, hasPreview: { true }
+                )
+                .accessibilityHidden(true)
+                HStack {
+                    Button("Previous") { self.play?.step(forward: false) }.disabled(play.index == 0)
+                    Button(play.playing ? "Pause" : "Play") { self.play?.toggle() }
+                    Button("Next") { self.play?.step(forward: true) }.disabled(play.atEnd)
+                    Spacer()
+                    Button("Apply") {
+                        guard isCurrent(), displayed == self.play?.current.time else { return }
+                        finish(displayed)
+                    }
+                }
+                .disabled(displayed != play.current.time)
+                .task(id: play.playing && displayed == play.current.time ? play.index : nil) {
+                    guard play.playing, displayed == play.current.time else { return }
+                    do {
+                        try await Task.sleep(for: GraphPlay.cadence)
+                        try await admission.wait()
+                        try Task.checkCancellation()
+                        if isCurrent(), self.play?.index == play.index { self.play?.tick() }
+                    } catch {}
+                }
+            } else {
+                ProgressView("Preparing preview…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(HaloTokens.Spacing.lg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(HaloTokens.Color.ground.color)
+        .task(priority: .utility) { await prepare() }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced, play?.playing == true { play?.toggle() }
+        }
+        .onDisappear {
+            presentation.previewPresented = nil
+            presentation.view?.retire()
+            renderer = nil
+            play = nil
+        }
+    }
+
+    private func prepare() async {
+        let window: DateInterval
+        switch result.snapshot.time {
+        case .during(let range?):
+            window = range
+        case .during(nil):
+            window = result.activity.extent(for: result.snapshot.time, now: now, calendar: calendar)
+        case .asOf(let end):
+            let start = calendar.date(byAdding: .day, value: -7, to: end) ?? end
+            window = DateInterval(start: start, end: end)
+        }
+        do {
+            let wait: @Sendable () async throws -> Void = { [admission, isCurrent] in
+                try await admission.wait()
+                guard await isCurrent() else { throw CancellationError() }
+            }
+            let currentGeneration = try await generation()
+            var prepared = try await reader.preparePlay(
+                scope: result.scope, generation: currentGeneration, presentationID: result.presentationID,
+                window: window, reduceMotion: reduceMotion, wait: wait)
+            guard isCurrent() else { return }
+            let scene = try await GraphCanvasScene.build(
+                snapshot: prepared.union, calendar: calendar, presentationID: prepared.presentationID,
+                layout: layout, wait: admission.layoutWait)
+            try await admission.wait()
+            let candidate = try await GraphCanvasRenderer(
+                scene: scene, snapshot: prepared.union, playMasks: prepared.masks)
+            try await admission.wait()
+            try Task.checkCancellation()
+            guard isCurrent() else { return }
+            presentation.previewPresented = { [displayed = $displayed] filter in
+                displayed.wrappedValue = filter
+            }
+            if reduceMotion, prepared.playing { prepared.toggle() }
+            renderer = candidate
+            play = prepared
+        } catch {
+            if !Task.isCancelled, isCurrent() { failed = true }
+        }
     }
 }

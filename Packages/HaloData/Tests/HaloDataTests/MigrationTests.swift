@@ -33,6 +33,7 @@ import Testing
         "v31-graph-meeting-roots",
         "v32-graph-layout",
         "v33-graph-sources",
+        "v34-graph-named-views",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",

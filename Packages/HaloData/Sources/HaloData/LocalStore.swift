@@ -2342,6 +2342,7 @@ public actor LocalStore {
         let graphMeetingRoots = try migrationSQL(name: "v31-graph-meeting-roots")
         let graphLayout = try migrationSQL(name: "v32-graph-layout")
         let graphSources = try migrationSQL(name: "v33-graph-sources")
+        let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
         let graphNoteWork = try migrationSQL(name: "v26-graph-note-work")
@@ -2584,6 +2585,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v33-graph-sources") { db in
                 try db.execute(sql: graphSources)
+            }
+            migrator.registerMigration("v34-graph-named-views") { db in
+                try db.execute(sql: graphNamedViews)
             }
         }
         return migrator

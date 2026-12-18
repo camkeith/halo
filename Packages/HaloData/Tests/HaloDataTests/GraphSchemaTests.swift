@@ -39,6 +39,7 @@ import Testing
             "v30-calendar-graph-grant", "v31-graph-meeting-roots",
             "v32-graph-layout",
             "v33-graph-sources",
+            "v34-graph-named-views",
         ]
         for pass in 0...2 {
             let store = fixture.store()

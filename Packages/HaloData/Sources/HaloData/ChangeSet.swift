@@ -515,6 +515,9 @@ enum ChangeJournal {
         if objects?.contains(where: { $0.kind == GraphPinJournal.objectKind }) == true {
             return try GraphPinJournal.undo(db, set: changeSetID, stamp: createdAt)
         }
+        if objects?.contains(where: { $0.kind == GraphNamedViewJournal.objectKind }) == true {
+            return try GraphNamedViewJournal.undo(db, set: changeSetID, stamp: createdAt)
+        }
         let relationship = objects?.contains { $0.kind == GraphRelationshipJournal.objectKind } == true
         let alias = objects?.contains { $0.kind == GraphAliasJournal.objectKind } == true
         if alias || relationship || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
