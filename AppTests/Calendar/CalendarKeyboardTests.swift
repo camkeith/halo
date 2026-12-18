@@ -190,7 +190,11 @@ import Testing
         #expect(
             calendar.model.backend.counters.withLock { $0.sourceRefreshes } > 0 || calendar.model.backend.fetchCount > 1
         )
-        #expect(try press("t", 17, [.shift, .command]))
+        try #require(await eventually { window.isKeyWindow && section.activatePeriodTitle != nil })
+        // Core Graphics supplies the shifted and unmodified characters AppKit uses for this chord.
+        let goToDate = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 17, keyDown: true))
+        goToDate.flags = [.maskCommand, .maskShift]
+        NSApp.sendEvent(try #require(NSEvent(cgEvent: goToDate)))
         #expect(await eventually { section.datePicker.isGoToDateShown }, "Shift-Command-T")
         section.popovers.dismissGridPopovers()
     }
