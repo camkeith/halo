@@ -1,20 +1,21 @@
-// Hero island (redesign-website D4): the instrument. A visitor presses and holds the key (pointer,
-// or Space and Return while it has focus); the ribbon carries a scripted voice in gold while it is
-// held, and release types a sentence in one piece and stamps its hallmark. Left alone, it plays
-// once, as soon as the key and the line it types are both in view. The page never uses a microphone.
-// The server renders the end frame with the mark; the mark also stays under Reduce Motion and
-// wherever WebGL 2 is missing, and changes state as the app's still glyphs do.
+// Hero island (redesign-website D4, D19, D20): the instrument. A visitor holds right Option anywhere on
+// the page while the hero is in view, or holds the button with a pointer, a finger, Space or Return. The
+// hourglass fills with a scripted voice while it is held; letting go strikes what cleanup takes out,
+// types the clean sentence in one piece and stamps its hallmark. Left alone, it plays once, as soon as
+// the hourglass and the typed line are both in view. The page never uses a microphone. The server
+// renders the end frame; under Reduce Motion the mark changes between the app's stills instead.
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { WRITING, mountHourglass, type Hourglass } from './lib/hourglass';
 import { DELAY, Hallmark } from './lib/marks';
-import { mountRibbon, type Ribbon } from './lib/ribbon';
+import { LINES, loudness, schedule, spokenFor } from './lib/voice';
 
-const LINES = ['Lunch at noon works for me.', 'Push the review to Friday.', 'Send Siobhan the signed copy.'];
-const SCRIPTED = 2300; // ms the key is held when nobody holds it
-const TAP = 450; // a shorter press is a tap, which plays the scripted hold
+const TAP = 450; // a shorter press is a tap, which plays the whole sentence
+const LONGEST = 20_000; // a key-up that never came
 
 type Phase = 'ready' | 'listening' | 'writing' | 'typed';
 const STATE: Record<Phase, string> = { ready: 'Ready', listening: 'Listening', writing: 'Writing', typed: 'Typed' };
+const WORDS = LINES.map(schedule);
 
 interface Keys {
   down: () => void;
@@ -22,27 +23,38 @@ interface Keys {
   tap: () => void;
 }
 
+/** No browser reports Fn (redesign-website D20), and only a Mac has an Option key. */
+const isMac = () => /Mac/.test(navigator.platform) && navigator.maxTouchPoints === 0;
+const isTalkKey = (e: KeyboardEvent) => e.code === 'AltRight' || e.key === 'Fn';
+const isTyping = (el: EventTarget | null) =>
+  el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
 export default function Hero() {
+  const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const key = useRef<HTMLButtonElement>(null);
+  const gold = useRef<HTMLImageElement>(null);
   const typed = useRef<HTMLDivElement>(null);
   const timer = useRef<HTMLSpanElement>(null);
   const keys = useRef<Keys>(null);
-  const [live, setLive] = useState(false);
+  const [input, setInput] = useState<'none' | 'key' | 'press'>('none'); // none until the page is live
   const [drawn, setDrawn] = useState(false);
   const [armed, setArmed] = useState(false); // has been played, so a typed line may stamp its hallmark
   const [phase, setPhase] = useState<Phase>('typed');
   const [line, setLine] = useState(0);
-  const [said, setSaid] = useState('');
+  const [heard, setHeard] = useState(Infinity); // how many words have been said so far
+  const [status, setStatus] = useState('');
 
-  useEffect(() => setLive(true), []);
+  useEffect(() => setInput(isMac() ? 'key' : 'press'), []);
 
   useEffect(() => {
+    const box = stage.current;
     const surface = canvas.current;
-    if (!surface || !key.current || !typed.current || !live) return;
+    const art = gold.current;
+    if (!box || !surface || !art || !typed.current) return;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let ribbon: Ribbon | null = null;
+    let glass: Hourglass | null = null;
     let pressedAt = 0; // 0 while the key is up
+    let talkKey = ''; // the keyboard key that holds it, when one does
     let untouched = true;
     let next = 0;
     let clock = 0;
@@ -51,20 +63,18 @@ export default function Hero() {
     const calm = () => {
       waits.splice(0).forEach(window.clearTimeout);
       window.clearInterval(clock);
+      pressedAt = 0;
+      talkKey = '';
     };
 
     const mount = () => {
-      if (motion.matches || ribbon) return;
-      const center = () => {
-        const k = key.current?.getBoundingClientRect();
-        return k ? k.left + Math.min(k.width / 2, 36) : 0;
-      };
-      ribbon = mountRibbon(surface, center);
-      setDrawn(ribbon !== null);
+      if (motion.matches || glass) return;
+      glass = mountHourglass(surface, Array.from(box.querySelectorAll<HTMLElement>('.stone')), art);
+      setDrawn(glass !== null);
     };
     const unmount = () => {
-      ribbon?.dispose();
-      ribbon = null;
+      glass?.dispose();
+      glass = null;
       setDrawn(false);
     };
 
@@ -73,50 +83,57 @@ export default function Hero() {
     };
     const press = () => {
       calm();
+      const words = WORDS[next % WORDS.length];
       pressedAt = performance.now();
       setArmed(true);
-      setLine(next % LINES.length);
+      setLine(next % WORDS.length);
+      setHeard(motion.matches ? Infinity : 0);
       setPhase('listening');
-      ribbon?.press();
+      glass?.press((ms) => loudness(words, ms));
+      if (!motion.matches) words.forEach((w, i) => wait(w.at, () => setHeard(i + 1)));
       const show = () => read((performance.now() - pressedAt) / 1000);
       show();
       clock = window.setInterval(show, 100);
+      wait(LONGEST, release);
     };
     const release = () => {
       if (!pressedAt) return;
       calm();
-      pressedAt = 0;
-      ribbon?.release();
+      glass?.release();
+      setHeard(Infinity);
       setPhase('writing');
-      const text = LINES[next++ % LINES.length];
+      const text = LINES[next++ % LINES.length].typed;
       const announce = !untouched;
       // Push-to-talk: nothing is typed until release.
-      wait(DELAY, () => {
+      wait(glass ? WRITING : DELAY, () => {
         setPhase('typed');
-        if (announce) setSaid(`Typed: ${text}`);
+        if (announce) setStatus(`Typed: ${text}`);
       });
     };
+    /** Stops at once, with the last sentence on the page: a lost hold, or a page nobody sees. */
     const finish = () => {
       calm();
-      pressedAt = 0;
-      ribbon?.release();
+      glass?.still(true);
+      setHeard(Infinity);
       setPhase('typed');
     };
     const script = () => {
       press();
-      wait(SCRIPTED, release);
+      wait(spokenFor(WORDS[next % WORDS.length]) + 200, release);
+    };
+    const up = () => {
+      if (!pressedAt) return;
+      const held = performance.now() - pressedAt;
+      if (held >= TAP) return release();
+      talkKey = '';
+      wait(spokenFor(WORDS[next % WORDS.length]) + 200 - held, release);
     };
     keys.current = {
       down: () => {
         untouched = false;
         press();
       },
-      up: () => {
-        if (!pressedAt) return;
-        const held = performance.now() - pressedAt;
-        if (held < TAP) wait(SCRIPTED - held, release);
-        else release();
-      },
+      up,
       tap: () => {
         untouched = false;
         script();
@@ -124,81 +141,106 @@ export default function Hero() {
     };
 
     mount();
-    const onHidden = () => document.hidden && finish();
-    const onMotion = () => {
-      if (motion.matches) {
-        finish();
-        unmount();
-      } else mount();
-    };
-    document.addEventListener('visibilitychange', onHidden);
-    motion.addEventListener('change', onMotion);
 
-    const onLost = (e: Event) => {
-      e.preventDefault(); // asks the browser to restore it
-      unmount();
+    // The talk key works anywhere on the page while the hourglass is in view. Nothing is ever prevented:
+    // another key with it is a shortcut or a special character, so the demo lets go.
+    let seen = false;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (talkKey && e.code !== talkKey) return finish();
+      if (!isTalkKey(e) || e.repeat || !seen || e.metaKey || e.ctrlKey || e.shiftKey || isTyping(e.target)) return;
+      keys.current?.down();
+      talkKey = e.code;
     };
-    surface.addEventListener('webglcontextlost', onLost);
-    surface.addEventListener('webglcontextrestored', mount);
+    const onKeyUp = (e: KeyboardEvent) => talkKey && e.code === talkKey && up();
+    const onPointer = (e: PointerEvent) => talkKey === 'AltRight' && !e.altKey && up();
+    const onLeave = () => pressedAt && finish();
+    const onHidden = () => document.hidden && finish();
+    if (isMac()) {
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('pointermove', onPointer, { passive: true });
+    }
+    window.addEventListener('blur', onLeave);
+    document.addEventListener('visibilitychange', onHidden);
+
+    const onMotion = () => {
+      finish();
+      if (motion.matches) unmount();
+      else mount();
+    };
+    motion.addEventListener('change', onMotion);
     const onPrint = () => flushSync(finish);
     window.addEventListener('beforeprint', onPrint);
 
-    // Untouched, it plays once, when the key and the typed line are both wholly in view; unless the
-    // page was already being read when the island arrived.
+    // Untouched, it plays once, when the hourglass and the typed line are both in view; unless the page
+    // was already being read when the island arrived.
+    const opening = !motion.matches && performance.now() < 2500;
+    if (opening) {
+      setPhase('ready');
+      setHeard(0);
+      (glass as Hourglass | null)?.still(false);
+      read(0);
+    }
     const inView = new Set<Element>();
+    let waiting = opening;
     const watch = new IntersectionObserver(
       (entries) => {
-        for (const e of entries) e.isIntersecting ? inView.add(e.target) : inView.delete(e.target);
-        if (!untouched) watch.disconnect();
-        else if (inView.size === 2) {
-          watch.disconnect();
-          const fonts = Promise.race([document.fonts.ready, new Promise((r) => window.setTimeout(r, 600))]);
-          void fonts.then(() => wait(700, () => untouched && script()));
-        }
+        for (const e of entries) e.intersectionRatio >= 0.6 ? inView.add(e.target) : inView.delete(e.target);
+        seen = inView.has(box);
+        if (!seen && pressedAt) finish();
+        if (!waiting || inView.size < 2) return;
+        waiting = false;
+        const fonts = Promise.race([document.fonts.ready, new Promise((r) => window.setTimeout(r, 600))]);
+        void fonts.then(() => wait(700, () => untouched && script()));
       },
-      { threshold: 0.99 },
+      { threshold: [0, 0.6] },
     );
-    if (!motion.matches && performance.now() < 2000) {
-      setPhase('ready');
-      read(0);
-      watch.observe(key.current);
-      watch.observe(typed.current);
-    }
+    watch.observe(box);
+    watch.observe(typed.current);
     return () => {
       calm();
       unmount();
       watch.disconnect();
-      surface.removeEventListener('webglcontextlost', onLost);
-      surface.removeEventListener('webglcontextrestored', mount);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointermove', onPointer);
+      window.removeEventListener('blur', onLeave);
       window.removeEventListener('beforeprint', onPrint);
       document.removeEventListener('visibilitychange', onHidden);
       motion.removeEventListener('change', onMotion);
     };
-  }, [live]);
+  }, []);
 
+  const label =
+    phase === 'listening' ? 'Let go to type' : { none: 'Hold Fn to talk', key: 'Hold right Option', press: 'Press and hold' }[input];
   const face = (
     <>
-      <span className="fn" aria-hidden="true">
-        fn
-      </span>
-      <span className="hold-label">{live ? 'Press and hold' : 'Hold Fn to talk'}</span>
+      {input !== 'press' && (
+        <span className="fn" aria-hidden="true">
+          {input === 'key' ? '⌥' : 'fn'}
+        </span>
+      )}
+      <span className="hold-label">{label}</span>
     </>
   );
   return (
-    <div className={`hero-demo${drawn ? ' has-ribbon' : ''}${armed ? ' is-armed' : ''}`} data-demo="hero" data-phase={phase}>
-      <div className="ribbon" aria-hidden="true">
-        <span className="hero-mark">
-          <i className="mark-rest" />
-          <img className="mark-gold" src="/brand/halo-mark-thick.svg" alt="" width="320" height="320" />
-        </span>
-        <canvas ref={canvas} />
+    <div className={`hero-demo${drawn ? ' is-drawn' : ''}${armed ? ' is-armed' : ''}`} data-demo="hero" data-phase={phase}>
+      <div className="vessel" aria-hidden="true">
+        <div className="vessel-box" ref={stage}>
+          <img className="stone" src="/brand/halo-mark-thick.svg" alt="" width="1024" height="1024" />
+          <img className="stone stone-upright" src="/brand/halo-mark-thick.svg" alt="" width="1024" height="1024" />
+          <img className="gold" ref={gold} src="/brand/halo-mark-thick.svg" alt="" width="1024" height="1024" />
+          <canvas ref={canvas} />
+        </div>
       </div>
-      <div className="frame deck">
-        {live ? (
+      <div className="deck">
+        {input === 'none' ? (
+          <span className="hold">{face}</span>
+        ) : (
           <button
-            ref={key}
             className="hold"
             type="button"
+            aria-label={input === 'key' ? 'Hold right Option, or press and hold here' : 'Press and hold'}
             aria-describedby="hold-note"
             onPointerDown={(e) => {
               if (e.button !== 0) return;
@@ -223,14 +265,28 @@ export default function Hero() {
           >
             {face}
           </button>
-        ) : (
-          <span className="hold">{face}</span>
         )}
         <div className="typed-line" ref={typed}>
+          <p className="said">
+            <span className="lane">You say</span>{' '}
+            <span className="spoken">
+              {WORDS[line].map((w, i) => {
+                const Tag = w.cut ? 'del' : 'span';
+                return (
+                  <Tag key={`${line}-${i}`} className={i < heard ? undefined : 'unsaid'}>
+                    {w.text}{' '}
+                  </Tag>
+                );
+              })}
+            </span>
+          </p>
           <p className="typed-text">
-            <span className="caret c0" aria-hidden="true" />
-            <span className="typed-words">{LINES[line]}</span>
-            <span className="caret c1" aria-hidden="true" />
+            <span className="lane">Halo types</span>{' '}
+            <span className="typed-cell">
+              {phase !== 'typed' && <span className="caret" aria-hidden="true" />}
+              <span className="typed-words">{LINES[line].typed}</span>
+              {phase === 'typed' && <span className="caret" aria-hidden="true" />}
+            </span>
           </p>
           <p className="hallmark-slot">
             <Hallmark text="on this Mac · Parakeet" />
@@ -239,14 +295,15 @@ export default function Hero() {
         <p className="readouts" aria-hidden="true">
           <span className="state">{STATE[phase]}</span>
           <span className="timer" ref={timer}>
-            00:02.3
+            00:03.9
           </span>
         </p>
         <p className="hold-note" id="hold-note">
+          {input === 'key' && 'Or press and hold the button. In Halo the key is Fn or right Option; a web page can’t see Fn. '}
           A scripted demo. This page never uses your microphone.
         </p>
         <p className="vh" role="status">
-          {said}
+          {status}
         </p>
       </div>
     </div>

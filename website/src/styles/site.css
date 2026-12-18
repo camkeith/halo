@@ -855,50 +855,56 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
   .site-nav.lydite .button::after { background: var(--rule); }
 }
 
-/* The stage */
-.hero { display: flex; flex-direction: column; min-height: min(calc(100svh - var(--nav-h)), 900px); padding-block: clamp(32px, 6svh, 72px) var(--space-3xl); background: linear-gradient(var(--icon-ground-deep), var(--ground)); overflow: clip; }
-.hero-head { display: grid; gap: var(--space-2xl) var(--gutter); align-items: end; }
-.hero h1 { font-size: clamp(52px, 9.4vw, 136px); line-height: 0.94; letter-spacing: -0.03em; }
+/* The stage: words on the left, the vessel on the right, the instrument row under both. On a wide screen
+   the island lies over the whole grid and shares its tracks, so the words keep their own clicks. */
+.hero { padding-block: clamp(28px, 4.5svh, 56px) var(--space-3xl); background: linear-gradient(var(--icon-ground-deep), var(--ground)); overflow: clip; }
+.hero-grid { display: grid; gap: var(--space-lg) var(--gutter); }
+.hero-demo { display: grid; gap: inherit; }
+.hero h1 { font-size: clamp(52px, 9.1vw, 132px); line-height: 0.94; letter-spacing: -0.03em; }
 .hero h1 span { display: block; }
-.hero-copy { display: grid; gap: var(--space-lg); justify-items: start; }
 .hero .lede { color: var(--ink); }
+.hero-act { display: grid; gap: var(--space-lg); justify-items: start; }
 .support { max-width: 44ch; font: 400 var(--type-body-size) / 20px var(--font-ui); color: var(--ink-2); }
 .support .availability { color: var(--ink); }
 .support .sha { display: block; font: var(--f-meta); overflow-wrap: anywhere; }
 .quiet { display: inline-block; margin-block: -12px; padding-block: 12px; font: 400 15px / 20px var(--font-ui); color: var(--ink); }
-.hero-copy .button, .closing .button { height: 44px; padding: 0 18px; font-size: 16px; }
-@media (min-width: 960px) {
-  .hero-head { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-  .hero h1 { grid-column: 1 / span 8; }
-  .hero-copy { grid-column: 9 / span 4; }
-}
-.hero-demo { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-/* The margin keeps the band under the headline's descenders; ribbon.ts keeps it inside its box. */
-.ribbon { position: relative; flex: 1; min-height: clamp(200px, 32svh, 380px); margin-top: clamp(24px, 2.4vw, 40px); }
-.ribbon canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity var(--dur-draw-on) var(--ease-out); }
-.has-ribbon .ribbon canvas { opacity: 1; }
-/* Without the ribbon the mark holds the state, as the app's still glyphs do: ink-3 at rest, gold
-   while listening, and gold in the lower lobe once the line is typed. */
-.hero-mark { position: absolute; inset: 0; margin: auto; height: min(100%, 300px); aspect-ratio: 1; transition: opacity var(--dur-quick) var(--ease-out); }
-.hero-mark > * { position: absolute; inset: 0; width: 100%; height: 100%; }
-.mark-rest { background: var(--ink-3); -webkit-mask: url("/brand/halo-mark-thick.svg") center / contain no-repeat; mask: url("/brand/halo-mark-thick.svg") center / contain no-repeat; }
-.mark-gold { opacity: 0; transition: opacity var(--dur-reduce-motion-fade) linear; }
-[data-phase="listening"] .mark-gold { opacity: 1; }
-[data-phase="typed"] .mark-gold { opacity: 1; clip-path: inset(50% 0 0 0); }
-.has-ribbon .hero-mark { opacity: 0; }
+.hero-act .button, .closing .button { height: 44px; padding: 0 18px; font-size: 16px; }
 
-/* The deck: the key, the line it types, and the readouts. */
-.deck { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-sm) var(--space-2xl); align-items: center; padding-top: var(--space-xl); border-top: 1px solid var(--rule); }
-.hold { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 14px; height: 64px; padding: 0 22px 0 10px; border-radius: var(--radius-xl); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink); font: 500 16px / 20px var(--font-ui); white-space: nowrap; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* The vessel: the thick mark in stone, and the gold that lib/hourglass.ts pours into it. The brand file
+   keeps 112 of 1024 clear above and below the ribbon, so the box is taller than the cell by that much. */
+.vessel { position: relative; height: clamp(230px, 56vw, 400px); }
+.vessel-box { position: absolute; left: 50%; top: 50%; height: 128%; aspect-ratio: 1; transform: translate(-50%, -50%); }
+.vessel-box > * { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; }
+.stone { filter: grayscale(1) brightness(0.42); will-change: transform; }
+.stone-upright { opacity: 0; }
+/* Until the canvas draws, and under Reduce Motion, the gold is the app's still for each state: the
+   level at rest while listening, the whole mark while writing, the lower lobe once typed. */
+.gold { opacity: 0; transition: opacity var(--dur-reduce-motion-fade) linear; }
+[data-phase="listening"] .gold { opacity: 1; clip-path: inset(40.6% 0 0 0); }
+[data-phase="writing"] .gold { opacity: 1; }
+[data-phase="typed"] .gold { opacity: 1; clip-path: inset(50% 0 0 0); }
+.vessel canvas, .is-drawn .gold { opacity: 0; }
+.is-drawn .vessel canvas { opacity: 1; }
+
+/* The deck: the key, what is said, what is typed, and the readouts. */
+.deck { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-sm) var(--space-3xl); align-items: center; padding-top: var(--space-xl); border-top: 1px solid var(--rule); }
+.hold { position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 14px; height: 64px; padding: 0 22px 0 10px; border-radius: var(--radius-xl); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink); font: 500 16px / 20px var(--font-ui); white-space: nowrap; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .hold::before { content: ""; position: absolute; inset: 1px; z-index: -1; border-radius: 11px; background: var(--rule); opacity: 0; transition: opacity var(--dur-stamp) var(--ease-out); }
+.hold-label { min-width: 138px; text-align: left; }
 .hold .fn { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-lg); background: var(--ground); box-shadow: inset 0 0 0 1px var(--border); font: 500 15px / 1 var(--font-ui); color: var(--ink-2); transition: transform var(--dur-stamp) var(--ease-out); }
 [data-phase="listening"] .hold::before { opacity: 1; }
 [data-phase="listening"] .fn { transform: translateY(2px); }
-.typed-line { display: grid; gap: var(--space-xs); min-height: 60px; align-content: center; }
-.typed-text { position: relative; font: 400 clamp(18px, 2vw, 26px) / 1.3 var(--font-ui); color: var(--ink); }
-.typed-text .c0 { position: absolute; left: 0; top: 0.1em; margin: 0; opacity: 0; }
-.hero-demo:not([data-phase="typed"]) :is(.typed-words, .c1, .hallmark) { opacity: 0; }
-.hero-demo:not([data-phase="typed"]) .c0 { opacity: 1; }
+.hold-label:only-child { margin-left: 12px; text-align: center; }
+.typed-line { --lane: 88px; display: grid; gap: var(--space-xs); align-content: center; }
+:is(.hero .said, .typed-text) { display: grid; grid-template-columns: var(--lane) minmax(0, 1fr); align-items: baseline; padding: 0; }
+.lane { font: var(--f-meta); color: var(--ink-2); }
+.hero .said { font: 400 16px / 24px var(--font-ui); color: var(--ink-2); }
+.spoken > * { transition: opacity var(--dur-stamp) linear; text-decoration: none; }
+.spoken > .unsaid { opacity: 0; transition: none; }
+:is([data-phase="writing"], [data-phase="typed"]) .spoken del { text-decoration: line-through; }
+.typed-text { font: 400 clamp(19px, 2vw, 27px) / 1.3 var(--font-ui); color: var(--ink); }
+.hero .hallmark-slot { padding-left: var(--lane); }
+.hero-demo:not([data-phase="typed"]) :is(.typed-words, .hallmark) { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .hero-demo.is-armed[data-phase="typed"] .hallmark { animation: stamp var(--dur-stamp) var(--ease-out) var(--dur-quick) both; }
 }
@@ -907,20 +913,37 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
 .readouts .state { color: var(--ink); }
 .readouts .timer { font-size: 22px; line-height: 28px; }
 .hold-note { grid-column: 1 / -1; font: 400 var(--type-body-size) / 18px var(--font-ui); color: var(--ink-2); }
-@media (max-width: 719px) {
-  .deck { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-md); }
-  .typed-line { grid-column: 1 / -1; grid-row: 1; min-height: 52px; }
+@media (min-width: 960px) {
+  .hero-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto auto 1fr auto; min-height: min(calc(100svh - var(--nav-h) - 2 * clamp(28px, 4.5svh, 56px)), 800px); }
+  .hero :is(h1, .lede, .hero-act) { grid-column: 1 / span 7; }
+  .hero .lede { max-width: 34ch; margin-top: var(--space-md); font-size: 20px; line-height: 29px; }
+  .hero h1 { margin-top: clamp(0px, 3svh, 32px); }
+  .hero-act { align-content: start; }
+  .hero-demo { grid-area: 1 / 1 / -1 / -1; grid-template: subgrid / subgrid; pointer-events: none; }
+  .hero-demo > * { pointer-events: auto; }
+  .hero :is(h1, .lede, .hero-act) { position: relative; z-index: 1; }
+  .hero h1 { grid-row: 1; }
+  .hero .lede { grid-row: 2; }
+  .hero .hero-act { grid-row: 3; }
+  .vessel { grid-column: 8 / span 5; grid-row: 1 / span 3; height: auto; min-height: 440px; }
+  .deck { grid-area: 4 / 1 / auto / -1; }
 }
-/* On a narrow screen the deck comes straight after the button, so the key and the line it types are
-   in the first screen; the ribbon and how to follow the release come after them. */
+/* On a narrow screen the vessel and the deck come before the button, so a thumb on the key has the gold
+   and both sentences in view above it. The bar above already holds the same button. */
 @media (max-width: 959px) {
-  .hero { padding-block: 28px var(--space-4xl); padding-inline: var(--margin); gap: var(--space-lg); min-height: 0; }
-  .hero :is(.hero-head, .hero-copy) { display: contents; }
-  .hero .button { align-self: start; }
-  .hero-demo { flex: none; margin-inline: calc(-1 * var(--margin)); }
-  .hero .deck { order: -1; margin-top: var(--space-sm); padding-top: var(--space-lg); }
-  .hero .ribbon { flex: none; height: clamp(200px, 40vw, 320px); margin-top: var(--space-xl); }
-  .hero :is(.support-how, .see-how) { order: 1; }
+  .deck { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-md); padding-top: var(--space-lg); }
+  .typed-line { grid-column: 1 / -1; grid-row: 1; }
+  .hero-act { order: 1; margin-top: var(--space-md); }
+}
+@media (max-width: 599px) {
+  .hero { padding-top: 20px; }
+  .hero-grid { row-gap: var(--space-md); }
+  .hero .lede { font-size: 16px; line-height: 24px; }
+  .vessel { height: 186px; }
+  .typed-line { --lane: 78px; }
+  .hero .said { font-size: 15px; line-height: 21px; }
+  .typed-text { font-size: 18px; line-height: 23px; }
+  .typed-line { min-height: 116px; align-content: start; } /* two lines each, so nothing below moves */
 }
 
 /* Proof strip */
@@ -1170,20 +1193,21 @@ button.ts::before { content: ""; position: absolute; left: 50%; top: 50%; width:
 .closing h2 { font-size: clamp(44px, 7.4vw, 104px); line-height: 0.96; letter-spacing: -0.028em; }
 .closing .support { margin-top: var(--space-lg); }
 .support + .support-how { margin-top: var(--space-sm); }
+/* The hero's own grid spaces these. */
 .hero .support + .support-how { margin-top: calc(-1 * var(--space-sm)); }
 @media (min-width: 960px) { .closing-row { grid-template-columns: repeat(12, minmax(0, 1fr)); } .closing h2 { grid-column: 1 / span 8; } .closing-row > div { grid-column: 9 / span 4; } }
 
-/* Paper is always light (tokens.css keeps the dark values and .lydite to the screen), the mark stands in for the ribbon, and answers are printed open where the browser can. */
+/* Paper is always light (tokens.css keeps the dark values and .lydite to the screen), the mark is drawn by its image, and answers are printed open where the browser can. */
 @media print {
   :root { color-scheme: light; }
   h2, h3, .section-head { break-after: avoid; }
   .hero-demo .hallmark { animation: none !important; }
   .leaves-cols { display: block; } /* a table in a grid overlaps what follows it when a page breaks inside */
   .goes { margin-top: var(--space-3xl); }
-  .site-nav, .ribbon canvas, .replay, .see-how, .dict-bar, .journal .toast { display: none; }
-  .has-ribbon .hero-mark { opacity: 1; }
+  .site-nav, .vessel canvas, .replay, .see-how, .dict-bar, .journal .toast { display: none; }
+  .is-drawn .gold { opacity: 1; }
   .hero, .closing { background: none; }
-  .hero { min-height: 0; }
+  .hero-grid { min-height: 0; }
   .band { padding-block: var(--space-3xl); }
   .dict-scene.is-scene .dict-sticky { position: static; height: auto; padding-top: 0; }
   .dict-scene.is-scene .step { min-height: 0; padding-block: var(--space-md); }

@@ -47,9 +47,9 @@ CHANNELS = {
 BADGE = "/badge/mac-app-store.svg"
 BADGE_MIN_HEIGHT = 40  # px on screen, Apple's App Store marketing guidelines
 # The features page's frame loop lives in one file (redesign-website D4).
-FRAME_LOOP_FILE = SRC / "islands" / "lib" / "ribbon.ts"
+FRAME_LOOP_FILE = SRC / "islands" / "lib" / "hourglass.ts"
 FRAME_LOOP = re.compile(r"requestAnimationFrame")
-# Nothing listens to scrolling, the ribbon included: an observer or a CSS timeline does that work.
+# Nothing listens to scrolling, the hero included: an observer or a CSS timeline does that work.
 SCROLL_LISTENER = re.compile(r"addEventListener\(\s*['\"`](?:scroll|wheel)|\bon(?:scroll|wheel)\w*\s*=", re.IGNORECASE)
 # A duration a visitor could read as a speed claim (rule 9, redesign-website D4).
 DURATION = re.compile(r"(?<![\w.:])\d+(?:\.\d+)?\s?(?:ms|s|milliseconds?)\b|(?<![\w.:])\d+\.\d+\s?seconds?\b")
@@ -476,7 +476,7 @@ def check_sources(identical: set[Path]) -> None:
                 fail(path, line_of(text, m.start()), f"network, cookie or storage API {m.group(0)}")
             for m in FRAME_LOOP.finditer(text):
                 if path != FRAME_LOOP_FILE:
-                    fail(path, line_of(text, m.start()), f"{m.group(0)} outside islands/lib/ribbon.ts")
+                    fail(path, line_of(text, m.start()), f"{m.group(0)} outside islands/lib/hourglass.ts")
             for m in SCROLL_LISTENER.finditer(text):
                 fail(path, line_of(text, m.start()), f"scroll listener {m.group(0)}")
             if path.suffix == ".tsx":

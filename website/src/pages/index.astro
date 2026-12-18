@@ -42,15 +42,15 @@ const planned = ['Meeting summaries and action items', 'Telling speakers apart o
 <Base title="Halo · Dictation that stays on your Mac" page="index" stage>
   <main>
     <section class="hero lydite" aria-labelledby="hero-title">
-      <div class="frame hero-head">
+      <div class="frame hero-grid">
         <h1 id="hero-title">Say it. <span>It’s typed.</span></h1>
-        <div class="hero-copy">
-          <p class="lede">Hold a key and talk. Halo types clean text into the app you’re using, and your voice never leaves your Mac.</p>
+        <p class="lede">Hold a key and talk. Halo types clean text into the app you’re using, and your voice never leaves your Mac.</p>
+        <div class="hero-act">
           <Download details badge />
           <p class="see-how"><Link class="quiet" href="#dictation">See how it works</Link></p>
         </div>
+        <Hero client:visible={early} />
       </div>
-      <Hero client:visible={early} />
     </section>
 
     <ProofStrip />
