@@ -519,14 +519,18 @@ enum ChangeJournal {
             return try GraphNamedViewJournal.undo(db, set: changeSetID, stamp: createdAt)
         }
         let relationship = objects?.contains { $0.kind == GraphRelationshipJournal.objectKind } == true
+        let inbox = objects?.contains { $0.kind == GraphInboxJournal.objectKind } == true
         let alias = objects?.contains { $0.kind == GraphAliasJournal.objectKind } == true
-        if alias || relationship || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true {
+        if inbox || alias || relationship
+            || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true
+        {
             guard
                 let stamp = graphCreatedAt
                     ?? StoreTime.date(from: createdAt).map({
                         StoreTime.retrievalStamp(from: $0)
                     })
             else { throw StoreError.invalidJournal }
+            if inbox { return try GraphInboxJournal.undo(db, set: changeSetID, stamp: stamp) }
             if alias { return try GraphAliasJournal.undo(db, set: changeSetID, stamp: stamp) }
             if relationship { return try GraphRelationshipJournal.undo(db, set: changeSetID, stamp: stamp) }
             return try GraphIdentityJournal.undo(db, set: changeSetID, stamp: stamp)

@@ -26,6 +26,12 @@ extension LocalStore {
     public func snapshotGraphNoteMentions(
         id: String, mayProceed: @escaping @Sendable () -> Bool = { true }
     ) async throws -> GraphNoteMentionSnapshot? {
+        try await graphNoteSnapshot(id: id, includeTies: false, mayProceed: mayProceed)
+    }
+
+    func graphNoteSnapshot(id: String, includeTies: Bool, mayProceed: @escaping @Sendable () -> Bool) async throws
+        -> GraphNoteMentionSnapshot?
+    {
         try Task.checkCancellation()
         guard mayProceed() else { throw CancellationError() }
         let generation = try await vaultExportGeneration()
@@ -39,7 +45,8 @@ extension LocalStore {
             let body = try SectionManifest.body(db, versionID: version)
             return GraphNoteMentionSnapshot(
                 noteID: id, versionID: version, body: body,
-                people: try GraphMentionValidation.people(db, mayProceed: mayProceed), generation: generation)
+                people: try GraphMentionValidation.people(db, includeTies: includeTies, mayProceed: mayProceed),
+                generation: generation)
         }
         try Task.checkCancellation()
         guard mayProceed() else { throw CancellationError() }
@@ -61,6 +68,7 @@ extension LocalStore {
             let count = snapshot.body.utf16.count
             let hashes = try GraphMentionValidation.hashes(
                 matches, text: snapshot.body, people: snapshot.people, check: check)
+            let groups = Dictionary(grouping: snapshot.people) { GraphResolver.nameKey($0.displayName) }
             try await exclusive {
                 let session = vaultExportSession
                 try check()
@@ -75,6 +83,20 @@ extension LocalStore {
                     for (match, hash) in zip(matches, hashes) {
                         try check()
                         let taint = try TaintRuns.maximum(in: match.range, count: count, runs: runs)
+                        // The indexer may return any one of the tied IDs for an overlapping span.
+                        // Only the complete roster determines whether this can be a link.
+                        guard let person = snapshot.people.first(where: { $0.id == match.personID }),
+                            let group = groups[GraphResolver.nameKey(person.displayName)]
+                        else { throw StoreError.invalidText }
+                        if group.count > 1 {
+                            if group.count <= 20 {
+                                try GraphInboxItem(
+                                    noteID: snapshot.noteID, versionID: snapshot.versionID, range: match.range,
+                                    candidates: group, stamp: row["created_at"]
+                                ).enqueue(db, stamp: row["created_at"], taint: taint)
+                            }
+                            continue
+                        }
                         try snapshot.insert(db, match: match, stamp: row["created_at"], hash: hash, taint: taint)
                     }
                     try check()
@@ -156,7 +178,8 @@ enum GraphMentionValidation {
         }
     }
 
-    static func people(_ db: Database, asOf instant: Date? = nil, mayProceed: () -> Bool) throws -> [GraphOwnerIdentity]
+    static func people(_ db: Database, asOf instant: Date? = nil, includeTies: Bool = false, mayProceed: () -> Bool)
+        throws -> [GraphOwnerIdentity]
     {
         let visible = try GraphIdentityJournal.visibleOwners(db, kind: .person, asOf: instant, mayProceed: mayProceed)
         var people: [GraphOwnerIdentity] = []
@@ -168,7 +191,7 @@ enum GraphMentionValidation {
             counts[name, default: 0] += 1
             people.append(person)
         }
-        return people.filter { counts[GraphResolver.nameKey($0.displayName)] == 1 }
+        return includeTies ? people : people.filter { counts[GraphResolver.nameKey($0.displayName)] == 1 }
     }
 
     static func hashes(

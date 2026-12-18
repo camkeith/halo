@@ -617,6 +617,7 @@ actor GraphStore {
 
 /// Exact global projections only. A local route must rerank at each instant.
 nonisolated struct GraphPlay: Sendable {
+    static let proofLimit = 125_000
     static let cadence: Duration = .milliseconds(120)
     let presentationID: UUID
     let window: DateInterval
@@ -723,7 +724,7 @@ extension GraphStore {
             invitations = []
         }
         var frames = [GraphSnapshot]()
-        var remaining = 125_000
+        var budget = GraphCalendarProjection.Budget()
         for instant in GraphPlay.instants(window: window, invitations: invitations) {
             let time = GraphTimeFilter.asOf(instant)
             var builder = GraphSnapshot.Builder()
@@ -733,8 +734,8 @@ extension GraphStore {
                 try check(request)
                 let page = try await store.graphViewProjection(scope: scope, time: time, after: cursor)
                 try check(request)
-                remaining -= page.rows.count
-                guard page.generation == generation, remaining >= 0 else { throw StoreError.conflict }
+                guard page.generation == generation else { throw StoreError.conflict }
+                try budget.consume(page.rows.count)
                 builder.append(page.rows)
                 cursor = page.next
             } while cursor != nil
@@ -744,10 +745,9 @@ extension GraphStore {
             if let calendarAccess {
                 let visible = invitations.filter { time.includes($0.evidenceTime) }
                 let recordings = try await GraphCalendarProjection.recordings(
-                    for: visible, store: store, access: calendarAccess, scope: scope, time: time, wait: wait)
-                remaining -= visible.reduce(0) { $0 + $1.event.inviteeNames.count }
-                remaining -= recordings.values.reduce(0) { $0 + $1.count }
-                guard remaining >= 0, calendarAccess.mayProceed() else { throw StoreError.conflict }
+                    for: visible, store: store, access: calendarAccess, scope: scope, time: time,
+                    budget: &budget, wait: wait)
+                guard calendarAccess.mayProceed() else { throw StoreError.conflict }
                 frame = try await frame.including(visible, recordings: recordings)
             }
             frames.append(frame)

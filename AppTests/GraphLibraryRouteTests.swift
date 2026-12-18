@@ -9,6 +9,30 @@ import Testing
 @testable import Halo
 
 @Suite(.serialized) @MainActor struct GraphLibraryRouteTests {
+    @Test func inboxEvidenceStaysInTheInboxAndRequiresItsOwner() {
+        let registry = LibrarySectionRegistry(
+            shipped: LibrarySectionRegistry.shipping.shipped.union([.inbox, .people]))
+        var state = LibraryWindowState(
+            registry: registry, destination: .section(.inbox), ownedSections: [.inbox, .people])
+        let route = LibraryRoute.graphInboxEvidence("current-review")
+        state.open(route)
+        state.open(.graphInboxEvidence("another-review"))
+        #expect(state.destination == .section(.inbox))
+        #expect(state.path == [route])
+        state.back()
+        #expect(state.path.isEmpty)
+        state.open(.graphIdentity("candidate"))
+        #expect(state.destination == .section(.people))
+        #expect(state.path == [.graphIdentity("candidate")])
+        state.open(route)
+        #expect(state.path == [.graphIdentity("candidate")])
+
+        var unowned = LibraryWindowState(registry: registry, destination: .section(.inbox))
+        unowned.open(route)
+        #expect(unowned.path.isEmpty)
+        #expect(!LibrarySectionRegistry.shipping.shipped.contains(.inbox))
+    }
+
     @Test func localGraphKeepsTheExactItemAndBackRestoresTheOrigin() {
         let registry = LibrarySectionRegistry(
             shipped: LibrarySectionRegistry.shipping.shipped.union([.graph, .people]))

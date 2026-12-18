@@ -13,6 +13,7 @@
     @testable import HaloData
 
     /// Opt in with TEST_RUNNER_HALO_GRAPH_WINDOW_PERF=diagnostic and TEST_RUNNER_HALO_GRAPH_GPU_TESTS=1.
+    /// Set the same window flag to persistedCold for one database-reopened Strata sample.
     /// Use an optimized Debug test host on an idle 120 Hz display, outside CI.
     @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["HALO_GRAPH_WINDOW_PERF"] != nil))
     struct GraphWindowPerformanceTests {
@@ -24,28 +25,42 @@
             let env = process.environment
             try #require(env["HALO_GRAPH_GPU_TESTS"] == "1" && env["CI"] == nil, "Local GPU runs only")
             try #require(
-                env["HALO_GRAPH_WINDOW_PERF"] == "diagnostic",
-                "Qualification unavailable. GraphCanvasScene.build always solves from scratch, without persisted cold positions."
+                ["diagnostic", "persistedCold"].contains(env["HALO_GRAPH_WINDOW_PERF"] ?? ""),
+                "Choose diagnostic or persistedCold"
             )
             try #require(
                 AXIsProcessTrusted(), "Accessibility access is required to operate the actual Graph time strip")
-            let device = try #require(MTLCreateSystemDefaultDevice())
             let fixture = try await LibraryTestStore()
             defer { fixture.remove() }
             let start = Date(timeIntervalSince1970: 1_767_225_600)
             let range = DateInterval(start: start, duration: 180 * 86_400)
             let digest = try await Self.seed(fixture.store, start: start)
+            let cold = env["HALO_GRAPH_WINDOW_PERF"] == "persistedCold"
+            try await exercise(fixture.store, range: range, digest: digest, prepare: cold, persisted: false)
+            if cold {
+                await fixture.store.close()
+                try await fixture.store.open()
+                try await exercise(fixture.store, range: range, digest: digest, prepare: false, persisted: true)
+            }
+        }
+
+        private func exercise(
+            _ store: LocalStore, range: DateInterval, digest: String, prepare: Bool, persisted: Bool
+        ) async throws {
+            let process = ProcessInfo.processInfo
+            let device = try #require(MTLCreateSystemDefaultDevice())
+            let start = range.start
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = .gmt
             let registry = LibrarySectionRegistry(
                 shipped: LibrarySectionRegistry.shipping.shipped.union([.notes, .graph]))
             let library = LibraryWindowModel(
-                store: fixture.store, registry: registry, defaults: LibraryTestStore.defaults())
+                store: store, registry: registry, defaults: LibraryTestStore.defaults())
             library.state.calendar = calendar
             library.state.lens.range = range
             await library.storeOpened()
             let controller = MainWindowController(
-                model: library, graphStore: fixture.store,
+                model: library, graphStore: store,
                 graphAdmission: GraphCanvasAdmission(gate: NotesWorkGate(), resources: Resources()))
             defer { withExtendedLifetime(controller) { controller.window.close() } }
             let window = controller.window
@@ -60,13 +75,29 @@
                 "graph-window diagnostic fixtureSHA256=\(digest) device=\(device.name) ram=\(process.physicalMemory) "
                     + "os=\(process.operatingSystemVersionString) thermal=\(process.thermalState.rawValue) "
                     + "lowPower=\(process.isLowPowerModeEnabled) scale=\(window.backingScaleFactor) hz=\(screen.maximumFramesPerSecond) "
-                    + "persistedCold=UNAVAILABLE qualification=NO")
+                    + "qualification=NO singleSample=true")
             let opened = CACurrentMediaTime()
             library.state.select(.section(.graph))
             let canvas = try await mounted(window, excluding: nil)
-            let initial = try #require(canvas.viewport?.measurement)
+            let initial = try #require(canvas.firstMeasurement)
+            try #require(initial.presented > opened && !initial.preview)
             try #require(initial.nodes == 20_000 && initial.edges == 50_000 && initial.labels > 0)
-            print("graph-window noPositionsFirstObservedMS=\((initial.presented - opened) * 1_000)")
+            let restored = try #require(
+                GraphSectionModel.measuredStrataRows(store: store, scope: initial.scope, checkpoint: false))
+            try #require(restored == (persisted ? 20_000 : 0))
+            let milliseconds = (initial.presented - opened) * 1_000
+            if persisted {
+                print("graph-window persistedColdMS=\(milliseconds) restored=\(restored) labels=\(initial.labels)")
+                return
+            }
+            print("graph-window noPositionsMS=\(milliseconds)")
+            if prepare {
+                try await waitUntil(timeout: .seconds(300)) {
+                    GraphSectionModel.measuredStrataRows(store: store, scope: initial.scope, checkpoint: true) == 20_000
+                }
+                print("graph-window checkpointRows=20000 scope=\(initial.scope)")
+                return
+            }
             let buttons = try #require(canvas.accessibilityChildren() as? [NSAccessibilityElement])
             let selected = try #require(buttons.first)
             try #require(selected.accessibilityPerformPress())

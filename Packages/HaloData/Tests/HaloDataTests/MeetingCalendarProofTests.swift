@@ -66,11 +66,11 @@ import Testing
             for row in rows {
                 let expected = calendar == work && row.event.original == original ? [id] : []
                 let ids = try await store.recordedMeetingIDs(
-                    generation: generation, occurrenceID: row.id, scope: scope
+                    generation: generation, occurrenceID: row.id, scope: scope, limit: 20
                 ) { true }
                 #expect(ids == expected)
                 let hidden = try await store.recordedMeetingIDs(
-                    generation: generation, occurrenceID: row.id, scope: excluded
+                    generation: generation, occurrenceID: row.id, scope: excluded, limit: 20
                 ) { true }
                 #expect(hidden.isEmpty)
             }
@@ -78,20 +78,24 @@ import Testing
         let published = try await store.calendarGraphOccurrences(generation: generation, scope: work)
         let occurrenceID = try #require(published.first { $0.event.original == original }?.id)
         await #expect(throws: CancellationError.self) {
-            try await store.recordedMeetingIDs(generation: generation, occurrenceID: occurrenceID, scope: scope) {
+            try await store.recordedMeetingIDs(
+                generation: generation, occurrenceID: occurrenceID, scope: scope, limit: 20
+            ) {
                 false
             }
         }
         _ = try await store.trashMeeting(id: id, at: now)
         let hidden = try await store.recordedMeetingIDs(
-            generation: generation, occurrenceID: occurrenceID, scope: scope
+            generation: generation, occurrenceID: occurrenceID, scope: scope, limit: 20
         ) {
             true
         }
         #expect(hidden.isEmpty)
         try await store.quarantineCalendarGraph(revision: grant.revision)
         await #expect(throws: StoreError.conflict) {
-            try await store.recordedMeetingIDs(generation: generation, occurrenceID: occurrenceID, scope: scope) {
+            try await store.recordedMeetingIDs(
+                generation: generation, occurrenceID: occurrenceID, scope: scope, limit: 20
+            ) {
                 true
             }
         }

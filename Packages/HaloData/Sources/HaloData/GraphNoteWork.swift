@@ -51,7 +51,7 @@ extension LocalStore {
             let session = vaultExportSession
             guard let work = try await read({ db in try GraphNoteWork.next(db) }) else { return .idle }
             guard session == vaultExportSession else { return .stale }
-            let onlyCurrent = try await snapshotGraphNoteMentions(id: work.id, mayProceed: mayProceed)
+            let onlyCurrent = try await graphNoteSnapshot(id: work.id, includeTies: true, mayProceed: mayProceed)
             guard session == vaultExportSession else { return .stale }
             guard let snapshot = onlyCurrent else {
                 try await finishGraphNoteWork(work, session: session, through: nil, mayProceed: mayProceed)

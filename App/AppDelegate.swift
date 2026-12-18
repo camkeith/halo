@@ -697,12 +697,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func vaultSourcesView() -> AnyView? {
         guard let imports = vaultImports else { return nil }
+        let sourcesVisible = libraryModel.state.registry.shipped.isSuperset(of: [.graph, .people])
         return AnyView(
             VaultSourcesView(
                 coordinator: imports, pick: { [weak self] in self?.importMarkdownNotes(nil) },
                 appleNotesHelp: { [weak self] in self?.showAppleNotesHelp() },
                 verifyRecovery: { [weak self] in await self?.verifyVaultRecovery() == true },
-                forget: { [weak self] in self?.forgetVaultSource($0) }, graphSources: vaultGraphSources))
+                forget: { [weak self] in self?.forgetVaultSource($0) },
+                graphSources: sourcesVisible ? vaultGraphSources : nil))
     }
 
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations

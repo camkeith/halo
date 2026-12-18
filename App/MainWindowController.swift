@@ -52,7 +52,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         if sources != nil { model.state.ownedSections.insert(.sources) }
         if graphStore != nil {
-            model.state.ownedSections.formUnion(model.state.registry.shipped.intersection([.people, .graph]))
+            model.state.ownedSections.formUnion(model.state.registry.shipped.intersection([.people, .graph, .inbox]))
         }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(

@@ -210,7 +210,13 @@
                 target.reset()
                 capture.samples = fixture.samples
                 if trial.underLoad { try await load.start(meter: meter) }
-                try await Task.sleep(for: .milliseconds(500))
+                let leadEnd = ContinuousClock.now + .milliseconds(500)
+                try await Task.sleep(until: leadEnd, clock: .continuous)
+                if trial.underLoad && mode.exportLeadIn != nil {
+                    try await load.waitForExportLoad(meter: meter, deadline: leadEnd + .seconds(30)) {
+                        target.trialRefusal()
+                    }
+                }
                 try await Self.hold(
                     keys, for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate)
                 ) {

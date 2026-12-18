@@ -43,6 +43,12 @@ import Testing
             return GraphInvitationProof(citation: citation, event: event)
         }
         let rows = [proof(1), proof(2), proof(3, account: "other"), proof(4, calendar: "other")]
+        var budget = GraphCalendarProjection.Budget(remaining: 4)
+        try budget.admit(rows[0])
+        try budget.admit(rows[1])
+        #expect(budget.remaining == 0)
+        #expect(throws: GraphCalendarProjection.Overflow.self) { try budget.admit(rows[2]) }
+        #expect(throws: GraphCalendarProjection.Overflow.self) { try budget.consume(1) }
         let snapshot = try await base.including(rows)
         #expect(snapshot.nodes.filter { $0.kind == .event }.count == 3)
         #expect(Set(snapshot.nodes.filter { $0.kind == .person }.map(\.id)).count == 8)

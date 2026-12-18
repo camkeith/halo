@@ -196,6 +196,8 @@ final class VaultGraphSources {
                     return
                 }
                 try await self.importContacts(revision, access: access, run: run)
+                try self.requireCurrent(run)
+                self.invalidateReadAccess(.contacts)
                 self.checkContactsPermission(changed: self.contacts.access() != access)
             }
             self.cleanRetired()
@@ -289,26 +291,19 @@ final class VaultGraphSources {
     private func importContacts(_ revision: UUID, access: VaultContactsAccess, run: VaultSourceRun) async throws {
         let admit = admission(run)
         let provider = contacts
-        let permit = try await guarded(run) {
-            try await store.beginContactsGraphRefresh(revision: revision, mayProceed: admit)
-        }
-        let names = try await guarded(run) {
-            try await provider.names {
+        let store = store
+        // Restart with fresh staging if the work gate interrupts enumeration after a committed page.
+        try await guarded(run) {
+            let permit = try await store.beginContactsGraphRefresh(revision: revision, mayProceed: admit)
+            let allowed: @Sendable () -> Bool = { admit() && provider.access() == access }
+            let count = try await provider.stageNames {
                 try permit.check()
                 guard provider.access() == access else { throw StoreError.conflict }
                 guard admit() else { throw WorkPaused() }
+            } stage: { batch, offset in
+                try await store.stageContactsGraph(batch, startingAt: offset, refresh: permit, mayProceed: allowed)
             }
-        }
-        for index in stride(from: 0, to: names.count, by: 32) {
-            let batch = Array(names[index..<min(index + 32, names.count)])
-            try await guarded(run) {
-                guard provider.access() == access else { throw StoreError.conflict }
-                try await store.stageContactsGraph(batch, startingAt: index, refresh: permit, mayProceed: admit)
-            }
-        }
-        try await guarded(run) {
-            guard provider.access() == access else { throw StoreError.conflict }
-            try await store.publishGraphSource(permit, completedContactCount: names.count, mayProceed: admit)
+            try await store.publishGraphSource(permit, completedContactCount: count, mayProceed: allowed)
         }
     }
 

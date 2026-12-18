@@ -60,6 +60,7 @@ public enum LibraryRoute: Hashable, Sendable {
     case localGraph(LocalGraphRoute)
     case localGraphCitation(LocalGraphCitation)
     case graphIdentity(String)
+    case graphInboxEvidence(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
@@ -72,6 +73,7 @@ public enum LibraryItemRef: Hashable, Sendable {
     case localGraph(LocalGraphRoute)
     case localGraphCitation(LocalGraphCitation)
     case graphIdentity(String)
+    case graphInboxEvidence(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
@@ -605,6 +607,11 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .graphIdentity = route, !ownedSections.contains(.people) { return }
+        if case .graphInboxEvidence = route,
+            destination != .section(.inbox) || !ownedSections.contains(.inbox) || !path.isEmpty
+        {
+            return
+        }
         if case .localGraph(let local) = route,
             !ownedSections.contains(.graph) || path.last != local.focus.origin
         {
@@ -619,7 +626,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             switch route {
             case .item(let kind, _): kind.section
             case .graphIdentity: .people
-            case .askChatList, .askCitation, .graphCitation, .localGraph, .localGraphCitation: nil
+            case .askChatList, .askCitation, .graphCitation, .localGraph, .localGraphCitation, .graphInboxEvidence: nil
             }
         if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {
             // The rail position the view recorded before opening survives the section change (D2).

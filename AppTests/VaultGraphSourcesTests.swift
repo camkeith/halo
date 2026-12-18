@@ -24,11 +24,34 @@ struct VaultGraphSourcesTests {
                         $0.access = .limited
                     }
                 },
-                names: { check in
-                    try check()
+                enumerate: { visit in
                     self.state.withLock { $0.reads += 1 }
-                    return Array(repeating: "Avery", count: 33)
+                    for _ in 0..<33 { try visit("Avery") }
                 })
+        }
+    }
+
+    @Test func enumerationWaitsForEachCommitAndStopsOnFailure() async throws {
+        let visited = Mutex(0)
+        let provider = VaultGraphContacts(
+            access: { .full }, request: {},
+            enumerate: { visit in
+                for index in 0..<100 {
+                    visited.withLock { $0 += 1 }
+                    try visit("Name \(index)")
+                }
+            })
+        do {
+            _ = try await provider.stageNames(
+                check: {},
+                stage: { batch, offset in
+                    #expect(batch == (offset..<(offset + 32)).map { "Name \($0)" })
+                    #expect(visited.withLock { $0 } == offset + 32)
+                    if offset == 32 { throw CancellationError() }
+                })
+            Issue.record("Expected the second write to stop enumeration")
+        } catch is CancellationError {
+            #expect(visited.withLock { $0 } == 64)
         }
     }
 
@@ -61,10 +84,14 @@ struct VaultGraphSourcesTests {
         #expect(sources.limitedContacts)
         #expect(fake.state.withLock { $0.requests == 1 && $0.reads == 0 })
 
+        let previous = try #require(sources.contactsReadAccess)
         sources.refresh(.contacts)
         try #require(await eventually { sources.phases[.contacts] == .available })
         #expect(fake.state.withLock { $0.requests == 1 && $0.reads == 1 })
         let access = try #require(sources.contactsReadAccess)
+        #expect(access.id != previous.id)
+        #expect(!previous.mayProceed())
+        #expect(!previous.authorized())
         let generation = try #require(
             try await library.store.graphContactsGeneration(revision: access.revision, mayProceed: access.mayProceed))
         let first = try await library.store.graphContactsPage(generation: generation, mayProceed: access.mayProceed)

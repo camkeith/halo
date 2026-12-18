@@ -446,6 +446,22 @@ final class GraphSectionModel {
     @ObservationIgnored private var writing = false
     @ObservationIgnored private var restored = Set<GraphCanvasScene.Layout>()
 
+    #if DEBUG
+        @ObservationIgnored private var measuredRestore: (UUID, Int)?
+        @ObservationIgnored private var measuredCheckpoint: (UUID, Int)?
+
+        static func measuredStrataRows(store: LocalStore, scope: UUID, checkpoint: Bool) -> Int? {
+            for route in routes.allObjects where route.store === store {
+                guard case .ready(let live) = route.phase, live.presentationID == scope,
+                    live.fenceID == store.graphPresentationFence.presentationID
+                else { continue }
+                let receipt = checkpoint ? route.measuredCheckpoint : route.measuredRestore
+                if receipt?.0 == scope { return receipt?.1 }
+            }
+            return nil
+        }
+    #endif
+
     private func waitForCheckpoint() async {
         for peer in peers where peer.writing { await peer.checkpoint?.value }
     }
@@ -495,6 +511,9 @@ final class GraphSectionModel {
             webPositions.merge(positions) { prior, _ in prior }
             webPins.merge(pins) { _, saved in saved }
         } else {
+            #if DEBUG
+                if selection == nil { measuredRestore = (content.presentationID, positions.count) }
+            #endif
             strataPositions.merge(positions) { prior, _ in prior }
             strataPins.merge(pins.mapValues { $0.x }) { _, saved in saved }
         }
@@ -527,6 +546,9 @@ final class GraphSectionModel {
             do {
                 try await Task.sleep(for: .milliseconds(350))
                 let web = scene.webPositions != nil
+                #if DEBUG
+                    var saved = 0
+                #endif
                 for start in stride(from: 0, to: scene.nodes.count, by: 64) {
                     guard current(), !peers.contains(where: { $0.foregroundReads > 0 || $0.pin != nil }) else {
                         return
@@ -551,6 +573,9 @@ final class GraphSectionModel {
                     defer { writing = false }
                     let next = try await store.checkpointGraphLayout(
                         web ? .web : .strata, positions: batch, access: access(content))
+                    #if DEBUG
+                        saved += batch.count
+                    #endif
                     for peer in peers {
                         guard case .ready(let live) = peer.phase, live.fenceID == content.fenceID,
                             (peer.layoutGeneration ?? live.snapshot.generation) == before
@@ -558,6 +583,9 @@ final class GraphSectionModel {
                         peer.layoutGeneration = next
                     }
                 }
+                #if DEBUG
+                    if !web && current() { measuredCheckpoint = (content.presentationID, saved) }
+                #endif
             } catch {
                 // Optional warm starts stop at the first cancellation or generation conflict.
             }
@@ -739,9 +767,10 @@ final class GraphSectionModel {
                     }
                     let invitations = try await GraphCalendarProjection.read(
                         store: store, access: access, time: request.time, wait: wait)
+                    var budget = GraphCalendarProjection.Budget()
                     let recordings = try await GraphCalendarProjection.recordings(
                         for: invitations, store: store, access: access, scope: sources.scope,
-                        time: request.time, wait: wait)
+                        time: request.time, budget: &budget, wait: wait)
                     snapshot = try await snapshot.including(invitations, recordings: recordings)
                 }
                 let nodes = await Self.sorted(snapshot.nodes)
@@ -769,6 +798,8 @@ final class GraphSectionModel {
                 return .ready(content)
             } catch StoreError.conflict {
                 continue
+            } catch is GraphCalendarProjection.Overflow {
+                return .invalidQuery(["Too many Calendar connections. Choose a shorter date range."])
             } catch GraphSourceScopeError.invalidQuery(let problems) {
                 return .invalidQuery(problems)
             } catch {

@@ -178,6 +178,8 @@ public struct MainWindowView: View {
             } else {
                 Ground()
             }
+        case .graphInboxEvidence(let id):
+            if let owned = ownerView(.graphInboxEvidence(id)) { owned } else { Ground() }
         case .graphIdentity(let id):
             if let owned = ownerView(.graphIdentity(id)) { owned } else { Ground() }
         case .localGraph(let local):
@@ -361,6 +363,8 @@ private struct LibraryDetailRoot: View {
             owned
         } else if let owned, state.section == .graph {
             owned
+        } else if let owned, state.section == .inbox {
+            owned.safeAreaInset(edge: .top, spacing: 0) { LensBar(state: $state) }
         } else if state.showsSearchResults {
             // Every section searches with the library's language and results, an owned one included (D9, D18). A
             // range or tags that narrow the results stay in view, with Clear, above them.

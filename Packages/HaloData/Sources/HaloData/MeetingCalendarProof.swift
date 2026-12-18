@@ -61,9 +61,15 @@ extension LocalStore {
 
     /// Only a published invitation can corroborate a recording. Never expose provider keys to the consumer.
     public func recordedMeetingIDs(
-        generation: UUID, occurrenceID: Int64, scope: GraphEvidenceScope, mayProceed: @Sendable () -> Bool
+        generation: UUID, occurrenceID: Int64, scope: GraphEvidenceScope, limit: Int,
+        mayProceed: @Sendable () -> Bool
     ) async throws -> [String] {
         try checkGraphWork(mayProceed)
+        let meetingIDs: String?
+        switch scope.meetings {
+        case .all: meetingIDs = nil
+        case .only(let ids): meetingIDs = String(decoding: try JSONEncoder().encode(ids.sorted()), as: UTF8.self)
+        }
         let ids = try await read { db in
             try checkGraphWork(mayProceed)
             try GraphImportSource.calendar.requireActive(db, generation: generation)
@@ -77,10 +83,10 @@ extension LocalStore {
                       AND p.calendar_id=o.calendar_id AND p.item_id=o.item_id AND p.original IS o.original
                     JOIN meeting m ON m.id=p.meeting_id
                     WHERE o.generation=? AND o.id=? AND m.trashed_at IS NULL AND m.state='done'
-                    ORDER BY m.id
-                    """, arguments: [generation.uuidString, occurrenceID]
+                      AND (? IS NULL OR m.id IN (SELECT value FROM json_each(?)))
+                    ORDER BY m.id LIMIT ?
+                    """, arguments: [generation.uuidString, occurrenceID, meetingIDs, meetingIDs, max(0, limit)]
             )
-            .filter { scope.meetings.contains($0) }
         }
         try checkGraphWork(mayProceed)
         return ids

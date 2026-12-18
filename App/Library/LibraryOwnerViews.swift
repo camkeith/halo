@@ -73,6 +73,12 @@ enum LibraryOwnerViews {
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
                         admission: graphAdmission, local: local, calendarSource: calendarSource)
                 }
+            case .section(.inbox), .graphInboxEvidence:
+                guard let graphStore, let library, library.state.ownedSections.contains(.inbox) else { return nil }
+                let evidenceID: String? = if case .graphInboxEvidence(let id) = ref { id } else { nil }
+                return protected(graphStore, ref: ref) {
+                    GraphInboxView(store: graphStore, library: library, evidenceID: evidenceID)
+                }
             case .section(.people):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return protected(graphStore, ref: ref) {

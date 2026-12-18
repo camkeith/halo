@@ -53,9 +53,24 @@ nonisolated final class EventKitBackend: CalendarGraphBackend, @unchecked Sendab
         try check()
         let predicate = store.predicateForEvents(withStart: interval.start, end: interval.end, calendars: calendars)
         try check()
-        let events = store.events(matching: predicate)
-        guard events.count <= CalendarStore.graphRecordLimit else { throw CalendarGraphPageTooLarge() }
-        return events.map(EventKitGraphRecord.init)
+        var records = [any CalendarGraphRecord]()
+        var failure: Error?
+        // EventKit enumerates synchronously. Stop on the first excess event so the caller can split the interval.
+        withoutActuallyEscaping(check) { check in
+            store.enumerateEvents(matching: predicate) { event, stop in
+                do {
+                    try check()
+                    guard records.count < CalendarStore.graphRecordLimit else { throw CalendarGraphPageTooLarge() }
+                    records.append(EventKitGraphRecord(event))
+                } catch {
+                    failure = error
+                    stop.pointee = true
+                }
+            }
+        }
+        if let failure { throw failure }
+        try check()
+        return records
     }
 
     func event(withIdentifier itemID: String) -> (any CalendarEventRecord)? {

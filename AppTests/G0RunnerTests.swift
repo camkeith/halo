@@ -1,6 +1,7 @@
 #if DEBUG
     import CoreGraphics
     import Foundation
+    import HaloCore
     import HaloData
     import HaloPlatform
     import Testing
@@ -14,6 +15,51 @@
             {"fixtures": ["/tmp/g0/3s.wav", "/tmp/g0/6s.wav", "/tmp/g0/10s.wav"], "pairs": 4, "load": "spin",
              "gapMilliseconds": 1500, "output": "/tmp/g0/g0.jsonl"}
             """
+
+        @Test func historyRequiresPublicationThenLivePackWork() {
+            let meter = VaultG0Meter(start: .now)
+            let required: Set<VaultWorkCounter> = [.markdownBytes, .acIdleChecks, .packBytes]
+            meter.beginExportCycle()
+            #expect(!meter.exportProgress(.markdownBytes))
+            meter.record(.count(.markdownBytes, 10, at: .now))
+            meter.record(.count(.acIdleChecks, 1, at: .now))
+            meter.record(.count(.packBytes, 10, at: .now))
+            #expect(meter.exportProgress(.markdownBytes))
+            #expect(!meter.exportReady(requiring: required))
+            meter.record(.count(.published, 1, at: .now))
+            meter.beginExportCycle()
+            #expect(!meter.exportProgress(.markdownBytes))
+            meter.record(.count(.markdownBytes, 10, at: .now))
+            meter.record(.count(.packBytes, 10, at: .now))
+            #expect(!meter.exportReady(requiring: required))
+            meter.record(.count(.acIdleChecks, 1, at: .now))
+            #expect(meter.exportReady(requiring: required))
+            meter.record(.count(.published, 1, at: .now))
+            #expect(!meter.exportReady(requiring: required))
+        }
+
+        @Test func jsonlRequiresANewMaximumSizeAssetAfterPublication() {
+            let meter = VaultG0Meter(start: .now)
+            let required: Set<VaultWorkCounter> = [.records, .jsonlBytes, .maxSizeAssets]
+            meter.beginExportCycle()
+            meter.record(.count(.maxSizeAssets, 1, at: .now))
+            meter.record(.count(.published, 1, at: .now))
+            meter.beginExportCycle()
+            meter.record(.count(.records, 1, at: .now))
+            meter.record(.count(.jsonlBytes, 1, at: .now))
+            #expect(!meter.exportReady(requiring: required))
+            meter.record(.count(.maxSizeAssets, 1, at: .now))
+            #expect(meter.exportReady(requiring: required))
+        }
+
+        @Test func historyWithoutProgressTimesOut() async throws {
+            let load = try VaultG0Load(mode: .history)
+            let meter = VaultG0Meter(start: .now)
+            await #expect(throws: (any Error).self) {
+                try await load.waitForExportLoad(meter: meter, deadline: .now + .milliseconds(10)) { nil }
+            }
+            await load.close()
+        }
 
         @Test func vaultImportWorkloadUsesItsRealTemporaryDirectory() async throws {
             let load = try VaultG0Load(mode: .import)

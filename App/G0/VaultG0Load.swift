@@ -16,6 +16,8 @@
         private struct State {
             var steps: [(step: G0Line.VaultStep, file: String, line: Int)] = []
             var counters: [(VaultWorkCounter, Int, Double)] = []
+            var exportCycle: Set<VaultWorkCounter>?
+            var exportPublished = false
             var exchanges: [Double] = []
             var releasedMs: Double?
             var cleanupMs: [UUID: Int] = [:]
@@ -40,11 +42,30 @@
                         startMs: milliseconds(at: start), endMs: milliseconds(at: end), cpuMs: cpu)
                     state.steps.append((step, file, line))
                 case .count(let counter, let amount, let time):
+                    if amount > 0 { state.exportCycle?.insert(counter) }
                     state.counters.append((counter, amount, milliseconds(at: time)))
                 case .exchange(let time):
                     state.exchanges.append(milliseconds(at: time))
                 }
             }
+        }
+
+        func beginExportCycle() {
+            state.withLock { state in
+                if state.exportCycle?.contains(.published) == true { state.exportPublished = true }
+                state.exportCycle = []
+            }
+        }
+
+        func exportReady(requiring required: Set<VaultWorkCounter>) -> Bool {
+            state.withLock {
+                guard let cycle = $0.exportCycle else { return false }
+                return $0.exportPublished && !cycle.contains(.published) && cycle.isSuperset(of: required)
+            }
+        }
+
+        func exportProgress(_ counter: VaultWorkCounter) -> Bool {
+            state.withLock { $0.exportCycle?.contains(counter) == true }
         }
 
         func writer(stage: StaticString, wait: LocalStore.VaultJournalWait?) {
@@ -126,6 +147,14 @@
     }
 
     extension G0VaultMode {
+        nonisolated var exportLeadIn: Set<VaultWorkCounter>? {
+            switch self {
+            case .history: [.markdownBytes, .acIdleChecks, .packBytes]
+            case .jsonl: [.records, .jsonlBytes, .maxSizeAssets]
+            case .import, .fresh, .managed: nil
+            }
+        }
+
         nonisolated var counters: [VaultWorkCounter] {
             switch self {
             case .import: [.scanned, .parsed, .indexed, .committed, .maxSizeAssets]
@@ -144,6 +173,7 @@
             case reviewDidNotPrepare(VaultImportCoordinator.Phase)
             case importDidNotStart(notes: Int, opaqueAssets: Int)
             case importDidNotComplete(VaultImportCoordinator.Phase)
+            case exportDidNotStart
             case forgetConflict
         }
 
@@ -154,6 +184,8 @@
         private let library: URL
         private let source: URL
         private var job: Task<Void, Error>?
+        private var producerEnded = false
+        private var awaitingExport = false
         private var destinations: [URL] = []
 
         init(mode: G0VaultMode, gate: NotesWorkGate = NotesWorkGate()) throws {
@@ -206,17 +238,39 @@
         func start(meter: VaultG0Meter) async throws {
             try await gate.waitForVaultWork()
             let managed = mode == .managed ? try await prepareManaged() : nil
-            if mode == .history { try await waitForHistory() }
+            producerEnded = false
+            awaitingExport = mode.exportLeadIn != nil
             job = Task(priority: mode == .history ? .background : .utility) {
+                defer { producerEnded = true }
                 // Keep the real workload making progress up to the key-down, even when one small cycle finishes.
                 try await VaultWorkTrace.$observer.withValue({ meter.record($0) }) {
                     if mode == .import {
                         try await runImport()
                     } else {
-                        try await runExports(managed: managed)
+                        try await runExports(managed: managed, meter: meter)
                     }
                 }
             }
+        }
+
+        // Wait for a publication and eligible work in the next cycle so a slow
+        // producer cannot turn a loaded leg into an idle one.
+        func waitForExportLoad(
+            meter: VaultG0Meter, deadline: ContinuousClock.Instant, refusal: () -> G0TargetRefusal?
+        ) async throws {
+            defer { awaitingExport = false }
+            guard let required = mode.exportLeadIn else { throw Failure.exportDidNotStart }
+            while ContinuousClock.now < deadline {
+                try Task.checkCancellation()
+                if let refusal = refusal() { throw refusal }
+                if producerEnded {
+                    try await job?.value
+                    throw Failure.exportDidNotStart
+                }
+                if meter.exportReady(requiring: required) { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            throw Failure.exportDidNotStart
         }
 
         func stop() async throws {
@@ -292,13 +346,24 @@
             return destination
         }
 
-        private func runExports(managed: URL?) async throws {
+        private func runExports(managed: URL?, meter: VaultG0Meter) async throws {
+            if mode == .history { try await waitForHistory() }
+            var retried = false
             let selection: VaultExportSelection =
                 mode == .jsonl ? .everything : .obsidian(includeHistory: mode == .history)
             while !Task.isCancelled {
                 try await gate.waitForVaultWork()
                 let destination = try managed ?? nextDestination()
-                _ = try await export(selection, into: destination)
+                if mode.exportLeadIn != nil { meter.beginExportCycle() }
+                do {
+                    _ = try await export(selection, into: destination)
+                } catch VaultExportError.invalidated
+                    where awaitingExport && !retried && meter.exportProgress(mode.counters[0])
+                {
+                    // A late journal write can invalidate the generation before publication.
+                    // Retry once through the normal export path, retaining all measured work.
+                    retried = true
+                }
             }
         }
 

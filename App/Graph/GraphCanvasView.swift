@@ -918,6 +918,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     #if DEBUG
+        private(set) var firstMeasurement: GraphCanvasViewport.Measurement?
         var onMeasuredPresentation: ((GraphCanvasViewport.Measurement) -> Void)?
         func requestMeasuredCamera(_ next: GraphCamera) { moveCamera(next) }
     #endif
@@ -1154,7 +1155,10 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                         presentedFrames += 1
                         revealSelection(in: hitMap)
                         #if DEBUG
-                            if let measurement = hitMap.measurement { onMeasuredPresentation?(measurement) }
+                            if let measurement = hitMap.measurement {
+                                if firstMeasurement == nil { firstMeasurement = measurement }
+                                onMeasuredPresentation?(measurement)
+                            }
                         #endif
                     }
                 }

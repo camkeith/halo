@@ -2343,6 +2343,7 @@ public actor LocalStore {
         let graphLayout = try migrationSQL(name: "v32-graph-layout")
         let graphSources = try migrationSQL(name: "v33-graph-sources")
         let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
+        let graphInboxSeed = try migrationSQL(name: "v36-graph-inbox-seed")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
@@ -2592,6 +2593,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v35-meeting-calendar-proof") { db in
                 try db.execute(sql: meetingCalendarProof)
+            }
+            migrator.registerMigration("v36-graph-inbox-seed") { db in
+                try db.execute(sql: graphInboxSeed)
             }
         }
         return migrator
