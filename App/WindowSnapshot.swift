@@ -374,7 +374,7 @@
 
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        private static let standaloneWindows = fixed + notch + AskFixtures.entries
+        private static let standaloneWindows = fixed + notch + AskFixtures.entries + WordCalibrationFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
         private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
@@ -451,6 +451,7 @@
             ("library-trash-dictations", { L.window(L.trashDictations) }),
             ("library-delete-immediately", { L.window(L.deletingImmediately) }),
             ("library-rail-now", { L.window(L.railNow) }),
+            ("library-rail-teach-offer", { L.window(L.railTeachOffer) }),
             ("library-rail-past", { L.window(L.railPast) }),
             ("library-rail-gap", { L.window(L.railGap) }),
             ("library-rail-single", { L.window(L.railSingle) }),
