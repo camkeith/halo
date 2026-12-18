@@ -229,6 +229,9 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public static let dismissTitle = "Dismiss"
     public static let removeTitle = "Remove"
     public static let editTitle = "Edit"
+    public static let teachTitle = "Teach Halo Your Words…"
+    public static let teachShortTitle = "Teach…"
+    public static let sayItTitle = "Say It…"
     public static let wordPlaceholder = "Word or phrase"
     public static let soundsLikePlaceholder = "Optional"
     public static let saveTitle = "Save"
@@ -565,6 +568,10 @@ public struct DictionarySettingsActions: Sendable {
     public var downloadBoosting: @MainActor @Sendable () -> Void
     public var cancelBoosting: @MainActor @Sendable () -> Void
     public var dismissFailure: @MainActor @Sendable () -> Void
+    /// Opens Teach Halo Your Words (add-word-calibration).
+    public var teachWords: @MainActor @Sendable () -> Void
+    /// Opens it for one entry.
+    public var sayIt: @MainActor @Sendable (_ id: String) -> Void
 
     public init(
         add: @escaping @MainActor @Sendable (String, [String], @MainActor () -> Bool) async -> Bool = { _, _, _ in true
@@ -586,7 +593,9 @@ public struct DictionarySettingsActions: Sendable {
         dismissSuggestion: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadBoosting: @escaping @MainActor @Sendable () -> Void = {},
         cancelBoosting: @escaping @MainActor @Sendable () -> Void = {},
-        dismissFailure: @escaping @MainActor @Sendable () -> Void = {}
+        dismissFailure: @escaping @MainActor @Sendable () -> Void = {},
+        teachWords: @escaping @MainActor @Sendable () -> Void = {},
+        sayIt: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.add = add
         self.edit = edit
@@ -605,5 +614,7 @@ public struct DictionarySettingsActions: Sendable {
         self.downloadBoosting = downloadBoosting
         self.cancelBoosting = cancelBoosting
         self.dismissFailure = dismissFailure
+        self.teachWords = teachWords
+        self.sayIt = sayIt
     }
 }
