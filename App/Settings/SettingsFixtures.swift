@@ -599,7 +599,7 @@
         /// The first rows of the dictionary: every source and path, a starred row.
         private static var dictionaryRows: [DictionarySettingsViewState.Row] {
             [
-                dictionaryRow("1", "Siobhan Gallagher", aliases: ["Shivon Gallagher"], starred: true, uses: 31),
+                dictionaryRow("1", "Kathryn Gallagher", aliases: ["Catherine Gallagher"], starred: true, uses: 31),
                 dictionaryRow("2", "pgvector", aliases: ["PG vector"], uses: 24),
                 dictionaryRow("3", "Kubernetes", source: .imported, uses: 18),
                 dictionaryRow(
@@ -638,7 +638,7 @@
             var state = dictionaryState
             state.filter = .learned
             state.suggestions = [
-                .init(id: "s1", wrong: "Nev", right: "Niamh", searchKeys: [TermFold.key("Niamh")]),
+                .init(id: "s1", wrong: "Neal", right: "Neil", searchKeys: [TermFold.key("Neil")]),
                 .init(id: "s2", wrong: "Eefa", right: "Aoife", count: 2),
             ]
             return state
@@ -647,14 +647,14 @@
         /// No entry yet, one suggestion from a first sighting: All points to Learned.
         static var dictionarySuggestionsOnlyState: DictionarySettingsViewState {
             DictionarySettingsViewState(
-                suggestions: [.init(id: "s1", wrong: "Nev", right: "Niamh")], boosting: .ready, now: personalNow)
+                suggestions: [.init(id: "s1", wrong: "Neal", right: "Neil")], boosting: .ready, now: personalNow)
         }
 
-        /// The search "sio": Siobhan by her name.
+        /// The search "kath": Kathryn by name.
         static var dictionarySearchState: DictionarySettingsViewState {
             var state = dictionaryState
-            state.search = "sio"
-            state.searchKey = TermFold.key("sio")
+            state.search = "kath"
+            state.searchKey = TermFold.key("kath")
             return state
         }
 
