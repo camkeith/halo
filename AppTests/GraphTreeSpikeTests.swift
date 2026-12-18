@@ -66,7 +66,9 @@
 
         private var fixture: [SIMD2<Double>] {
             (0..<512).map { index in
-                SIMD2(Double(index % 32) * 3 + Double(index % 7) * 0.2 - 46, Double(index / 32) * 4 - 30)
+                let x: Double = Double(index % 32) * 3 + Double(index % 7) * 0.2 - 46
+                let y: Double = Double(index / 32) * 4 - 30
+                return SIMD2(x, y)
             }
         }
     }

@@ -2,7 +2,7 @@ import AVFoundation
 import HaloCore
 import HaloData
 
-protocol MeetingPlaybackReading: Sendable {
+nonisolated protocol MeetingPlaybackReading: Sendable {
     var sampleCount: Int { get }
     func read(track: MeetingTrack, at start: Int, count: Int) async throws -> DecryptedSamples
 }

@@ -1,7 +1,8 @@
 import Foundation
 import HaloCore
-@_spi(DatePickerSnapshots) @testable import HaloUI
 import Testing
+
+@_spi(DatePickerSnapshots) @testable import HaloUI
 
 @Suite struct DatePickerStateTests {
     private let us = PickerFixture.calendar()

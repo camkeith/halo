@@ -228,7 +228,7 @@ actor AskRunner: AskQuitWork {
             let changes = try await store.observeErasedAskMeetingReplies()
             let watchID = UUID()
             meetingErasureWatchID = watchID
-            meetingErasureWatch = Task.detached { [weak self] in
+            meetingErasureWatch = Task.detached { [weak self = self] in
                 do {
                     for try await erased in changes { await self?.retireMeetingReplies(erased) }
                 } catch {

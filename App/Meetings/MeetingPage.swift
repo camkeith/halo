@@ -7,7 +7,7 @@ import Observation
 
 /// The store calls the meeting page makes (add-meeting-capture D6, D16). `LocalStore` conforms; tests open a
 /// temporary one.
-protocol MeetingPageStore: Sendable {
+nonisolated protocol MeetingPageStore: Sendable {
     func meeting(id: String) async throws -> MeetingRecord?
     func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot?
     func renameMeeting(id: String, title: String?, at time: Date) async throws -> String?
