@@ -59,7 +59,7 @@ public struct WordCalibrationView: View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                 heading(S.Words.title)
-                line(S.Words.sentence)
+                line(words.sentence)
             }
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                 ForEach(words.fields.indices, id: \.self) { index in

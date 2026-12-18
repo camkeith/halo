@@ -21,6 +21,8 @@ import Observation
         var preferredEngine: @MainActor () -> SpeechEngineID? = { nil }
         var glossary: @MainActor () -> AppGlossary
         var commonWords: @MainActor (Set<String>, DictationLanguage) -> CommonWords
+        /// The folds of a word's spellings the person removed before.
+        var removed: @MainActor (String) async -> Set<String> = { _ in [] }
         /// The text dictation would insert for a check take's transcript.
         var finalText: @MainActor (Transcript) async -> String
         var save: @MainActor ([LocalStore.TaughtWord]) async throws -> String?
@@ -60,6 +62,8 @@ import Observation
     private var index = 0
     private var isCheck = false
     private var heard: [String: [HeardWord]] = [:]
+    /// By word of this round, the folds of the spellings the person removed before.
+    private var removed: [String: Set<String>] = [:]
     /// The checkboxes the person changed, by finding id.
     private var choices: [String: Bool] = [:]
     private var isSaving = false
@@ -68,6 +72,8 @@ import Observation
     private var saves: [(id: String, words: [LocalStore.TaughtWord])] = []
     /// Words with a new spelling that no check has read yet.
     private var unchecked: [String] = []
+    /// Counts changes to what can block a take that nothing observable carries (the library opening).
+    private var blockChanges = 0
 
     @ObservationIgnored private let environment: Environment
     @ObservationIgnored private var mentionedBoosting = false
@@ -94,7 +100,12 @@ import Observation
 
     var state: WordCalibrationViewState {
         switch step {
-        case .words: State(.words(State.Words(fields: fields, notes: notes)))
+        case .words:
+            State(
+                .words(
+                    State.Words(
+                        fields: fields, notes: notes,
+                        hasSentences: CalibrationPrompts.hasSentences(environment.language()))))
         case .read: State(.read(read))
         case .review: State(.review(review))
         case .outcome(let outcome): State(.outcome(outcome))
@@ -119,7 +130,11 @@ import Observation
             level: { [weak self] in self?.capture?.level ?? MicrophoneCapture.floor })
     }
 
+    /// The library opened: draws the screen again, so it no longer says it is closed.
+    func blockChanged() { blockChanges += 1 }
+
     private var read: State.Read {
+        _ = blockChanges
         let stage: State.Stage =
             switch activity {
             case .listening: .listening
@@ -145,18 +160,24 @@ import Observation
     }
 
     private var notes: [Int: String] {
-        var keys = Set<String>()
+        var typed: [String: String] = [:]
         var notes: [Int: String] = [:]
         for (index, field) in fields.enumerated() {
             let word = field.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !word.isEmpty else { continue }
             if word.count > Self.longestWord || !word.contains(where: { $0.isLetter || $0.isNumber }) {
                 notes[index] = State.Words.invalidNote
-            } else if !keys.insert(TermFold.key(word)).inserted {
+            } else if let other = typed[TermFold.key(word)] ?? entry(word), !Self.sameMarks(other, word) {
+                notes[index] = State.Words.sameLettersNote(other)
+            } else if typed.updateValue(word, forKey: TermFold.key(word)) != nil {
                 notes[index] = State.Words.repeatedNote
             }
         }
         return notes
+    }
+
+    private static func sameMarks(_ one: String, _ other: String) -> Bool {
+        CalibrationRules.marks(one) == CalibrationRules.marks(other)
     }
 
     private func begin() {
@@ -195,12 +216,12 @@ import Observation
     }
 
     private func tryAnother() {
-        guard case .outcome(let outcome) = step, !outcome.wrong.isEmpty else { return }
+        guard case .outcome(let outcome) = step, !outcome.wrong.isEmpty, !isSaving else { return }
         startLearning(outcome.wrong)
     }
 
     private func startCheck() {
-        guard !unchecked.isEmpty else { return }
+        guard !unchecked.isEmpty, !isSaving else { return }
         let language = environment.language()
         start([CalibrationPrompts.check(unchecked, language: language, used: used)], isCheck: true)
     }
@@ -216,7 +237,8 @@ import Observation
     }
 
     private func startTake() {
-        guard step == .read, environment.block() == nil else { return }
+        // Not while Undo is still writing: its result takes the screen.
+        guard step == .read, !isSaving, environment.block() == nil else { return }
         guard let capture = environment.capture() else {
             problem = .noInputDevice
             return
@@ -229,6 +251,7 @@ import Observation
         let chunks = capture.beginRecording()
         let id = UUID()
         take += 1
+        let current = take
         self.capture = capture
         sessionID = id
         problem = nil
@@ -239,8 +262,11 @@ import Observation
         let terms =
             isCheck
             ? BoostVocabulary.make(glossary: environment.glossary().glossary, language: request.language) : []
-        forward = Task { [transcriber = environment.transcriber] in
+        forward = Task { [weak self, transcriber = environment.transcriber] in
             await transcriber.prewarm(request.language, request.preferredEngine)
+            // The service has one dictation session and a new one replaces it, so this is asked with nothing in
+            // between: a dictation that came first keeps its session (D11).
+            guard self?.mayBegin(current) == true else { return nil }
             do {
                 _ = try await transcriber.begin(request)
             } catch {
@@ -259,6 +285,18 @@ import Observation
             guard !Task.isCancelled else { return }
             self?.finishTake()
         }
+    }
+
+    /// Whether the take that started is still the one to open a speech session. One that was blocked meanwhile ends.
+    private func mayBegin(_ current: Int) -> Bool {
+        guard !Task.isCancelled, take == current else { return false }
+        guard let block = environment.block() else { return true }
+        switch block {
+        case .dictating: end(.interrupted, log: .interrupted)
+        case .meeting: end(.meeting, log: .interrupted)
+        default: end(nil, log: .failed)
+        }
+        return false
     }
 
     /// Done: the recording ends at this instant, then the words are read.
@@ -288,6 +326,12 @@ import Observation
         if level.quality == .clipped { return end(.tooLoud, log: .clipped) }
         let prompt = prompts[index]
         guard isCheck else {
+            if index + 1 == prompts.count {
+                var found: [String: Set<String>] = [:]
+                for word in words { found[word] = await environment.removed(word) }
+                guard take == current else { return }
+                removed = found
+            }
             for (word, form) in zip(prompt.words, CalibrationAligner.heard(prompt, transcript: text)) {
                 heard[word, default: []].append(form)
             }
@@ -297,8 +341,8 @@ import Observation
         }
         let wrote = await environment.finalText(transcript)
         guard take == current else { return }
-        let checked = prompt.words.map {
-            State.Checked(word: $0, isRight: CalibrationRules.writes($0, in: wrote))
+        let checked = zip(prompt.words, CalibrationRules.checked(prompt, wrote: wrote)).map {
+            State.Checked(word: $0, isRight: $1)
         }
         let wrong = checked.contains { !$0.isRight }
         end(nil, log: wrong ? .checkedWrong : .checkedRight)
@@ -328,6 +372,18 @@ import Observation
         end(.interrupted, log: .interrupted)
     }
 
+    /// A meeting is about to record, and its microphone track would hold the take (D18).
+    func meetingStarted() {
+        guard activity != .idle else { return }
+        end(.meeting, log: .interrupted)
+    }
+
+    /// The window is out of sight, or the Mac is going to sleep: Halo never listens unseen.
+    func hidden() {
+        guard activity == .listening else { return }
+        end(nil, log: .cancelled)
+    }
+
     /// Releases the microphone and drops a speech session nobody finished.
     private func stopTake() {
         take += 1
@@ -354,14 +410,25 @@ import Observation
         let language = environment.language()
         return words.flatMap { word in
             let takes = (heard[word] ?? []).map { form -> CalibrationVerdict in
-                var common = glossary.termWords
+                var common = CommonWords()
                 if case .form(let text) = form {
-                    common = common.merging(environment.commonWords(SnapPass.lookupWords(text), language))
+                    common = environment.commonWords(SnapPass.lookupWords(text), language)
                 }
                 return CalibrationRules.verdict(
-                    form, word: word, words: words, glossary: glossary.glossary, commonWords: common)
+                    form, word: word, words: words, glossary: glossary.glossary, commonWords: common,
+                    removed: removed[word] ?? [])
             }
             return CalibrationRules.merged(takes).map { (word, $0) }
+        }
+    }
+
+    /// The spell checker's answers; none for a language it does not know, so that every form there counts as common
+    /// and waits for the person (D6).
+    static func commonWords(
+        _ source: SpellCheckerCommonWords
+    ) -> @MainActor (Set<String>, DictationLanguage) -> CommonWords {
+        { words, language in
+            source.hasChecker(for: language) ? source.answers(for: words, language: language) : CommonWords()
         }
     }
 
@@ -389,10 +456,13 @@ import Observation
         case .right: .right
         case .spelling(let form): .misheard(form)
         case .common(let form): .common(form)
+        case .removed(let form): .removed(form)
         case .saved(let form): .saved(form)
         case .undone(let form): .undone(form)
         case .otherWord(let form, _): .otherWord(form)
         case .unreadable(let form): .unreadable(form)
+        case .symbols(let form): .symbols(form)
+        case .tooLong(let form): .tooLong(form)
         case .unclear: .unclear
         case .missing: .missing
         }
@@ -406,7 +476,7 @@ import Observation
                 term: word,
                 spellings: chosen.filter { $0.word == word }.compactMap { _, verdict in
                     switch verdict {
-                    case .spelling(let form): .init(text: form, isCommon: false)
+                    case .spelling(let form), .removed(let form): .init(text: form, isCommon: false)
                     case .common(let form): .init(text: form, isCommon: true)
                     default: nil
                     }

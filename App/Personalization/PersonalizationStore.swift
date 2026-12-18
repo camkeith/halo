@@ -173,6 +173,17 @@ actor PersonalizationStore {
         return id
     }
 
+    /// The folds of the word's spellings the person removed before (add-word-calibration D6); none when the library
+    /// cannot say.
+    func removedSpellings(term: String) async -> Set<String> {
+        do {
+            return try await backend.removedSpellings(term: term)
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.learn, reason: DictationHistory.reason(error)))
+            return []
+        }
+    }
+
     /// Undoes one `teachWords` save and remembers its pairs as undone (add-word-calibration D9).
     func undoTeachWords(_ changeSetID: String, words: [LocalStore.TaughtWord]) async -> Bool {
         do {

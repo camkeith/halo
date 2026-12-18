@@ -618,10 +618,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = parent ?? mainWindowController?.window else { return }
         vaultExports.present(
             kind, in: window, using: store, protecting: vaultProtectedRoots(store), gate: notesGate,
-            meetingIsRecording: { [weak self] in
-                if case .recording? = self?.meetings?.activity { return true }
-                return false
-            })
+            meetingIsRecording: { [weak self] in self?.meetingIsRecording ?? false })
+    }
+
+    private var meetingIsRecording: Bool {
+        if case .recording? = meetings?.activity { return true }
+        return false
     }
 
     private func vaultProtectedRoots(_ store: LocalStore) -> [URL] {
@@ -1016,6 +1018,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         coordinator.willCapture = { [weak self, weak playback] in
+            // Before the meeting's microphone opens, so none of the take is in it (add-word-calibration D18).
+            self?.wordCalibration?.meetingStarted()
             self?.retrievalBackfill?.captureWillStart()
             playback?.pause()
             self?.player?.pause()
@@ -1249,6 +1253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         vocabulary.store = personal
         teachHalo?.store = personal
         settingsWindowController?.reloadLibrary()
+        wordCalibration?.libraryOpened()
         libraryModel.state.offersWordCalibration = !libraryDefaults.bool(forKey: Self.calibrationOfferDone)
         Task {
             await personal.rebuild()
@@ -1298,14 +1303,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     WordCalibrationWindowController.block(
                         libraryOpen: self?.personalizationStore != nil, microphone: healthMonitor.report.microphone,
                         route: self?.selfTests?.speechRoute(pin: settings.speechPin).engine,
-                        status: self?.selfTests?.speechStatus, dictating: Self.isDictating(controller.state))
+                        status: self?.selfTests?.speechStatus, dictating: Self.isDictating(controller.state),
+                        meeting: self?.meetingIsRecording ?? false)
                 },
                 language: { settings.language },
                 preferredEngine: { [weak self] in
                     self?.selfTests?.preferredEngine(pin: settings.speechPin) ?? settings.speechPin
                 },
                 glossary: { vocabulary.glossary },
-                commonWords: { commonWords.answers(for: $0, language: $1) },
+                commonWords: WordCalibrationSession.commonWords(commonWords),
+                removed: { [weak self] in await self?.personalizationStore?.removedSpellings(term: $0) ?? [] },
                 finalText: { transcript in
                     await DictationRetryCleanup.fields(
                         transcript, bundleID: nil, cleanup: dictation.retryCleanup,
@@ -1333,7 +1340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     case .microphone(denied: true): SystemSettingsPane.microphone.open()
                     case .modelMissing: self?.showSettings(tab: "Models")
-                    case .modelLoading, .libraryClosed, .dictating: break
+                    case .modelLoading, .libraryClosed, .dictating, .meeting: break
                     }
                 },
                 showDictionary: { [weak self] in self?.showSettings(tab: "Dictionary") },

@@ -32,7 +32,8 @@ public struct CalibrationPrompt: Sendable, Equatable {
     public var isWordAlone: Bool { pieces.count == 1 && words.count == 1 }
 }
 
-/// The fixed sentences of "Teach Halo your words" (add-word-calibration D4). They treat the word as something on a
+/// The fixed sentences of "Teach Halo your words" (add-word-calibration D4), in English only until a native speaker has
+/// checked them in another language. They treat the word as something on a
 /// list or in notes, so they read naturally for a person, a company or a thing. A slot is never first or last, and
 /// its neighbors are not words with a common homophone ("to", "for").
 public enum CalibrationPrompts {
@@ -96,66 +97,6 @@ public enum CalibrationPrompts {
                 pairs: [
                     "Please put @ and then @ on the list.", "I was reading about @ and then @ this morning.",
                     "Can you find @ and also @ in my notes?",
-                ])
-        case .de:
-            Templates(
-                singles: [
-                    "Bitte setz @ heute auf die Liste.", "Ich habe @ gestern in den Notizen gesehen.",
-                    "Kannst du @ in meinen Notizen finden?", "Das Wort @ steht auf der Liste.",
-                ],
-                pairs: [
-                    "Bitte setz @ und dann @ auf die Liste.", "Ich habe @ und auch @ in den Notizen gesehen.",
-                    "Kannst du @ und auch @ in meinen Notizen finden?",
-                ])
-        case .fr:
-            Templates(
-                singles: [
-                    "Merci de noter @ sur la liste.", "Ce matin, j'ai lu @ dans mes notes.",
-                    "Peux-tu chercher @ dans mes notes ?", "Le mot @ est sur la liste.",
-                ],
-                pairs: [
-                    "Merci de noter @ et puis @ sur la liste.", "Ce matin, j'ai lu @ et puis @ dans mes notes.",
-                    "Peux-tu chercher @ et aussi @ dans mes notes ?",
-                ])
-        case .es:
-            Templates(
-                singles: [
-                    "Por favor, apunta @ en la lista.", "Esta mañana leí @ en mis notas.",
-                    "¿Puedes escribir @ en mis notas?", "La palabra @ está en la lista.",
-                ],
-                pairs: [
-                    "Por favor, apunta @ y luego @ en la lista.", "Esta mañana leí @ y también @ en mis notas.",
-                    "¿Puedes escribir @ y después @ en mis notas?",
-                ])
-        case .pt:
-            Templates(
-                singles: [
-                    "Por favor, anote @ na lista.", "Hoje de manhã li @ nas minhas notas.",
-                    "Pode escrever @ nas minhas notas?", "A palavra @ está na lista.",
-                ],
-                pairs: [
-                    "Por favor, anote @ e depois @ na lista.", "Hoje de manhã li @ e também @ nas minhas notas.",
-                    "Pode escrever @ e depois @ nas minhas notas?",
-                ])
-        case .it:
-            Templates(
-                singles: [
-                    "Per favore, scrivi @ nella lista.", "Stamattina ho letto @ nelle mie note.",
-                    "Puoi cercare @ nelle mie note?", "La parola @ si trova nella lista.",
-                ],
-                pairs: [
-                    "Per favore, scrivi @ e poi @ nella lista.", "Stamattina ho letto @ e anche @ nelle mie note.",
-                    "Puoi cercare @ e anche @ nelle mie note?",
-                ])
-        case .nl:
-            Templates(
-                singles: [
-                    "Zet @ vandaag op de lijst.", "Vanochtend las ik @ in mijn notities.",
-                    "Kun je @ in mijn notities zoeken?", "Het woord @ staat op de lijst.",
-                ],
-                pairs: [
-                    "Zet @ en daarna @ op de lijst.", "Vanochtend las ik @ en ook @ in mijn notities.",
-                    "Kun je @ en ook @ in mijn notities zoeken?",
                 ])
         default:
             nil

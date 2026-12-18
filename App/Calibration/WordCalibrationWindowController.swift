@@ -12,10 +12,24 @@ final class WordCalibrationWindowController: NSObject, NSWindowDelegate {
     private let environment: WordCalibrationSession.Environment
     private(set) var session: WordCalibrationSession?
     private(set) var window: NSWindow?
+    private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     init(environment: WordCalibrationSession.Environment) {
         self.environment = environment
         super.init()
+        for (center, name) in [
+            (NotificationCenter.default, NSApplication.didHideNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification),
+        ] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.session?.hidden() }
+            }
+            observers.append((center, token))
+        }
+    }
+
+    isolated deinit {
+        for (center, token) in observers { center.removeObserver(token) }
     }
 
     /// - Parameter word: the dictionary word Say It teaches; nil for the session.
@@ -30,7 +44,22 @@ final class WordCalibrationWindowController: NSObject, NSWindowDelegate {
         session?.dictationStarted()
     }
 
-    private func start(_ word: String?) {
+    /// A meeting is about to open its microphone (D18).
+    func meetingStarted() {
+        session?.meetingStarted()
+    }
+
+    /// The library opened while the window said it was closed.
+    func libraryOpened() {
+        session?.blockChanged()
+    }
+
+    func windowWillMiniaturize(_ notification: Notification) {
+        session?.hidden()
+    }
+
+    /// A new session in the window, which `show` then puts on screen.
+    func start(_ word: String?) {
         session?.cancelTake()
         var environment = environment
         environment.close = { [weak self] in self?.window?.close() }
@@ -81,7 +110,7 @@ final class WordCalibrationWindowController: NSObject, NSWindowDelegate {
     /// Why a take cannot start, from what the app knows now. `route` is the engine a dictation would use.
     static func block(
         libraryOpen: Bool, microphone: MicrophoneAccess, route: SpeechEngineID?, status: SpeechServiceStatus?,
-        dictating: Bool
+        dictating: Bool, meeting: Bool
     ) -> WordCalibrationViewState.Block? {
         guard libraryOpen else { return .libraryClosed }
         switch microphone {
@@ -93,7 +122,8 @@ final class WordCalibrationWindowController: NSObject, NSWindowDelegate {
             let loading = status?.engines.values.contains(.loading) ?? true
             return loading ? .modelLoading : .modelMissing
         }
-        return dictating ? .dictating : nil
+        if dictating { return .dictating }
+        return meeting ? .meeting : nil
     }
 }
 

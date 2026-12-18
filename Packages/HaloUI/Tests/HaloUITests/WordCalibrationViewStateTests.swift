@@ -16,6 +16,11 @@ import Testing
         #expect(!S.Words(fields: ["Priya", "!"], notes: [1: S.Words.invalidNote]).canContinue)
     }
 
+    @Test func theWordsStepSaysWhatComesNext() {
+        #expect(S.Words(fields: [""]).sentence.hasSuffix("two or three short sentences."))
+        #expect(S.Words(fields: [""], hasSentences: false).sentence.hasSuffix("You'll say each one aloud."))
+    }
+
     @Test func readTitlesAndProgress() {
         let sentence = [S.Piece("Please put "), S.Piece("Priya", isWord: true), S.Piece(" on the list today.")]
         let word = [S.Piece("Priya", isWord: true)]
@@ -31,17 +36,20 @@ import Testing
         let heard = "pre"
         #expect(finding(.misheard(heard)).canSave)
         #expect(finding(.common(heard)).canSave)
+        #expect(finding(.removed(heard)).canSave)
+        #expect(finding(.removed(heard)).line.contains("You removed that spelling"))
         for result in [
-            S.Result.right, .saved(heard), .undone(heard), .otherWord(heard), .unreadable(heard), .unclear, .missing,
+            S.Result.right, .saved(heard), .undone(heard), .otherWord(heard), .unreadable(heard), .symbols(heard),
+            .tooLong(heard), .unclear, .missing,
         ] {
             #expect(!finding(result).canSave)
             #expect(finding(result).risk == nil)
         }
         #expect(
             finding(.common(heard)).risk
-                == "\u{201C}pre\u{201D} is an everyday word. If you turn this on, Halo writes Priya every time it hears \u{201C}pre\u{201D}."
+                == "\u{201C}pre\u{201D} is an everyday word or name. If you turn this on, Halo writes Priya every time it hears \u{201C}pre\u{201D}."
         )
-        #expect(finding(.common("pre a")).risk?.contains("are everyday words") == true)
+        #expect(finding(.common("pre a")).risk?.contains("are everyday words or names") == true)
     }
 
     @Test func thePrimaryButtonNamesWhatItDoes() {
@@ -85,7 +93,7 @@ import Testing
     @Test func everyBlockAndProblemHasALine() {
         for block in [
             S.Block.microphone(denied: false), .microphone(denied: true), .modelMissing, .modelLoading, .libraryClosed,
-            .dictating,
+            .dictating, .meeting,
         ] {
             #expect(!block.line.isEmpty)
         }

@@ -216,8 +216,8 @@ import Testing
                 Self.snapped(hypothesis.ctcCbw1, item, [:], speller),
                 Self.snapped(withSpellings, item, item.spellings, speller),
             ]
-            for (index, output) in outputs.enumerated() { Recall.tally(&rows[index], output, reference) }
-            let found = outputs.map(Recall.words)
+            for (index, output) in outputs.enumerated() { Self.tally(&rows[index], output, reference) }
+            let found = outputs.map { Recall.words($0.text) }
             for name in item.names {
                 let hits = found.map { Recall.contains($0, name, exact: false) }
                 if hits[1], !hits[0] { gained += 1 }
@@ -242,9 +242,9 @@ import Testing
                 id: item.id, text: item.text, dictionary: Array(item.speakers.keys), keywords: item.keywords)
             let probe = Item(
                 id: item.id, speaker: 0, keywords: item.keywords, names: [], spellings: spellings, common: all)
-            Recall.tally(&callRows[0], Self.snapped(text, probe, [:], speller), reference)
-            Recall.tally(&callRows[1], Self.snapped(text, probe, spellings, speller), reference)
-            Recall.tally(&callRows[2], Self.snapped(text, probe, all, speller, common: true), reference)
+            Self.tally(&callRows[0], Self.snapped(text, probe, [:], speller), reference)
+            Self.tally(&callRows[1], Self.snapped(text, probe, spellings, speller), reference)
+            Self.tally(&callRows[2], Self.snapped(text, probe, all, speller, common: true), reference)
         }
         let groups = Self.groups(cases)
         let report = Report(
@@ -266,7 +266,7 @@ import Testing
     private static func snapped(
         _ text: String, _ item: Item, _ spellings: [String: [String]], _ speller: SpellCheckerCommonWords,
         common: Bool = false
-    ) -> String {
+    ) -> SnapResult {
         let glossary = Glossary(
             entries: item.keywords.map { name in
                 GlossaryEntry(
@@ -277,7 +277,14 @@ import Testing
             })
         let words = Recall.answers(speller, for: item.keywords.flatMap(SnapPass.lookupWords))
             .merging(speller.answers(for: SnapPass.lookupWords(text), language: .en))
-        return SnapPass.apply(text, glossary: glossary, commonWords: words).text
+        return SnapPass.apply(text, glossary: glossary, commonWords: words)
+    }
+
+    /// The recall harness's tally, with the everyday words snap wrote a name over.
+    private static func tally(_ row: inout Row, _ output: SnapResult, _ item: Recall.Case) {
+        Recall.tally(&row, output.text, item)
+        row.everydayOverwritten =
+            (row.everydayOverwritten ?? 0) + Recall.everydayOverwritten(output.replacements, in: item.text)
     }
 
     private static func code(_ verdict: CalibrationVerdict) -> String {
@@ -289,6 +296,9 @@ import Testing
         case .undone: "undone"
         case .otherWord: "otherWord"
         case .unreadable: "unreadable"
+        case .removed: "removed"
+        case .symbols: "symbols"
+        case .tooLong: "tooLong"
         case .unclear: "unclear"
         case .missing: "missing"
         }

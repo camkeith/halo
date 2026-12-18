@@ -75,11 +75,42 @@ import Testing
     }
 
     @Test func longOddOrFilledFormsAreUnclear() {
-        #expect(heard("Priya", "one of the four") == .unclear)
+        #expect(heard("Priya", "one of the four then") == .unclear)
         #expect(heard("Priya", "um pria") == .unclear)
+        #expect(heard("Priya", "pria um") == .unclear)
         #expect(heard("Priya", "um") == .unclear)
         #expect(heard("Bo", "bolognese") == .unclear)
         #expect(heard("Kubernetes", "cue") == .unclear)
+    }
+
+    /// Snap matches up to three words, so a longer form gets its own answer.
+    @Test func fourWordsAreTooLong() {
+        #expect(heard("Kubernetes", "cube burn eat ease") == .tooLong("cube burn eat ease"))
+        #expect(heard("Kubernetes", "cube burn eaties") == .form("cube burn eaties"))
+    }
+
+    /// Saved, "my Shevonne" would delete "my" from later dictations.
+    @Test func aNeighborIsNotPartOfAForm() {
+        for said in ["my Shevonne", "a Shevonne", "the Shevonne", "Shevonne is", "to my Shevonne"] {
+            #expect(heard("Siobhan", said) == .unclear, "\(said)")
+        }
+        // Small words that carry the term's sound stay.
+        #expect(heard("Theranos", "the ranis") == .form("the ranis"))
+        #expect(heard("Anthropic", "and tropic") == .form("and tropic"))
+        #expect(heard("nginx", "engine ex") == .form("engine ex"))
+        #expect(heard("Asana", "a sauna") == .form("a sauna"))
+    }
+
+    @Test func symbolsMakeADifferentWord() {
+        #expect(heard("C++", "C") == .symbols("C"))
+        #expect(heard("C++", "C#") == .symbols("C#"))
+        #expect(heard("C", "C++") == .symbols("C++"))
+        #expect(heard("C++", "C++") == .right)
+        #expect(heard("C#", "C#.") == .right)
+        #expect(heard("AT&T", "AT&T") == .right)
+        #expect(heard("AT&T", "ATT") == .symbols("ATT"))
+        #expect(heard("Node.js", "Node JS") == .right)
+        #expect(heard("Yahoo!", "Yahoo") == .right)
     }
 
     @Test func nothingThereIsMissing() {
@@ -131,7 +162,9 @@ import Testing
         #expect(CalibrationAligner.heard(alone, transcript: "Cube cuttle.") == [.form("Cube cuttle")])
         #expect(CalibrationAligner.heard(alone, transcript: "kubectl") == [.right])
         #expect(CalibrationAligner.heard(alone, transcript: "") == [.missing])
-        #expect(CalibrationAligner.heard(alone, transcript: "I would like to say it") == [.unclear])
+        #expect(
+            CalibrationAligner.heard(alone, transcript: "I would like to say it")
+                == [.tooLong("I would like to say it")])
     }
 
     @Test func otherScripts() {

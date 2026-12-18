@@ -2,7 +2,7 @@ import HaloCore
 import Testing
 
 @Suite struct CalibrationPromptsTests {
-    static let full: [DictationLanguage] = [.en, .de, .fr, .es, .pt, .it, .nl]
+    static let full: [DictationLanguage] = [.en]
     private let five = ["Priya", "kubectl", "Northwind", "pgvector", "Okonkwo"]
 
     @Test func fiveWordsAreThreeSentencesAndEachWordIsReadOnce() {

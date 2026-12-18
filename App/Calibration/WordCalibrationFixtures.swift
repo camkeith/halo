@@ -10,7 +10,7 @@
             ("calibration-words", { window(.words(.init(fields: ["", "", "", "", ""]))) }),
             (
                 "calibration-words-typed",
-                { window(.words(.init(fields: ["Siobhan", "Kvistad Labs", "kubectl", "", ""]))) }
+                { window(.words(.init(fields: ["kubectl", "Grafana", "Jon", "", ""]))) }
             ),
             (
                 "calibration-words-invalid",
@@ -18,12 +18,19 @@
                     window(
                         .words(
                             .init(
-                                fields: ["Siobhan", "siobhan", "!!!", "", ""],
-                                notes: [1: S.Words.repeatedNote, 2: S.Words.invalidNote])))
+                                fields: ["kubectl", "Kubectl", "!!!", "C++", "C#"],
+                                notes: [
+                                    1: S.Words.repeatedNote, 2: S.Words.invalidNote,
+                                    4: S.Words.sameLettersNote("C++"),
+                                ])))
                 }
             ),
+            (
+                "calibration-words-alone",
+                { window(.words(.init(fields: ["", "", "", "", ""], hasSentences: false))) }
+            ),
             ("calibration-read", { read(.ready) }),
-            ("calibration-read-word", { window(.read(.init(pieces: [word("Siobhan")], count: 2, stage: .ready))) }),
+            ("calibration-read-word", { window(.read(.init(pieces: [word("kubectl")], count: 2, stage: .ready))) }),
             ("calibration-listening", { read(.listening) }),
             ("calibration-writing", { read(.writing) }),
             ("calibration-microphone", { read(.blocked(.microphone(denied: false))) }),
@@ -32,62 +39,73 @@
             ("calibration-model-missing", { read(.blocked(.modelMissing)) }),
             ("calibration-library-closed", { read(.blocked(.libraryClosed)) }),
             ("calibration-dictating", { read(.blocked(.dictating)) }),
+            ("calibration-meeting", { read(.blocked(.meeting)) }),
             ("calibration-nothing-heard", { read(.problem(.nothingHeard)) }),
             ("calibration-too-loud", { read(.problem(.tooLoud)) }),
             ("calibration-interrupted", { read(.problem(.interrupted)) }),
+            ("calibration-meeting-started", { read(.problem(.meeting)) }),
             ("calibration-no-input", { read(.problem(.noInputDevice)) }),
             ("calibration-failed", { read(.problem(.failed)) }),
             (
                 "calibration-review",
                 {
                     review([
-                        finding("Siobhan", .misheard("Shevonne"), isOn: true),
-                        finding("kubectl", .misheard("cube cuttle"), isOn: true),
-                        finding("Priya", .common("pre")), finding("Kvistad", .right), finding("Oyelaran", .unclear),
+                        finding("kubectl", .common("cube cuttle")),
+                        finding("Grafana", .misheard("Graphana"), isOn: true),
+                        finding("Jon", .common("John")), finding("nginx", .right), finding("Terraform", .unclear),
                     ])
                 }
             ),
-            ("calibration-review-common", { review([finding("Priya", .common("pre"))]) }),
-            ("calibration-review-common-on", { review([finding("Priya", .common("pre"), isOn: true)]) }),
+            ("calibration-review-common", { review([finding("kubectl", .common("cube cuttle"))]) }),
+            ("calibration-review-common-on", { review([finding("kubectl", .common("cube cuttle"), isOn: true)]) }),
+            ("calibration-review-removed", { review([finding("Grafana", .removed("Graphana"))]) }),
             (
                 "calibration-review-nothing-to-save",
                 {
                     review([
-                        finding("Siobhan", .saved("Shevonne")), finding("Nguyen", .undone("Nuwin")),
-                        finding("Shevaun", .otherWord("Siobhan")), finding("Xiomara", .unreadable("Сиомара")),
-                        finding("Oyelaran", .missing),
+                        finding("Grafana", .saved("Graphana")), finding("nginx", .undone("engine ex")),
+                        finding("Jon", .otherWord("John")), finding("Terraform", .unreadable("Терраформ")),
+                        finding("kubectl", .missing),
                     ])
                 }
             ),
-            ("calibration-review-right", { review([finding("Siobhan", .right)]) }),
-            ("calibration-review-right-new", { review([finding("Siobhan", .right)], newWords: 1) }),
+            (
+                "calibration-review-cannot-help",
+                {
+                    review([
+                        finding("C++", .symbols("C")), finding("Kubernetes", .tooLong("cube burn eat ease")),
+                    ])
+                }
+            ),
+            ("calibration-review-right", { review([finding("kubectl", .right)]) }),
+            ("calibration-review-right-new", { review([finding("kubectl", .right)], newWords: 1) }),
             (
                 "calibration-review-save-failed",
-                { review([finding("Siobhan", .misheard("Shevonne"), isOn: true)], failed: true) }
+                { review([finding("Grafana", .misheard("Graphana"), isOn: true)], failed: true) }
             ),
             ("calibration-check", { read(.ready, isCheck: true) }),
             (
                 "calibration-outcome-right",
                 {
                     outcome(
-                        [("Siobhan", true), ("kubectl", true)],
-                        "I was reading about Siobhan and then kubectl this morning.")
+                        [("Grafana", true), ("kubectl", true)],
+                        "I was reading about Grafana and then kubectl this morning.")
                 }
             ),
             (
                 "calibration-outcome-more",
                 {
                     outcome(
-                        [("Siobhan", true), ("kubectl", true)],
-                        "I was reading about Siobhan and then kubectl this morning.", unchecked: 2)
+                        [("Grafana", true), ("kubectl", true)],
+                        "I was reading about Grafana and then kubectl this morning.", unchecked: 2)
                 }
             ),
             (
                 "calibration-outcome-wrong",
                 {
                     outcome(
-                        [("Siobhan", true), ("kubectl", false)],
-                        "I was reading about Siobhan and then cubicle this morning.")
+                        [("Grafana", true), ("kubectl", false)],
+                        "I was reading about Grafana and then cubicle this morning.")
                 }
             ),
             (
@@ -110,7 +128,7 @@
                 .read(
                     .init(
                         pieces: [
-                            .init(isCheck ? "I was reading about " : "Please put "), word("Siobhan"),
+                            .init(isCheck ? "I was reading about " : "Please put "), word("Grafana"),
                             .init(" and then "),
                             word("kubectl"), .init(isCheck ? " this morning." : " on the list."),
                         ], number: 1, count: isCheck ? 1 : 3, isCheck: isCheck, stage: stage, saved: isCheck ? 2 : 0)))

@@ -43,6 +43,33 @@ import Testing
         #expect(verdict("unlooked") == .common("unlooked"))
     }
 
+    /// "Monday" is no word in lowercase, and still one a person says every day.
+    @Test func wordsWrittenWithACapitalNeedTheUsersDecision() {
+        let words = CommonWords(notCommon: ["monday", "priya"], capitalized: ["monday"])
+        for form in ["Monday", "monday"] {
+            #expect(
+                CalibrationRules.verdict(
+                    .form(form), word: "Mundey", words: [], glossary: .empty, commonWords: words) == .common(form))
+        }
+        #expect(
+            CalibrationRules.verdict(
+                .form("Monday Priya"), word: "Mundey", words: [], glossary: .empty, commonWords: words)
+                == .spelling("Monday Priya"))
+    }
+
+    /// A spelling the person removed comes back for them to decide, unless it is off for a stronger reason.
+    @Test func aRemovedSpellingIsNotAutomatic() {
+        func verdict(_ form: String) -> CalibrationVerdict {
+            CalibrationRules.verdict(
+                .form(form), word: "Priya", words: [], glossary: glossary, commonWords: common,
+                removed: ["pria", "pre", "prea"])
+        }
+        #expect(verdict("Pria") == .removed("Pria"))
+        #expect(verdict("pre") == .common("pre"))
+        #expect(verdict("Prea") == .undone("Prea"))
+        #expect(verdict("Shivon") == .spelling("Shivon"))
+    }
+
     @Test func spelledLettersAreNotCommonWords() {
         #expect(verdict("K D", word: "Katie") == .spelling("K D"))
     }
@@ -105,14 +132,49 @@ import Testing
         #expect(CalibrationRules.merged([.missing]) == [.missing])
     }
 
+    private func right(_ word: String, _ written: String) -> Bool {
+        let prompt = CalibrationPrompt([.text("Please put "), .word(word), .text(" on the list today.")])
+        return CalibrationRules.checked(prompt, wrote: "Please put \(written) on the list today.")[0]
+    }
+
     @Test func aCheckNeedsTheExactSpelling() {
-        #expect(CalibrationRules.writes("Priya", in: "Please put Priya on the list."))
-        #expect(CalibrationRules.writes("Priya", in: "Priya's list"))
-        #expect(CalibrationRules.writes("Halo Labs", in: "ask Halo Labs."))
-        #expect(!CalibrationRules.writes("Priya", in: "Please put priya on the list."))
-        #expect(!CalibrationRules.writes("Priya", in: "Priyanka"))
-        #expect(!CalibrationRules.writes("Halo Labs", in: "Halo and Labs"))
-        #expect(!CalibrationRules.writes("Priya", in: ""))
+        #expect(right("Priya", "Priya"))
+        #expect(right("Priya", "Priya's"))
+        #expect(right("Halo Labs", "Halo Labs"))
+        #expect(!right("Priya", "priya"))
+        #expect(!right("Priya", "Priyanka"))
+        #expect(!right("Halo Labs", "Halo and Labs"))
+        #expect(!right("Priya", ""))
+    }
+
+    @Test func aCheckNeedsTheSymbols() {
+        #expect(right("C++", "C++"))
+        #expect(right("C#", "C#"))
+        #expect(right("Yahoo!", "Yahoo!"))
+        #expect(!right("C++", "C"))
+        #expect(!right("C#", "C++"))
+        #expect(!right("C", "C++"))
+        #expect(!right("Yahoo!", "Yahoo"))
+        #expect(!right("Node.js", "Node JS"))
+    }
+
+    /// The word has to stand in its own place: the sentence may hold it somewhere else.
+    @Test func aCheckLooksOnlyWhereTheWordWasRead() {
+        #expect(!right("list", "lisp"))
+        #expect(right("list", "list"))
+        let pair = CalibrationPrompt([
+            .text("Please put "), .word("kubectl"), .text(" and then "), .word("nginx"), .text(" on the list."),
+        ])
+        #expect(
+            CalibrationRules.checked(pair, wrote: "Please put nginx and then kubectl on the list.") == [false, false])
+        #expect(
+            CalibrationRules.checked(pair, wrote: "Please put kubectl and then engine X on the list.")
+                == [true, false])
+        // Cleanup may change the words around it.
+        #expect(CalibrationRules.checked(pair, wrote: "Please put kubectl, nginx on the list.") == [true, true])
+        #expect(CalibrationRules.checked(pair, wrote: "kubectl and nginx are great.") == [false, false])
+        #expect(CalibrationRules.checked(CalibrationPrompt([.word("nginx")]), wrote: "Nginx.") == [false])
+        #expect(CalibrationRules.checked(CalibrationPrompt([.word("nginx")]), wrote: "nginx.") == [true])
     }
 
     @Test func takeLevels() {

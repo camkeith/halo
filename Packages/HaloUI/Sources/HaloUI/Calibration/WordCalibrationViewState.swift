@@ -17,20 +17,32 @@ public struct WordCalibrationViewState: Equatable, Sendable {
 
     public struct Words: Equatable, Sendable {
         public static let title = "Teach Halo your words"
-        public static let sentence =
-            "Type names, companies, products or other words Halo gets wrong. You'll read them aloud in two or three short sentences."
+        private static let sentence = "Type names, companies, products or other words Halo gets wrong."
         public static let prompts = ["A name", "A company", "A product", "A work term", "Another word"]
         public static let continueTitle = "Continue"
         public static let invalidNote = "A word needs a letter or digit and can be up to 60 characters."
         public static let repeatedNote = "That word is already in the list."
+        /// "C#" beside "C++": the dictionary compares letters and digits only.
+        public static func sameLettersNote(_ other: String) -> String {
+            "Halo can't tell this from \(other) yet. It compares only letters and digits."
+        }
 
         public var fields: [String]
         /// The message under a field, by its index.
         public var notes: [Int: String]
+        /// Whether the dictation language has sentences; otherwise each word is said alone.
+        public var hasSentences: Bool
 
-        public init(fields: [String], notes: [Int: String] = [:]) {
+        public init(fields: [String], notes: [Int: String] = [:], hasSentences: Bool = true) {
             self.fields = fields
             self.notes = notes
+            self.hasSentences = hasSentences
+        }
+
+        public var sentence: String {
+            Self.sentence
+                + (hasSentences
+                    ? " You'll read them aloud in two or three short sentences." : " You'll say each one aloud.")
         }
 
         public var canContinue: Bool {
@@ -58,6 +70,8 @@ public struct WordCalibrationViewState: Equatable, Sendable {
         case modelLoading
         case libraryClosed
         case dictating
+        /// A take would end up in the meeting's recording.
+        case meeting
 
         public var line: String {
             switch self {
@@ -67,11 +81,12 @@ public struct WordCalibrationViewState: Equatable, Sendable {
             case .modelLoading: "The speech model is getting ready. This can take a minute."
             case .libraryClosed: "Your library isn't open, so Halo can't save words right now."
             case .dictating: "Finish your dictation first."
+            case .meeting: "A meeting is recording, and it would record this too. Stop the meeting first."
             }
         }
 
-        /// It passes by itself, so it is a fact, not a warning.
-        public var isWait: Bool { self == .modelLoading || self == .dictating }
+        /// It passes when something else ends, so it is a fact, not a warning.
+        public var isWait: Bool { self == .modelLoading || self == .dictating || self == .meeting }
 
         /// The button that fixes it, when one can.
         public var actionTitle: String? {
@@ -79,14 +94,14 @@ public struct WordCalibrationViewState: Equatable, Sendable {
             case .microphone(false): "Allow Microphone"
             case .microphone(true): "Open System Settings"
             case .modelMissing: "Show Models"
-            case .modelLoading, .libraryClosed, .dictating: nil
+            case .modelLoading, .libraryClosed, .dictating, .meeting: nil
             }
         }
     }
 
     /// Why the last take was not used.
     public enum Problem: Equatable, Sendable, CaseIterable {
-        case nothingHeard, tooLoud, interrupted, noInputDevice, failed
+        case nothingHeard, tooLoud, interrupted, meeting, noInputDevice, failed
 
         public var line: String {
             switch self {
@@ -94,6 +109,8 @@ public struct WordCalibrationViewState: Equatable, Sendable {
             case .tooLoud: "That was too loud to use. Move back a little, then read it again."
             case .interrupted:
                 "Your dictation took over, so Halo stopped listening here. Read it again when you're ready."
+            case .meeting:
+                "A meeting started recording, so Halo stopped listening here. Read it again after the meeting."
             case .noInputDevice: "No microphone is connected. Connect one, then press Start."
             case .failed: "Halo couldn't use that recording. Read it again."
             }
@@ -162,12 +179,16 @@ public struct WordCalibrationViewState: Equatable, Sendable {
         case right
         /// Heard as something else; on by default.
         case misheard(String)
-        /// Heard as ordinary words; off by default.
+        /// Heard as everyday words; off by default.
         case common(String)
+        /// A spelling the person removed before; off by default.
+        case removed(String)
         case saved(String)
         case undone(String)
         case otherWord(String)
         case unreadable(String)
+        case symbols(String)
+        case tooLong(String)
         case unclear
         case missing
     }
@@ -188,7 +209,7 @@ public struct WordCalibrationViewState: Equatable, Sendable {
         /// Whether the row has a checkbox.
         public var canSave: Bool {
             switch result {
-            case .misheard, .common: true
+            case .misheard, .common, .removed: true
             default: false
             }
         }
@@ -197,6 +218,8 @@ public struct WordCalibrationViewState: Equatable, Sendable {
             switch result {
             case .right: "Heard correctly."
             case .misheard(let heard), .common(let heard): "Halo heard \u{201C}\(heard)\u{201D}."
+            case .removed(let heard):
+                "Halo heard \u{201C}\(heard)\u{201D}. You removed that spelling before, so it's off."
             case .saved(let heard): "Halo heard \u{201C}\(heard)\u{201D}. That spelling is already saved."
             case .undone(let heard):
                 "Halo heard \u{201C}\(heard)\u{201D}. You undid this one before, so Halo won't save it."
@@ -204,6 +227,10 @@ public struct WordCalibrationViewState: Equatable, Sendable {
                 "Halo heard \u{201C}\(heard)\u{201D}, which belongs to another word in your dictionary."
             case .unreadable(let heard):
                 "Halo heard \u{201C}\(heard)\u{201D}. It can't correct words in this alphabet yet."
+            case .symbols(let heard):
+                "Halo heard \u{201C}\(heard)\u{201D}. Only the symbols differ, and a spelling can't fix that."
+            case .tooLong(let heard):
+                "Halo heard \u{201C}\(heard)\u{201D}. A spelling can be three words at most."
             case .unclear: "Halo couldn't tell what it heard here."
             case .missing: "Halo didn't hear this word."
             }
@@ -212,17 +239,16 @@ public struct WordCalibrationViewState: Equatable, Sendable {
         /// What turning on an ordinary word would do.
         public var risk: String? {
             guard case .common(let heard) = result else { return nil }
-            let what = heard.contains(" ") ? "are everyday words" : "is an everyday word"
+            let what = heard.contains(" ") ? "are everyday words or names" : "is an everyday word or name"
             return
                 "\u{201C}\(heard)\u{201D} \(what). If you turn this on, Halo writes \(word) every time it hears \u{201C}\(heard)\u{201D}."
         }
 
         public var checkboxLabel: String {
-            guard case .misheard(let heard) = result else {
-                if case .common(let heard) = result { return "Write \(word) for \(heard)" }
-                return word
+            switch result {
+            case .misheard(let heard), .common(let heard), .removed(let heard): "Write \(word) for \(heard)"
+            default: word
             }
-            return "Write \(word) for \(heard)"
         }
     }
 
