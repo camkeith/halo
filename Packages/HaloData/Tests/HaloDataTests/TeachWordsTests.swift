@@ -70,6 +70,46 @@ import Testing
         }
     }
 
+    /// If the pairs cannot be remembered, the save stays too, so "couldn't undo" is true.
+    @Test func anUndoThatCannotRememberItsPairsChangesNothing() async throws {
+        try await withPersonalStore { store in
+            let set = try #require(try await store.teachWords(words))
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER no_tombstones BEFORE INSERT ON vocabulary_tombstone
+                        BEGIN SELECT RAISE(ABORT, 'full'); END
+                        """)
+            }
+            await #expect(throws: (any Error).self) {
+                try await store.undoTeachWords(changeSetID: set, words: words)
+            }
+            #expect(try await store.dictionaryEntries().count == 3)
+            #expect(try await store.aliases().count == 3)
+            try await store.withWrite { db in try db.execute(sql: "DROP TRIGGER no_tombstones") }
+            #expect(try await store.undoTeachWords(changeSetID: set, words: words).state == .undone)
+            #expect(try await store.aliases().isEmpty)
+            #expect(try await store.tombstones().count == 3)
+        }
+    }
+
+    @Test func spellingsRemovedByHandAreRemembered() async throws {
+        try await withPersonalStore { store in
+            _ = try await store.teachWords(words)
+            let entry = try #require(try await store.dictionaryEntries().first { $0.term == "Priya" })
+            #expect(try await store.removedSpellings(term: "Priya").isEmpty)
+            _ = try await store.editWord(id: entry.id, term: "Priya", aliases: ["pre"])
+            #expect(try await store.removedSpellings(term: "priya") == ["pria"])
+            #expect(try await store.removedSpellings(term: "kubectl").isEmpty)
+            _ = try await store.clearLearned()
+            #expect(try await store.removedSpellings(term: "kubectl") == ["cubecuttle"])
+            // Added again, it is not removed any more.
+            _ = try await store.editWord(id: entry.id, term: "Priya", aliases: ["Pria"])
+            #expect(try await store.removedSpellings(term: "Priya") == ["pre"])
+            #expect(try await store.removedSpellings(term: "Nobody").isEmpty)
+        }
+    }
+
     /// Snap ignores a learned alias made of common words, so approving one that exists makes it manual.
     @Test func approvingAnExistingCommonSpellingMakesItWork() async throws {
         try await withPersonalStore { store in
