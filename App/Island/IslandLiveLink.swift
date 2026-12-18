@@ -139,6 +139,7 @@ struct IslandFullScreenState {
         var gettingReady: @MainActor () -> Bool = { false }
         /// A dictation with no text field also goes into today's note now (add-notes-editor D17).
         var savesToToday: @MainActor () -> Bool = { false }
+        var isAppStore = HaloEdition.isAppStore
         var silenceClock: any InsertionClock = SystemInsertionClock()
         var microphoneAllowed: @MainActor () -> Bool = {
             AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -279,7 +280,7 @@ struct IslandFullScreenState {
                         self.checkFailureAudio(session: session, context: context)
                     case .failed(.copiedInstead(.noTextField, _)):
                         self.checkSavedTranscript(session: session, outcome: outcome, context: context)
-                    case .inserted(.unverified) where HaloEdition.isAppStore:
+                    case .inserted(.unverified) where self.sources.isAppStore:
                         self.checkSavedPaste(session: session, outcome: outcome, context: context)
                     default:
                         self.sources.notices.dictationEnded(outcome, sessionID: session, context: context)
@@ -348,13 +349,18 @@ struct IslandFullScreenState {
         }
     }
 
-    /// The store edition's unconfirmed paste names Dictations only once the words are there.
+    /// The store edition's unconfirmed paste names Dictations only once the words are there. Its first notices count,
+    /// so later pastes stay quiet (add-macos-testflight D3).
     private func checkSavedPaste(session: UUID, outcome: DictationOutcome, context: NoticeMapping.Context) {
         let read = sources.hasCommittedTranscript
         failureNoticeTask = Task { [weak self] in
             var context = context
             context.saved = await read(session)
             guard let self, !Task.isCancelled, sources.controller.lastOutcomeSessionID == session else { return }
+            let settings = sources.settings
+            context.isAppStore = sources.isAppStore
+            context.pasteNoticesSeen = settings.pasteNoticesShown >= DictationSettings.pasteNoticeLimit
+            if !context.pasteNoticesSeen { settings.pasteNoticesShown += 1 }
             sources.notices.dictationEnded(outcome, sessionID: session, context: context)
         }
     }

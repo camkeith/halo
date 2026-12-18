@@ -34,6 +34,8 @@ import Observation
         public static let presentingHintShown = "dictation.notch.presentingHintShown"
         /// The one-time T1 tip has shown (D16).
         public static let tipShown = "dictation.notch.tipShown"
+        /// How many "Paste sent." notices the store edition has shown (add-macos-testflight D3).
+        public static let pasteNoticesShown = "notices.pasteSentShown"
         /// "Show when Halo needs attention" (the P2 switch, D20).
         public static let showAttentionNotices = "notices.showAttention"
         /// "Show background notices" (the P3 switch, D20).
@@ -173,6 +175,13 @@ import Observation
         didSet { defaults.set(tipShown, forKey: Key.tipShown) }
     }
 
+    /// How many of the store edition's "Paste sent." notices have shown (add-macos-testflight D3); it stops at
+    /// `pasteNoticeLimit`.
+    public var pasteNoticesShown: Int {
+        didSet { defaults.set(pasteNoticesShown, forKey: Key.pasteNoticesShown) }
+    }
+    public static let pasteNoticeLimit = 3
+
     /// "Show when Halo needs attention": P2 notices draw. On by default.
     public var showAttentionNotices: Bool {
         didSet { defaults.set(showAttentionNotices, forKey: Key.showAttentionNotices) }
@@ -226,6 +235,7 @@ import Observation
         trackpadFeedback = defaults.object(forKey: Key.trackpadFeedback) as? Bool ?? true
         presentingHintShown = defaults.object(forKey: Key.presentingHintShown) as? Bool ?? false
         tipShown = defaults.object(forKey: Key.tipShown) as? Bool ?? false
+        pasteNoticesShown = defaults.integer(forKey: Key.pasteNoticesShown)
         showAttentionNotices = defaults.object(forKey: Key.showAttentionNotices) as? Bool ?? true
         showBackgroundNotices = defaults.object(forKey: Key.showBackgroundNotices) as? Bool ?? true
         keepNoticesOnScreen =
@@ -252,6 +262,7 @@ import Observation
         trackpadFeedback = true
         presentingHintShown = false
         tipShown = false
+        pasteNoticesShown = 0
         showAttentionNotices = true
         showBackgroundNotices = true
         keepNoticesOnScreen = .standard

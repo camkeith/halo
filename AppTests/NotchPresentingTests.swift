@@ -448,6 +448,80 @@ import Testing
         #expect(link.host.lastDictationInput?.status == .pasteable(prefix: expected))
     }
 
+    @MainActor private final class PasteLibrary {
+        var saved = true
+        var reads = 0
+        var opened = 0
+    }
+
+    private static func menuTools(openDictations: @escaping @MainActor () -> Void) -> StatusItemController.Tools {
+        .init(
+            microphone: { NSMenu() }, language: { NSMenu() }, listeningMode: { NSMenu() }, cleanUp: { false },
+            toggleCleanUp: {}, aiEdit: { nil }, toggleAIEdit: { _ in }, openDictations: openDictations,
+            showControlsAvailable: { false }, showControls: {}, hideState: { .shown }, setHideState: { _ in })
+    }
+
+    /// The store edition's paste notice shows three times on a Mac, then only for words that are not in Dictations, and
+    /// then without an announcement. The words stay ready for Paste Last each time (add-macos-testflight D3).
+    @Test func thePasteNoticeShowsThreeTimesThenOnlyForUnsavedWords() async throws {
+        let fixture = BarFixture(storePaste: true)
+        let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
+        let library = PasteLibrary()
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(),
+            hasCommittedTranscript: { _ in
+                library.reads += 1
+                return library.saved
+            }, settings: settings, isAppStore: true, read: { .normalWindow })
+        defer { link.host.setScreenSuppressed(true) }
+        link.start()
+
+        /// One dictation, and whether its notice and its announcement came.
+        func paste() async throws -> (detail: String?, announcements: Int) {
+            let before = library.reads
+            let spoken = fixture.noticeAnnouncements.count
+            fixture.dictation.startFromMenu()
+            fixture.dictation.stop()
+            try #require(await eventually { library.reads == before + 1 })
+            let session = try #require(fixture.dictation.lastOutcomeSessionID)
+            #expect(fixture.dictation.lastOutcome == .inserted(.unverified))
+            try #require(await eventually { fixture.notices.latestSession == session })
+            let transcript = try #require(fixture.dictation.lastTranscript)
+            #expect(transcript.sessionID == session)
+            #expect(fixture.copiedWords == transcript.text)
+            let menu = StatusItemTests.menu(.init(transcript: transcript))
+            menu.tools = Self.menuTools(openDictations: { library.opened += 1 })
+            menu.refreshTools()
+            menu.menu.update()
+            #expect(!menu.pasteItem.isHidden && menu.pasteItem.isEnabled)
+            #expect(!menu.dictationsItem.isHidden && menu.dictationsItem.isEnabled)
+            let opened = library.opened
+            menu.menu.performActionForItem(at: menu.menu.index(of: menu.dictationsItem))
+            #expect(library.opened == opened + 1)
+            let notice = fixture.notices.queue.visible?.notice
+            return (
+                notice?.sourceSessionID == session ? notice?.detail : nil,
+                fixture.noticeAnnouncements.count - spoken
+            )
+        }
+
+        let learnable = "Not there? Press \u{2318}V, or see Dictations."
+        for count in 1...3 {
+            let result = try await paste()
+            #expect(result == (learnable, 1), "paste \(count)")
+            #expect(settings.pasteNoticesShown == count)
+        }
+        #expect(try await paste() == (nil, 0))
+        #expect(settings.pasteNoticesShown == 3)
+
+        library.saved = false
+        #expect(try await paste() == ("Not there? Press \u{2318}V. Not saved to Dictations.", 0))
+
+        library.saved = true
+        settings.resetDictation()
+        #expect(try await paste() == (learnable, 1))
+    }
+
     @Test(arguments: [NoticeQueue.Surface.notch, .floatingBar])
     func failedDictationNoticesDoNotExposeTheWords(surface: NoticeQueue.Surface) async throws {
         let privateWords = "Synthetic cobalt orchard phrase"
@@ -896,7 +970,8 @@ import Testing
     }
 
     private struct NoFocusedElement: AccessibilityClient {
-        func focusedTarget(pid: pid_t) async -> FocusRead { .noFocusedElement }
+        var read = FocusRead.noFocusedElement
+        func focusedTarget(pid: pid_t) async -> FocusRead { read }
         func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool {
             false
         }
@@ -1000,23 +1075,34 @@ import Testing
             history: DictationHistorySink = .none, speech: DictationTranscriber? = nil,
             effects: NoticeCenter.Effects = .init(), noTextField: Bool = false, failCopy: Bool = false,
             captureAnnouncements: PresentationAnnouncement? = nil, appNotAllowed: Bool = false,
-            focus: (any AccessibilityClient)? = nil
+            focus: (any AccessibilityClient)? = nil, storePaste: Bool = false
         ) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
-            let accessibility: any AccessibilityClient =
-                focus ?? (noTextField || appNotAllowed ? NoFocusedElement() : LiveAccessibilityClient())
+            let accessibility: any AccessibilityClient
+            if let focus {
+                accessibility = focus
+            } else if noTextField || appNotAllowed || storePaste {
+                accessibility = NoFocusedElement(read: storePaste ? .unreadable : .noFocusedElement)
+            } else {
+                accessibility = LiveAccessibilityClient()
+            }
             let scope: @MainActor @Sendable () -> ControlScope = {
-                appNotAllowed ? .chosenAppsOnly : (noTextField ? .full : .notGranted)
+                appNotAllowed ? .chosenAppsOnly : (noTextField || storePaste ? .full : .notGranted)
             }
             let destination = SwitchablePasteboard(pasteboard)
             destination.rejectsWrites = failCopy
             self.destination = destination
             let sessionKeys = sessionKeys
+            var pasteGate: (@MainActor (pid_t) -> Bool)?
+            if storePaste { pasteGate = { _ in true } }
             let inserter = TextInserter(
                 accessibility: accessibility, pasteboard: PasteboardWriter(pasteboard: destination, sourceBundleID: ""),
-                snapshotter: ClipboardSnapshotter(name: pasteboard.name), poster: KeyPoster(), clock: clock,
-                scope: scope, trusted: { _ in false }, pasteKey: { nil }, inputMode: { false })
+                snapshotter: ClipboardSnapshotter(name: pasteboard.name),
+                // The store route reaches the poster, which must not press a real key.
+                poster: storePaste ? KeyPoster(flags: { [] }, post: { _, _ in }) : KeyPoster(), clock: clock,
+                scope: scope, trusted: { _ in storePaste }, pasteKey: { storePaste ? 9 : nil },
+                inputMode: { storePaste }, pasteGate: pasteGate)
             dictation = DictationController(
                 .init(
                     source: OnboardingModelTests.FakeKeySource(),
@@ -1035,7 +1121,7 @@ import Testing
                     cleaner: .passThrough, cleanupSettings: CleanupSettings(defaults: defaults), lowPower: { false },
                     inserter: inserter, accessibility: accessibility, scope: scope, trusted: { _ in false },
                     frontmost: {
-                        guard noTextField || appNotAllowed else { return nil }
+                        guard noTextField || appNotAllowed || storePaste else { return nil }
                         return FrontmostApp(pid: 501, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
                     }, isActive: { false }, voiceOverRunning: { false },
                     announcer: DictationAnnouncer(
@@ -1091,16 +1177,17 @@ import Testing
             silenceClock: any InsertionClock = SystemInsertionClock(),
             perform: @escaping @MainActor (DialAction) -> Bool = { _ in false },
             presentationSource: IslandLiveLink.PresentationSource? = nil,
+            settings: DictationSettings? = nil, isAppStore: Bool = false,
             read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
-            let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
+            let settings = settings ?? DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
             settings.showHaloIn = HaloSurfacePreference.floatingBar.rawValue
             return IslandLiveLink(
                 .init(
                     controller: dictation, settings: settings, bar: bar, status: nil,
                     speech: { nil }, keepsDictations: keeps, shortcuts: shortcuts, perform: perform,
                     notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript,
-                    silenceClock: silenceClock, microphoneAllowed: { true }),
+                    isAppStore: isAppStore, silenceClock: silenceClock, microphoneAllowed: { true }),
                 fullScreenSource: .init(workspace: workspace, read: read), presentationSource: presentationSource)
         }
 
