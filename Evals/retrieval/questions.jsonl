@@ -1,0 +1,83 @@
+{"id": "w01", "stratum": "noSharedWords", "prompt": "What will it cost to fix the top of our building?", "answer": "n-roof", "quote": "Harbor Roofing came in at 3,650"}
+{"id": "w02", "stratum": "noSharedWords", "prompt": "What causes my morning migraines?", "answer": "n-sleep", "quote": "grinding my teeth at night"}
+{"id": "w03", "stratum": "noSharedWords", "prompt": "How much is our lease going forward?", "answer": "n-rent", "quote": "hold the monthly payment at 2,150"}
+{"id": "w04", "stratum": "noSharedWords", "prompt": "Where do new users abandon setup?", "answer": "n-onboard", "quote": "stuck on the permissions screen"}
+{"id": "w05", "stratum": "noSharedWords", "prompt": "What took our website offline?", "answer": "n-outage", "quote": "A certificate expired"}
+{"id": "w06", "stratum": "noSharedWords", "prompt": "What could I get a relative who paints?", "answer": "n-gift", "quote": "good set of brushes"}
+{"id": "w07", "stratum": "noSharedWords", "prompt": "Which paperwork does the bookkeeper require?", "answer": "n-tax", "quote": "mortgage interest letter"}
+{"id": "w08", "stratum": "noSharedWords", "prompt": "Is our pet overweight?", "answer": "n-dog", "quote": "six pounds over"}
+{"id": "w09", "stratum": "noSharedWords", "prompt": "Is my daughter shy in class?", "answer": "n-school", "quote": "goes quiet when the group is large"}
+{"id": "w10", "stratum": "noSharedWords", "prompt": "How do I stop pests eating my salad crops?", "answer": "n-garden", "quote": "puts out beer traps"}
+{"id": "w11", "stratum": "noSharedWords", "prompt": "How should I begin my presentation?", "answer": "n-talk", "quote": "Open with the story of the lost recording"}
+{"id": "w12", "stratum": "noSharedWords", "prompt": "Why did we pick an offline embedded engine over a cloud one?", "answer": "n-database", "quote": "work on a plane"}
+{"id": "w13", "stratum": "noSharedWords", "prompt": "Quickest way to get to the office?", "answer": "n-bike", "quote": "Cycling takes 24 minutes"}
+{"id": "w14", "stratum": "noSharedWords", "prompt": "Should we swap out the old furnace?", "answer": "n-energy", "quote": "two winters left"}
+{"id": "w15", "stratum": "noSharedWords", "prompt": "Who enjoyed how the novel finished?", "answer": "n-reading", "quote": "Everyone except Cameron disliked the ending"}
+{"id": "w16", "stratum": "noSharedWords", "prompt": "How will we avoid being overwhelmed by new customers?", "answer": "m-launch", "quote": "two hundred a day"}
+{"id": "w17", "stratum": "noSharedWords", "prompt": "How can we lower our server bill?", "answer": "m-budget", "quote": "interrupted machines would cut that line"}
+{"id": "w18", "stratum": "noSharedWords", "prompt": "What do blind guests need from the exhibit?", "answer": "m-client", "quote": "every label read aloud"}
+{"id": "w19", "stratum": "noSharedWords", "prompt": "How could hackers break into user profiles?", "answer": "m-security", "quote": "Password reset links never expire"}
+{"id": "w20", "stratum": "noSharedWords", "prompt": "Who is close to burnout?", "answer": "m-oneonone", "quote": "working most evenings since September"}
+{"id": "w21", "stratum": "noSharedWords", "prompt": "Why do professionals still write by hand?", "answer": "m-research", "quote": "Opening an app takes longer than the thought lasts"}
+{"id": "w22", "stratum": "noSharedWords", "prompt": "How do we shorten the distance staff cover on foot?", "answer": "m-warehouse", "quote": "move the top fifty items next to packing"}
+{"id": "w23", "stratum": "noSharedWords", "prompt": "What is our maximum exposure if we get sued?", "answer": "m-legal", "quote": "cap of twelve months of fees"}
+{"id": "w24", "stratum": "noSharedWords", "prompt": "How can we reduce missed appointments?", "answer": "m-clinic", "quote": "A text message the day before"}
+{"id": "w25", "stratum": "noSharedWords", "prompt": "Which food is unprofitable?", "answer": "m-kitchen", "quote": "The lamb dish loses money"}
+{"id": "w26", "stratum": "noSharedWords", "prompt": "How do I get in if I am locked out?", "answer": "d-keys", "quote": "spare keys are with the couple"}
+{"id": "w27", "stratum": "noSharedWords", "prompt": "What is the surprise party plan?", "answer": "d-jonbday", "quote": "do not tell him"}
+{"id": "w28", "stratum": "noSharedWords", "prompt": "Which shade did we use on the lounge walls?", "answer": "d-paint", "quote": "Stony Ground"}
+{"id": "w29", "stratum": "noSharedWords", "prompt": "Why is our broadband unreliable at night?", "answer": "d-wifi", "quote": "old splitter in the basement"}
+{"id": "w30", "stratum": "noSharedWords", "prompt": "What feedback did I give on the essay?", "answer": "d-email", "quote": "cut the introduction to one paragraph"}
+{"id": "w31", "stratum": "noSharedWords", "prompt": "How are we compensating the buyer for damaged goods?", "answer": "d-refund", "quote": "give the money back in full"}
+{"id": "w32", "stratum": "noSharedWords", "prompt": "Which nuts are dangerous for our guest?", "answer": "d-allergy", "quote": "cannot have peanuts or cashews"}
+{"id": "w33", "stratum": "noSharedWords", "prompt": "Where is my vehicle?", "answer": "d-parking", "quote": "level three, row F"}
+{"id": "w34", "stratum": "noSharedWords", "prompt": "Why did I turn down the Colorado offer?", "answer": "d-decide", "quote": "see the kids only on weekends"}
+{"id": "w35", "stratum": "noSharedWords", "prompt": "What interest can we expect on a home loan?", "answer": "d-mortgage", "quote": "four point one percent"}
+{"id": "w36", "stratum": "noSharedWords", "prompt": "Who do I owe an apology?", "answer": "d-apology", "quote": "I snapped at Jon"}
+{"id": "w37", "stratum": "noSharedWords", "prompt": "When does my mother have her tablets?", "answer": "d-medicine", "quote": "white pill in the morning"}
+{"id": "w38", "stratum": "noSharedWords", "prompt": "Which public transport pass should I get abroad?", "answer": "n-trip", "quote": "rechargeable card at the airport"}
+{"id": "w39", "stratum": "noSharedWords", "prompt": "Will our policy pay for the flooded bathroom?", "answer": "n-insurance", "quote": "cover the ceiling and the floorboards"}
+{"id": "w40", "stratum": "noSharedWords", "prompt": "Which supplier respects privacy?", "answer": "n-vendor", "quote": "delete a person's records on request"}
+{"id": "p01", "stratum": "paraphrase", "prompt": "What did we decide to charge per month?", "answer": "n-pricing", "quote": "one plan at 12 dollars a month"}
+{"id": "p02", "stratum": "paraphrase", "prompt": "How should we interview engineers instead of the take-home?", "answer": "n-hiring", "quote": "Pair on a real bug for an hour"}
+{"id": "p03", "stratum": "paraphrase", "prompt": "How long do the tires have left?", "answer": "n-car", "quote": "four thousand miles left"}
+{"id": "p04", "stratum": "paraphrase", "prompt": "Why was my bread so heavy?", "answer": "n-bread", "quote": "dense because the kitchen was cold"}
+{"id": "p05", "stratum": "paraphrase", "prompt": "Which knee hurts when I run?", "answer": "n-running", "quote": "Left knee was sore"}
+{"id": "p06", "stratum": "paraphrase", "prompt": "How much practice does the piano teacher want?", "answer": "n-piano", "quote": "Ten minutes every day"}
+{"id": "p07", "stratum": "paraphrase", "prompt": "When should people say a story is too big?", "answer": "n-retro", "quote": "Speak up by Tuesday"}
+{"id": "p08", "stratum": "paraphrase", "prompt": "When do we pay the wedding caterer?", "answer": "n-wedding", "quote": "a third up front"}
+{"id": "p09", "stratum": "paraphrase", "prompt": "What breaks for people with large text?", "answer": "m-design", "quote": "lose the last button off the edge"}
+{"id": "p10", "stratum": "paraphrase", "prompt": "Why can't we merge bus routes with the other district?", "answer": "m-school", "quote": "collected at six thirty"}
+{"id": "p11", "stratum": "paraphrase", "prompt": "What should happen to the bar when someone goes silent?", "answer": "d-idea", "quote": "fade the bar out"}
+{"id": "p12", "stratum": "paraphrase", "prompt": "What do the children need for the pool?", "answer": "d-swim", "quote": "goggles and a cap"}
+{"id": "p13", "stratum": "paraphrase", "prompt": "Why did the backup stop working?", "answer": "d-server", "quote": "since the disk filled up"}
+{"id": "p14", "stratum": "paraphrase", "prompt": "Would I hire that plumber again?", "answer": "d-plumber", "quote": "I would use him again"}
+{"id": "p15", "stratum": "paraphrase", "prompt": "Which film made me cry?", "answer": "d-film", "quote": "documentary about the octopus"}
+{"id": "e01", "stratum": "exact", "prompt": "HX-20418", "answer": "n-insurance", "quote": "HX-20418"}
+{"id": "e02", "stratum": "exact", "prompt": "Harbor Roofing", "answer": "n-roof", "quote": "Harbor Roofing"}
+{"id": "e03", "stratum": "exact", "prompt": "Stony Ground paint", "answer": "d-paint", "quote": "Stony Ground"}
+{"id": "e04", "stratum": "exact", "prompt": "Cascais restaurant", "answer": "n-trip", "quote": "seafood restaurant in Cascais"}
+{"id": "e05", "stratum": "exact", "prompt": "copper tape slugs", "answer": "n-garden", "quote": "copper tape"}
+{"id": "e06", "stratum": "exact", "prompt": "rotate the signing keys", "answer": "m-security", "quote": "rotate the signing keys"}
+{"id": "e07", "stratum": "exact", "prompt": "mushroom risotto", "answer": "m-kitchen", "quote": "mushroom risotto"}
+{"id": "e08", "stratum": "exact", "prompt": "forklift battery", "answer": "m-warehouse", "quote": "forklift battery"}
+{"id": "e09", "stratum": "exact", "prompt": "exclusivity clause", "answer": "m-legal", "quote": "exclusivity clause"}
+{"id": "e10", "stratum": "exact", "prompt": "Alfama flat", "answer": "n-trip", "quote": "flat in Alfama"}
+{"id": "g01", "stratum": "multilingual", "prompt": "Wann gibt uns der Vermieter das hinterlegte Geld wieder?", "answer": "x-de", "quote": "sechs Wochen nach dem Auszug"}
+{"id": "g02", "stratum": "multilingual", "prompt": "Quel jour ne peut-on pas trouver de baguette ?", "answer": "x-fr", "quote": "ferme désormais le mercredi"}
+{"id": "g03", "stratum": "multilingual", "prompt": "¿Podemos quitar ese muro?", "answer": "x-es", "quote": "sostiene el techo"}
+{"id": "g04", "stratum": "multilingual", "prompt": "Come preparava il sugo di carne la nostra anziana?", "answer": "x-it", "quote": "un bicchiere di latte alla fine"}
+{"id": "g05", "stratum": "multilingual", "prompt": "Tenho direito a dinheiro por causa do avião?", "answer": "x-pt", "quote": "pedir a indenização"}
+{"id": "g06", "stratum": "multilingual", "prompt": "Krijg ik geld terug voor mijn gejatte tweewieler?", "answer": "x-nl", "quote": "de verzekering betaalt de helft"}
+{"id": "g07", "stratum": "multilingual", "prompt": "When do we get the deposit back after moving out?", "answer": "x-de", "quote": "sechs Wochen nach dem Auszug"}
+{"id": "g08", "stratum": "multilingual", "prompt": "Can we knock down the rear wall?", "answer": "x-es", "quote": "sostiene el techo"}
+{"id": "t01", "stratum": "time", "prompt": "What did I dictate last Friday about the garage?", "answer": "d-parking", "quote": "level three, row F"}
+{"id": "t02", "stratum": "time", "prompt": "What was I working on this Monday?", "answer": "d-standup", "quote": "fixed the crash on wake"}
+{"id": "u01", "stratum": "unanswerable", "prompt": "What is the capital gains rate in Norway?", "answer": null, "quote": null}
+{"id": "u02", "stratum": "unanswerable", "prompt": "How do I tune a satellite dish?", "answer": null, "quote": null}
+{"id": "u03", "stratum": "unanswerable", "prompt": "Who won the sailing regatta?", "answer": null, "quote": null}
+{"id": "u04", "stratum": "unanswerable", "prompt": "What is the melting point of tungsten?", "answer": null, "quote": null}
+{"id": "u05", "stratum": "unanswerable", "prompt": "Which violin strings did the orchestra order?", "answer": null, "quote": null}
+{"id": "u06", "stratum": "unanswerable", "prompt": "How deep is the harbor at low tide?", "answer": null, "quote": null}
+{"id": "u07", "stratum": "unanswerable", "prompt": "What was the score of the hockey final?", "answer": null, "quote": null}
+{"id": "u08", "stratum": "unanswerable", "prompt": "When does the volcano tour leave?", "answer": null, "quote": null}
