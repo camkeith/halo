@@ -28,14 +28,14 @@ import Testing
 
     @Test func scanChecksTheGuardWithinAFlatDirectoryAndRestartsAfterCancellation() async throws {
         try await fixture { base in
-            let expected = (0..<64).map { "Note-\($0).md" }.sorted()
-            for name in expected { try write("original", to: base.appending(path: name)) }
+            let names = (0..<1_200).map { "Note-\(($0 * 521) % 1_200).md" }
+            for name in names { try write("original", to: base.appending(path: name)) }
             let root = try VaultRoot(picked: base, protecting: [])
             let gate = ScanGate()
             await #expect(throws: CancellationError.self) {
                 try await root.scan(waitForWork: { try await gate.check() })
             }
-            #expect(try await root.scan().files == expected)
+            #expect(try await root.scan().files == names.sorted())
         }
     }
 

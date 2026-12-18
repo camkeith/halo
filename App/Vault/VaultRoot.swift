@@ -216,14 +216,57 @@ nonisolated final class VaultRoot: Sendable {
         }
 
         try await visit(directory, prefix: "", depth: 0)
-        try await waitForWork()
+        inventory.files = try await Self.sortInventoryPaths(inventory.files, waitForWork: waitForWork)
+        inventory.directories = try await Self.sortInventoryPaths(inventory.directories, waitForWork: waitForWork)
+        inventory.skipped = try await Self.sortInventoryPaths(inventory.skipped, waitForWork: waitForWork)
         try Task.checkCancellation()
-        VaultWorkTrace.measure {
-            inventory.files.sort()
-            inventory.directories.sort()
-            inventory.skipped.sort()
-        }
         return inventory
+    }
+
+    /// Keep the receipt's String order while making both sorting and merging interruptible.
+    private static func sortInventoryPaths(
+        _ paths: [String], waitForWork: @Sendable () async throws -> Void
+    ) async throws -> [String] {
+        let batchSize = 512
+        var runs: [[String]] = []
+        for start in stride(from: 0, to: paths.count, by: batchSize) {
+            try await waitForWork()
+            try Task.checkCancellation()
+            let end = min(start + batchSize, paths.count)
+            runs.append(VaultWorkTrace.measure { paths[start..<end].sorted() })
+        }
+
+        while runs.count > 1 {
+            var merged: [[String]] = []
+            for index in stride(from: 0, to: runs.count - 1, by: 2) {
+                let left = runs[index]
+                let right = runs[index + 1]
+                let count = left.count + right.count
+                var run: [String] = []
+                run.reserveCapacity(count)
+                var lhs = 0
+                var rhs = 0
+                while run.count < count {
+                    try await waitForWork()
+                    try Task.checkCancellation()
+                    VaultWorkTrace.measure {
+                        for _ in 0..<min(batchSize, count - run.count) {
+                            if rhs == right.count || (lhs < left.count && !(right[rhs] < left[lhs])) {
+                                run.append(left[lhs])
+                                lhs += 1
+                            } else {
+                                run.append(right[rhs])
+                                rhs += 1
+                            }
+                        }
+                    }
+                }
+                merged.append(run)
+            }
+            if !runs.count.isMultiple(of: 2), let last = runs.last { merged.append(last) }
+            runs = merged
+        }
+        return runs.first ?? []
     }
 
     /// Inspect metadata without opening the final object for payload access.
