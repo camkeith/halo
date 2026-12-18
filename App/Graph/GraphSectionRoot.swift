@@ -313,6 +313,7 @@ final class GraphSectionModel {
     @ObservationIgnored private var settled: GraphCanvasScene.Strata?
     @ObservationIgnored private(set) var previous: GraphCanvasScene.Strata?
     @ObservationIgnored private(set) var webPins: [String: SIMD2<Double>] = [:]
+    @ObservationIgnored private(set) var webPositions: [String: SIMD2<Double>] = [:]
 
     func commitWebPin(node: String, position: SIMD2<Double>?, presentationID: UUID) -> Bool {
         guard position.map(GraphLayout.isValidPosition) != false, case .ready(let current) = phase,
@@ -325,14 +326,18 @@ final class GraphSectionModel {
 
     func remember(_ scene: GraphCanvasScene) {
         guard case .ready(let current) = phase, current.presentationID == scene.presentationID else { return }
-        settled = scene.strata
-        previous = nil
+        if let strata = scene.strata {
+            settled = strata
+            previous = nil
+        }
+        if let points = scene.webPositions { webPositions = points }
     }
 
     func clear() {
         settled = nil
         previous = nil
         webPins.removeAll()
+        webPositions.removeAll()
         observation = UUID()
         request = nil
         phase = .loading
@@ -343,12 +348,12 @@ final class GraphSectionModel {
         var candidate:
             (
                 scope: GraphEvidenceScope, generation: VaultExportGeneration, strata: GraphCanvasScene.Strata?,
-                pins: [String: SIMD2<Double>]
+                pins: [String: SIMD2<Double>], webPositions: [String: SIMD2<Double>]
             )?
         if var prior = self.request, prior.time != request.time, case .ready(let current) = phase {
             prior.time = request.time
             if prior == request {
-                candidate = (current.scope, current.snapshot.generation, settled, webPins)
+                candidate = (current.scope, current.snapshot.generation, settled, webPins, webPositions)
             }
         }
         clear()
@@ -361,6 +366,7 @@ final class GraphSectionModel {
                 settled = nil
                 previous = nil
                 webPins.removeAll()
+                webPositions.removeAll()
                 phase = .loading
                 let result = await load(request)
                 guard observation == id, !Task.isCancelled else { return }
@@ -369,6 +375,7 @@ final class GraphSectionModel {
                 {
                     previous = content.nodes.isEmpty ? nil : candidate.strata
                     webPins = candidate.pins
+                    webPositions = candidate.webPositions
                 }
                 candidate = nil
                 phase = result

@@ -58,8 +58,9 @@ import Testing
             onProgress: { await webFrames.append($0) })
         let provisional = await webFrames.values
         #expect(provisional.count == 2)
-        #expect(provisional.allSatisfy { $0.positions.first == pin && $0.strata == nil })
+        #expect(provisional.allSatisfy { $0.positions.first == pin && $0.strata == nil && $0.webPositions == nil })
         #expect(pinned.positions.first == pin)
+        #expect(pinned.webPositions?[first.id] == pin)
         let stillStrata = try await GraphCanvasScene.build(
             snapshot: snapshot, calendar: .current, presentationID: id, webPins: [first.id: pin])
         #expect(stillStrata.positions == strata.positions)
@@ -163,9 +164,14 @@ import Testing
         #expect(model.webPins.isEmpty)
         #expect(!model.commitWebPin(node: pinTarget, position: nil, presentationID: before.presentationID))
         #expect(model.commitWebPin(node: pinTarget, position: pin, presentationID: before.presentationID))
+        let oldWeb = try await GraphCanvasScene.build(
+            snapshot: before.snapshot, calendar: first.calendar, presentationID: before.presentationID, layout: .web)
+        let oldWebPositions = try #require(oldWeb.webPositions)
+        model.remember(oldWeb)
         let old = try await GraphCanvasScene.build(
             snapshot: before.snapshot, calendar: first.calendar, presentationID: before.presentationID)
         model.remember(old)
+        #expect(model.webPositions == oldWebPositions)
         initial.cancel()
 
         var next = first
@@ -175,9 +181,23 @@ import Testing
         try await waitUntil { content(next) != nil }
         let after = try #require(content(next))
         #expect(model.webPins == [pinTarget: pin])
+        #expect(model.webPositions == oldWebPositions)
+        let webFrames = Frames()
         let web = try await GraphCanvasScene.build(
             snapshot: after.snapshot, calendar: next.calendar, presentationID: after.presentationID,
-            layout: .web, webPins: model.webPins)
+            layout: .web, webPins: model.webPins, webPositions: model.webPositions,
+            onProgress: { await webFrames.append($0) })
+        let provisional = await webFrames.values
+        let firstFrame = try #require(provisional.first)
+        let firstPoints = Dictionary(uniqueKeysWithValues: zip(firstFrame.nodes.map(\.id), firstFrame.positions))
+        for (node, point) in oldWebPositions where node != pinTarget {
+            #expect(firstPoints[node] == point)
+        }
+        #expect(firstPoints[pinTarget] == pin)
+        model.remember(firstFrame)
+        #expect(model.webPositions == oldWebPositions)
+        model.remember(web)
+        #expect(model.webPositions == web.webPositions)
         let pinned = try #require(web.nodes.firstIndex { $0.id == pinTarget })
         #expect(web.positions[pinned] == pin)
         #expect(!model.commitWebPin(node: pinTarget, position: pin, presentationID: before.presentationID))
@@ -212,10 +232,12 @@ import Testing
         #expect(current.snapshot.generation != after.snapshot.generation)
         #expect(model.previous == nil)
         #expect(model.webPins.isEmpty)
+        #expect(model.webPositions.isEmpty)
 
         model.clear()
-        model.remember(scene)
+        model.remember(web)
         #expect(model.previous == nil)
+        #expect(model.webPositions.isEmpty)
         #expect(content(revised) == nil)
     }
 

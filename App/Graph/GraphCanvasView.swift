@@ -1501,6 +1501,7 @@ struct GraphBrowser: View {
         unavailable = false
         let pins = model.webPins
         let previous = layout == .strata ? model.previous : nil
+        let webPositions = layout == .web ? model.webPositions : [:]
         let progress: (@Sendable (GraphCanvasScene) async throws -> Void)?
         if !request.reduced, renderer == nil, previous == nil {
             progress = { frame in
@@ -1518,7 +1519,7 @@ struct GraphBrowser: View {
             guard request == solveRequest, isCurrent(), !hasPreview() else { return }
             let scene = try await GraphCanvasScene.build(
                 snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                layout: layout, previous: previous, webPins: pins, onProgress: progress,
+                layout: layout, previous: previous, webPins: pins, webPositions: webPositions, onProgress: progress,
                 wait: admission.layoutWait)
             try await publish(scene, request: request, admission: admission, final: true)
         } catch is CancellationError {

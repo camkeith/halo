@@ -29,10 +29,12 @@ nonisolated struct GraphCanvasScene: Sendable {
     }
 
     var strata: Strata? = nil
+    var webPositions: [String: SIMD2<Double>]? = nil
 
     @concurrent static func build(
         snapshot: GraphSnapshot, calendar: Calendar, presentationID: UUID, layout: Layout = .strata,
         previous: Strata? = nil, webPins: [String: SIMD2<Double>] = [:],
+        webPositions: [String: SIMD2<Double>] = [:],
         onProgress: (@Sendable (GraphCanvasScene) async throws -> Void)? = nil,
         wait: @escaping @Sendable () async throws -> Void = {}
     ) async throws -> Self {
@@ -65,7 +67,7 @@ nonisolated struct GraphCanvasScene: Sendable {
                 nodes.append(GraphLayout.Node(id: node.id, webPin: webPins[node.id]))
             }
             solved = try await GraphLayout.solve(
-                nodes: nodes, links: links, mode: .web, onProgress: progress, wait: wait)
+                nodes: nodes, links: links, mode: .web, warm: webPositions, onProgress: progress, wait: wait)
         case .strata:
             let result = try await solveStrata(
                 snapshot: snapshot, calendar: calendar, links: links, previous: previous, onProgress: progress,
@@ -74,12 +76,13 @@ nonisolated struct GraphCanvasScene: Sendable {
             solved = result.points
         }
         return try await scene(
-            snapshot: snapshot, presentationID: presentationID, solved: solved, strata: strata, wait: wait)
+            snapshot: snapshot, presentationID: presentationID, solved: solved, strata: strata,
+            webPositions: layout == .web ? solved : nil, wait: wait)
     }
 
     private static func scene(
         snapshot: GraphSnapshot, presentationID: UUID, solved: [String: SIMD2<Double>], strata: Strata?,
-        wait: @Sendable () async throws -> Void
+        webPositions: [String: SIMD2<Double>]? = nil, wait: @Sendable () async throws -> Void
     ) async throws -> Self {
         var positions: [SIMD2<Double>] = []
         positions.reserveCapacity(snapshot.nodes.count)
@@ -93,7 +96,7 @@ nonisolated struct GraphCanvasScene: Sendable {
         try await checkpoint(wait)
         return Self(
             presentationID: presentationID, nodes: snapshot.nodes, positions: positions, edges: snapshot.edges,
-            strata: strata)
+            strata: strata, webPositions: webPositions)
     }
 
     private static func checkpoint(_ wait: @Sendable () async throws -> Void) async throws {
