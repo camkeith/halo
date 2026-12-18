@@ -351,7 +351,7 @@ enum NoteGraph {
         try db.execute(
             sql: """
                 DELETE FROM graph_node
-                WHERE kind = 'ghost'
+                WHERE kind = 'ghost' AND key GLOB 'ghost:*'
                   AND NOT EXISTS (SELECT 1 FROM edge WHERE edge.dst_key = graph_node.key)
                   AND NOT EXISTS (SELECT 1 FROM edge WHERE edge.src_key = graph_node.key)
                 """)

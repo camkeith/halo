@@ -208,19 +208,23 @@ extension LocalStore {
         try await waitForWork()
         guard let indexer = noteIndexer else { throw StoreError.invalidJournal }
         let session = vaultExportSession
-        let versions = try await readForNotesWrite { db in try note.pendingLinkVersions(db) }
+        let (versions, singlePredecessor): ([String: String], (title: String, body: String)?) =
+            try await readForNotesWrite { db in
+                let versions = try note.pendingLinkVersions(db)
+                // Keep large sets of predecessor bodies out of the snapshot.
+                guard versions.count == 1, let (id, version) = versions.first else { return (versions, nil) }
+                return (versions, try Self.pendingLinkText(db, id: id, version: version))
+            }
         let input = try await Self.indexVaultNote(title: note.title, body: note.body, using: indexer)
         let decisions = try note.bind(input.links)
         var preparedLinks: [(id: String, version: String, links: [IndexedLink])] = []
         for (id, version) in versions.sorted(by: { $0.key < $1.key }) {
             try await waitForWork()
-            let reference = try await read { db -> (title: String, body: String)? in
-                let row = try Row.fetchOne(
-                    db, sql: "SELECT title, body FROM note WHERE id = ? AND current_version_id = ?",
-                    arguments: [id, version])
-                guard let row else { return nil }
-                let title: String? = row["title"]
-                return (title ?? "", row["body"])
+            let reference: (title: String, body: String)?
+            if let singlePredecessor {
+                reference = singlePredecessor
+            } else {
+                reference = try await read { db in try Self.pendingLinkText(db, id: id, version: version) }
             }
             guard let reference else { throw StoreError.conflict }
             let parsed = try await Self.indexVaultNote(title: reference.title, body: reference.body, using: indexer)
@@ -309,6 +313,18 @@ extension LocalStore {
     ) async throws -> NoteIndexInput {
         try Task.checkCancellation()
         return indexer.index(title: title, body: body)
+    }
+
+    private nonisolated static func pendingLinkText(
+        _ db: Database, id: String, version: String
+    ) throws -> (title: String, body: String)? {
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT title, body FROM note WHERE id = ? AND current_version_id = ?",
+                arguments: [id, version])
+        else { return nil }
+        let title: String? = row["title"]
+        return (title ?? "", row["body"])
     }
 }
 

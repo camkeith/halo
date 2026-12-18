@@ -519,6 +519,23 @@ import Testing
         }
     }
 
+    @Test func resolvesMultiplePredecessorsWithDifferentLinkSpans() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.beginVaultImport(sourceID: "batch", at: Date())
+            let origins = [("left", "[[Target]]", 2), ("right", "See [[Target]]", 6)]
+            for (id, body, offset) in origins {
+                let note = entry(
+                    id, body: body,
+                    occurrences: [.init(targetRange: NSRange(location: offset, length: 6), targetNoteID: "target")])
+                try await store.importVaultNote(note, at: Date())
+                #expect(try await store.outgoingLinks(noteID: id).isEmpty)
+            }
+            try await store.importVaultNote(entry("target", title: "Target"), at: Date())
+            let backlinks = try await store.backlinks(noteID: "target")
+            #expect(Set(backlinks.map(\.sourceNoteID)) == Set(origins.map { $0.0 }))
+        }
+    }
+
     @Test func importedDecisionsSurviveShiftedEditsRestoresAndUndo() async throws {
         try await withIndexedStore { store, _ in
             let time = Date()

@@ -1,7 +1,9 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import HaloData
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -159,14 +161,42 @@ struct VaultScaleAcceptanceTests {
             stamp += 1
             return Date(timeIntervalSince1970: stamp)
         }
+        #if DEBUG
+            let began = ContinuousClock.now
+        #endif
         let review = try #require(coordinator.prepare(picked: root, protecting: [protecting]))
         await review.value
         let preview = try #require(coordinator.preview)
         try #require(preview.notes == count && preview.skipped == 0 && preview.attachments == assets)
-        let accepted = coordinator.start(trustingText: false, verifyRecovery: { true })
-        let run = try #require(accepted)
-        await run.value
-        try #require(coordinator.phase == .completed && coordinator.progress.notes == count)
+        func applyImport() async throws {
+            let accepted = coordinator.start(trustingText: false, verifyRecovery: { true })
+            let run = try #require(accepted)
+            await run.value
+            try #require(coordinator.phase == .completed && coordinator.progress.notes == count)
+        }
+        #if DEBUG
+            let reviewed = ContinuousClock.now
+            let commits = Mutex<(first: ContinuousClock.Instant?, last: ContinuousClock.Instant?)>((nil, nil))
+            let observe: @Sendable (VaultWorkEvent) -> Void = { event in
+                guard case .count(.committed, _, let time) = event else { return }
+                commits.withLock {
+                    $0.first = $0.first ?? time
+                    $0.last = time
+                }
+            }
+            try await VaultWorkTrace.$observer.withValue(observe) { try await applyImport() }
+            let finished = ContinuousClock.now
+            let timing = commits.withLock { $0 }
+            let first = try #require(timing.first)
+            let last = try #require(timing.last)
+            print(
+                "vault-acceptance phases notes=\(count) review=\(began.duration(to: reviewed))"
+                    + " throughFirstCommit=\(reviewed.duration(to: first)) remainingCommits=\(first.duration(to: last))"
+                    + " finish=\(last.duration(to: finished))"
+            )
+        #else
+            try await applyImport()
+        #endif
     }
 
     private func properties(_ store: LocalStore) async throws -> [String: String] {
