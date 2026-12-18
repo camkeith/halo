@@ -53,7 +53,7 @@ Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validit
 
 ### Requirement: Native layout provides a stable first frame and encrypted pins
 
-Halo SHALL render with `CAMetalLayer`, instanced edges, signed-distance shapes and a backing-scale glyph atlas. Strata SHALL default to month bands from activity through the committed end. Web SHALL persist x/y and pins in the encrypted library. Strata x persistence and pin Undo require O5 approval. The display link SHALL stop at rest, when obscured or without a canvas. Canvas and dock SHALL use no gold; Connections reserves gold for provenance anchors.
+Halo SHALL render with `CAMetalLayer`, instanced edges, signed-distance shapes and a backing-scale glyph atlas. Web SHALL persist x/y and pins in the encrypted library. Strata SHALL persist x and pins, and derive y from activity through the committed end. Explicit pin and unpin SHALL be undoable. The display link SHALL stop at rest, when obscured or without a canvas. Canvas and dock SHALL use no gold. Connections reserves gold for provenance anchors.
 
 #### Scenario: Open a graph with no saved layout
 - **WHEN** an authorized backfill has produced a graph with no saved positions
@@ -63,7 +63,7 @@ Halo SHALL render with `CAMetalLayer`, instanced edges, signed-distance shapes a
 #### Scenario: Pin in Web and switch back to Strata
 - **WHEN** the owner drags and releases a visible node in Web, opens Strata, and later returns to Web
 - **THEN** Web restores the pinned x and y from the encrypted library and Strata independently derives y from the committed time
-- **AND** pin/unpin enters Undo only if O5 approves journaled pins; background checkpoints never enter Undo
+- **AND** pin and unpin each enter Undo and background checkpoints never enter Undo
 
 ### Requirement: TimeStrip applies shared Lens with distinct preview and commit
 
@@ -74,8 +74,8 @@ Graph SHALL reuse TimeStrip with `activity_day` counts, accessible controls, Dur
 - **THEN** interim canvas visibility uses only in-memory filtering, the previous Lens and positions survive cancellation, accessible bounds use local civil time, and the equivalent keyboard commit publishes once and settles only the affected Strata region
 - **AND** Calendar and Timeline receive the same shared range without inheriting Graph kinds or sources
 
-#### Scenario: Select a preset or use optional Play
-- **WHEN** the owner opens the preset picker, or starts Play in a build that ships it
+#### Scenario: Select a preset or use Play
+- **WHEN** the owner opens the preset picker or starts Play
 - **THEN** presets offer 7, 30 and 90 days, Year, All and Around this item where eligible; Play previews As of with Strata y pegged to the Play window end and does not publish a shared Lens without explicit commit
 
 #### Scenario: A note changed after the As of instant
@@ -106,9 +106,10 @@ Graph SHALL route owner relationship changes through the typed layer E journal w
 - **WHEN** the store locks while canvas, list and inspector are open
 - **THEN** their private output and pending evidence taps are invalidated; reopening requires an authorized snapshot and no layout cache provides evidence on its own
 
-#### Scenario: Reopen an optional saved view after a source is removed
-- **WHEN** a build supporting saved views reopens one whose source was Forgotten
-- **THEN** the versioned descriptor revalidates its references, never restores the source or its evidence, and saved-view changes go through the journal
+#### Scenario: Reopen a named view after a source is removed
+- **WHEN** the owner reopens a named view whose source was Forgotten
+- **THEN** the versioned descriptor revalidates its references, never restores the source or its evidence, and creating, editing and deleting named views goes through the journal
+- **AND** the saved descriptor omits free-text queries and transient selection
 
 ### Requirement: Actual renderer work meets responsiveness and dictation gates
 

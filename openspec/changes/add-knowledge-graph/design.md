@@ -120,7 +120,7 @@ One-sided paired-bootstrap 95% upper bound on loaded/idle end-to-insert p50 rati
 
 | Decision | Disposition |
 |---|---|
-| O1 | Pending: collection, refresh and recovery-gate handoff. |
+| O1 | 2026-12-17: Separate Calendar history and Contacts opt-ins approved. Reuse Vault recovery verification at offer, admission and commit. Use a 12-month Calendar window, Contacts names only within the system grant, owner-run refresh, and purge on Forget, scope removal or consent revocation. Quarantine on transient provider failure. |
 | O2 | Pending: resolver fallback and review/G5 contract. |
 | O3 | Pending: export field and consent contract. |
 | O4 | Pending: actual landing order, assigned migration and evidence owners/slots. |
