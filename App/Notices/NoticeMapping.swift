@@ -105,9 +105,9 @@ enum NoticeMapping {
         /// From a report, as `needsAttention` reads it.
         init(report: HealthReport, listener: ListenerState, skipped: Set<OnboardingStep>) {
             microphone = report.microphone
-            let hotkeyNeeded = report.regime == .protectionOverride || report.scope != .full
+            let hotkeyNeeded = HaloEdition.isAppStore || report.regime == .protectionOverride || report.scope != .full
             hotkeyMissing = hotkeyNeeded && !report.hotkeyReady && !skipped.contains(.hotkey)
-            typingOff = report.scope == .notGranted && !skipped.contains(.typing)
+            typingOff = !HaloEdition.isAppStore && report.scope == .notGranted && !skipped.contains(.typing)
             listenerFailed = report.hotkeyReady && listener == .failed
         }
     }

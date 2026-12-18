@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 
 /// Every notice Halo shows, one factory per row of report 17 §5.2 plus D16's additions (D13, T1, C2).
 ///
@@ -215,7 +216,13 @@ public enum NoticeCatalog {
 
     /// D4: `copiedInstead(.typingOff)`.
     public static func d4() -> HaloNotice {
-        make(
+        if HaloEdition.isAppStore {
+            // Copying is how the store edition works without the paste permission, so nothing is wrong.
+            return make(
+                .d4, key: "outcome", .p1, .info, .symbol("doc.on.clipboard"), "Copied.", "Press \u{2318}V to paste.",
+                nil, home: .menuLine)
+        }
+        return make(
             .d4, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type yet.",
             "Copied. Turn on typing to insert.", openPrivacy, home: .attention)
     }
