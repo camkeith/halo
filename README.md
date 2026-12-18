@@ -150,7 +150,7 @@ Halo › Settings… has General, Dictation, Dictionary, Snippets, Meetings (onc
 
 ## Build from source
 
-Requirements: an Apple silicon Mac on macOS 26.0 or later with **Xcode 27.3** selected (`xcode-select -p`). Python 3 from macOS is used by the design token generator.
+Requirements: an Apple silicon Mac on macOS 26.6 or later (what Xcode 27.3 needs; the built app runs on 26.0) with **Xcode 27.3** selected (`xcode-select -p`). Python 3 from macOS is used by the design token generator.
 
 ```sh
 git clone https://github.com/camkeith/halo.git
