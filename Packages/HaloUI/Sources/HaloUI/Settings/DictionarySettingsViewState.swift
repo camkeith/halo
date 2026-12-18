@@ -106,13 +106,13 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
             self.searchKeys = searchKeys
         }
 
-        /// "Shivon → Siobhan"
+        /// "cube cuttle → kubectl"
         public var pair: String { "\(wrong) → \(right)" }
 
         /// "seen once", "seen 3 times"
         public var seen: String { count == 1 ? "seen once" : "seen \(count) times" }
 
-        /// "Shivon → Siobhan, seen once": the row as one line, which VoiceOver reads.
+        /// "cube cuttle → kubectl, seen once": the row as one line, which VoiceOver reads.
         public var title: String { "\(pair), \(seen)" }
     }
 
@@ -239,7 +239,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     /// "Suggestions (2)": the Learned filter's section header above the fixes Halo has seen once.
     public var suggestionsHeader: String { "\(Self.suggestionsTitle) (\(visibleSuggestions.count))" }
 
-    /// VoiceOver's label for a suggestion's Add: "Add Niamh for Nev".
+    /// VoiceOver's label for a suggestion's Add: "Add Neil for Neal".
     public static func addSuggestionLabel(_ suggestion: Suggestion) -> String {
         "Add \(suggestion.right) for \(suggestion.wrong)"
     }
