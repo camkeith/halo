@@ -25,6 +25,11 @@
 - [x] 5.1 Replace the ribbon with the live mark at full size (D4). Verify: frame by frame in Chromium, WebKit and Firefox; no frame is requested at rest.
 - [x] 5.2 Right Option drives the hero from anywhere on the page, and the label is true for each device (D19). Verify with browser-level events: hold, release, another key, loss of focus, lost key-up, Space, Return, a pointer, a tap, and out of view, in all three engines.
 - [x] 5.3 Sentences anyone would say, checked against the real cleanup and name matching (D8, D18).
+- [x] 5.4 The second brain as one story, with the map and Ask (D21). Verify: play each demonstration frame by frame; drive the map with a pointer, a finger and the arrow keys; compare every sentence the chapters share.
+- [x] 5.5 One switch and one label for each feature a standard build does not have (D20). Verify: remove a label from the built page, then mislabel one; `site-check` fails both times.
+- [x] 5.6 Everyday features, and cuts to the crash section, the bar strip, the benchmark block, the questions and the closing band (D2, D22). Verify: heights within the caps at 390 and 1440.
+- [x] 5.7 The score after cleanup only on How Halo is measured, with its reason (D14). Verify: `site-check` refuses it on the features page.
+- [x] 5.8 Chromium and WebKit at 390, 768, 1024, 1440 and 2560 px, light and dark, with Reduce Motion, without JavaScript and on paper. Verify: no horizontal scroll, no error, no request to another site.
 
 ## 4. Release (owner and lead)
 

@@ -15,9 +15,11 @@ The site is Astro with React islands, prerendered, with no third-party requests 
 
 Before changing the channel: (1) that build is public and installs on a clean Mac, (2) for `testflight` and `appstore`, the sandboxed build has been shown to take a global shortcut and insert text into another app, and (3) `docs/legal/` covers that build.
 
-### D2. The order follows the visitor's doubts
+### D2. The order
 
-Show it (stage), state it (four facts), explain it (dictation), then answer in turn: does my voice leave, how does it work, will it get names right, what if it crashes, what else do I get, is it in my way, is it accurate, what does it cost, and everything else. Only the dictation scene is sticky. The old height caps (8,100 and 11,500 px) fit six panels; measured heights are about 12,500 px at 1440 and 15,400 px at 390, so the caps become 13,500 and 16,500.
+Show it (the stage), state it (four facts), explain it (dictation), then the second reason to want Halo: the second brain (D21). After that, the small things people find out late (D22), names, and the doubts in turn: does my voice leave, how does it work, is it in my way, is it accurate, what does it cost, and everything else. The first version put the library near the end as four tiles; the owner asked for it to be a main part of the page. Only the dictation scene is sticky.
+
+To make room the crash section, the strip of bar states, the benchmark table, six of fifteen questions and the closing band's lines went. The questions that went are answered in the sections themselves. The old height caps (8,100 and 11,500 px) fit six panels. Measured now: about 12,700 px at 1440 and 16,100 px at 390, so the caps are 13,500 and 16,500.
 
 ### D3. The nav belongs to the stage
 
@@ -56,19 +58,22 @@ The section shows what was heard and what is written. Halo's term-recall results
 
 ### D9. Crash-safe history
 
-The loss windows are stated plainly: about a second if Halo quits, about ten if the Mac loses power. The two wordings switch with a radio pair and `:has()`, with no script.
+It is one line among the everyday features now (D22). It says "all but the last moment", because a crash loses about a second.
 
-### D10. The library, and what is planned
+### D10. The app's own pictures
 
-Meetings, Notes and Ask ship, so they are described as features, not previews. The islands show what the build does: two tracks, captions, a transcript and replay; links, backlinks and versions; numbered citations that open a passage. Summaries, speaker separation, meeting export, People and the graph are listed under "Planned, not here yet". The three islands play once and rest; three loops side by side would be noise.
+Two pictures come from the app's snapshot run, light and dark, with fixture content and no third-party name:
 
-The cells have no card border; only the demonstrations have a plate, so the section is not a grid of boxes in boxes. Ask and Planned take a full row each.
+| Picture | Snapshot entry | Encoding |
+|---|---|---|
+| Library window, 2100 by 1120 | `library-rail-kinds` | lower edge cropped, `cwebp -near_lossless 40`, about 64 KB |
+| Quick Ask panel, 1280 by 1054 | `quick-ask-after-first-send` | `cwebp -q 86 -sharp_yuv`, about 38 KB |
 
-Above them stands the real library window. Both pictures come from the app's snapshot run (`library-rail-kinds`, light and dark, key window) and are encoded as WebP, 2100 by 1120, about 64 KB each. That entry uses fixture content with no third-party name. To refresh one: `make snapshots ONLY=library-rail-kinds` in an unlocked session, crop the lower edge, and `cwebp -near_lossless 40`. It also says "Hold to dictate in any app", which is the app's own label; the page's copy does not repeat it.
+Refresh them with `make snapshots ONLY=<entry>` in an unlocked session. The library picture also says "Hold to dictate in any app", which is the app's own label; the page's copy does not repeat it. The Quick Ask picture is left out on a phone, where its text would be too small and the demonstration above it shows the same thing. The app has no snapshot entry for People or Graph, so those are drawn (D21).
 
 ### D11. Questions
 
-Static `details` elements. "When can I get it?" shows only while the channel is `soon`. Answers use the policy, the license and measured figures with `data-measured`. No structured data: it would need an inline script and a new policy hash.
+Static `details` elements. "When can I get it?" shows only while the channel is `soon`. Answers use the policy and the license. No structured data: it would need an inline script and a new policy hash.
 
 ### D12. Price and license
 
@@ -76,7 +81,7 @@ Free for personal use, the two small-business limits as written in LICENSE, and 
 
 ### D13. The closing band
 
-The hero's button again, over the ribbon's lines at rest. Neutral, because nothing is listening.
+The hero's words and the hero's button again, and nothing else.
 
 ### D14. Checks changed in `site-check`
 
@@ -91,7 +96,12 @@ None is weaker for a reader; each closes a gap a review found.
 | Store badge | the credit line is required, and CSS may not resize it | Apple's guidelines |
 | Built CSS | keyframes, and named timelines in the shorthand, are checked after minifying | the source was valid while the build was not (D7) |
 
+| Benchmarks on the features page | no table is required; the score after cleanup is refused there | one figure is easier to trust than a table, and the second score needs its explanation beside it (below) |
+| Coming next | new: every switch in `next` must match the labels on the page | D20 |
+
 `check_own_rules()` proves the new patterns on every run.
+
+The score after cleanup is on How Halo is measured only. It is higher than the score before (8.23% against 6.33%), and on the features page that read as "cleanup makes it worse". The method page now says why: the references keep every repeat and false start, so each one Halo removes counts as an error, and the whole rise is deleted words. It also says what is not known: nobody has sorted the deleted words yet (`add-asr-benchmarks` C.1), and a fairer test is still to come (C.2).
 
 ### D15. Paper is light
 
@@ -137,9 +147,39 @@ The page never calls `preventDefault` for that key. A second key while it is hel
 
 If Halo is running and uses right Option, it hears the key too and starts a real dictation. That is correct.
 
+### D20. What is ready, and how the page says so
+
+Nothing can be downloaded yet, so the page describes what Halo 0.0.2 will contain. Every claim was sorted against README.md, the change folders and `LibrarySectionRegistry.shipping`:
+
+| Works today | Built, switched off in standard builds | Planned |
+|---|---|---|
+| Dictation: hold, hands-free, toggle, pause; cleanup with Undo AI Edit | People and companies: names, aliases, workplaces with dates, timelines | Search by meaning |
+| Dictionary, names on screen, learning from corrections, Teach Halo, snippets | Graph: Strata and Web, As of and During, Connections, playback | Meeting summaries, decisions and action items |
+| History with replay, crash recovery, full-text search, open at login | Suggestions from Contacts | Telling speakers apart on a call |
+| Notes: Markdown, links both ways, versions, import of a folder or vault, export | | An agent that edits and uses tools, with Undo |
+| Meetings: no bot, two tracks, live captions, transcript, replay | | Meeting export, chapters, Command Mode |
+| Ask and Quick Ask: numbered sources, dated questions, approved web search | | |
+
+The second and third columns carry one label, "Coming next", where they are shown. `next` in `site.ts` has one switch per feature and `Soon.astro` draws the label, so shipping one is a one-word change that `site-check` enforces. The page uses one label for both columns because a visitor cannot use either yet. A transcript says only Me and Others today, so "who said what" by name is under "Who said it", labelled.
+
+The page says "a folder of Markdown" and does not name the note apps it can import from, because the rule against naming other products also covers them.
+
+### D21. The second brain, as one story
+
+A list of features does not show why they belong together, so the section follows one launch down the app's own Timeline rail: a note on Friday, a call on Monday, the people behind it since September, a question on Tuesday. The marks are the rail's shapes (square note, ring meeting, filled circle, and a diamond for the question).
+
+- **The details agree.** The call moves the launch to Tuesday, the note's newest version says Tuesday, the dictation in the hero asks for the deck on Friday, and the answer cites all three.
+- **The map.** It follows the app's Strata layout: bands by month with the newest on top, shape for kind, neutral only, gold only on where a connection was read. It plays six dates, and the visitor can then drag the date or choose an item. Each person rises to the month they last came up in. Positions are a percentage across and a month down, so one drawing fits every width with no layout code. A moved connection waits until its ends arrive, so a line never points at nothing.
+- **Ask.** The question, the evidence line, the numbered answer and the cards use the app's words and shapes, and each number opens the exact passage beside it.
+- **What comes next** stands beside the Quick Ask picture: four lines, each labelled (D20).
+
+### D22. Everyday features
+
+Eight short lines for what the app does and the page used to hide: snippets, hands-free, Teach Halo, replay, search, crash recovery, languages and opening at login. Static, with no icons. Each is in README.md as available.
+
 ## Risks
 
-- **The page must follow the app.** The Planned list, the table in D6 and the FAQ go stale when features ship. CLAUDE.md says to update them in the same change.
+- **The page must follow the app.** `next` in `site.ts`, the story, the table in D6 and the FAQ go stale when features ship. CLAUDE.md says to update them in the same change.
 - **Drawing cost.** The mark is drawn on a 2D canvas at up to 2x pixel density, and only while it moves. Measured while it fills and writes: a median frame of 8.3 ms in Chromium and 8 ms in Firefox on a 120 Hz screen, and 17 ms in WebKit, which runs at 60 Hz.
 - **Unarchived deltas.** `add-asr-benchmarks` and `add-license` also modify "One features page", "Honest content" or the footer. Archive them before this change.
 

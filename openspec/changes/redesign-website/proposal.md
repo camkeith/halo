@@ -5,9 +5,10 @@ The owner wants to advertise Halo with the website: it should feel modern and te
 ## What Changes
 
 - **A stage instead of a panel.** The hero is a full-width dark band with Halo's live mark at full size, driven by the visitor: hold right Option anywhere on the page, or the button. It fills with gold while the key is held; release types a clean sentence and stamps its hallmark.
-- **A page that answers objections in order:** four facts, how dictation works, what leaves your Mac, where your voice goes, names, crash-safe history, the library, the bar and notch, the measurements, the price, the questions, and the same button again.
+- **A page that answers objections in order:** four facts, how dictation works, the second brain, everyday features, names, what leaves your Mac, where your voice goes, the bar and notch, the measurements, the price, the questions, and the same button again.
 - **One release switch.** `channel` in `website/src/site.ts` (`soon`, `dmg`, `testflight`, `appstore`) decides every button, support line and description. It ships as `soon` with "Follow the release on GitHub".
-- **Copy that matches the build.** Meetings end in a transcript, Ask changes nothing, the graph is gone, and what is planned stands in its own list under the word Planned.
+- **Copy that matches the build.** Meetings end in a transcript and Ask changes nothing. What a standard build does not have yet carries "Coming next" where it is shown, from one switch per feature.
+- **A second brain story.** A note, a call, the people and the map behind it, and a question that cites all of them, with the same people and project throughout.
 
 Rules changed on purpose, each with its reason in design.md:
 
@@ -21,8 +22,9 @@ Rules changed on purpose, each with its reason in design.md:
 | FAQ and price | not allowed | a static FAQ and a plain price section | D11, D12 |
 | Page height | 8,100 and 11,500 px | 13,500 and 16,500 px | D2 |
 | Example latency in hallmarks | "0.38 s", tied to the demo's timing | no duration outside Benchmarks | D4, D14 |
-| Product pictures | none, drawings only | one picture of the app's own window | D10 |
-| Previews | Meetings, Notes and Ask framed as previews | shipped features described as they are, planned ones in a Planned list | D10 |
+| Product pictures | none, drawings only | pictures of the app's own windows | D10 |
+| Previews | Meetings, Notes and Ask framed as previews | shipped features described as they are, the others labelled "Coming next" | D20 |
+| Benchmarks on the features page | a table, and the score after cleanup | one figure; both scores and the reason on How Halo is measured | D14 |
 
 ## Capabilities
 

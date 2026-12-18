@@ -25,32 +25,58 @@ The page SHALL draw the path from microphone to cursor as one line inside a fram
 - **WHEN** the line is revealed by scrolling at 360 x 640, 390 x 844 or 1440 x 900
 - **THEN** it is complete while the whole drawing is still below the navigation bar
 
-### Requirement: Crash-safe history section
-The page SHALL state that a crash of Halo loses about the last second of a dictation and a power loss about the last ten, and SHALL let the visitor switch between the typed and the spoken wording without JavaScript.
+### Requirement: Everyday features
+The page SHALL name at most eight further features in one static list, each one that README.md describes as available. The crash line SHALL say that the last moment can be lost.
 
-#### Scenario: Switch without JavaScript
-- **WHEN** JavaScript is disabled and the visitor chooses "As you said it"
-- **THEN** the spoken wording replaces the typed one
+#### Scenario: Crash line
+- **WHEN** the list is read
+- **THEN** it says Halo transcribes all but the last moment after it quits midway, and never that nothing is lost
 
 ### Requirement: Notes demonstration
-The Notes tile SHALL show a link typed into a note and listed under Outgoing links, the note's backlinks, and a version history whose entries show the note's earlier wording.
+The Notes chapter SHALL show a link typed into a note and listed under Outgoing links, the note's backlinks, and a version history whose entries show the note's earlier wording.
 
 #### Scenario: Earlier version
-- **WHEN** the visitor chooses "Yesterday 16:20" after the demo finished
+- **WHEN** the visitor chooses "Today 10:51 AM" after the demo finished
 - **THEN** the note shows that version's line and the entry is marked as pressed
 
-### Requirement: Planned list
-Capabilities that this build does not have SHALL appear only in a list titled "Planned, not here yet".
+### Requirement: Coming next label
+`next` in `website/src/site.ts` SHALL hold one switch for each feature the page shows that a standard build does not have. While a switch is on, every place that shows the feature SHALL carry the label "Coming next", and `make site-check` SHALL fail when a label is missing, left behind or worded otherwise.
 
-#### Scenario: Meeting summaries
-- **WHEN** the visible text of the features page is searched for "summar"
-- **THEN** the only match is in the Planned list
+#### Scenario: Graph is not shipped
+- **WHEN** the features page shows the map of people and time while `graph` and `people` are on
+- **THEN** the heading above it carries the label, without JavaScript too
+
+#### Scenario: A feature ships
+- **WHEN** its switch is set to `false` and the site is built
+- **THEN** its labels are gone and `make site-check` passes
+
+### Requirement: One story from note to answer
+The Second brain section SHALL tell one story with the same people and project in four chapters, in order: a note, a call, the people and the map behind it, and a question answered from all of it. Every name, date and sentence in one chapter SHALL agree with the others.
+
+#### Scenario: Sources agree
+- **WHEN** the three sources of the Ask answer are compared with the Meetings and Notes chapters and the hero
+- **THEN** the cited line of the call, the line of the note and the dictated sentence are the same words
+
+### Requirement: Map of people and time
+The map SHALL draw notes, meetings, people and companies by shape in bands by month, newest at the top, with no gold on the canvas. A slider SHALL move the "As of" date, and the items, the connections and the chosen item's panel SHALL show only what was recorded by that date. Choosing an item SHALL list its connections and say whether each came from a note, a meeting or People.
+
+#### Scenario: Where a person worked then
+- **WHEN** the visitor moves the date to September 28 with Maya Chen chosen
+- **THEN** the panel names the earlier company, and on October 19 it names the new one and shows the first as ended
+
+#### Scenario: Keyboard and touch
+- **WHEN** the map is used by keyboard or on a phone
+- **THEN** every item is a labelled button of at least 44 px and the slider moves with the arrow keys
+
+#### Scenario: Still page
+- **WHEN** the page is printed, or read with Reduce Motion or without JavaScript
+- **THEN** the map stands complete at the last date, with every connection drawn
 
 ### Requirement: Questions and price
 The page SHALL answer common questions in static `details` elements that work without JavaScript, and SHALL state the price and the license limits in plain words that agree with `LICENSE` and the Terms.
 
 #### Scenario: Without JavaScript
-- **WHEN** JavaScript is disabled and the visitor opens "Does my voice ever leave my Mac?"
+- **WHEN** JavaScript is disabled and the visitor opens "Does it work offline?"
 - **THEN** the answer shows
 
 ### Requirement: Hero stage
@@ -112,29 +138,18 @@ The Meetings tile SHALL show the bar's meeting state with a solid gold dot and "
 - **THEN** that turn is marked and the playhead stands at 01:04
 
 ### Requirement: Ask tile
-The Ask tile SHALL show a question, an evidence row before any answer text, an answer in New York with a numbered citation after each claim, the cited passage on gold-wash and one hallmark. It SHALL NOT show Ask changing the library.
+The Ask chapter SHALL show one question, an evidence line, an answer with a numbered citation after each claim, a card for each source, a hallmark, and the passage of the source chosen, in the app's words. It SHALL show reading only, never an edit.
 
 #### Scenario: Answer at rest
 - **WHEN** the Ask demo finishes
-- **THEN** the answer shows citations 1 and 2 and the passage of citation 1
+- **THEN** the answer shows citations 1, 2 and 3 to a call, a note and a dictation, and the passage of citation 1
 
 ### Requirement: Ask numbered citations
 Each Ask citation SHALL be a button that switches the passage shown to its source and exposes whether it is the one shown.
 
 #### Scenario: Second source
 - **WHEN** the visitor activates citation 2
-- **THEN** the passage from 01:10 shows and citation 2 is marked as pressed
-
-### Requirement: Bar state buttons
-Under the stage a strip of seven true-size specimens (Warming up; Listening; Paused; Writing; Recording; a notice, "Couldn’t type into Notes."; the island in Listening) SHALL show every state at rest, with a short caption on Listening, Recording, the notice and the island. After hydration each specimen SHALL be a button that shows its state on the stage. Specimens SHALL NOT tick, and their state labels SHALL stay readable text.
-
-#### Scenario: Choose a state
-- **WHEN** the visitor activates the Paused specimen
-- **THEN** the stage shows the paused bar and the specimen is marked as pressed
-
-#### Scenario: Strip without JavaScript
-- **WHEN** the page loads with JavaScript disabled
-- **THEN** the strip is a static list with no buttons
+- **THEN** the note's cited line shows and citation 2 and its card are marked as pressed
 
 ### Requirement: Release addresses
 A live channel SHALL have its address: a `.dmg` under this repository's releases with a version and SHA-256, one `testflight.apple.com/join/` address, or one `apps.apple.com` address. The build SHALL fail when a live channel has no address, and `make site-check` SHALL fail when an address is missing, malformed or set for a channel that is not live.
@@ -176,7 +191,7 @@ Halo's own website code SHALL call `requestAnimationFrame` only in `website/src/
 - **THEN** no further animation frame is requested
 
 ### Requirement: Sources of figures
-Figures SHALL appear only inside demonstrations, with the footer line saying they are examples; as Halo's own measurements read from `docs/benchmarks/results.json`; or as requirements, sizes and retention windows stated in README.md or the Privacy Policy.
+Figures SHALL appear only inside demonstrations and example pictures, with the footer line saying they are examples; as Halo's own measurements read from `docs/benchmarks/results.json`; or as requirements, sizes and retention windows stated in README.md or the Privacy Policy.
 
 #### Scenario: Figure without a published source
 - **WHEN** a figure exists only in a development note, such as the term-recall results
@@ -187,11 +202,11 @@ Figures SHALL appear only inside demonstrations, with the footer line saying the
 - **THEN** `make site-check` fails
 
 ### Requirement: The app's own window
-The Library section SHALL show one picture of Halo's library window in the page's color scheme, rendered by the app's snapshot run from fixture data, captioned as example content. It SHALL show no real person's data and no third-party app's name or icon.
+The Second brain section SHALL show Halo's library window and, from 600 px, its Quick Ask panel in the page's color scheme, rendered by the app's snapshot run from fixture data and captioned as example content. They SHALL show no real person's data and no third-party app's name or icon.
 
 #### Scenario: Dark appearance
 - **WHEN** the page is shown with `prefers-color-scheme: dark`
-- **THEN** the picture is the dark window
+- **THEN** both pictures are the dark ones
 
 ### Requirement: Printing
 Printed pages SHALL use the light values whatever the screen's color scheme, with the demonstrations at their end frames and no text lost or overlapping.
@@ -203,7 +218,7 @@ Printed pages SHALL use the light values whatever the screen's color scheme, wit
 ## MODIFIED Requirements
 
 ### Requirement: One features page
-The features page (`/`) SHALL contain, in this order: nav; hero stage; four facts; Dictation; What leaves your Mac; Where your voice goes; Names; Crash-safe history; the Library (Meetings, Notes, Ask, Planned); the floating bar and the notch; Benchmarks; Price; Questions; a closing band with the release button; and a footer. It SHALL NOT contain testimonials, user counts, a blog, a team section, a newsletter or email capture, or a cookie banner.
+The features page (`/`) SHALL contain, in this order: nav; hero stage; four facts; Dictation; Second brain (a note, a call, people and the map, Ask and what comes next); everyday features; Names; What leaves your Mac; Where your voice goes; the floating bar and the notch; Benchmarks; Price; Questions; a closing band with the release button; and a footer. It SHALL NOT contain testimonials, user counts, a blog, a team section, a newsletter or email capture, or a cookie banner.
 
 #### Scenario: Section order
 - **WHEN** the page is loaded at 1440 by 900
@@ -273,7 +288,7 @@ Headlines, body copy and plates SHALL be static at first paint; only the demonst
 - **THEN** that section's headline and body copy are at full opacity before its demonstration plays
 
 ### Requirement: Play on entry, rest after
-A demo in a plate SHALL play when 40 percent of it, or 90 percent of the viewport height for a taller plate, is visible. One that leaves view before it finished SHALL reset and play again on re-entry. When a demo finishes, its animations SHALL be cancelled so the authored end frame shows. Meetings, Notes and Ask SHALL play once. At rest no animation, timer or `requestAnimationFrame` callback SHALL run, apart from the pipeline's scroll-linked line.
+A demo in a plate SHALL play when 40 percent of it, or 90 percent of the viewport height for a taller plate, is visible. One that leaves view before it finished SHALL reset and play again on re-entry. When a demo finishes, its animations SHALL be cancelled so the authored end frame shows. Meetings, Notes, the map and Ask SHALL play once. At rest no animation, timer or `requestAnimationFrame` callback SHALL run, apart from the pipeline's scroll-linked line.
 
 #### Scenario: Nothing runs at rest
 - **WHEN** the hero has finished and the visitor has not touched the key
@@ -314,7 +329,7 @@ Under `prefers-reduced-motion: reduce`, when JavaScript does not run, and before
 - **THEN** every demo shows its end frame, the hero's key is a drawing labelled "Hold Fn to talk", and no Replay button is visible
 
 ### Requirement: Islands render the end frame
-Each of the six demonstrations (hero, dictation, Meetings, Notes, Ask, bar and notch) SHALL be one React island hydrated when it nears the viewport, whose server render is its end frame; everything else on every page SHALL be static HTML and CSS. If an island in a plate fails while arming or playing, it SHALL show its end frame. The built HTML SHALL contain no `style` attribute.
+Each of the seven demonstrations (hero, dictation, Notes, Meetings, the map, Ask, bar and notch) SHALL be one React island hydrated when it nears the viewport, whose server render is its end frame; everything else on every page SHALL be static HTML and CSS. If an island in a plate fails while arming or playing, it SHALL show its end frame. The built HTML SHALL contain no `style` attribute.
 
 #### Scenario: Script fails
 - **WHEN** the island scripts fail to load
@@ -385,7 +400,7 @@ Each demo plate SHALL be a `figure` with a visually hidden `figcaption` that say
 
 #### Scenario: Keyboard path
 - **WHEN** the visitor tabs through the page
-- **THEN** focus reaches the nav links and button, the hero's key, each Replay or Skip control, the wording switch, the meeting times, the note versions, the Ask citations, the bar states and the questions in reading order, each with a visible focus ring and an accessible name, and never an element inside an `aria-hidden` container
+- **THEN** focus reaches the nav links and button, the hero's key, each Replay or Skip control, the note versions, the meeting times, the map's items and date, the Ask citations and cards, and the questions in reading order, each with a visible focus ring and an accessible name, and never an element inside an `aria-hidden` container
 
 ### Requirement: Honest content
 The site SHALL describe only what the current build does, or label it as planned. It SHALL make no speed claim without a published measurement, SHALL NOT use the words "open source", and SHALL NOT name or compare competitors or third-party apps on the features page.
@@ -394,12 +409,12 @@ The site SHALL describe only what the current build does, or label it as planned
 - **WHEN** the footer is read
 - **THEN** it contains "Figures in the demonstrations are examples, not measurements; figures under Benchmarks are measurements, explained in How Halo is measured." and "This page sets no cookies and loads nothing from other sites."
 
-#### Scenario: Cleanup score shown with the raw score
-- **WHEN** the Benchmarks section is read
-- **THEN** it gives the word error rate before and after cleanup and says why the second is higher
+#### Scenario: Score after cleanup
+- **WHEN** the features page and How Halo is measured are read
+- **THEN** the features page gives only the score before cleanup, and How Halo is measured gives both, says why the second is higher and says that a fairer test is still to come
 
 ### Requirement: No overclaiming
-The features page SHALL NOT promise more than the build does: dictation works "in the apps you already type in", cleanup can be undone and can be turned off, and an answer's citations open the passages they come from. Planned capabilities SHALL follow "Planned list".
+The features page SHALL NOT promise more than the build does: dictation works "in the apps you already type in", cleanup can be undone and can be turned off, and an answer's citations open the passages they come from. Capabilities a standard build does not have SHALL follow "Coming next label".
 
 #### Scenario: Demo availability
 - **WHEN** a visitor reads about Meetings, Notes or Ask
@@ -427,16 +442,16 @@ Every page SHALL have a title, a description, an absolute canonical URL built fr
 **Migration**: None. It can return with meeting summaries.
 
 ### Requirement: Second brain demonstration
-**Reason**: The graph is not shipped; the page showed a feature visitors would not find.
-**Migration**: "Notes demonstration", and the graph in "Planned list".
+**Reason**: The graph is not shipped, and the page showed it as if it were.
+**Migration**: "Notes demonstration", and later "Map of people and time", labelled.
 
 ### Requirement: Graph on phones
-**Reason**: The graph demonstration is removed.
-**Migration**: None.
+**Reason**: The old graph demonstration is removed.
+**Migration**: "Map of people and time".
 
 ### Requirement: Operable timeline
-**Reason**: The graph demonstration is removed.
-**Migration**: None.
+**Reason**: The old graph demonstration is removed.
+**Migration**: "Map of people and time".
 
 ### Requirement: On this Mac demonstration
 **Reason**: It previewed a model swap check and an outbound tool confirmation that do not exist.
@@ -459,5 +474,5 @@ Every page SHALL have a title, a description, an absolute canonical URL built fr
 **Migration**: "Ask numbered citations".
 
 ### Requirement: Bar state strip
-**Reason**: The specimens now act as buttons that show their state on the stage.
-**Migration**: "Bar state buttons".
+**Reason**: It took a row of the page to explain states the stage already plays.
+**Migration**: "Bar and notch demonstration".
