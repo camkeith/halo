@@ -1,0 +1,53 @@
+# Design: support-macos-27-3
+
+Measured on 2026-12-18 on macOS 27.3 (26C62), Xcode 27.3 (27C47), with small AppKit and SwiftUI probes (not committed) and the app's own tests.
+
+## Decisions
+
+### D1. Notch tracking areas are added at creation
+
+macOS 27.3 calls `updateTrackingAreas()` only once the pointer is in the window. A window shown elsewhere has no area until then, so `NotchRestCostTests` counted 0 instead of 1. Hover itself still worked in the probes: with click-through panels tiled over the screen and the pointer moved by hand, every panel crossed in the runs with a control got its call and its `mouseEntered`, the same as panels whose area was added at creation. One earlier run without a control missed most crossings, unexplained.
+
+The two notch views now add one `.inVisibleRect` area in `init`, which is simpler and makes "one tracking area at rest" true wherever the pointer is.
+
+The other users stay as they are: `CalendarTimeGridView`, `GraphCanvasView`, `AskWash`, `SpeedControl`, `TranscriptPlayerView` and `WaveformView` add their area on the call, which comes before the first entry. `FloatingBarController` adds its area itself and corrects a stale rect on the same call (probed: a resized view is right on entry). `LedgerSelection` already adds its area once.
+
+### D2. The inactive window's toolbar band is the system's
+
+On macOS 27.3 an inactive window with a unified toolbar draws a lighter toolbar region and a hairline below it. A plain SwiftUI `NavigationSplitView` window does the same. The same window has neither while it is key. `MainWindowChromeTests` captured windows that were not key.
+
+| Tried in the inactive probe window | Band | Hairline |
+|---|---|---|
+| `.scrollEdgeEffectStyle(.soft)`, `.scrollEdgeEffectHidden`, `List`, an `NSScrollView`, `titlebarSeparatorStyle = .none` | stays | stays |
+| `ground` painted under the toolbar | covered | stays |
+| `titlebarAppearsTransparent` | gone | gone |
+
+Home, Dictations' list and the library's List passed only because the Lens bar paints opaque `ground` up through the toolbar.
+
+Halo keeps the system's look. DESIGN.md takes macOS 27's chrome as it comes, and fix-main-window-chrome D2 rules out window-level overrides. On macOS 27 the test captures the key window, as `make snapshots` already requires; on macOS 26 it still captures an inactive one. The cost: no test covers the inactive look on macOS 27.
+
+### D3. Clicks before the first layout
+
+In a window that has not been laid out, SwiftUI's scroll container is not in the view tree yet, so a click reaches only the hosting view: 0 of 12 probe clicks worked, against 12 of 12 after `layoutSubtreeIfNeeded()`. AX lists the rows before that. A person cannot click a window that was never drawn, so `CalendarDayLedgerTests` and `CalendarMonthYearViewTests` lay out first and Halo does not change.
+
+### D4. The Year month title is focusable
+
+With Keyboard navigation off, the macOS default, a plain SwiftUI button on macOS 27.3 cannot take focus, and an accessibility client that sets `AXFocused` gets success with no effect. The calendar spec has Return and Space open the month from the focused title. The title now uses `.focusable(interactions: .edit)`, as Month pills do, and handles both keys. The cost: Tab stops at the twelve titles with the setting off.
+
+### D5. The date picker follows its field
+
+When the day changes while the picker is open, the field's label grows ("Today" becomes a date), its center moves 11.75 pt and macOS 27.3 moves the popover 12 pt with it. The size does not change. The test now compares the size and the bottom edge exactly, and lets the popover move sideways only as far as its field did. The second display plays no part: both windows were on the main one.
+
+### D6. Hosted runners
+
+The `macos-26` image has only Xcode 26.0.1 to 26.6. The `xcode-27` image (20261216.0451, macOS 27.0.1) has Xcode 27.3, build 27C47, at `/Applications/Xcode_27.3.app`. It is listed as a release candidate, and actions/runner-images #15551 asks to remove it. So `ci.yml` warns and uses 27.2 when 27.3 is missing. `release.yml` has no fallback: a release is built with the pinned Xcode or not at all. Its promotion job builds nothing and stays on `macos-26`.
+
+### D7. Two fixtures that failed for other reasons
+
+- `NotchPresentingTests` split the main display in half and expected the panel centered exactly on a half. With the 1314 pt wide second display as the main one, a half was 657 pt and its center fell on a half point, while panels sit on whole points. The fixture now makes even halves; the assertions are unchanged.
+- `RetrievalMigrationTests` listed migrations only up to v25, and the store is at v36. It failed on the base commit too. The list is complete again.
+
+## Risks
+
+- No CI job runs on macOS 26 any more, though it is the deployment target. The canary now builds with the pinned Xcode too, so it could take that role.
+- The `xcode-27` image runs macOS 27.0.1, not 27.3.
