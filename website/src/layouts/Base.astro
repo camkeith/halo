@@ -12,9 +12,11 @@ import { description, type Page } from '../site';
 interface Props {
   title: string;
   page: Page;
+  /** The features page: the nav joins the dark hero stage. */
+  stage?: boolean;
 }
 
-const { title, page } = Astro.props;
+const { title, page, stage = false } = Astro.props;
 const site = Astro.site;
 if (!site) throw new Error('site is not set (SITE_URL)');
 const notFound = page === 'notFound';
@@ -37,7 +39,7 @@ const ground = tokens.color.ground;
     <meta property="og:type" content="website" />
     {canonical && <meta property="og:url" content={canonical} />}
     <meta property="og:image" content={ogImage} />
-    <meta property="og:image:alt" content="Halo: the gold mark and wordmark on stone" />
+    <meta property="og:image:alt" content="Halo: a gold ribbon on dark stone above the words Say it. It’s typed." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:description" content={text} />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content={ground.light} />
@@ -47,7 +49,7 @@ const ground = tokens.color.ground;
     <link rel="preload" href={archivo} as="font" type="font/woff2" crossorigin />
   </head>
   <body>
-    <Nav />
+    <Nav stage={stage} />
     <slot />
     <Footer />
   </body>

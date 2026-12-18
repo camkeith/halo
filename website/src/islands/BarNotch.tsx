@@ -1,19 +1,20 @@
 // Bar and notch island (add-website D16, D42): on one stage, in sequence, never both at once: the
 // bar warms up, listens, writes and types; then the same kind of dictation plays around the notch
-// while the bar is absent; then the bar listens again and is paused. The state is the animation
+// while the bar is absent; then the bar listens again and is paused. The draft behind them starts
+// empty and takes one sentence when each run is ready, never before. The state is the animation
 // (D42): Listening is a gold level rising from the bottom with the voice, Writing is one gold streak
 // looping the figure-eight of a dark hourglass, ready fills the lower lobe and turns the hourglass
 // over, Paused freezes the level in ink-3 and slides the badge on. The labels stay, secondary. The
-// island follows report 13: the shape leads, its content follows by 60 ms, no bounce; its strike
-// figure is ink-2, not gold. The rest frame is the bar Paused with the island hull at rest.
+// island follows report 13: the shape leads, its content follows by 60 ms, no bounce. The stage is
+// Lydite in both schemes and drawn larger than life; the strip is at true size. The rest frame is the bar Paused with the island hull at rest.
 // The strip below is interactive: each specimen is a button that parks the looping demo and shows
 // that state on the stage; Replay clears the park and loops again.
 import { useState } from 'react';
 import { useDemo } from './lib/useDemo';
-import { Glyph, latencyOf } from './lib/marks';
+import { DELAY, Glyph } from './lib/marks';
 import { LAP, LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
 import { fromWaist, level, levelPoints } from './lib/meter';
-import { flash, stamp, type Point, type Timeline } from './lib/timeline';
+import { fadeIn, flash, type Point, type Timeline } from './lib/timeline';
 
 const BAR_WELL = 'inset(0px 200px 0px 0px round 12px)'; // the 36 px well of the 236 px bar
 const BAR_FULL = 'inset(0px 0px 0px 0px round 12px)';
@@ -32,7 +33,7 @@ interface Run {
 
 function build(t: Timeline, setClock: (s: string) => void, setIsland: (s: string) => void) {
   const { quick: q, turn, land, fade } = t.m;
-  const latency = latencyOf(t.root, '.island-strike');
+  const latency = DELAY;
   // 1. The bar: a well that morphs to 236, warms up, listens, writes two loops, turns and lands.
   const W0 = q + turn + 60;
   const L = W0 + WARM;
@@ -40,7 +41,7 @@ function build(t: Timeline, setClock: (s: string) => void, setIsland: (s: string
   const W = R + 150; // Writing shows only after 150 ms
   const Y = W + LAPS * LAP; // ready
   const C1 = Y + q + TURN + 60;
-  // 2. The island, with the bar absent: a short push-to-talk with the stated latency.
+  // 2. The island, with the bar absent: a short push-to-talk.
   const I0 = C1 + land + 200;
   const IR = I0 + 60 + q + 600;
   const IS = IR + latency;
@@ -49,6 +50,18 @@ function build(t: Timeline, setClock: (s: string) => void, setIsland: (s: string
   // 3. The bar again, then Pause.
   const P3 = IL + land + 200;
   const PZ = P3 + 60 + q + 600;
+
+  // The draft: empty until the bar is ready, then the notch run adds its own sentence.
+  const swap = (ms: number, from: number): Point[] => [
+    [0, from],
+    [ms, from],
+    [ms + 1, 1 - from],
+  ];
+  t.track('.draft-a', 'opacity', fadeIn(Y, q));
+  t.track('.draft-b', 'opacity', fadeIn(IS, q));
+  t.track('.stage-window .c0', 'opacity', swap(Y, 1));
+  t.track('.draft-a .caret', 'opacity', [...swap(Y, 0), [IS, 1], [IS + 1, 0]]);
+  t.track('.draft-b .caret', 'opacity', swap(IS, 0));
 
   // The bar's frame and labels.
   t.track('.stage-bar', 'opacity', [...flash(0, q, C1, land), [P3, 0], [P3 + q, 1]]);
@@ -115,8 +128,8 @@ function build(t: Timeline, setClock: (s: string) => void, setIsland: (s: string
     [PZ + land, 'none'],
   ]);
 
-  // The island: the wings morph out of the hull, the content follows by 60 ms, the strike stamps
-  // in ink-2 and holds, the content fades and the wings land into the housing.
+  // The island: the wings morph out of the hull, the content follows by 60 ms, then it fades and the
+  // wings land into the housing.
   t.track('.wings', 'clipPath', [
     [0, WINGS_IN],
     [I0, WINGS_IN],
@@ -133,12 +146,6 @@ function build(t: Timeline, setClock: (s: string) => void, setIsland: (s: string
     [IS + q, 'none'],
     [IS + q + TURN, 'rotate(180deg)', t.m.inOut],
   ]);
-  t.track('.island-timer', 'opacity', [
-    [0, 1],
-    [IS, 1],
-    [IS + q, 0],
-  ]);
-  stamp(t, '.island-strike', IS);
   t.at(I0, () => setIsland('00:00'));
   t.at(I0 + 700, () => setIsland('00:01'));
 
@@ -172,6 +179,7 @@ function build(t: Timeline, setClock: (s: string) => void, setIsland: (s: string
       night.push([P3, 1], [P3 + 1, 0]);
       gold.push([PZ, 1], [PZ + land, 0]);
       tl.track(`${scope} .lv-dark`, 'opacity', at(PZ, 0, 1, land));
+      tl.track(`${scope} .lv-ghost`, 'filter', [[0, 'grayscale(0)'], [PZ, 'grayscale(0)'], [PZ + land, 'grayscale(1)', 'linear']]);
     }
     tl.track(`${scope} .lv-level`, 'clipPath', lv);
     tl.track(`${scope} .lv-level`, 'opacity', gold);
@@ -185,8 +193,8 @@ const STRIP: Array<{ id: Preview & string; label: string; caption?: string }> = 
   { id: 'listening', label: 'Listening', caption: 'Live while you speak' },
   { id: 'paused', label: 'Paused' },
   { id: 'writing', label: 'Writing' },
-  { id: 'meeting', label: 'Recording', caption: 'Meeting recording preview' },
-  { id: 'notice', label: 'Copied instead' },
+  { id: 'meeting', label: 'Recording', caption: 'While a meeting records' },
+  { id: 'notice', label: 'A notice', caption: 'A notice, when Halo can’t type' },
   { id: 'island', label: 'Around the notch', caption: 'Around the notch' },
 ];
 
@@ -222,8 +230,22 @@ export default function BarNotch() {
       data-preview={preview ?? undefined}
     >
       {preview ? null : demo.control}
-      <div className="stage">
+      <div className="stage lydite">
         <div className="stage-inner" aria-hidden={preview ? true : undefined}>
+          <div className="window stage-window" aria-hidden="true">
+            <p className="window-title">Draft</p>
+            <p className="window-body">
+              <span className="caret c0" />
+              <span className="draft-a">
+                Let’s move the pricing review to Friday and send the deck tonight.
+                <i className="caret" />
+              </span>{' '}
+              <span className="draft-b">
+                I’ll share the press list after lunch.
+                <i className="caret" />
+              </span>
+            </p>
+          </div>
           <div className="island lydite">
             <span className="hull" />
             <span className="wings">
@@ -231,12 +253,7 @@ export default function BarNotch() {
                 <LiveMark id="lv-island" state="listening" streak={demo.hydrated} />
               </span>
               <span className="wing wing-r">
-                <span className="island-figure">
-                  <span className="bar-timer island-timer">{island}</span>
-                  <span className="island-strike" data-latency-ms="380">
-                    0.38 s
-                  </span>
-                </span>
+                <span className="bar-timer">{island}</span>
               </span>
             </span>
           </div>
@@ -282,7 +299,7 @@ export default function BarNotch() {
                 type="button"
                 className="specimen-btn"
                 aria-pressed={preview === item.id}
-                aria-label={`Show ${item.label} state`}
+                aria-label={`Show on the stage: ${item.label}`}
                 onClick={() => showPreview(item.id)}
               >
                 <SpecimenMark id={item.id} markId={`lv-s-${item.id}`} />
@@ -300,7 +317,7 @@ function SpecimenMark({ id, markId }: { id: NonNullable<Preview>; markId: string
   switch (id) {
     case 'warm':
       return (
-        <span className="bar spec-warm">
+        <span className="bar bar-toggle">
           <span className="well" aria-hidden="true">
             <LiveMark id={markId} state="warm" />
           </span>
@@ -368,8 +385,8 @@ function SpecimenMark({ id, markId }: { id: NonNullable<Preview>; markId: string
         <span className="notice">
           <Glyph name="warn" />
           <span>
-            <span className="notice-title">Couldn't type here. Copied instead.</span>{' '}
-            <span className="notice-line">Cmd-V to paste</span>
+            <span className="notice-title">Couldn’t type into Notes.</span>{' '}
+            <span className="notice-line">Copied. Press ⌘V to paste.</span>
           </span>
         </span>
       );

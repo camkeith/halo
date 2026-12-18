@@ -1,10 +1,10 @@
 ---
 // The features page's Benchmarks section (add-asr-benchmarks D12): static markup, no island and no
-// script. Every figure comes from docs/benchmarks/results.json through lib/benchmarks.ts and carries
+// script. Each row's bar is its share of words wrong, out of all words, beside the figure. Every figure comes from docs/benchmarks/results.json through lib/benchmarks.ts and carries
 // data-measured, the JSON pointer site-check resolves. Neutral stone and graphite only: a
 // measurement is neither listening nor provenance, so nothing here is gold.
 import Link from './Link.astro';
-import { quotedLatency, results, show } from '../lib/benchmarks';
+import { at, quotedLatency, results, show } from '../lib/benchmarks';
 
 const rows = [
   { name: 'Dictation-length speech', description: 'clips of 15 s or less from three of the sets', base: '/short' },
@@ -13,16 +13,23 @@ const rows = [
 const latency = quotedLatency();
 const latencyBase = latency ? `/latency/${results.latency?.indexOf(latency)}` : '';
 ---
-<section id="benchmarks" class="band band-sunken benchmarks" aria-labelledby="benchmarks-title">
-  <div class="frame grid">
-    <div class="copy">
+<section id="benchmarks" class="band band-ground benchmarks" aria-labelledby="benchmarks-title">
+  <div class="frame">
+    <div class="section-head">
       <h2 id="benchmarks-title">Measured, not promised.</h2>
-      <p>Halo's speech recognition, scored on public English test sets the same way the published leaderboard scores them, on a Mac, with the figures and the commands to repeat them in How Halo is measured.</p>
+      <p>Halo’s speech recognition, scored on public English test sets on a Mac. The commands to repeat it are in <Link href="/benchmarks/">How Halo is measured</Link>.</p>
+    </div>
+    <div class="bench-top">
+      <p class="bench-big">
+        <span class="bench-figure" data-measured="/short/werRaw">{show('/short/werRaw')}</span>
+        <span>of words wrong, before cleanup, on <span data-measured="/short/clips">{show('/short/clips')}</span> clips of 15 seconds or less.</span>
+      </p>
+      <p class="bench-why">After cleanup the same clips score <span class="fig" data-measured="/short/werCleaned">{show('/short/werCleaned')}</span>. The reference transcripts keep repeated words and false starts, so each one Halo removes counts as an error.</p>
     </div>
     <div class="bench-wrap">
       <table class="bench-table">
         <caption>
-          Speech recognition before cleanup, as the speech model wrote it, so it compares with the published score for the same model. Run entirely on the Mac, with no network use. Measured on <span data-measured="/mac/chip">{show('/mac/chip')}</span>, <span data-measured="/mac/memoryGB">{show('/mac/memoryGB')}</span> GB, macOS <span data-measured="/mac/macOS">{show('/mac/macOS')}</span>, <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>; scored with the Open ASR Leaderboard's normalizer. Anyone can repeat it with the commands in <Link href="/benchmarks/">How Halo is measured</Link>.
+          Speech recognition before cleanup, as the speech model wrote it, so it compares with the published score for the same model. Run entirely on the Mac, with no network use. Measured on <span data-measured="/mac/chip">{show('/mac/chip')}</span>, <span data-measured="/mac/memoryGB">{show('/mac/memoryGB')}</span> GB, macOS <span data-measured="/mac/macOS">{show('/mac/macOS')}</span>, <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>; scored with the Open ASR Leaderboard’s normalizer. Anyone can repeat it with the commands in <Link href="/benchmarks/">How Halo is measured</Link>.
         </caption>
         <thead>
           <tr>
@@ -35,7 +42,13 @@ const latencyBase = latency ? `/latency/${results.latency?.indexOf(latency)}` : 
         <tbody>
           {rows.map((row) => (
             <tr>
-              <th scope="row"><span class="bench-name">{row.name}</span> <span class="bench-desc">{row.description}</span></th>
+              <th scope="row">
+                <span class="bench-name">{row.name}</span> <span class="bench-desc">{row.description}</span>
+                <svg class="bench-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
+                  <rect class="bar-all" width="100" height="4" />
+                  <rect class="bar-wrong" width={at(`${row.base}/werRaw`) as number} height="4" />
+                </svg>
+              </th>
               <td class="num fig fig-strong" data-measured={`${row.base}/werRaw`}>{show(`${row.base}/werRaw`)}</td>
               <td class="num fig" data-measured={`${row.base}/clips`}>{show(`${row.base}/clips`)}</td>
               <td class="num fig" data-measured={`${row.base}/hours`}>{show(`${row.base}/hours`)}</td>

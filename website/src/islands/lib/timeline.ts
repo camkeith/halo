@@ -169,19 +169,8 @@ export function reveal(t: Timeline, target: Target, ms: number, step: number, d 
   return ms + Math.max(els.length - 1, 0) * step;
 }
 
-/** draw: an SVG stroke or a hairline drawn on (stroke-dashoffset with pathLength 1). */
-export const drawOn = (ms: number, d: number): Point[] => [
-  [ms, 1],
-  [ms + d, 0],
-];
-
 /** wipe: a clip from left to right (strikes and hairlines drawn as boxes). */
 export const wipeIn = (ms: number, d: number): Point[] => [
   [ms, 'inset(0% 100% 0% 0%)'],
   [ms + d, 'inset(0% 0% 0% 0%)'],
-];
-/** The reverse wipe: struck words clipped away to the left. */
-export const wipeOut = (ms: number, d: number): Point[] => [
-  [ms, 'inset(0% 0% 0% 0%)'],
-  [ms + d, 'inset(0% 0% 0% 100%)'],
 ];

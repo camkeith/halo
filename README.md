@@ -372,7 +372,9 @@ Halo measures speech recognition accuracy before and after cleanup on AMI meetin
 
 ## Website
 
-Halo's website is a static Astro site in `website/`: one page that shows Halo's features, a Privacy Policy and Terms of Service rendered from [docs/legal/privacy.md](docs/legal/privacy.md) and [docs/legal/terms.md](docs/legal/terms.md), and a 404 page. It makes no third-party requests, sets no cookies and runs no analytics: fonts are self-hosted, and its colors, type and motion come from `website/src/styles/tokens.css`, which `make design` generates from `Design/System/tokens.json`. It is served from a private S3 bucket through Amazon CloudFront (Terraform in `infra/website/`), with no access logs. Until Halo has its own domain, the address is the CloudFront URL printed by `terraform output` (`distribution_domain`).
+Halo's website is a static Astro site in `website/`: one page that lets visitors try dictation, shows what leaves the Mac, the measurements, the price and answers to common questions, a Privacy Policy and Terms of Service rendered from [docs/legal/privacy.md](docs/legal/privacy.md) and [docs/legal/terms.md](docs/legal/terms.md), and a 404 page. It makes no third-party requests, sets no cookies and runs no analytics: fonts are self-hosted, and its colors, type and motion come from `website/src/styles/tokens.css`, which `make design` generates from `Design/System/tokens.json`. It is served from a private S3 bucket through Amazon CloudFront (Terraform in `infra/website/`), with no access logs. Until Halo has its own domain, the address is the CloudFront URL printed by `terraform output` (`distribution_domain`).
+
+The page's button follows one setting, `channel` in `website/src/site.ts`: `soon` (today, links to this repository), `dmg`, `testflight` or `appstore`. To announce a public build, set that channel's address and the channel, then run `make site-check`, which fails when the address is missing or wrong.
 
 It needs Node 22 (the version in `website/.nvmrc`); npm installs exactly what `website/package-lock.json` pins.
 
@@ -380,7 +382,7 @@ It needs Node 22 (the version in `website/.nvmrc`); npm installs exactly what `w
 |---|---|
 | `make site` | edit the site with a live dev server at `http://127.0.0.1:8787/` |
 | `make site-preview` | build the site and serve the build at `http://127.0.0.1:8787/` with the production Content Security Policy |
-| `make site-check` | run before a pull request: the token check, the build, `astro check`, then `Scripts/site-check.py` (addresses, alt text, links, em dashes, colors, the Content Security Policy, page and JavaScript budgets) |
+| `make site-check` | run before a pull request: the token check, the build, `astro check`, then `Scripts/site-check.py` (addresses, the release channel, alt text, links, em dashes, colors, motion, the Content Security Policy, page and JavaScript budgets) |
 | `make infra-check` | format and validate the Terraform in `infra/website/` with the pinned Terraform, without touching AWS |
 | `make site-deploy` | maintainers only: build with the CloudFront address, upload to S3 and invalidate CloudFront; refuses to run with uncommitted changes or before the infrastructure exists |
 
