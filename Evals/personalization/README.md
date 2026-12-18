@@ -19,13 +19,16 @@ the dev split of `argmaxinc/contextual-earnings22` at revision `59d7f94771cc1979
 (`data/dev-00000-of-00001.parquet`, 46,449,980 bytes), checks its SHA-256, and writes to `build/eval/earnings22-dev/`:
 
 - `<n>.wav`: 100 clips, 16 kHz mono, trimmed from 15.0 s to 14.9 s so each is one encoder window (the dictation path).
+- `transcripts/`: Rev's aligned transcripts of the same calls at commit `c05ab6fd8b4b627d123c922a22a39e993dd37635`, checked
+  against one combined SHA-256 per split.
 - `cases.json`: per clip the reference `text`, `dictionary` (the names spoken in it) and `keywords` (the whole call's
-  list of names, about 20, most not spoken in the clip).
+  list of names, about 20, most not spoken in the clip), the `call`, the clip's `start`, and `speakers` (who says each
+  spoken name, found in Rev's transcript by the words around it; a name that cannot be placed is left out).
 
 The data is Rev's Earnings-22 through argmaxinc, CC-BY-SA-4.0. It stays in `build/` (gitignored) and is never
 committed or bundled.
 
-`HALO_EARNINGS_SPLIT=test make personalization-eval-data` prepares the 266-clip test split instead (357 MB, design R6);
+`HALO_EARNINGS_SPLIT=test make personalization-eval-data` prepares the 772-clip test split instead (357 MB, design R6);
 pass the same variable to both stages below (`TEST_RUNNER_HALO_EARNINGS_SPLIT=test` for stage 1).
 
 ## Stages
@@ -52,4 +55,36 @@ pass the same variable to both stages below (`TEST_RUNNER_HALO_EARNINGS_SPLIT=te
    the spell checker's first-lookup and per-clip cost. Gates: Ultra plus snap recall at least 64.0%, its distractor
    false alarms at most Ultra's plus 2, and CTC `cbw 1` plus snap recall at least Ultra plus snap's.
 
-Both stages skip with a message when their input files are missing, and neither touches the network.
+Both stages skip with a message when their input files are missing, and neither touches the network. The gates were set on
+the dev split; the test split does not meet the first two (Ultra plus snap 61.9%, with more than 2 extra false alarms).
+
+## Learned spellings (add-word-calibration D16)
+
+Does a spelling learned from one clip help the same speaker in another? For each speaker and name said in two or more
+clips, the harness learns from the first clip with the rules "Teach Halo your words" uses, and scores the others. The dev
+split has 12 such pairs, too few to compare, so this runs on the test split. After stage 1:
+
+```
+HALO_MODEL_TESTS=1 HALO_EARNINGS_SPLIT=test swift test --package-path Packages/HaloPlatform --filter PersonalizationCalibrationTests
+TEST_RUNNER_HALO_MODEL_TESTS=1 TEST_RUNNER_HALO_EARNINGS_SPLIT=test make test
+HALO_MODEL_TESTS=1 HALO_EARNINGS_SPLIT=test swift test --package-path Packages/HaloPlatform --filter PersonalizationCalibrationTests
+```
+
+The first run learns (`calibration-spellings.json`, `calibration-lessons.json`), the second transcribes the held-out clips
+with the learned spellings in the boost vocabulary, and the third scores (`calibration-report.json`).
+
+Measured 2026-12-18 on 147 speaker and name pairs from 84 speakers, 245 held-out occurrences in 222 clips:
+
+| Spoken-name recall on the held-out clips | Without | With learned spellings | False alarms |
+|---|---|---|---|
+| Ultra plus snap | 59.6% | 62.9% (8 gained, 0 lost) | 16, then 16 |
+| CTC `cbw 1` plus snap | 78.0% | 80.0% (5 gained, 0 lost) | 30, then 30 |
+
+Of the 147 first clips, 52 had the name right, 26 gave a spelling, 10 gave only common words, 58 were unclear and 1 was
+another name. A false alarm is another name of the call written where nobody said it. Over all 522 clips of the calls that
+taught something, whoever speaks, Ultra plus snap goes from 51 false alarms to 52 with the spellings saved by default, and
+to 69 if every common-word form is accepted as well. That is why those stay off until the person decides.
+
+Limits: these are names in spontaneous earnings calls learned from one clip, not a person reading a short sentence twice,
+so the numbers show that learned spellings carry over between clips of one speaker, not how much the feature gives one
+person. The sample is small: 8 and 5 names.
