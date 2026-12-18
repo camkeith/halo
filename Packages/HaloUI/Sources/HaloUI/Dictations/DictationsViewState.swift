@@ -487,7 +487,7 @@ public struct DictationReplacementMarker: Equatable, Sendable, Identifiable {
     public let ordinal: Int
     /// The marked words in the shown text, in UTF-16 units (the reading `NSTextView`'s ranges).
     public let range: NSRange
-    /// "Halo wrote “Siobhan” for “Shivon”, from your dictionary."
+    /// "Halo wrote “kubectl” for “cube cuttle”, from your dictionary."
     public let sentence: String
     /// For a snippet whose `{clipboard}` was empty.
     public let clipboardLine: String?
@@ -497,9 +497,9 @@ public struct DictationReplacementMarker: Equatable, Sendable, Identifiable {
     public let term: String
     /// What Undo does for this replacement: "Undo here and stop this replacement. …".
     public let undoLine: String
-    /// The Changes row: "Shivon → Siobhan, from your dictionary".
+    /// The Changes row: "cube cuttle → kubectl, from your dictionary".
     public let row: String
-    /// VoiceOver: "Siobhan, replaced, Shivon".
+    /// VoiceOver: "kubectl, replaced, cube cuttle".
     public let accessibilityLabel: String
     /// The underline's color: always `ink-3`.
     public let color: ColorToken
@@ -549,7 +549,7 @@ public struct DictationDetailState: Equatable, Sendable {
     public let undoAll: Bool
     /// Correct… (⌘E) is offered for a transcribed dictation with text.
     public let correct: Bool
-    /// "Halo will write “Siobhan” for “Shivon”." or "Halo learned 2 spellings.", with Undo (D11).
+    /// "Halo will write “kubectl” for “cube cuttle”." or "Halo learned 2 spellings.", with Undo (D11).
     public let learnedLine: String?
     /// One line per learned spelling, for the popover of a line that names more than one.
     public let learnedPairs: [String]
@@ -713,7 +713,7 @@ public enum DictationsCopy {
     /// "1 change", "2 changes".
     public static func changes(_ count: Int) -> String { count == 1 ? "1 change" : "\(count) changes" }
 
-    /// "Halo will write “Siobhan” for “Shivon”."
+    /// "Halo will write “kubectl” for “cube cuttle”."
     public static func willWrite(_ pair: DictationLearnedPair) -> String {
         "Halo will write \u{201C}\(pair.right)\u{201D} for \u{201C}\(pair.wrong)\u{201D}."
     }

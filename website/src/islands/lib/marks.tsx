@@ -1,11 +1,15 @@
 // Shared pieces of the demonstrations: the hallmark, the keycap, the carets and
 // the small glyphs drawn in currentColor (add-website D8, D9). No Apple symbol is used.
 
-/** A hallmark: place, model, latency and time in gold-ink, one per machine-written block (D9).
- * `latency` drives the processing fill, so the figure and the fill cannot drift (D10). */
-export function Hallmark({ text, latency }: { text: string; latency?: number }) {
+/** Ms between letting go and the text in the demonstrations. A pace for the eye, not a measurement,
+ * so no page ever shows it as a figure (redesign-website D4). */
+export const DELAY = 380;
+
+/** A hallmark: where the words were made and by what, in gold-ink, one per machine-written block
+ * (D9). It never states a duration: only Benchmarks publishes figures. */
+export function Hallmark({ text }: { text: string }) {
   return (
-    <span className="hallmark" data-latency-ms={latency}>
+    <span className="hallmark">
       <i className="mk" aria-hidden="true" />
       {text}
     </span>
@@ -20,13 +24,6 @@ export function Keycap() {
       <span className="keycap-label">fn</span>
     </span>
   );
-}
-
-/** Reads a hallmark's latency in ms (the one value behind the figure and the fill). */
-export function latencyOf(root: HTMLElement, selector = '.hallmark[data-latency-ms]'): number {
-  const value = Number(root.querySelector<HTMLElement>(selector)?.dataset.latencyMs);
-  if (!Number.isFinite(value) || value <= 150) throw new Error('missing data-latency-ms');
-  return value;
 }
 
 type GlyphName = 'pause' | 'resume' | 'stop' | 'open' | 'hide' | 'info' | 'warn';

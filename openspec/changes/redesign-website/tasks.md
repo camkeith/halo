@@ -1,0 +1,28 @@
+## 1. Release channel
+
+- [x] 1.1 Add the typed channel to `site.ts` and `Download.astro`, used by the nav, hero, closing band and footer. Verify: `site-check` finds at least four release buttons on the features page, all with the channel's address.
+- [x] 1.2 Teach `site-check.py` the channel rules with self-test cases. Verify: temporarily set each channel with and without its address; only complete, correct settings pass, and a live channel without an address stops the build.
+
+## 2. Page
+
+- [x] 2.1 Hero stage with the ribbon, the key, the typed line and the fallbacks (D4). Verify: in a browser, hold, tap, Space and blur work; no frame is requested at rest or off screen; Reduce Motion, no JavaScript and no WebGL 2 show the mark and the typed line.
+- [x] 2.2 Static sections: facts, what leaves, pipeline, names, history, price, questions, closing band. Verify: all read fully without JavaScript, and the wording switch and the questions work without it.
+- [x] 2.3 Meetings, Notes and Ask islands that show only shipped behavior, and the Planned list. Verify: compare with README.md and `LibrarySectionRegistry.shipping`.
+- [x] 2.4 Bar stage at the section's width, and the benchmark figure and bars beside the table. Verify: every figure carries `data-measured`.
+- [x] 2.5 Remove the Second brain and On this Mac islands and the code and styles only they used. Verify: `astro check` and a search for unused classes and exports.
+- [x] 2.6 New share image. Verify: 1200 by 630.
+
+## 3. Review and gates
+
+- [x] 3.1 Full-page review at 390, 1024 and 1440 px in light and dark, and layout at 360, 768 and 2560 px. Verify: no horizontal scroll, no text under 11 px, heights within the caps.
+- [x] 3.2 Update README.md, CLAUDE.md and DESIGN.md.
+- [x] 3.3 Run `make site-check`, `make infra-check`, `make docs-check` and the design checks of `make lint`.
+
+- [x] 3.4 Fix what the design, truth and engineering reviews found (D4, D7, D8, D10, D14 to D17). Verify: hold the key, scroll away, let go and return; toggle Reduce Motion; lose and restore the WebGL context; print from a dark screen; load at 375 by 553; play the hero in Chromium, WebKit and Firefox.
+
+## 4. Release (owner and lead)
+
+- [ ] 4.1 Review in Safari and with VoiceOver on a Mac, and on a phone.
+- [ ] 4.4 Before advertising (owner approves, public changes): rewrite the GitHub repository description without competitor names, get the current README onto `main`, and remove the `qa-*` pre-releases, which also notify people who watch releases.
+- [ ] 4.2 Deploy with `make site-deploy` (lead only).
+- [ ] 4.3 When a public build exists, meet D1's preconditions, set its address and change `channel`.

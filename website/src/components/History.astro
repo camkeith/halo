@@ -1,0 +1,31 @@
+---
+// Crash-safe history (redesign-website D9): a dictation sealed one second at a time, cut off, and
+// recovered. The two wordings are a plain radio pair switched by CSS, so they work without a script.
+const seconds = Array.from({ length: 12 }, (_, i) => `00:${String(i + 1).padStart(2, '0')}`);
+---
+<section class="band band-sunken history" aria-labelledby="history-title">
+  <div class="frame">
+    <div class="section-head">
+      <h2 id="history-title">A crash costs a second, not a thought.</h2>
+      <p>Halo writes each dictation to your encrypted library while you speak, one second at a time. If Halo quits, about the last second is lost. If your Mac loses power, about the last ten. Next time it opens, Halo transcribes the rest and tells you.</p>
+    </div>
+    <figure class="journal">
+      <figcaption class="vh">Twelve seconds of a dictation. Eleven are sealed in the library. Halo quits during the twelfth, and the next launch recovers the dictation.</figcaption>
+      <ol class="frames" aria-hidden="true">
+        {seconds.map((s, i) => <li class={i === 11 ? 'lost' : 'sealed'}><span>{s}</span></li>)}
+      </ol>
+      <p class="journal-note" aria-hidden="true"><span>11 seconds sealed</span><span>Halo quit here</span></p>
+      <p class="toast" aria-hidden="true"><strong>Recovered 1 dictation.</strong><span class="toast-open">Open</span></p>
+    </figure>
+    <div class="versions">
+      <fieldset class="wording">
+        <legend class="vh">Wording to show</legend>
+        <label><input type="radio" name="wording" value="clean" checked /> As Halo typed it</label>
+        <label><input type="radio" name="wording" value="spoken" /> As you said it</label>
+      </fieldset>
+      <p class="as-clean">Let’s move the pricing review to Friday and send the deck tonight.</p>
+      <p class="as-spoken"><del>um</del> let’s move the pricing review to <del>Thursday no wait</del> Friday and <del>uh</del> send the deck tonight</p>
+      <p class="versions-note"><strong>Undo AI Edit</strong> brings back what you said. Search your dictations, play them again, or transcribe one a second time. Halo keeps the words for 30 days and the audio for 7, or as long as you choose.</p>
+    </div>
+  </div>
+</section>

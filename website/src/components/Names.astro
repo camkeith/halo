@@ -1,0 +1,30 @@
+---
+// Names and terms (redesign-website D8): what was heard, and what Halo writes once the names are in
+// the dictionary. Each pair is one the dictionary pass fixes from the spelling alone (checked with
+// HaloCore's SnapPass); a name heard as another word needs a correction or a "sounds like". The dotted underline is the app's own mark for a replaced word. No figure is
+// quoted: the term-recall results are not in docs/benchmarks/results.json.
+const pairs = [
+  ['Joaquin', 'Joaquín'],
+  ['Siobhann', 'Siobhan'],
+  ['PG vector', 'pgvector'],
+];
+---
+<section class="band band-ground names" aria-labelledby="names-title">
+  <div class="frame names-grid">
+    <div class="names-copy">
+      <h2 id="names-title">Names, spelled your way.</h2>
+      <p>Save the names and terms you use, and Halo fixes near misses wherever it types. It can also read the names on screen when you start dictating, use them for that dictation, and then forget them.</p>
+      <p>When Halo hears a different word, such as Shivon for Siobhan, correct it once in Dictations or add how it sounds. It never learns by watching you type. Every replacement is marked, says why it happened, and can be undone.</p>
+    </div>
+    <dl class="heard">
+      <div>
+        <dt>Heard</dt>
+        <dd>Ask {pairs[0][0]} and {pairs[1][0]} about the {pairs[2][0]} rollout.</dd>
+      </div>
+      <div class="written">
+        <dt>Written</dt>
+        <dd>Ask <span class="fixed">{pairs[0][1]}</span> and <span class="fixed">{pairs[1][1]}</span> about the <span class="fixed">{pairs[2][1]}</span> rollout.</dd>
+      </div>
+    </dl>
+  </div>
+</section>

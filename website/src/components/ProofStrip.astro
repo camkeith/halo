@@ -1,0 +1,12 @@
+---
+// Four facts a visitor can check (redesign-website D5), set as one ruled readout under the stage.
+const facts = [
+  ['No account', 'You never sign in, and Halo has no telemetry.'],
+  ['Works offline', 'Dictation needs no network once its models are on your Mac.'],
+  ['Encrypted', 'Your library is sealed with a key in your own keychain.'],
+  ['Free for personal use', 'And for small companies. The source is there to read.'],
+];
+---
+<ul class="proof frame">
+  {facts.map(([fact, detail]) => <li><strong>{fact}</strong> <span>{detail}</span></li>)}
+</ul>

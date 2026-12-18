@@ -1,16 +1,37 @@
 ---
-// The shared nav (add-website D4, D31): the outlined lockup home link and the page's one action.
+// The shared nav (add-website D4, D31; redesign-website D3): the outlined lockup home link, the
+// features page's sections, and the page's one action. Over the features page it is Lydite in both
+// schemes, so it belongs to the stage below it.
 import Link from './Link.astro';
-import { repository } from '../site';
+import Download from './Download.astro';
+
+interface Props {
+  stage?: boolean;
+}
+
+const { stage = false } = Astro.props;
 ---
-<header class="site-nav">
+<header class:list={['site-nav', stage && 'lydite']}>
   <div class="frame nav-row">
     <Link class="nav-home" href="/">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="/brand/halo-lockup-dark.svg" />
-        <img src="/brand/halo-lockup.svg" alt="Halo home" width="102" height="36" />
-      </picture>
+      {stage ? (
+        <img src="/brand/halo-lockup-dark.svg" alt="Halo home" width="102" height="36" />
+      ) : (
+        <picture>
+          <source media="screen and (prefers-color-scheme: dark)" srcset="/brand/halo-lockup-dark.svg" />
+          <img src="/brand/halo-lockup.svg" alt="Halo home" width="102" height="36" />
+        </picture>
+      )}
     </Link>
-    <Link class="button" href={repository}>View on GitHub</Link>
+    {stage && (
+      <nav class="nav-links" aria-label="On this page">
+        <Link href="#dictation">How it works</Link>
+        <Link href="#leaves">Privacy</Link>
+        <Link href="#library">Library</Link>
+        <Link href="#benchmarks">Benchmarks</Link>
+        <Link href="#questions">Questions</Link>
+      </nav>
+    )}
+    <Download />
   </div>
 </header>
