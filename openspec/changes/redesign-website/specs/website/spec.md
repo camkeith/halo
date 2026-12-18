@@ -54,23 +54,55 @@ The page SHALL answer common questions in static `details` elements that work wi
 - **THEN** the answer shows
 
 ### Requirement: Hero stage
-The hero SHALL be a full-width Lydite stage with a key the visitor holds by pointer, or by Space or Return while it has focus. While it is held, gold SHALL travel along a ribbon from the key, and SHALL NOT appear where nothing was heard. On release the state SHALL read Writing briefly; then a sentence and the hallmark "on this Mac · Parakeet" SHALL land in one piece. The hero copy SHALL never be animated.
+The hero SHALL be a full-width Lydite stage with Halo's thick hourglass at large scale and a key the visitor holds. While it is held the mark SHALL fill with gold from the bottom with the scripted voice's loudness. On release the state SHALL read Writing while one gold streak traces the figure eight; then the sentence and the hallmark "on this Mac · Parakeet" SHALL land in one piece as the mark settles on its lower lobe.
 
 #### Scenario: Hold and release
 - **WHEN** the visitor holds the key for one second and releases it
 - **THEN** nothing is typed while it is held, the state reads Listening and then Writing, the next sentence lands in one piece, and nothing states how long that took
 
 #### Scenario: Back from off screen
-- **WHEN** the visitor lets go of the key while the stage is out of view and scrolls back
-- **THEN** the ribbon is at rest, with no gold left on it
+- **WHEN** the mark leaves the view while the key is held
+- **THEN** the hold ends, the typed sentence shows, and no frame is requested
 
 #### Scenario: Phone's first screen
 - **WHEN** the page loads at 375 by 553, 390 by 664 or 360 by 640
-- **THEN** the typed line and the whole key are visible without scrolling, above the ribbon
+- **THEN** the mark and the typed line are visible without scrolling
+
+### Requirement: Hero restraint
+The hero's gold SHALL have a liquid surface that is flat when the level is steady. Nothing SHALL glow, shimmer or pulse, and the hero copy SHALL never be animated.
+
+#### Scenario: Steady level
+- **WHEN** the scripted voice holds one level
+- **THEN** the surface of the gold settles flat
+
+### Requirement: Keys that drive the hero
+On a Mac, holding right Option anywhere on the page SHALL drive the hero while most of the mark is in view; on every device the button SHALL work with a pointer, a finger, Space and Return. The label SHALL name only an input that works in the visitor's browser.
+
+#### Scenario: Right Option without a click
+- **WHEN** the page has loaded on a Mac and the visitor holds right Option without clicking first
+- **THEN** the mark fills, and it writes when the key is released
+
+#### Scenario: Phone
+- **WHEN** the page is opened on a phone
+- **THEN** the button reads "Press and hold" and no key is mentioned on it
+
+### Requirement: Keys stay the visitor's
+The page SHALL NOT prevent the default action of right Option or of any key pressed with it, and SHALL ignore it in a text field or with Command, Control or Shift. The hold SHALL end on key-up, another key, loss of focus, a hidden page, a lost key-up that a pointer event reveals, and after 20 seconds.
+
+#### Scenario: Shortcut with Option
+- **WHEN** the visitor presses another key while right Option is held
+- **THEN** the demonstration stops and the browser handles the keys as usual
 
 #### Scenario: Space does not take over the page
-- **WHEN** the key does not have focus and the visitor presses Space
+- **WHEN** the button does not have focus and the visitor presses Space
 - **THEN** the page scrolls as usual and the hero does not start
+
+### Requirement: Spoken and typed lines
+The hero SHALL show what was said and what Halo types. The words that cleanup removes SHALL be struck through after release. Each pair SHALL be output of the app's own cleanup.
+
+#### Scenario: A change of mind
+- **WHEN** "Thursday no wait Friday" was said
+- **THEN** "Thursday no wait" is struck through and the typed sentence says Friday
 
 ### Requirement: Meetings tile
 The Meetings tile SHALL show the bar's meeting state with a solid gold dot and "Recording", captions forming on two tracks named Me and Others, the recording stopping, the transcript taking its hallmark, and a replay with one contour per track. After playing, each turn's time SHALL be a button that moves the replay to it. It SHALL NOT show a summary.
@@ -112,7 +144,7 @@ A live channel SHALL have its address: a `.dmg` under this repository's releases
 - **THEN** `make site-build` fails, and `make site-check` names the empty constant
 
 ### Requirement: Hero says what it is
-The stage SHALL say it is a scripted demo and never uses the microphone. A short press SHALL play the scripted hold. A typed sentence SHALL be announced to assistive technology only after the visitor's own input. Without WebGL 2 the thick mark SHALL stay in the ribbon's place.
+The stage SHALL say it is a scripted demo and never uses the microphone. A short press SHALL play the scripted hold. A typed sentence SHALL be announced to assistive technology only after the visitor's own input. Without a 2D canvas the mark's stills SHALL stand in its place.
 
 #### Scenario: Click from assistive technology
 - **WHEN** a screen reader activates the key without holding it
@@ -137,7 +169,7 @@ Motion linked to scrolling SHALL be CSS only, limited to `transform`, `opacity`,
 - **THEN** the pipeline's line stands complete
 
 ### Requirement: One animation frame loop
-Halo's own website code SHALL call `requestAnimationFrame` only in `website/src/islands/lib/ribbon.ts`. Its loop SHALL stop when nothing moves, when the stage is off screen and when the page is hidden, and SHALL never start under Reduce Motion.
+Halo's own website code SHALL call `requestAnimationFrame` only in `website/src/islands/lib/hourglass.ts`. Its loop SHALL stop when nothing moves, when the stage is off screen and when the page is hidden, and SHALL never start under Reduce Motion.
 
 #### Scenario: Off screen while held
 - **WHEN** the visitor holds the key and the stage is scrolled out of view
@@ -212,7 +244,7 @@ Every link to another site SHALL open in a new tab with `target="_blank"` and `r
 - **THEN** the built link has `target="_blank"`, `rel="noopener noreferrer"`, the arrow and the hidden note
 
 ### Requirement: Colors from tokens
-Every color in the site's sources SHALL be a custom property from the generated `website/src/styles/tokens.css`, except the two `theme-color` values (equal to `ground` light and dark) and byte-identical brand image copies; the hero's shader SHALL take its colors from those properties at run time. Light and dark SHALL follow `prefers-color-scheme`, and High Contrast values SHALL apply under `prefers-contrast: more`.
+Every color in the site's sources SHALL be a custom property from the generated `website/src/styles/tokens.css`, except the two `theme-color` values (equal to `ground` light and dark) and byte-identical brand image copies. Light and dark SHALL follow `prefers-color-scheme`, and High Contrast values SHALL apply under `prefers-contrast: more`.
 
 #### Scenario: Dark appearance
 - **WHEN** the page is shown with `prefers-color-scheme: dark`

@@ -20,6 +20,12 @@
 
 - [x] 3.4 Fix what the design, truth and engineering reviews found (D4, D7, D8, D10, D14 to D17). Verify: hold the key, scroll away, let go and return; toggle Reduce Motion; lose and restore the WebGL context; print from a dark screen; load at 375 by 553; play the hero in Chromium, WebKit and Firefox.
 
+## 5. The owner's review, 2026-12-18
+
+- [x] 5.1 Replace the ribbon with the live mark at full size (D4). Verify: frame by frame in Chromium, WebKit and Firefox; no frame is requested at rest.
+- [x] 5.2 Right Option drives the hero from anywhere on the page, and the label is true for each device (D19). Verify with browser-level events: hold, release, another key, loss of focus, lost key-up, Space, Return, a pointer, a tap, and out of view, in all three engines.
+- [x] 5.3 Sentences anyone would say, checked against the real cleanup and name matching (D8, D18).
+
 ## 4. Release (owner and lead)
 
 - [ ] 4.1 Review in Safari and with VoiceOver on a Mac, and on a phone.
