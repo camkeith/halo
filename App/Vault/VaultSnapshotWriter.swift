@@ -65,7 +65,7 @@ nonisolated enum VaultSnapshotWriter {
         for offset in stride(from: file.bytes.startIndex, to: file.bytes.endIndex, by: chunkSize) {
             try await waitForWork()
             try Task.checkCancellation()
-            try VaultWorkTrace.measure {
+            try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
                 try output.write(contentsOf: file.bytes[offset..<min(offset + chunkSize, file.bytes.endIndex)])
             }
         }

@@ -245,7 +245,7 @@ nonisolated struct VaultPublication: Sendable {
 
     // Await cleanup under the same destination claim, without inheriting cancellation from the export.
     private func cleanup(_ work: @escaping @Sendable () async throws -> Void) async throws {
-        try await Task.detached(priority: .utility, operation: work).value
+        try await Task(priority: .utility, operation: work).value
     }
 
     private func discardLive(_ stage: VaultRoot.Staging, waitForWork: Wait) async throws {
@@ -332,7 +332,7 @@ nonisolated struct VaultPublication: Sendable {
         while true {
             try await waitForWork()
             try Task.checkCancellation()
-            let bytes = try VaultWorkTrace.measure {
+            let bytes = try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
                 guard let chunk = try VaultRoot.readChunk(file), !chunk.isEmpty else { return 0 }
                 digest.update(data: chunk)
                 return chunk.count

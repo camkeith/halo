@@ -14,7 +14,7 @@
         }
 
         private struct State {
-            var steps: [G0Line.VaultStep] = []
+            var steps: [(step: G0Line.VaultStep, file: String, line: Int)] = []
             var counters: [(VaultWorkCounter, Int, Double)] = []
             var exchanges: [Double] = []
             var releasedMs: Double?
@@ -35,9 +35,10 @@
         func record(_ event: VaultWorkEvent) {
             state.withLock { state in
                 switch event {
-                case .step(let start, let end, let cpu):
-                    state.steps.append(
-                        .init(startMs: milliseconds(at: start), endMs: milliseconds(at: end), cpuMs: cpu))
+                case .step(let start, let end, let cpu, let file, let line):
+                    let step = G0Line.VaultStep(
+                        startMs: milliseconds(at: start), endMs: milliseconds(at: end), cpuMs: cpu)
+                    state.steps.append((step, file, line))
                 case .count(let counter, let amount, let time):
                     state.counters.append((counter, amount, milliseconds(at: time)))
                 case .exchange(let time):
@@ -78,7 +79,18 @@
         func resumedSteps() -> Int {
             state.withLock { state in
                 guard let released = state.releasedMs else { return 0 }
-                return state.steps.count { $0.startMs >= released }
+                return state.steps.count { $0.step.startMs >= released }
+            }
+        }
+
+        func stepDiagnostics(pair: Int, keyDown: Double) -> [String] {
+            state.withLock { state in
+                let released = state.releasedMs ?? .infinity
+                return state.steps.compactMap { step, file, line in
+                    guard step.startMs < released, step.startMs >= keyDown || step.cpuMs > 10 else { return nil }
+                    return "g0 vault step pair=\(pair) source=\(file):\(line) startMs=\(step.startMs) "
+                        + "keyDownMs=\(keyDown) cpuMs=\(step.cpuMs)\n"
+                }
             }
         }
 
@@ -104,7 +116,10 @@
                     endToInsertMs: insertionMs, cleanupMs: state.cleanupMs[session],
                     writerChecks: state.writerChecks, writerWaits: state.writerWaits.count,
                     keyDownMs: keyDown, settledMs: settled,
-                    steps: state.steps.filter { $0.startMs < released }.sorted { $0.startMs < $1.startMs }, work: work,
+                    steps: state.steps.filter { $0.step.startMs < released }.map(\.step).sorted {
+                        $0.startMs < $1.startMs
+                    },
+                    work: work,
                     exchangeMs: state.exchanges.filter { $0 < released })
             }
         }

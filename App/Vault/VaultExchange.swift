@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import HaloCore
 import HaloData
 import IOKit.ps
 
@@ -33,6 +34,19 @@ nonisolated enum VaultExchange {
         admitExchange: @escaping @Sendable () -> ContinuousClock.Instant? = { .now },
         waitForWork: @escaping Wait, waitForHistory: @escaping Wait
     ) async throws -> URL {
+        try await VaultWorkTrace.$exportAdmission.withValue(admitExchange) {
+            try await runExport(
+                selection, from: store, into: picked, protecting: protecting, at: time, now: now,
+                admitExchange: admitExchange, waitForWork: waitForWork, waitForHistory: waitForHistory)
+        }
+    }
+
+    private static func runExport(
+        _ selection: VaultExportSelection, from store: LocalStore, into picked: URL,
+        protecting: [URL], at time: Date, now: @escaping @Sendable () -> Date,
+        admitExchange: @escaping @Sendable () -> ContinuousClock.Instant?,
+        waitForWork: @escaping Wait, waitForHistory: @escaping Wait
+    ) async throws -> URL {
         try await waitForWork()
         let root = try VaultRoot(picked: picked, protecting: protecting)
         let target = try VaultPublication(
@@ -57,7 +71,7 @@ nonisolated enum VaultExchange {
             }
         } catch {
             let failure = error
-            try await Task.detached(priority: .utility) {
+            try await Task(priority: .utility) {
                 try await target.discard(stage: staging, waitForWork: waitForWork)
             }.value
             throw failure

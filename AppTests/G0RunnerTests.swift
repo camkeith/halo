@@ -52,6 +52,9 @@
             for (from, to) in [(90, 110), (101, 105), (1349, 1360), (1350, 1360), (1361, 1380)] {
                 meter.record(.step(start: start + .milliseconds(from), end: start + .milliseconds(to), cpuMs: 1))
             }
+            let diagnostics = meter.stepDiagnostics(pair: 1, keyDown: 100)
+            #expect(diagnostics.count == 2)
+            #expect(diagnostics.allSatisfy { $0.contains("G0RunnerTests.swift:") })
             for stamp in [90, 101, 1349, 1350, 1360] {
                 meter.record(.exchange(at: start + .milliseconds(stamp)))
             }

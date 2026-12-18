@@ -78,11 +78,13 @@ actor VaultGitWriter {
 
     /// An idle check can finish before the writer resumes. Sample admission on the writer
     /// immediately before the synchronous unit, then do the work after the admission lock is released.
-    private func packUnit<Value>(_ body: () throws -> Value) async throws -> Value {
+    private func packUnit<Value>(
+        file: String = #fileID, line: Int = #line, _ body: () throws -> Value
+    ) async throws -> Value {
         while true {
             try Task.checkCancellation()
             if let admission = admitPackWork() {
-                return try VaultWorkTrace.measure(startingAt: admission, body)
+                return try VaultWorkTrace.measure(startingAt: admission, file: file, line: line, body)
             }
             try await checkpoint()
         }

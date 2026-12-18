@@ -129,7 +129,7 @@ nonisolated final class VaultRoot: Sendable {
             do {
                 try await waitForWork()
                 try Task.checkCancellation()
-                let stream = try VaultWorkTrace.measure {
+                let stream = try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
                     try Self.withoutMaterializing {
                         try validateAncestry(of: parent)
                         return try DirectoryStream(in: parent)
@@ -141,7 +141,7 @@ nonisolated final class VaultRoot: Sendable {
                     try await waitForWork()
                     try Task.checkCancellation()
                     // VFS materialization policy is thread-local. Each synchronous batch owns its policy.
-                    try VaultWorkTrace.measure {
+                    try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
                         try Self.withoutMaterializing {
                             try validateAncestry(of: parent)
                             for _ in 0..<32 {
@@ -165,7 +165,9 @@ nonisolated final class VaultRoot: Sendable {
             while index < names.endIndex {
                 try await waitForWork()
                 try Task.checkCancellation()
-                let nextDirectory: (descriptor: Descriptor, path: String)? = try VaultWorkTrace.measure {
+                let nextDirectory: (descriptor: Descriptor, path: String)? = try await VaultWorkTrace.exportUnit(
+                    waitForWork: waitForWork
+                ) {
                     try Self.withoutMaterializing {
                         try validateAncestry(of: parent)
                         for _ in 0..<8 where index < names.endIndex {
@@ -212,7 +214,9 @@ nonisolated final class VaultRoot: Sendable {
             }
             try await waitForWork()
             try Task.checkCancellation()
-            try VaultWorkTrace.measure { try Self.withoutMaterializing { try validateAncestry(of: parent) } }
+            try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
+                try Self.withoutMaterializing { try validateAncestry(of: parent) }
+            }
         }
 
         try await visit(directory, prefix: "", depth: 0)
@@ -233,7 +237,7 @@ nonisolated final class VaultRoot: Sendable {
             try await waitForWork()
             try Task.checkCancellation()
             let end = min(start + batchSize, paths.count)
-            runs.append(VaultWorkTrace.measure { paths[start..<end].sorted() })
+            runs.append(try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) { paths[start..<end].sorted() })
         }
 
         while runs.count > 1 {
@@ -249,7 +253,7 @@ nonisolated final class VaultRoot: Sendable {
                 while run.count < count {
                     try await waitForWork()
                     try Task.checkCancellation()
-                    VaultWorkTrace.measure {
+                    try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
                         for _ in 0..<min(batchSize, count - run.count) {
                             if rhs == right.count || (lhs < left.count && !(right[rhs] < left[lhs])) {
                                 run.append(left[lhs])

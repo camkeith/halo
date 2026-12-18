@@ -292,13 +292,17 @@ extension LocalStore {
         try await waitForWork()
         try Task.checkCancellation()
         guard try file.read(upToCount: 1)?.isEmpty ?? true else { throw StoreError.fileSystem }
-        let bytes = try VaultWorkTrace.measure { try openAttachment(sealed, id: id, key: key) }
+        let bytes = try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
+            try openAttachment(sealed, id: id, key: key)
+        }
         if let expectedDigest {
             var hash = SHA256()
             for offset in stride(from: bytes.startIndex, to: bytes.endIndex, by: 65_536) {
                 try await waitForWork()
                 try Task.checkCancellation()
-                VaultWorkTrace.measure { hash.update(data: bytes[offset..<min(bytes.endIndex, offset + 65_536)]) }
+                try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
+                    hash.update(data: bytes[offset..<min(bytes.endIndex, offset + 65_536)])
+                }
             }
             guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expectedDigest else {
                 throw StoreError.fileSystem

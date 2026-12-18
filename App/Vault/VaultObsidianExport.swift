@@ -84,7 +84,7 @@ nonisolated enum VaultObsidianExport {
                 try await waitForWork()
                 let occurrences = (byNote[note.id] ?? [])
                     .filter { $0.versionID == note.currentVersionID }.compactMap(occurrence)
-                let file = try VaultWorkTrace.measure {
+                let file = try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
                     try layout.render(noteID: note.id, body: note.body, occurrences: occurrences)
                 }
                 try await VaultSnapshotWriter.stageFile(file, into: staging, waitForWork: waitForWork)

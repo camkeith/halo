@@ -199,7 +199,7 @@ nonisolated enum VaultJSONLWriter {
                 try await waitForWork()
                 try Task.checkCancellation()
                 try await beforeRecord(record)
-                let length = try VaultWorkTrace.measure {
+                let length = try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
                     var line = try encoder.encode(record)
                     line.append(10)
                     try output.write(contentsOf: line)

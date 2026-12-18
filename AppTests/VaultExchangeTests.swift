@@ -2,11 +2,44 @@ import Darwin
 import Foundation
 import HaloCore
 import HaloData
+import Synchronization
 import Testing
 
 @testable import Halo
 
 @Suite struct VaultExchangeTests {
+    @Test(arguments: [false, true])
+    func stagingRechecksAdmissionAfterWaiting(cancel: Bool) async throws {
+        try await withVault { selected, library, _ in
+            let root = try VaultRoot(picked: selected, protecting: [library])
+            let stage = try root.makeStaging()
+            let attempts = Mutex(0)
+            let destination = selected.appending(path: stage.name).appending(path: "Test.md")
+            do {
+                try await VaultWorkTrace.$exportAdmission.withValue({
+                    attempts.withLock { count in
+                        count += 1
+                        return count == 1 ? nil : .now
+                    }
+                }) {
+                    try await VaultSnapshotWriter.stageFile(
+                        .init(path: "Test.md", bytes: Data([42])), into: stage.root,
+                        waitForWork: {
+                            guard attempts.withLock({ $0 }) == 1 else { return }
+                            #expect(try Data(contentsOf: destination).isEmpty)
+                            if cancel { throw CancellationError() }
+                        })
+                }
+                #expect(!cancel)
+                #expect(try Data(contentsOf: destination) == Data([42]))
+            } catch is CancellationError {
+                #expect(cancel)
+                #expect(try Data(contentsOf: destination).isEmpty)
+            }
+            #expect(attempts.withLock { $0 } == (cancel ? 1 : 2))
+        }
+    }
+
     #if DEBUG
         @Test func everythingIncludesSettledJournalAndExcludesUnsettledText() async throws {
             try await withVault { selected, library, store in

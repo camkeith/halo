@@ -255,6 +255,9 @@
                         + "lateBefore=\(beforeGuard) lateDuring=\(duringGuard) lateAfter=\(afterGuard)\n"
                     try FileHandle.standardOutput.write(contentsOf: Data(message.utf8))
                 }
+                for message in meter.stepDiagnostics(pair: trial.pair, keyDown: result.keyDownMs) {
+                    try FileHandle.standardOutput.write(contentsOf: Data(message.utf8))
+                }
                 for wait in meter.writerWaits() {
                     let summary = "g0 vault writer wait pair=\(trial.pair) condition=\(result.condition)"
                     let cause: String
