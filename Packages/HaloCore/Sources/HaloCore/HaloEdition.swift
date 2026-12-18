@@ -9,4 +9,11 @@ public enum HaloEdition {
             false
         #endif
     }()
+
+    /// The login keychain service name for this edition (add-macos-testflight D8). Both editions may carry one bundle
+    /// id, and login keychain items are not part of the sandbox container, so the store edition adds a suffix.
+    /// The direct edition's name is `base` unchanged. Every `kSecAttrService` goes through here.
+    public static func keychainService(_ base: String, isAppStore: Bool = isAppStore) -> String {
+        isAppStore ? base + ".appstore" : base
+    }
 }
