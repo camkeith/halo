@@ -8,7 +8,7 @@ import Testing
 @Suite(.enabled(if: HaloEdition.isAppStore)) struct StoreEditionCopyTests {
     private static let lacking = [
         "type into", "types your", "type for you", "read the text", "read its text", "on screen", "window title",
-        "around your cursor", "Chosen apps", "Choose All apps", "control all apps",
+        "around your cursor", "types the text", "Chosen apps", "Choose All apps", "control all apps",
     ]
 
     private func check(_ text: String?) {
@@ -39,7 +39,7 @@ import Testing
     @Test func settingsAndNoticesNameOnlyPasting() {
         for text in [
             DictationSettingsViewState.learnFootnote, PrivacySettingsViewState.personalizationLine,
-            DictionarySettingsViewState.learnedEmptySentence,
+            DictionarySettingsViewState.learnedEmptySentence, SnippetsSettingsViewState.headerLine,
         ] { check(text) }
         let copied = NoticeCatalog.d4()
         #expect(copied.title == "Copied.")
