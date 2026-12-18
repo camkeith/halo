@@ -5,8 +5,8 @@ import Testing
 @testable import Halo
 
 @Suite struct VaultPathPolicyTests {
-    @Test func scansFromFreshOffsetsWithoutChangingSource() throws {
-        try fixture { base in
+    @Test func scansFromFreshOffsetsWithoutChangingSource() async throws {
+        try await fixture { base in
             let assets = try directory("Z", in: base)
             let note = base.appending(path: "Z.md")
             try write("original", to: note)
@@ -15,19 +15,32 @@ import Testing
             try write("first", to: base.appending(path: "1.md"))
             try write("second", to: base.appending(path: "①.md"))
             let root = try VaultRoot(picked: base, protecting: [])
-            let result = try root.scan()
+            let result = try await root.scan()
             #expect(result.files == ["A.md", "Z.md", "Z/Image.png"])
             #expect(result.directories == ["Z"])
             #expect(result.skipped == ["1.md", "①.md"])
-            #expect(throws: VaultRoot.ScanError.self) { try root.scan(maxDepth: 0) }
-            #expect(throws: VaultRoot.ScanError.self) { try root.scan(maxEntries: 5) }
-            #expect(try root.scan(maxDepth: 1, maxEntries: 6) == result)
+            await #expect(throws: VaultRoot.ScanError.self) { try await root.scan(maxDepth: 0) }
+            await #expect(throws: VaultRoot.ScanError.self) { try await root.scan(maxEntries: 5) }
+            #expect(try await root.scan(maxDepth: 1, maxEntries: 6) == result)
             #expect(try String(contentsOf: note, encoding: .utf8) == "original")
         }
     }
 
-    @Test func readsNestedFileEvenAfterPickedPathIsReplaced() throws {
-        try fixture { base in
+    @Test func scanChecksTheGuardWithinAFlatDirectoryAndRestartsAfterCancellation() async throws {
+        try await fixture { base in
+            let expected = (0..<64).map { "Note-\($0).md" }.sorted()
+            for name in expected { try write("original", to: base.appending(path: name)) }
+            let root = try VaultRoot(picked: base, protecting: [])
+            let gate = ScanGate()
+            await #expect(throws: CancellationError.self) {
+                try await root.scan(waitForWork: { try await gate.check() })
+            }
+            #expect(try await root.scan().files == expected)
+        }
+    }
+
+    @Test func readsNestedFileEvenAfterPickedPathIsReplaced() async throws {
+        try await fixture { base in
             let pick = try directory("Pick", in: base)
             let nested = try directory("Notes", in: pick)
             try write("inside", to: nested.appending(path: "Note.md"))
@@ -51,8 +64,8 @@ import Testing
         }
     }
 
-    @Test func refusesUnsafePathsAndObjectsWithoutDeliveringDescriptors() throws {
-        try fixture { base in
+    @Test func refusesUnsafePathsAndObjectsWithoutDeliveringDescriptors() async throws {
+        try await fixture { base in
             let pick = try directory("Pick", in: base)
             let outside = base.appending(path: "Outside.md")
             try write("sentinel", to: outside)
@@ -66,7 +79,7 @@ import Testing
                 #expect(throws: VaultPathError.self) { try VaultRoot(picked: control, protecting: []) }
             }
             let root = try VaultRoot(picked: pick, protecting: [])
-            let scan = try root.scan()
+            let scan = try await root.scan()
             #expect(scan.files.isEmpty && scan.directories.isEmpty)
             #expect(scan.skipped == [".git", ".obsidian", "Example.app", "Hard.md", "Link", "Link.md", "Pipe"])
             for path in [
@@ -83,8 +96,8 @@ import Testing
         }
     }
 
-    @Test func protectsDirectoryIdentityAndRefusesDatalessMetadata() throws {
-        try fixture { base in
+    @Test func protectsDirectoryIdentityAndRefusesDatalessMetadata() async throws {
+        try await fixture { base in
             let protected = try directory("Library", in: base)
             let inside = try directory("Notes", in: protected)
             try write("private", to: inside.appending(path: "Secret.md"))
@@ -108,8 +121,8 @@ import Testing
             let inspecting = try VaultRoot(picked: base, protecting: []) { info in
                 info.st_ino == inode ? UInt32(SF_DATALESS) : info.st_flags
             }
-            #expect(try root.scan().skipped == ["Renamed"])
-            #expect(try inspecting.scan().skipped == ["Placeholder.md"])
+            #expect(try await root.scan().skipped == ["Renamed"])
+            #expect(try await inspecting.scan().skipped == ["Placeholder.md"])
             #expect(throws: VaultPathError.unavailable) { try inspecting.inspect("Placeholder.md") }
             #expect(throws: VaultPathError.unavailable) {
                 try inspecting.withReadableFile("Placeholder.md") { _ in Issue.record("placeholder read") }
@@ -117,8 +130,8 @@ import Testing
         }
     }
 
-    @Test func stagingIsExclusivePrivateAndNotAnInputPath() throws {
-        try fixture { base in
+    @Test func stagingIsExclusivePrivateAndNotAnInputPath() async throws {
+        try await fixture { base in
             let root = try VaultRoot(picked: base, protecting: [])
             let first = try root.makeStaging()
             let second = try root.makeStaging()
@@ -143,8 +156,8 @@ import Testing
         }
     }
 
-    @Test func createsNestedOutputOnlyInPrivateStaging() throws {
-        try fixture { base in
+    @Test func createsNestedOutputOnlyInPrivateStaging() async throws {
+        try await fixture { base in
             let protected = try directory("Library", in: base)
             let sentinel = protected.appending(path: "Sentinel.md")
             try write("private", to: sentinel)
@@ -194,7 +207,16 @@ import Testing
         return Data(bytes.prefix(count))
     }
 
-    private func fixture(_ run: (URL) throws -> Void) throws {
+    private actor ScanGate {
+        private var checks = 0
+
+        func check() throws {
+            checks += 1
+            if checks == 3 { throw CancellationError() }
+        }
+    }
+
+    private func fixture(_ run: (URL) async throws -> Void) async throws {
         let path = try #require(ProcessInfo.processInfo.environment["TMPDIR"])
         // Foundation can preserve the macOS /var alias, which O_NOFOLLOW_ANY rejects.
         let resolved = try #require(realpath(path, nil))
@@ -202,7 +224,7 @@ import Testing
         let temporary = URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
         let base = try directory(UUID().uuidString, in: temporary)
         defer { try? FileManager.default.removeItem(at: base) }
-        try run(base)
+        try await run(base)
     }
 
     private func directory(_ name: String, in parent: URL) throws -> URL {

@@ -63,7 +63,7 @@ import Testing
                 try await interrupted.commit(
                     changes: [.put(path: "A.md", bytes: Data(repeating: 1, count: 1_000_000))], at: when)
             }
-            #expect(try root.scan().files.isEmpty)
+            #expect(try await root.scan().files.isEmpty)
             let writer = try VaultGitWriter(staging: root, waitForWork: {})
             try await writer.reconcileCurrent(paths: [], at: when)
             let head = try await writer.finish()

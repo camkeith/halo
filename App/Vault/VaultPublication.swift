@@ -292,7 +292,7 @@ nonisolated struct VaultPublication: Sendable {
         try await waitForWork()
         let stamp = try tree.directoryStamp()
         if let expected, expected.binding.tree != stamp { throw VaultExportError.receiptConflict }
-        let scan = try VaultWorkTrace.measure { try tree.scan() }
+        let scan = try await tree.scan(waitForWork: waitForWork)
         let objects = expected?.binding.objects ?? tree.creationEvidence
         let entries = Dictionary(uniqueKeysWithValues: (expected?.manifest.entries ?? []).map { ($0.path, $0) })
         guard scan.skipped.isEmpty, expected != nil || scan.files.count + scan.directories.count == objects.count else {

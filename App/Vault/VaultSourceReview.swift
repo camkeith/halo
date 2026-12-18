@@ -57,7 +57,7 @@ nonisolated struct VaultSourceReview: Sendable {
     ) async throws -> VaultSourceReview {
         guard byteBudget >= 0 else { throw VaultPathError.invalidPath }
         try await waitForWork()
-        let inventory = try VaultWorkTrace.measure { try root.scan() }
+        let inventory = try await root.scan(waitForWork: waitForWork)
         VaultWorkTrace.count(.scanned, by: inventory.files.count)
         try await waitForWork()
         let plan = VaultWorkTrace.measure {
@@ -230,7 +230,9 @@ nonisolated struct VaultSourceReview: Sendable {
     func revalidate(waitForWork: VaultExchange.Wait = { try Task.checkCancellation() }) async throws -> [String: Data] {
         do {
             try await waitForWork()
-            guard try root.scan() == inventory else { throw RevalidationError.sourceChanged }
+            guard try await root.scan(waitForWork: waitForWork) == inventory else {
+                throw RevalidationError.sourceChanged
+            }
             var verified: [String: Data] = [:]
             for (path, expected) in fingerprints {
                 let file = try await Self.read(path, from: root, limit: expected.size, waitForWork: waitForWork)
@@ -238,7 +240,9 @@ nonisolated struct VaultSourceReview: Sendable {
                 verified[path] = file.bytes
             }
             try await waitForWork()
-            guard try root.scan() == inventory else { throw RevalidationError.sourceChanged }
+            guard try await root.scan(waitForWork: waitForWork) == inventory else {
+                throw RevalidationError.sourceChanged
+            }
             return verified
         } catch is CancellationError {
             throw CancellationError()
