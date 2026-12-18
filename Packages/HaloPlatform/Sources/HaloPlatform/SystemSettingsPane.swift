@@ -97,7 +97,11 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
 
     /// Shows the system alert that adds Halo to the typing list (Accessibility before 27.3).
     public static func promptTyping() {
-        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        #if HALO_APP_STORE
+            requestPostEvent()
+        #else
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        #endif
     }
 
     /// Asks for event posting; on 27.3 it may list Halo under "Recently Requested".

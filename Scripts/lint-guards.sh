@@ -35,8 +35,8 @@ report literalColors "$(COLORS="$COLORS" find App Packages/HaloUI/Sources -name 
     | sort -t: -k1,1 -k2,2n)"
 
 # 4. Release entitlements never disable library validation.
-report releaseEntitlements "$(grep -nF 'com.apple.security.cs.disable-library-validation' App/Halo.entitlements \
-    | sed 's|^|App/Halo.entitlements:|')"
+report releaseEntitlements "$(grep -HnF 'com.apple.security.cs.disable-library-validation' \
+    App/Halo.entitlements AppStore/Halo.entitlements AppStore/Service.entitlements)"
 
 # 5. Only HaloML depends on ML packages: no other manifest names them (mlx-swift, mlx-swift-lm,
 #    FluidAudio, swift-transformers, swift-jinja), project.yml allows only Distribution's Sparkle URL, and no Swift
@@ -119,12 +119,17 @@ report storeConfinement "$(
 
 # 10. Input safety (add-dictation D3, D8, D18): no active event tap, no Chromium accessibility switch, no TCC reset
 #     in shipping code, and no HID or session-level event posting outside the insbench harness (Halo posts to a
-#     pid with CGEventPostToPid only).
+#     pid with CGEventPostToPid only). The one exception is KeyPoster.livePost under HALO_APP_STORE, whose paste gate
+#     checks the frontmost app first (add-macos-testflight D3); Scripts/store-check.sh checks the built app.
 report inputSafety "$(
     grep -rnE --include='*.swift' --exclude-dir=.build '\.defaultTap|AXManualAccessibility|AXEnhancedUserInterface|tccutil' \
         App Services Packages/*/Sources
     grep -rnE --include='*.swift' --exclude-dir=.build '\.post\(tap:|CGEventPost\(' App Services Packages/*/Sources \
-        | grep -v '^Packages/HaloPlatform/Sources/insbench/'
+        | grep -v '^Packages/HaloPlatform/Sources/insbench/' \
+        | grep -vE '^Packages/HaloPlatform/Sources/HaloPlatform/Insertion/KeyPoster\.swift:[0-9]+: +event\.post\(tap: \.cgSessionEventTap\)$'
+    grep -A1 -n '#if HALO_APP_STORE' Packages/HaloPlatform/Sources/HaloPlatform/Insertion/KeyPoster.swift \
+        | grep -q 'event\.post(tap: \.cgSessionEventTap)' \
+        || echo 'Packages/HaloPlatform/Sources/HaloPlatform/Insertion/KeyPoster.swift:1:'
 )"
 
 # 11. Only HaloPlatform reaches KeyboardShortcuts (add-dictation D2, D18): no Swift file outside
