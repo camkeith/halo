@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import Observation
 
 /// The time source of the sync rules: the coalescing timer, the 60 s source refresh limit and the 5-minute cache drop.
@@ -256,6 +257,25 @@ nonisolated struct CalendarSyncClock: Sendable {
     /// the store's utility queue, never on the main thread.
     func occurrences(overlapping interval: DateInterval) async -> [CalendarOccurrence] {
         await store.occurrences(overlapping: interval)
+    }
+
+    func graphSourceAccess() async -> CalendarAccessState {
+        _ = await checkAccess()
+        return access
+    }
+
+    func graphSourceCalendars() async -> [CalendarInfo] {
+        await store.storeDidChange()
+        return await store.calendars()
+    }
+
+    func graphSourcePage(
+        _ permit: CalendarGraphReadPermit, check: @escaping @Sendable () throws -> Void
+    ) async throws -> [CalendarGraphInvitation] {
+        try await store.graphPage(in: permit.interval, scope: permit.scope) {
+            try permit.check()
+            try check()
+        }
     }
 
     // MARK: Private

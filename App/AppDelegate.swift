@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var notesCoordinator: NotesCoordinator?
     private(set) var vaultRecovery: VaultRecovery?
     private var vaultImports: VaultImportCoordinator?
+    private var vaultGraphSources: VaultGraphSources?
     private let vaultExports = VaultExportPanel()
     private(set) var needsLibraryRecovery = false
     private var notesBackfillStarted = false
@@ -694,7 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: imports, pick: { [weak self] in self?.importMarkdownNotes(nil) },
                 appleNotesHelp: { [weak self] in self?.showAppleNotesHelp() },
                 verifyRecovery: { [weak self] in await self?.verifyVaultRecovery() == true },
-                forget: { [weak self] in self?.forgetVaultSource($0) }))
+                forget: { [weak self] in self?.forgetVaultSource($0) }, graphSources: vaultGraphSources))
     }
 
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
@@ -707,6 +708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await dictations?.attach(store)
         await calendarSection?.model.reloadHaloItems()
         startNotes(store)
+        await vaultGraphSources?.open()
         await startAsk(store)
         startRetrievalBackfill(store)
     }
@@ -2402,6 +2404,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func makeMainWindowController() -> MainWindowController {
+        let calendar = makeCalendarSection()
+        if vaultGraphSources == nil, let localStore, vaultImports != nil {
+            let graphSources = VaultGraphSources(
+                store: localStore, calendar: calendar.model.service, gate: notesGate,
+                verifyRecovery: { [weak self] in await self?.verifyVaultRecovery() == true },
+                civilCalendar: { [weak self] in self?.libraryModel.state.calendar ?? .autoupdatingCurrent })
+            vaultGraphSources = graphSources
+            Task { await graphSources.open() }
+        }
         let sources: (@MainActor () -> AnyView?)?
         if vaultImports != nil {
             sources = { @MainActor [weak self] in self?.vaultSourcesView() }
@@ -2409,7 +2420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sources = nil
         }
         return MainWindowController(
-            model: libraryModel, dictations: dictations, calendar: makeCalendarSection(), ask: askSession,
+            model: libraryModel, dictations: dictations, calendar: calendar, ask: askSession,
             notes: { [weak self] in self?.noteViews }, sources: sources, graphStore: localStore,
             graphAdmission: resourceCoordinator.map {
                 GraphCanvasAdmission(gate: notesGate, resources: $0, shouldPause: $0.shouldPause)

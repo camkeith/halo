@@ -12,13 +12,18 @@ struct GraphOwnerDirectoryRoot: View {
     @State private var newIdentity: GraphIdentityNameEdit?
 
     var body: some View {
-        GraphOwnerDirectoryView(store: store) { identity in
-            guard access?.isCurrent != false else { return }
-            library.state.open(.graphIdentity(identity.id))
-        } create: { kind in
-            guard access?.isCurrent != false else { return }
-            newIdentity = GraphIdentityNameEdit(action: .create(kind))
-        }
+        GraphOwnerDirectoryView(
+            store: store,
+            open: { identity in
+                guard access?.isCurrent != false else { return }
+                library.state.open(.graphIdentity(identity.id))
+            },
+            create: { kind in
+                guard access?.isCurrent != false else { return }
+                newIdentity = GraphIdentityNameEdit(action: .create(kind))
+            },
+            manageContacts: contactsAction
+        )
         .sheet(item: $newIdentity) { edit in
             GraphIdentityNameSheet(edit: edit, store: store, library: library) { identity in
                 guard access?.isCurrent != false else { return }
@@ -26,6 +31,15 @@ struct GraphOwnerDirectoryRoot: View {
             }
             .background(GraphProtectedTransient())
         }
+    }
+    private var contactsAction: (() -> Void)? {
+        guard library.state.registry.shipped.contains(.sources) else { return nil }
+        return { openSources() }
+    }
+
+    private func openSources() {
+        guard access?.isCurrent != false else { return }
+        library.state.select(.section(.sources))
     }
 }
 

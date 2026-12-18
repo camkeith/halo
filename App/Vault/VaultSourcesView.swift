@@ -8,6 +8,7 @@ struct VaultSourcesView: View {
     let appleNotesHelp: @MainActor () -> Void
     let verifyRecovery: @MainActor () async -> Bool
     let forget: @MainActor (String) -> Void
+    var graphSources: VaultGraphSources? = nil
 
     @State private var trustsText = false
 
@@ -20,6 +21,10 @@ struct VaultSourcesView: View {
                         .disabled(isWorking)
                     Button("Bring in Apple Notes…", action: appleNotesHelp)
                         .disabled(isWorking)
+                }
+                if let graphSources {
+                    VaultGraphSourcesView(sources: graphSources)
+                    Divider()
                 }
                 job
                 if coordinator.sourcesUnavailable {

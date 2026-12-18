@@ -7,6 +7,7 @@ struct GraphOwnerDirectoryView: View {
     let store: LocalStore
     let open: (GraphOwnerIdentity) -> Void
     let create: (GraphOwnerIdentity.Kind) -> Void
+    var manageContacts: (() -> Void)? = nil
 
     @State private var directory = GraphOwnerDirectoryModel()
     @State private var retry = 0
@@ -24,6 +25,9 @@ struct GraphOwnerDirectoryView: View {
                     .labelsHidden()
                     .fixedSize()
                     Spacer()
+                    if directory.kind == .person, let manageContacts {
+                        Button("Contacts in Sources", action: manageContacts)
+                    }
                     Button(directory.kind == .person ? "New Person…" : "New Company…") {
                         create(directory.kind)
                     }
