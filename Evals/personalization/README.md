@@ -52,7 +52,9 @@ pass the same variable to both stages below (`TEST_RUNNER_HALO_EARNINGS_SPLIT=te
    Scores six rows (each hypothesis with and without snap, the call's `keywords` as the dictionary, the spell checker
    for common words): spoken-name recall, exact-casing recall and distractor false alarms. Writes
    `build/eval/personalization-report.json` with snap's p50 per clip (call lists, and a 1,000-term dictionary) and
-   the spell checker's first-lookup and per-clip cost. Gates: Ultra plus snap recall at least 64.0%, its distractor
+   the spell checker's first-lookup and per-clip cost. `everydayOverwritten` counts everyday words, capitalized ones
+   included, that were heard right and that snap then replaced: 0 on both splits with the call lists, and with the
+   1,000-term dictionary 0 of 3,387 on dev and 11 of 26,243 on test. Gates: Ultra plus snap recall at least 64.0%, its distractor
    false alarms at most Ultra's plus 2, and CTC `cbw 1` plus snap recall at least Ultra plus snap's.
 
 Both stages skip with a message when their input files are missing, and neither touches the network. The gates were set on
@@ -77,14 +79,22 @@ Measured 2026-12-18 on 147 speaker and name pairs from 84 speakers, 245 held-out
 
 | Spoken-name recall on the held-out clips | Without | With learned spellings | False alarms |
 |---|---|---|---|
-| Ultra plus snap | 59.6% | 62.9% (8 gained, 0 lost) | 16, then 16 |
-| CTC `cbw 1` plus snap | 78.0% | 80.0% (5 gained, 0 lost) | 30, then 30 |
+| Ultra plus snap | 59.6% | 62.4% (7 gained, 0 lost) | 16, then 16 |
+| CTC `cbw 1` plus snap | 78.0% | 79.2% (3 gained, 0 lost) | 30, then 30 |
 
-Of the 147 first clips, 52 had the name right, 26 gave a spelling, 10 gave only common words, 58 were unclear and 1 was
-another name. A false alarm is another name of the call written where nobody said it. Over all 522 clips of the calls that
+Of the 147 first clips, 52 had the name right, 17 gave a spelling, 19 gave only everyday words, 57 were unclear, 1 was
+more than three words and 1 was another name. A false alarm is another name of the call written where nobody said it. Over all 522 clips of the calls that
 taught something, whoever speaks, Ultra plus snap goes from 51 false alarms to 52 with the spellings saved by default, and
-to 69 if every common-word form is accepted as well. That is why those stay off until the person decides.
+to 69 if every common-word form is accepted as well.
+
+False alarms count only names, so they cannot show an everyday word that was lost. The report therefore also counts
+everyday words (known to the Mac's spell checker, capitalized ones such as "Monday" included) that the speaker said, the
+model had right and snap then replaced with a name: 0 with the spellings saved by default and 15 if every common-word form
+is accepted, over the same 522 clips. That is why those stay off until the person decides. The count covers snap, not words
+CTC boosting replaces.
 
 Limits: these are names in spontaneous earnings calls learned from one clip, not a person reading a short sentence twice,
 so the numbers show that learned spellings carry over between clips of one speaker, not how much the feature gives one
-person. The sample is small: 8 and 5 names.
+person. The sample is small: 7 and 3 names. Before capitalized words
+counted as everyday words, 26 first clips gave a spelling and the rows read 62.9% and 80.0%; this data had no everyday word
+replaced then either, so it does not prove that the stricter rule helps, only what it costs.

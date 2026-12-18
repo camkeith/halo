@@ -10,13 +10,16 @@ Halo matches dictionary words by spelling, by a phonetic key, by "Sounds like" s
 - **Say It.** The same thing for one word, from its row in Settings › Dictionary: two short takes, the same review, the same check.
 - Home shows a quiet offer once. It does not come back after it is dismissed or after a session. Settings › Dictionary keeps the entry point.
 - A save is one change with Undo. Spellings learned this way appear under the Learned filter as "From Teach Halo". Undoing a save also stops Halo from learning those pairs again.
-- A mishearing that is an ordinary word or a short common phrase is shown but off by default, with what it would do.
+- A mishearing that is an everyday word or name, or a phrase of them, is shown but off by default, with what it would do.
+- Sentences are in English for now; in other languages the person says each word alone.
 - The opt-in recall harness gains a same-speaker comparison.
 
 ## Out of scope
 
 - Voice embeddings, and a language model that chooses between words that sound the same.
 - An onboarding step.
+- Sentences in other languages, until native speakers have checked them.
+- Telling words apart that differ only in symbols ("C++" and "C#").
 - Retraining or adapting the speech model.
 
 ## Impact
