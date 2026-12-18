@@ -11,7 +11,7 @@ nonisolated enum VaultRetainedHistoryExport {
 
     static func write(
         from store: LocalStore, snapshot: VaultObsidianExport.Snapshot, into staging: VaultRoot,
-        at time: Date,
+        at time: Date, admitPackWork: @escaping @Sendable () -> ContinuousClock.Instant?,
         waitForWork: @escaping @Sendable () async throws -> Void
     ) async throws {
         let versions = try await VaultObsidianExport.collect(
@@ -42,7 +42,7 @@ nonisolated enum VaultRetainedHistoryExport {
             sidecarCursor = last
         }
 
-        let writer = try VaultGitWriter(staging: staging, waitForWork: waitForWork)
+        let writer = try VaultGitWriter(staging: staging, admitPackWork: admitPackWork, waitForWork: waitForWork)
         var noteAssets: [String: Set<String>] = [:]
         var assetUsers: [String: Int] = [:]
         let dates = Date.ISO8601FormatStyle()

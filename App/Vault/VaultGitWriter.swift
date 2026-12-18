@@ -28,6 +28,7 @@ actor VaultGitWriter {
     }
 
     private let staging: VaultRoot
+    private let admitPackWork: @Sendable () -> ContinuousClock.Instant?
     private let waitForWork: @Sendable () async throws -> Void
     private let output: FileHandle
     private let input: FileHandle
@@ -45,8 +46,12 @@ actor VaultGitWriter {
     private static let maxObject = 100_000_000
     private static let packDirectory = "History.git/objects/pack"
 
-    init(staging: VaultRoot, waitForWork: @escaping @Sendable () async throws -> Void) throws {
+    init(
+        staging: VaultRoot, admitPackWork: @escaping @Sendable () -> ContinuousClock.Instant? = { .now },
+        waitForWork: @escaping @Sendable () async throws -> Void
+    ) throws {
         self.staging = staging
+        self.admitPackWork = admitPackWork
         self.waitForWork = waitForWork
         let name = "git-spool-" + UUID().uuidString
         output = try staging.withNewFile(name, Self.duplicate)
@@ -69,6 +74,18 @@ actor VaultGitWriter {
         try Task.checkCancellation()
         try await waitForWork()
         try Task.checkCancellation()
+    }
+
+    /// An idle check can finish before the writer resumes. Sample admission on the writer
+    /// immediately before the synchronous unit, then do the work after the admission lock is released.
+    private func packUnit<Value>(_ body: () throws -> Value) async throws -> Value {
+        while true {
+            try Task.checkCancellation()
+            if let admission = admitPackWork() {
+                return try VaultWorkTrace.measure(startingAt: admission, body)
+            }
+            try await checkpoint()
+        }
     }
 
     /// Reject overlapping submissions, including reentrancy during a guard pause.
@@ -241,7 +258,7 @@ extension VaultGitWriter {
             depth = prior.depth + 1
         }
         var crc: uLong = 0
-        try append(header, crc: &crc)
+        try await append(header, crc: &crc)
         try await compress(payload, crc: &crc)
         records[id] = Record(witness: digest, offset: start, crc: UInt32(crc), depth: depth)
         buckets[Int(id[0])].append(id)
@@ -257,9 +274,9 @@ extension VaultGitWriter {
         return id
     }
 
-    private func append(_ data: Data, crc: inout uLong) throws {
+    private func append(_ data: Data, crc: inout uLong) async throws {
         guard offset + UInt64(data.count) <= 64 * 1024 * 1024 * 1024 else { throw VaultPathError.io }
-        try VaultWorkTrace.measure {
+        try await packUnit {
             crc = data.withUnsafeBytes { crc32(crc, $0.bindMemory(to: Bytef.self).baseAddress, uInt(data.count)) }
             try output.write(contentsOf: data)
             offset += UInt64(data.count)
@@ -284,7 +301,7 @@ extension VaultGitWriter {
             try await checkpoint()
             let count = min(data.endIndex - position, Self.chunk)
             let final = position + count == data.endIndex
-            let status = VaultWorkTrace.measure {
+            let status = try await packUnit {
                 buffer.withUnsafeMutableBytes { destination in
                     data.withUnsafeBytes { source -> Int32 in
                         stream.pointee.next_in = UnsafeMutablePointer(
@@ -304,7 +321,7 @@ extension VaultGitWriter {
             guard status == Z_OK || status == Z_STREAM_END else { throw VaultGitPackError.compressionFailed }
             position += count - Int(stream.pointee.avail_in)
             let written = Self.chunk - Int(stream.pointee.avail_out)
-            if written > 0 { try append(buffer.prefix(written), crc: &crc) }
+            if written > 0 { try await append(buffer.prefix(written), crc: &crc) }
             if status == Z_STREAM_END { return }
         }
     }

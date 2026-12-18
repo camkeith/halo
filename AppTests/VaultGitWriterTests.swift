@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -68,6 +69,68 @@ import Testing
             try await writer.reconcileCurrent(paths: [], at: when)
             let head = try await writer.finish()
             #expect(head == (try VaultGitPack.repository([.init(files: [], committedAt: when)])).commit)
+        }
+    }
+
+    @Test(arguments: [1, 2, 3])
+    func cancellationWhilePackUnitIsDenied(_ deniedAt: Int) async throws {
+        try await fixture { root, _ in
+            let attempts = Mutex(0)
+            let writer = try VaultGitWriter(
+                staging: root,
+                admitPackWork: {
+                    attempts.withLock { count in
+                        count += 1
+                        return count == deniedAt ? nil : .now
+                    }
+                },
+                waitForWork: {
+                    if attempts.withLock({ $0 }) >= deniedAt { throw CancellationError() }
+                })
+            // A small first blob submits its header, one deflate unit, and one compressed append.
+            await #expect(throws: CancellationError.self) {
+                try await writer.commit(changes: [.put(path: "A.md", bytes: Data([1, 2, 3]))], at: when)
+            }
+            #expect(attempts.withLock { $0 } == deniedAt)
+            #expect(try await root.scan().files.isEmpty)
+        }
+    }
+
+    @Test func compressedAppendResumesWithIdenticalPackAndIndex() async throws {
+        try await fixture { root, url in
+            let attempts = Mutex(0)
+            let reopened = Mutex(false)
+            let writer = try VaultGitWriter(
+                staging: root,
+                admitPackWork: {
+                    attempts.withLock { count in
+                        count += 1
+                        return count == 3 ? nil : .now
+                    }
+                },
+                waitForWork: {
+                    if attempts.withLock({ $0 }) == 3 { reopened.withLock { $0 = true } }
+                })
+            let changes: [VaultGitWriter.Change] = [.put(path: "A.md", bytes: Data(repeating: 65, count: 512))]
+            try await writer.commit(changes: changes, at: when)
+            let head = try await writer.finish()
+            #expect(reopened.withLock { $0 })
+
+            try await fixture { baselineRoot, baselineURL in
+                let baseline = try VaultGitWriter(staging: baselineRoot, waitForWork: {})
+                try await baseline.commit(changes: changes, at: when)
+                #expect(try await baseline.finish() == head)
+                let path = "History.git/objects/pack"
+                let baselinePack = baselineURL.appending(path: path)
+                let resumedPack = url.appending(path: path)
+                let files = try FileManager.default.contentsOfDirectory(atPath: baselinePack.path).sorted()
+                #expect(files.count == 2)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: resumedPack.path).sorted() == files)
+                for name in files {
+                    let bytes = try Data(contentsOf: baselinePack.appending(path: name))
+                    #expect(try Data(contentsOf: resumedPack.appending(path: name)) == bytes)
+                }
+            }
         }
     }
 

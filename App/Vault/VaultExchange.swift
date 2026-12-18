@@ -50,7 +50,7 @@ nonisolated enum VaultExchange {
                 if includeHistory {
                     try await VaultRetainedHistoryExport.write(
                         from: store, snapshot: snapshot, into: staging.root, at: time,
-                        waitForWork: waitForHistory)
+                        admitPackWork: admitExchange, waitForWork: waitForHistory)
                 }
             case .everything:
                 try await writeJSONL(from: store, into: staging.root, at: time, waitForWork: waitForWork)
