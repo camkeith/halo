@@ -46,6 +46,7 @@ import Testing
             "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions", "v23-knowledge-graph",
             "v24-retrieval-projection", "v25-ask-retrieval-lineage", "v26-graph-note-work",
             "v27-graph-meeting-work", "v28-dictation-publication", "v29-graph-alias", "v30-calendar-graph-grant",
+            "v31-graph-meeting-roots",
         ]
         for pass in 1...2 {
             let store = fixture.store()

@@ -210,7 +210,7 @@ import Testing
         try #require(try await updates.next() != nil)
         try await store.markFinalDone(id: id)
         try #require(try await updates.next() != nil)
-        #expect(try await store.graphNode(id: key, scope: scope, time: .asOf(start)) == nil)
+        #expect(try await store.graphNode(id: key, scope: scope, time: .asOf(start))?.kind == .meeting)
         let retained = try #require(try await lookup(scope, .asOf(start)))
         #expect(retained.snapshot.nodes.map(\.id) == [key])
         #expect(retained.snapshot.edges.isEmpty && retained.snapshot.proofs.isEmpty)

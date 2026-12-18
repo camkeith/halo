@@ -1,10 +1,59 @@
 import Foundation
 import GRDB
+import HaloCore
 import Testing
 
 @testable import HaloData
 
 @Suite struct GraphMeetingWorkTests {
+    @Test func restoresEligibleMeetingRootsWhenUpgradingV30() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v30-calendar-graph-grant")
+        try await old.open()
+        let done = try await startMeeting(old, at: date, title: "Finalized")
+        let trashed = try await startMeeting(old, at: date, title: "In Trash")
+        let processing = try await startMeeting(old, at: date, title: "Processing")
+        for id in [done, trashed, processing] {
+            try await old.setMeetingState(id: id, .processing)
+        }
+        for id in [done, trashed] {
+            try await old.markFinalDone(id: id)
+        }
+        _ = try await old.trashMeeting(id: trashed, at: date)
+        #expect(try await roots(old).isEmpty)
+        await old.close()
+
+        let expected = Set([done, trashed, processing].map { "meeting:\($0)" })
+        let scope = GraphEvidenceScope(notes: .only([]), meetings: .only([done, trashed, processing]))
+        let store = fixture.store()
+        for _ in 0..<2 {
+            try await store.open()
+            #expect(try await store.migrationIdentifiers().last == "v31-graph-meeting-roots")
+            #expect(try await roots(store) == ["meeting:\(done)"])
+            await store.close()
+        }
+        try await store.open()
+        _ = try await store.restoreMeeting(id: trashed, at: date)
+        try await store.markFinalDone(id: processing)
+        #expect(try await roots(store) == expected)
+        let key = "meeting:\(done)"
+        #expect(try await store.graphNode(id: key, scope: scope, time: .asOf(date))?.kind == .meeting)
+        _ = try await store.trashMeeting(id: done, at: date)
+        #expect(try await roots(store) == expected)
+        #expect(try await store.graphNode(id: key, scope: scope, time: .asOf(date)) == nil)
+        try await store.deleteMeetingNow(id: done)
+        #expect(try await roots(store) == expected.subtracting([key]))
+        await store.close()
+    }
+
+    private func roots(_ store: LocalStore) async throws -> Set<String> {
+        try await store.withDatabase { db in
+            try String.fetchSet(db, sql: "SELECT key FROM graph_node WHERE kind='meeting'")
+        }
+    }
+
     @Test func resumesWithinTheSameOriginalBlockAfterReopen() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

@@ -104,7 +104,7 @@ import Testing
         for _ in 0..<2 {
             let store = fixture.store()
             try await store.open()
-            #expect(try await store.migrationIdentifiers().last == "v30-calendar-graph-grant")
+            #expect(try await store.migrationIdentifiers().contains("v30-calendar-graph-grant"))
             #expect(try await store.calendarGraphGrant() == nil)
             #expect(try await store.noteBody(id: note) == "Keep me")
             await store.close()

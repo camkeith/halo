@@ -136,9 +136,6 @@ extension GraphMeetingMentionSnapshot {
             }
             return
         }
-        try db.execute(
-            sql: "INSERT INTO graph_node(key,kind,created_at) VALUES (?,'meeting',?) ON CONFLICT(key) DO NOTHING",
-            arguments: ["meeting:\(meetingID)", startedAt])
         let member = LocalStore.newID()
         let lineage = LocalStore.newID()
         let edge = LocalStore.newID()

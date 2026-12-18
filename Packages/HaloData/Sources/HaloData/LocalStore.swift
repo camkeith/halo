@@ -2335,6 +2335,7 @@ public actor LocalStore {
         let precision = try migrationSQL(name: "v11-dictation-start-precision")
         let publication = try migrationSQL(name: "v28-dictation-publication")
         let calendarGraphGrant = try migrationSQL(name: "v30-calendar-graph-grant")
+        let graphMeetingRoots = try migrationSQL(name: "v31-graph-meeting-roots")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
         let graphNoteWork = try migrationSQL(name: "v26-graph-note-work")
@@ -2568,6 +2569,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v30-calendar-graph-grant") { db in
                 try db.execute(sql: calendarGraphGrant)
+            }
+            migrator.registerMigration("v31-graph-meeting-roots") { db in
+                try db.execute(sql: graphMeetingRoots)
             }
         }
         return migrator

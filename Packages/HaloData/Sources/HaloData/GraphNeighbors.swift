@@ -101,12 +101,11 @@ public struct GraphNeighborPage: Sendable {
 
 extension LocalStore {
     public func graphNode(
-        id: String, scope: GraphEvidenceScope, time: GraphTimeFilter, allowIsolatedMeeting: Bool = false
+        id: String, scope: GraphEvidenceScope, time: GraphTimeFilter
     ) async throws -> GraphNodeSummary? {
         let generation = try await vaultExportGeneration()
         let node = try await read { db in
-            try GraphNeighborReader.node(
-                db, id: id, scope: scope, time: time, allowIsolatedMeeting: allowIsolatedMeeting)
+            try GraphNeighborReader.node(db, id: id, scope: scope, time: time)
         }
         try Task.checkCancellation()
         guard try await vaultExportGeneration() == generation else { throw StoreError.conflict }
@@ -222,17 +221,12 @@ enum GraphNeighborReader {
     }
 
     static func node(
-        _ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter, allowIsolatedMeeting: Bool = false
+        _ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter
     ) throws -> GraphNodeSummary? {
-        let node = try Row.fetchOne(db, sql: "SELECT kind,note_id FROM graph_node WHERE key=?", arguments: [id])
-        let kind: GraphNodeSummary.Kind
-        if let node, let indexed = GraphNodeSummary.Kind(rawValue: node["kind"]) {
-            kind = indexed
-        } else if node == nil, allowIsolatedMeeting, id.hasPrefix("meeting:") {
-            kind = .meeting
-        } else {
-            return nil
-        }
+        guard
+            let node = try Row.fetchOne(db, sql: "SELECT kind,note_id FROM graph_node WHERE key=?", arguments: [id]),
+            let kind = GraphNodeSummary.Kind(rawValue: node["kind"])
+        else { return nil }
         if scope.ownerIdentities, kind == .person || kind == .organization {
             let instant: Date? = if case .asOf(let date) = time { date } else { nil }
             if let owner = try GraphIdentityJournal.visibleOwner(db, nodeKey: id, asOf: instant) {
@@ -243,7 +237,7 @@ enum GraphNeighborReader {
         var taint = TaintLabel.firstParty
         switch kind {
         case .note:
-            guard let node, let note: String = node["note_id"], id == NoteGraph.noteKey(note),
+            guard let note: String = node["note_id"], id == NoteGraph.noteKey(note),
                 scope.notes.contains(note),
                 let row = try Row.fetchOne(
                     db, sql: "SELECT title,created_at FROM note WHERE id=? AND trashed_at IS NULL AND is_template=0",
