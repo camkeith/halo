@@ -20,6 +20,9 @@ from mlx_backport import (CORE, FROZEN, LOCKFILE, apply_backport, atomic_write, 
 
 TEST_RESULTS = {"test": "Test.xcresult", "test-tsan": "TestTSan.xcresult", "bench": "Bench.xcresult"}
 BUILD_SETTING = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)(?:\[[^\]\n]+\])*=(.*)")
+# The sandboxed store edition's actions and the one configuration each may build (add-macos-testflight).
+STORE_CONFIGURATIONS = {"store-build": "AppStoreDebug", "store-archive": "AppStore"}
+STORE_CONDITION = "OTHER_SWIFT_FLAGS=$(inherited) -DHALO_APP_STORE"
 # The signer cleanup and compiler receipts refer to the standard DerivedData layout.
 OUTPUT_SETTINGS = {
     "OBJROOT", "SYMROOT", "BUILD_ROOT", "BUILD_DIR", "PROJECT_TEMP_ROOT", "PROJECT_TEMP_DIR", "CONFIGURATION_TEMP_DIR",
@@ -142,15 +145,23 @@ def validate_setting(key, value):
 
 
 def validate_flags(action, configuration, derived, flags):
+    store = action in STORE_CONFIGURATIONS
+    testing = action != "build" and not store
+    if store:
+        require(configuration == STORE_CONFIGURATIONS[action], "unexpected store edition configuration")
+        # Packages see the edition only from here; without it they would link the Accessibility API.
+        require(flags.count(STORE_CONDITION) == 1, "missing the store edition condition")
     required = {"-derivedDataPath": derived, "-configuration": configuration, "-project": "Halo.xcodeproj",
-                "-scheme": "Halo", "-destination": "platform=macOS,arch=arm64"}
+                "-scheme": "HaloAppStore" if store else "Halo", "-destination": "platform=macOS,arch=arm64"}
     switches = {"-quiet", "-verbose", "-parallelizeTargets", "-showBuildTimingSummary"}
     counts = {"-jobs"}
-    if action != "build":
+    if testing:
         counts.update(("-parallel-testing-worker-count", "-maximum-parallel-testing-workers"))
     arguments = iter(flags)
     for arg in arguments:
-        if arg in required:
+        if arg == "-archivePath" and action == "store-archive":
+            require(next(arguments, ""), "missing store archive path")
+        elif arg in required:
             expected = required.pop(arg)
             value = next(arguments, "")
             matches = Path(value).resolve() == derived if value and arg == "-derivedDataPath" else value == expected
@@ -158,11 +169,11 @@ def validate_flags(action, configuration, derived, flags):
         elif arg in counts:
             value = next(arguments, "")
             require(value.isascii() and value.isdecimal() and int(value) > 0, f"expected positive count for {arg}")
-        elif arg == "-parallel-testing-enabled" and action != "build":
+        elif arg == "-parallel-testing-enabled" and testing:
             require(next(arguments, "") in {"YES", "NO"}, "expected YES or NO for -parallel-testing-enabled")
         elif arg in switches:
             continue
-        elif action != "build" and arg.startswith(("-only-testing:", "-skip-testing:")):
+        elif testing and arg.startswith(("-only-testing:", "-skip-testing:")):
             require(arg.partition(":")[2], f"missing test identifier: {arg}")
         elif match := BUILD_SETTING.fullmatch(arg):
             validate_setting(*match.groups())
@@ -250,14 +261,16 @@ def write_bench_plan(build, values):
 
 def invoke(action, configuration, derived, flags):
     actions = {"build": "build", "test": "test", "test-tsan": "test", "bench": "test", "release-lane-build": "build",
-               "release-lane-archive": "archive", "build-for-testing": "build-for-testing"}
+               "release-lane-archive": "archive", "build-for-testing": "build-for-testing",
+               "store-build": "build", "store-archive": "archive"}
     require(action in actions, "unknown Make entry point")
     if action == "bench":
         require(configuration == "Debug", f"bench is Debug only (CONFIG={configuration})")
         bench_values, flags = flags[:6], flags[6:]
     fixture = action in ("release-lane-build", "release-lane-archive", "build-for-testing")
-    archive = action == "release-lane-archive"
-    scheme = "Distribution" if archive else "Halo"
+    store = action in STORE_CONFIGURATIONS
+    archive = actions[action] == "archive"
+    scheme = "HaloAppStore" if store else "Distribution" if archive else "Halo"
     require(configuration and Path(configuration).name == configuration and configuration not in (".", ".."),
             "invalid configuration")
     for key, value in os.environ.items():
@@ -298,7 +311,7 @@ def invoke(action, configuration, derived, flags):
             check_bench_artifacts(packages, pins)
             run_directory = write_bench_plan(build, bench_values)
         signer = ""
-        if not fixture:
+        if not fixture and not store:
             signer = subprocess.check_output(["Scripts/dev-signing.sh", "identity", configuration]).decode().strip()
         stamp = derived / ("signer-" + configuration)
         services = derived / "Build/Products" / configuration / "Halo.app/Contents/XPCServices"
@@ -308,7 +321,7 @@ def invoke(action, configuration, derived, flags):
             app = services.parents[1]
             if app.exists():
                 shutil.rmtree(app)
-        if not fixture and (not stamp.exists() or stamp.read_text().strip() != (signer or "adhoc")) and services.exists():
+        if not fixture and not store and (not stamp.exists() or stamp.read_text().strip() != (signer or "adhoc")) and services.exists():
             shutil.rmtree(services)
         receipt_path = derived / f"mlx-{configuration}-{action}.json"
         receipt_path.unlink(missing_ok=True)
@@ -339,7 +352,7 @@ def invoke(action, configuration, derived, flags):
         run.check_returncode()
         receipt = build_receipt(derived, configuration, packages, pins, manifest, lock_bytes, toolchain, action)
         atomic_write(receipt_path, json.dumps(receipt, indent=2) + "\n")
-        if not fixture:
+        if not fixture and not store:
             atomic_write(stamp, (signer or "adhoc") + "\n")
         if action == "bench":
             subprocess.run([sys.executable, "-I", "Evals/asr-bench/bench.py", "score", run_directory],

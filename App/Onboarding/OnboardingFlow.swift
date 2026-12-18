@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import HaloPlatform
 import HaloUI
 
@@ -9,9 +10,9 @@ enum OnboardingFlow {
     /// is skipped or not fully granted, because full typing trust also lets a listen-only tap see keys (K2). On
     /// 27.3 and later the light ask (Input Monitoring) comes before System & App Protection Override. Shortcuts
     /// (add-onboarding-shortcuts D1) follows Try it, and Any app (add-dictation D12) follows Shortcuts, on every
-    /// regime.
+    /// regime. The store edition always asks for Input Monitoring, then offers pasting (add-macos-testflight D3).
     static func steps(regime: PermissionRegime, scope: ControlScope, skipped: Set<OnboardingStep>) -> [OnboardingStep] {
-        switch regime {
+        switch HaloEdition.isAppStore ? .protectionOverride : regime {
         case .accessibility, .deviceControl:
             let hotkey = skipped.contains(.typing) || scope != .full
             return [.welcome, .microphone, .typing] + (hotkey ? [.hotkey] : []) + [

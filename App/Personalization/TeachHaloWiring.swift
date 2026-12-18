@@ -35,8 +35,10 @@ import HaloUI
         Environment(
             read: {
                 let app = FrontmostApp.current()
+                // The store edition cannot read another app's selection, so it offers the copied word.
                 let readable =
-                    app.flatMap { app in
+                    !HaloEdition.isAppStore
+                    && app.flatMap { app in
                         app.bundleID.map {
                             ControlPermission.trusted(forBundleID: $0) && DictationWiring.typingAllowed(app)
                         }

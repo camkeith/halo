@@ -443,7 +443,11 @@ nonisolated final class VaultRoot: Sendable {
             guard !excluded.contains(id) else { throw VaultPathError.protectedStorage }
             sawRoot = sawRoot || id == identity
             sawBoundary = sawBoundary || id == boundary
-            let parent = try Descriptor(openat(current.fd, "..", Self.directoryFlags))
+            let fd = openat(current.fd, "..", Self.directoryFlags)
+            // App Sandbox refuses the folder above the one the person picked (add-macos-testflight D9). The app's own
+            // containers stay open to it, so a protected folder is always met before that refusal.
+            if fd < 0, errno == EPERM, HaloEdition.isAppStore, sawRoot, sawBoundary { return }
+            let parent = try Descriptor(fd)
             let parentInfo = try Self.status(parent)
             if Identity(parentInfo) == id { break }
             current = parent

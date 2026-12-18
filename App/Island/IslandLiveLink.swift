@@ -77,14 +77,19 @@ struct IslandFullScreenState {
     var suppressed: Bool { !gates.isEmpty }
 
     init(workspace: NotificationCenter, session: NotificationCenter, changed: @escaping @MainActor (Bool) -> Void) {
-        let entries: [(NotificationCenter, Notification.Name, Gate, Bool)] = [
-            (session, Notification.Name("com.apple.screenIsLocked"), .lock, true),
-            (session, Notification.Name("com.apple.screenIsUnlocked"), .lock, false),
+        var entries: [(NotificationCenter, Notification.Name, Gate, Bool)] = [
             (workspace, NSWorkspace.willSleepNotification, .systemSleep, true),
             (workspace, NSWorkspace.didWakeNotification, .systemSleep, false),
             (workspace, NSWorkspace.screensDidSleepNotification, .displaySleep, true),
             (workspace, NSWorkspace.screensDidWakeNotification, .displaySleep, false),
         ]
+        // These names are undocumented, so the store edition relies on the two sleep gates (add-macos-testflight D10).
+        #if !HALO_APP_STORE
+            entries += [
+                (session, Notification.Name("com.apple.screenIsLocked"), .lock, true),
+                (session, Notification.Name("com.apple.screenIsUnlocked"), .lock, false),
+            ]
+        #endif
         for (center, name, gate, closed) in entries {
             let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -274,6 +279,8 @@ struct IslandFullScreenState {
                         self.checkFailureAudio(session: session, context: context)
                     case .failed(.copiedInstead(.noTextField, _)):
                         self.checkSavedTranscript(session: session, outcome: outcome, context: context)
+                    case .inserted(.unverified) where HaloEdition.isAppStore:
+                        self.checkSavedPaste(session: session, outcome: outcome, context: context)
                     default:
                         self.sources.notices.dictationEnded(outcome, sessionID: session, context: context)
                     }
@@ -337,6 +344,17 @@ struct IslandFullScreenState {
             savedDictationSession = context.saved ? session : nil
             noField = (session, outcome, context)
             push()
+            sources.notices.dictationEnded(outcome, sessionID: session, context: context)
+        }
+    }
+
+    /// The store edition's unconfirmed paste names Dictations only once the words are there.
+    private func checkSavedPaste(session: UUID, outcome: DictationOutcome, context: NoticeMapping.Context) {
+        let read = sources.hasCommittedTranscript
+        failureNoticeTask = Task { [weak self] in
+            var context = context
+            context.saved = await read(session)
+            guard let self, !Task.isCancelled, sources.controller.lastOutcomeSessionID == session else { return }
             sources.notices.dictationEnded(outcome, sessionID: session, context: context)
         }
     }

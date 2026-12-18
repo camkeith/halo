@@ -18,20 +18,22 @@ enum IslandFullScreenProbe: Sendable {
 
     nonisolated static func fact(pid: pid_t, screen: CGRect) -> IslandFullScreenFact {
         guard pid > 0 else { return .timeout }
-        let application = AXUIElementCreateApplication(pid)
-        AXMessaging.prepare(application)
-        var raw: CFTypeRef?
-        let copied = AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &raw)
-        guard copied == .success, let raw else { return windowListFact(pid: pid, screen: screen) }
-        let window = raw as! AXUIElement
-        AXMessaging.prepare(window)
-        var flag: CFTypeRef?
-        let read = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &flag)
-        if read == .success, let flag {
-            if let value = flag as? Bool { return value ? .attributeTrue : .normalWindow }
-            if let number = flag as? NSNumber { return number.boolValue ? .attributeTrue : .normalWindow }
-            return .normalWindow
-        }
+        #if !HALO_APP_STORE
+            let application = AXUIElementCreateApplication(pid)
+            AXMessaging.prepare(application)
+            var raw: CFTypeRef?
+            let copied = AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &raw)
+            guard copied == .success, let raw else { return windowListFact(pid: pid, screen: screen) }
+            let window = raw as! AXUIElement
+            AXMessaging.prepare(window)
+            var flag: CFTypeRef?
+            let read = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &flag)
+            if read == .success, let flag {
+                if let value = flag as? Bool { return value ? .attributeTrue : .normalWindow }
+                if let number = flag as? NSNumber { return number.boolValue ? .attributeTrue : .normalWindow }
+                return .normalWindow
+            }
+        #endif
         return windowListFact(pid: pid, screen: screen)
     }
 

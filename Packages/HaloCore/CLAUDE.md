@@ -107,6 +107,11 @@ The date suites in `Tests/HaloCoreTests/Dates/` are `DateResolverTests`, `DateRe
 - `Ask/`: pure Ask types. `AskThread` (versions, branches and the selected path), `AskScope` (Look in kinds and labels), `AskQueryTerms` (query steps, no stemming), `AskPassages` (windows of at most 600 characters, at most 12 passages, 16 on 48 GB), `AskPrompt` (the system message, delimited passage and attachment blocks with escaped look-alikes, the budget at 3.5 characters per token), `AskCitations` (same-turn `[n]` anchors only), `AskMarkdown` (stable blocks while streaming), `AskHistory` (Up and Down through sent questions), `AskStarters`, `AskPaste.isLong` (over 1,000 characters or 20 lines), `AskAdmission` (streams per tier) and `AskLogLine` (ids, counts and codes only).
 - LLM contract additions: `LLMStreamEvent`, `LLMServiceClient.generateStreaming(_:onEvent:)` and the one-way event sink. `XPCConnection.open` takes an optional exported object and `ServiceHost` an optional remote interface, so a service can send one-way events to a sink the client exported for a call it made (add-ask D4). Speech is unchanged.
 
+## Store edition (add-macos-testflight)
+
+- `HaloEdition.isAppStore` is true when compiled with `HALO_APP_STORE`. Use it for copy and flow; keep `#if HALO_APP_STORE` for code that must not be linked.
+- `ModelStoreLocation.defaultRoot()` returns the app group's `Models` folder there, from the group in the process's signed entitlements, or `/var/empty/Models` when the group is missing.
+
 ## Dependency rules
 
 Enforced by `Scripts/lint-guards.sh`, which `make lint` runs:

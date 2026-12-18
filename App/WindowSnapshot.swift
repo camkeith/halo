@@ -867,6 +867,8 @@
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),
+            ("notification-toast-paste-sent-saved", { pasteSentToastWindow(saved: true) }),
             ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
             ("notification-toast-ask-failed", { askToastWindow(.failed) }),
             ("notification-toast-ask-chats-trashed", { askChatsTrashedToastWindow() }),
@@ -987,6 +989,17 @@
         private static func notSavedToastWindow() -> NSWindow {
             let window = MainWindowController.makeWindow()
             let notice = AppDelegate.notSavedToast(id: "fixture", outOfSpace: true)
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
+
+        /// The store edition's notice after each paste (add-macos-testflight D3).
+        private static func pasteSentToastWindow(saved: Bool) -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.pasteSent(saved: saved)
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
             let host = WindowNotificationToast()

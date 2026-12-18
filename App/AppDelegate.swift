@@ -220,6 +220,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Debug self-test probe (`-HaloSelfTestProbe <absolute file>`): checks every installed model, writes
                 // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
                 if SelfTestProbe.runIfRequested() { return }
+                #if HALO_APP_STORE
+                    // Debug store probe: vault work on a granted folder, written to JSON (add-macos-testflight D9).
+                    if StoreSandboxProbe.runIfRequested() { return }
+                #endif
                 // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
                 if G0Runner.runIfRequested() {
                     isG0Run = true
@@ -1678,6 +1682,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let notes else { return .terminateNow }
         return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
     }
+
+    #if DEBUG && HALO_APP_STORE
+        /// Only the store probe opens folders; Launch Services grants them to the sandbox as it delivers them.
+        func application(_ application: NSApplication, open urls: [URL]) { StoreSandboxProbe.picked = urls.first }
+    #endif
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         #if DEBUG

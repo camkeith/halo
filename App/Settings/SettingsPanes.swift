@@ -197,7 +197,7 @@ enum PrivacyPaneBuilder {
             PrivacySettingsInput(
                 microphoneWords: microphoneWords(report.microphone),
                 microphoneStatus: microphoneStatus(report.microphone),
-                typingName: report.regime.typingListName,
+                typingName: HaloEdition.isAppStore ? "Pasting" : report.regime.typingListName,
                 typingWords: typingWords(report.scope),
                 typingStatus: typingStatus(report.scope),
                 inputMonitoringWords: report.inputMonitoring ? "Allowed" : "Not allowed",
@@ -237,7 +237,7 @@ enum PrivacyPaneBuilder {
         switch scope {
         case .full: .ready
         case .chosenAppsOnly: .attention
-        case .notGranted: .problem
+        case .notGranted: HaloEdition.isAppStore ? .info : .problem
         }
     }
 }

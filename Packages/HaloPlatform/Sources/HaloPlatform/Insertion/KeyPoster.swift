@@ -6,12 +6,21 @@ import Dispatch
 /// and "Typing"). An actor on its own serial queue (D2): the 4 ms gaps and the 5 ms modifier
 /// polls block that queue, never the cooperative pool or the main thread. Events come from a
 /// `.privateState` source, carry explicit flags and Halo's marker (`TapFilter.marker`), and go
-/// to the target with `CGEventPostToPid`, never to the HID or session tap.
+/// to the target with `CGEventPostToPid`, never to the HID or session tap (but see `livePost`).
 public actor KeyPoster {
     /// The modifiers that must be up before the chord: Command, Option, Control, Shift, Fn.
     public static let heldMask: CGEventFlags = [
         .maskCommand, .maskAlternate, .maskControl, .maskShift, .maskSecondaryFn,
     ]
+    /// `CGEventPostToPid`. The store edition posts to the session instead, the only call with evidence of working in
+    /// App Sandbox (add-macos-testflight D3); its paste gate has just checked that the target is frontmost.
+    public static let livePost: @Sendable (CGEvent, pid_t) -> Void = { event, pid in
+        #if HALO_APP_STORE
+            event.post(tap: .cgSessionEventTap)
+        #else
+            event.postToPid(pid)
+        #endif
+    }
     static let gapMicroseconds: UInt32 = 4_000
     static let pollMicroseconds: UInt32 = 5_000
 
@@ -23,10 +32,10 @@ public actor KeyPoster {
 
     /// - Parameters:
     ///   - flags: the physical modifier state; live is the combined session state.
-    ///   - post: delivers one event to a pid; live is `CGEventPostToPid`. Tests record instead.
+    ///   - post: delivers one event to a pid; live is `livePost`. Tests record instead.
     public init(
         flags: @escaping @Sendable () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) },
-        post: @escaping @Sendable (CGEvent, pid_t) -> Void = { $0.postToPid($1) }
+        post: @escaping @Sendable (CGEvent, pid_t) -> Void = KeyPoster.livePost
     ) {
         self.flags = flags
         self.post = post

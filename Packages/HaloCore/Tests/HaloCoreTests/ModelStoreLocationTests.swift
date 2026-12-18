@@ -1,15 +1,28 @@
 import Foundation
-import HaloCore
 import Testing
+
+@testable import HaloCore
 
 @Suite struct ModelStoreLocationTests {
     private let ultra = ModelRegistry.parakeetUltra
     private let ultraDirectory = "FluidInference/parakeet-ultra-coreml@95eaa59a39d4394f047a4dc5cce480388a60d1b6"
 
-    @Test func defaultRootIsTheInterimApplicationSupportFolder() {
+    @Test(.enabled(if: !HaloEdition.isAppStore)) func defaultRootIsTheInterimApplicationSupportFolder() {
         #expect(
             ModelStoreLocation.defaultRoot().path.hasSuffix(
                 "Library/Application Support/io.github.camkeith.halo/Models"))
+    }
+
+    /// A test runner has no app group, so the store edition's root is the folder nobody can create.
+    @Test(.enabled(if: HaloEdition.isAppStore)) func theStoreEditionFailsClosedWithoutItsGroup() {
+        #expect(ModelStoreLocation.defaultRoot().path == "/var/empty/Models")
+    }
+
+    @Test func theGroupRootIsModelsInTheContainer() {
+        let container = URL(filePath: "/tmp/group", directoryHint: .isDirectory)
+        #expect(ModelStoreLocation.root(groupContainer: container).path == "/tmp/group/Models")
+        #expect(ModelStoreLocation.root(groupContainer: nil).path == "/var/empty/Models")
+        #expect(!FileManager.default.isWritableFile(atPath: "/var/empty"))
     }
 
     @Test func pathsUnderAGivenRoot() {

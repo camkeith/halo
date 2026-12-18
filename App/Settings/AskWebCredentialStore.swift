@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import Security
 
 nonisolated protocol AskWebCredentialStore: Sendable {
@@ -17,7 +18,7 @@ nonisolated struct AskWebKeychain: AskWebCredentialStore {
     var query: [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrService: bundleIdentifier + ".ask-web",
+            kSecAttrService: HaloEdition.keychainService(bundleIdentifier + ".ask-web"),
             kSecAttrAccount: "exa-api-key",
             kSecAttrSynchronizable: false,
         ]

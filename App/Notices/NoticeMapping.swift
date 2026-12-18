@@ -41,9 +41,13 @@ enum NoticeMapping {
         }
     }
 
-    /// The row for how a dictation ended; nil for an insert, a cancel or a discard.
-    static func notice(for outcome: DictationOutcome, context: Context = Context()) -> HaloNotice? {
+    /// The row for how a dictation ended; nil for an insert, a cancel or a discard. The store edition cannot see
+    /// whether a paste landed, so there it says where the words are (add-macos-testflight D3).
+    static func notice(
+        for outcome: DictationOutcome, context: Context = Context(), isAppStore: Bool = HaloEdition.isAppStore
+    ) -> HaloNotice? {
         switch outcome {
+        case .inserted(.unverified) where isAppStore: NoticeCatalog.pasteSent(saved: context.saved)
         case .inserted, .cancelled, .discarded: nil
         case .failed(let failure): notice(for: failure, context: context)
         }
@@ -105,9 +109,9 @@ enum NoticeMapping {
         /// From a report, as `needsAttention` reads it.
         init(report: HealthReport, listener: ListenerState, skipped: Set<OnboardingStep>) {
             microphone = report.microphone
-            let hotkeyNeeded = report.regime == .protectionOverride || report.scope != .full
+            let hotkeyNeeded = HaloEdition.isAppStore || report.regime == .protectionOverride || report.scope != .full
             hotkeyMissing = hotkeyNeeded && !report.hotkeyReady && !skipped.contains(.hotkey)
-            typingOff = report.scope == .notGranted && !skipped.contains(.typing)
+            typingOff = !HaloEdition.isAppStore && report.scope == .notGranted && !skipped.contains(.typing)
             listenerFailed = report.hotkeyReady && listener == .failed
         }
     }

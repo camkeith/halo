@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// The Dictation pane's Cleanup sections (add-dictation-cleanup D10): the toggles, Style as a radio group with each
@@ -42,11 +43,13 @@ struct CleanupSettingsSection: View {
             if let line = state.languageLine {
                 SettingsLine(text: line)
             }
-            Toggle(isOn: binding(state.matchContext, actions.setCleanupMatchContext)) {
-                dimmed(Text(S.matchContextTitle), state.controlsEnabled)
-                Text(S.matchContextFootnote)
+            if !HaloEdition.isAppStore {
+                Toggle(isOn: binding(state.matchContext, actions.setCleanupMatchContext)) {
+                    dimmed(Text(S.matchContextTitle), state.controlsEnabled)
+                    Text(S.matchContextFootnote)
+                }
+                .disabled(!state.controlsEnabled)
             }
-            .disabled(!state.controlsEnabled)
             LabeledContent {
                 if state.offersDownload {
                     Button(S.downloadTitle, action: actions.downloadCleanupModel)

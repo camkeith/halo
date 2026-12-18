@@ -184,6 +184,9 @@ nonisolated struct CalendarSyncClock: Sendable {
         refetch()
     }
 
+    /// A finished read covers `interval`, at either depth.
+    func hasRead(_ interval: DateInterval) -> Bool { cache.covers(interval) || yearCache.covers(interval) }
+
     /// View › Refresh (⌘R): asks the accounts to sync whatever the minute limit, then refetches.
     func refreshCommand() {
         refreshSources(force: true)

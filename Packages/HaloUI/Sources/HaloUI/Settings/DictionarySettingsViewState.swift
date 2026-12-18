@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// What the Settings window's Dictionary pane shows (add-personalization D16), as values with every string the pane
 /// reads. The App maps the library's rows into it, with each row's search keys and the search text's key already
@@ -342,8 +343,10 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public static let noMatchesSentence = "Check the spelling, or clear the search to see every word."
     public static let learnedEmptyTitle = "Nothing learned yet."
     public static let learnedEmptySentence =
-        "Halo learns a spelling when you correct a dictation in Dictations, use Teach Halo, or fix the same word "
-        + "twice in a field it typed into."
+        HaloEdition.isAppStore
+        ? "Halo learns a spelling when you correct a dictation in Dictations or use Teach Halo."
+        : "Halo learns a spelling when you correct a dictation in Dictations, use Teach Halo, or fix the same word "
+            + "twice in a field it typed into."
     public static let learnedEmptyFootnote = "Learn from my corrections is in Settings \u{203A} Dictation."
 
     /// "No words match “pgvector”."

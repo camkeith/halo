@@ -6,6 +6,9 @@ configs:
   Debug: debug
   Release: release
   Distribution: release
+  # The sandboxed store edition (add-macos-testflight). AppStoreDebug keeps the Debug launch arguments.
+  AppStoreDebug: debug
+  AppStore: release
 
 settings:
   base:
@@ -23,6 +26,8 @@ settings:
     MARKETING_VERSION: 0.0.2
     CURRENT_PROJECT_VERSION: 2
     HALO_BUNDLE_ID: io.github.camkeith.halo
+    # The store edition's model group. The team prefix needs no registration with Apple; a `group.` id would.
+    HALO_APP_GROUP: $(DEVELOPMENT_TEAM).$(HALO_BUNDLE_ID)
   configs:
     # Debug gets its own ids, so its TCC rows, defaults and Core ML cache stay apart from Release
     # (synthesis section 10 row 2; add-dev-signing design.md D5).
@@ -35,6 +40,19 @@ settings:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
       CODE_SIGN_IDENTITY: Developer ID Application
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HALO_DISTRIBUTION
+    # The store edition (add-macos-testflight). These two ids and the group above are the only places to change the
+    # store identity. Build it with `make store-build`: packages see HALO_APP_STORE only from its command line.
+    AppStoreDebug:
+      HALO_BUNDLE_ID: io.github.camkeith.halo.storedev
+      ENABLE_APP_SANDBOX: YES
+      CODE_SIGN_IDENTITY: Apple Development
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG HALO_APP_STORE
+    AppStore:
+      HALO_BUNDLE_ID: io.github.camkeith.halo
+      ENABLE_APP_SANDBOX: YES
+      CODE_SIGN_IDENTITY: Apple Development
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HALO_APP_STORE
 
 packages:
   HaloCore:
@@ -108,6 +126,10 @@ targetTemplates:
           CODE_SIGN_ENTITLEMENTS: App/Halo.entitlements
         Distribution:
           CODE_SIGN_ENTITLEMENTS: App/Halo.entitlements
+        AppStoreDebug:
+          CODE_SIGN_ENTITLEMENTS: AppStore/Halo.entitlements
+        AppStore:
+          CODE_SIGN_ENTITLEMENTS: AppStore/Halo.entitlements
 
 targets:
   Halo:
@@ -129,6 +151,19 @@ targets:
         # looks for a bare Sparkle product that the binary package never creates.
         embed: false
 
+  # The sandboxed edition for TestFlight and the Mac App Store: no Sparkle, no Accessibility API.
+  HaloAppStore:
+    templates: [HaloApplication]
+    productName: Halo
+    sources:
+      - path: AppStore/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: Halo
+        INFOPLIST_KEY_CFBundleDisplayName: Halo
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 CSK Venture Holdings, Inc."
+
   HaloSpeech:
     type: xpc-service
     platform: macOS
@@ -148,6 +183,11 @@ targets:
         INFOPLIST_FILE: Services/HaloSpeech/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+      configs:
+        AppStoreDebug:
+          CODE_SIGN_ENTITLEMENTS: AppStore/Service.entitlements
+        AppStore:
+          CODE_SIGN_ENTITLEMENTS: AppStore/Service.entitlements
 
   HaloLLM:
     type: xpc-service
@@ -165,6 +205,11 @@ targets:
         INFOPLIST_FILE: Services/HaloLLM/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+      configs:
+        AppStoreDebug:
+          CODE_SIGN_ENTITLEMENTS: AppStore/Service.entitlements
+        AppStore:
+          CODE_SIGN_ENTITLEMENTS: AppStore/Service.entitlements
 
   HaloAppTests:
     type: bundle.unit-test
@@ -236,3 +281,12 @@ schemes:
         HaloDistribution: [archive]
     archive:
       config: Distribution
+
+  HaloAppStore:
+    build:
+      targets:
+        HaloAppStore: [run, archive]
+    run:
+      config: AppStoreDebug
+    archive:
+      config: AppStore

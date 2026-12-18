@@ -212,68 +212,70 @@ public enum ContextReadWalker {
     }
 }
 
-/// The live adapter from `AXUIElement` to `ContextNode`, used only inside `LiveAccessibilityClient`'s queue. It holds
-/// raw elements and never mints `ElementToken`s, so a walk cannot evict the session's target from the token map.
-struct AXContextNode: ContextNode {
-    let element: AXUIElement
+#if !HALO_APP_STORE
+    /// The live adapter from `AXUIElement` to `ContextNode`, used only inside `LiveAccessibilityClient`'s queue. It holds
+    /// raw elements and never mints `ElementToken`s, so a walk cannot evict the session's target from the token map.
+    struct AXContextNode: ContextNode {
+        let element: AXUIElement
 
-    func setTimeout(_ seconds: Double) {
-        AXUIElementSetMessagingTimeout(element, Float(seconds))
-    }
+        func setTimeout(_ seconds: Double) {
+            AXUIElementSetMessagingTimeout(element, Float(seconds))
+        }
 
-    func role() -> String? { string(kAXRoleAttribute) }
-    func title() -> String? { string(kAXTitleAttribute) }
-    func value() -> String? { string(kAXValueAttribute) }
+        func role() -> String? { string(kAXRoleAttribute) }
+        func title() -> String? { string(kAXTitleAttribute) }
+        func value() -> String? { string(kAXValueAttribute) }
 
-    func children() -> [AXContextNode] {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
-            let array = value as? [AnyObject]
-        else { return [] }
-        return array.compactMap { item in
-            guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
-            return AXContextNode(element: item as! AXUIElement)
+        func children() -> [AXContextNode] {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+                let array = value as? [AnyObject]
+            else { return [] }
+            return array.compactMap { item in
+                guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
+                return AXContextNode(element: item as! AXUIElement)
+            }
+        }
+
+        func selectedRange() -> Range<Int>? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
+                let value, CFGetTypeID(value) == AXValueGetTypeID()
+            else { return nil }
+            var range = CFRange()
+            guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0,
+                range.location <= Int.max - range.length
+            else { return nil }
+            return range.location..<(range.location + range.length)
+        }
+
+        func characterCount() -> Int? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &value) == .success
+            else { return nil }
+            return (value as? NSNumber)?.intValue
+        }
+
+        func units(in range: Range<Int>) -> [UInt16]? {
+            var cfRange = CFRange(location: range.lowerBound, length: range.count)
+            guard let parameter = AXValueCreate(.cfRange, &cfRange) else { return nil }
+            var value: CFTypeRef?
+            guard
+                AXUIElementCopyParameterizedAttributeValue(
+                    element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value) == .success,
+                let value, CFGetTypeID(value) == CFStringGetTypeID()
+            else { return nil }
+            let string = value as! CFString
+            let length = CFStringGetLength(string)
+            var units = [UInt16](repeating: 0, count: length)
+            CFStringGetCharacters(string, CFRange(location: 0, length: length), &units)
+            return units
+        }
+
+        private func string(_ name: String) -> String? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+            return value as? String
         }
     }
-
-    func selectedRange() -> Range<Int>? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
-            let value, CFGetTypeID(value) == AXValueGetTypeID()
-        else { return nil }
-        var range = CFRange()
-        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0,
-            range.location <= Int.max - range.length
-        else { return nil }
-        return range.location..<(range.location + range.length)
-    }
-
-    func characterCount() -> Int? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &value) == .success
-        else { return nil }
-        return (value as? NSNumber)?.intValue
-    }
-
-    func units(in range: Range<Int>) -> [UInt16]? {
-        var cfRange = CFRange(location: range.lowerBound, length: range.count)
-        guard let parameter = AXValueCreate(.cfRange, &cfRange) else { return nil }
-        var value: CFTypeRef?
-        guard
-            AXUIElementCopyParameterizedAttributeValue(
-                element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value) == .success,
-            let value, CFGetTypeID(value) == CFStringGetTypeID()
-        else { return nil }
-        let string = value as! CFString
-        let length = CFStringGetLength(string)
-        var units = [UInt16](repeating: 0, count: length)
-        CFStringGetCharacters(string, CFRange(location: 0, length: length), &units)
-        return units
-    }
-
-    private func string(_ name: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value as? String
-    }
-}
+#endif
