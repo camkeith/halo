@@ -43,6 +43,11 @@ public struct GenerationOutput: Sendable {
     public var prefillSeconds = 0.0
     public var decodeSeconds = 0.0
     public var timeToFirstTokenMilliseconds = 0
+    /// When the first token that does not end the turn was ready.
+    public var firstTokenAt: ContinuousClock.Instant?
+    /// The longest step: the GPU work a key press may have to wait for. An engine that submits work ahead of a
+    /// boundary must count that work here too.
+    public var longestStepSeconds = 0.0
     public var preemptions = 0
     public var guardWaits = 0
     public var progress = GenerationProgress()
@@ -150,6 +155,7 @@ public struct Generator: Sendable {
             try step(tokens: count) { try runner.prefill(body[position..<(position + count)]) }
             let seconds = (now() - stepStart).seconds
             output.prefillSeconds += seconds
+            output.longestStepSeconds = max(output.longestStepSeconds, seconds)
             output.prefillSteps.append(count)
             output.progress.prefillSteps += 1
             output.progress.prefilledTokens += count
@@ -165,10 +171,14 @@ public struct Generator: Sendable {
             guard await boundary(&output, phase: .writing, send: send) else { return output }
             let stepStart = now()
             let next = try step(tokens: 1) { try runner.decode(after: token) }
-            output.decodeSeconds += (now() - stepStart).seconds
+            let seconds = (now() - stepStart).seconds
+            output.decodeSeconds += seconds
+            output.longestStepSeconds = max(output.longestStepSeconds, seconds)
             output.progress.decodeSteps += 1
             if output.tokens.isEmpty && !parameters.stopTokens.contains(next) {
-                output.timeToFirstTokenMilliseconds = (now() - start).milliseconds
+                let firstTokenAt = now()
+                output.firstTokenAt = firstTokenAt
+                output.timeToFirstTokenMilliseconds = (firstTokenAt - start).milliseconds
                 if !privateDiagnostics {
                     generationDiagnostic?("llmFirstToken role=\(role)")
                     signposter.emitEvent("llmFirstToken", "role=\(role, privacy: .public)")

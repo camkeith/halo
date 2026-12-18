@@ -330,6 +330,7 @@ Other targets:
 | `make design` | regenerate the Swift design tokens and accent color from `Design/System/tokens.json` |
 | `make docs-check` | check that README.md and CLAUDE.md match the repository |
 | `make catalog` | maintainers: run Halo's language model gate on the installed tier defaults with an optimized build and rewrite the bundled catalog (Debug only, needs the models installed) |
+| `make llm-latency` | maintainers: time one installed language model in the service (first token, Ask turn, decode rate, memory, longest step) with an optimized build; `MODEL=<id>` and `REPEATS=<n>` (Debug only) |
 | `make bench-data` | download pinned public sets from huggingface.co and prepare local clips (network, opt-in) |
 | `make bench` | transcribe the selected prepared sets with installed models and score the run (opt-in) |
 | `make bench-check` | run offline scoring and publication checks on fixtures (CI) |
