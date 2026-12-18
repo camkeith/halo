@@ -37,20 +37,7 @@ extension LocalStore {
                     WHERE generation=? AND source_id=? AND calendar_id=? AND id>? ORDER BY id LIMIT 8
                     """, arguments: [generation.uuidString, scope.sourceID, scope.calendarID, afterID])
             return try rows.map { row in
-                let original: Double? = row["original"]
-                let zone: String? = row["time_zone"]
-                let id: Int64 = row["id"]
-                let names = try String.fetchAll(
-                    db, sql: "SELECT name FROM calendar_graph_invitee WHERE occurrence_id = ? ORDER BY position",
-                    arguments: [id])
-                let event = CalendarGraphOccurrence(
-                    itemID: row["item_id"], original: original.map { Date(timeIntervalSinceReferenceDate: $0) },
-                    title: row["title"],
-                    interval: DateInterval(
-                        start: Date(timeIntervalSinceReferenceDate: row["start_at"]),
-                        end: Date(timeIntervalSinceReferenceDate: row["end_at"])),
-                    timeZone: zone.flatMap { TimeZone(identifier: $0) }, inviteeNames: names)
-                return (id, event)
+                (row["id"], try graphOccurrence(db, row: row))
             }
         }
     }
@@ -64,4 +51,20 @@ extension GraphImportSource {
                 arguments: [rawValue, generation.uuidString]) == 1
         else { throw StoreError.conflict }
     }
+}
+
+func graphOccurrence(_ db: Database, row: Row) throws -> CalendarGraphOccurrence {
+    let original: Double? = row["original"]
+    let zone: String? = row["time_zone"]
+    let id: Int64 = row["id"]
+    let names = try String.fetchAll(
+        db, sql: "SELECT name FROM calendar_graph_invitee WHERE occurrence_id = ? ORDER BY position",
+        arguments: [id])
+    return CalendarGraphOccurrence(
+        itemID: row["item_id"], original: original.map { Date(timeIntervalSinceReferenceDate: $0) },
+        title: row["title"],
+        interval: DateInterval(
+            start: Date(timeIntervalSinceReferenceDate: row["start_at"]),
+            end: Date(timeIntervalSinceReferenceDate: row["end_at"])),
+        timeZone: zone.flatMap { TimeZone(identifier: $0) }, inviteeNames: names)
 }

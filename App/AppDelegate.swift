@@ -554,7 +554,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryDefaults.set(true, forKey: seen)
         let offer = NSAlert()
         offer.messageText = "Build your brain"
-        offer.informativeText = "Save a recovery key and bring your notes into your library."
+        offer.informativeText =
+            vaultGraphSources == nil
+            ? "Save a recovery key and bring your notes into your library."
+            : "Save a recovery key, bring in notes, or choose whether to connect Calendar and Contacts."
         var actions: [@MainActor () -> Void] = []
         if !recovery.canWriteNotes {
             offer.addButton(withTitle: "Verify Recovery Key…")
@@ -564,6 +567,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.append { [weak self] in self?.importMarkdownNotes(nil) }
         offer.addButton(withTitle: "Bring in Apple Notes…")
         actions.append { [weak self] in self?.showAppleNotesHelp() }
+        if vaultGraphSources != nil, libraryModel.state.registry.shipped.contains(.sources) {
+            offer.addButton(withTitle: "Review Sources…")
+            actions.append { [weak self] in self?.libraryModel.state.select(.section(.sources)) }
+        }
         offer.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
         offer.beginSheetModal(for: window) { answer in
             let index = answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
@@ -2425,6 +2432,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             graphAdmission: resourceCoordinator.map {
                 GraphCanvasAdmission(gate: notesGate, resources: $0, shouldPause: $0.shouldPause)
             },
+            calendarSource: { [weak self] in self?.vaultGraphSources?.calendarReadAccess },
+            contactsSource: { [weak self] in self?.vaultGraphSources?.contactsReadAccess },
             homeShown: { [weak self] in self?.offerRecoveryOnHome() },
             needsRecovery: { [weak self] in self?.needsLibraryRecovery == true },
             enterRecovery: { [weak self] in Task { await self?.verifyVaultRecovery() } },

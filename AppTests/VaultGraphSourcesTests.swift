@@ -27,7 +27,7 @@ struct VaultGraphSourcesTests {
                 names: { check in
                     try check()
                     self.state.withLock { $0.reads += 1 }
-                    return ["Avery", "Avery"]
+                    return Array(repeating: "Avery", count: 33)
                 })
         }
     }
@@ -64,8 +64,19 @@ struct VaultGraphSourcesTests {
         sources.refresh(.contacts)
         try #require(await eventually { sources.phases[.contacts] == .available })
         #expect(fake.state.withLock { $0.requests == 1 && $0.reads == 1 })
+        let access = try #require(sources.contactsReadAccess)
+        let generation = try #require(
+            try await library.store.graphContactsGeneration(revision: access.revision, mayProceed: access.mayProceed))
+        let first = try await library.store.graphContactsPage(generation: generation, mayProceed: access.mayProceed)
+        let second = try await library.store.graphContactsPage(
+            generation: generation, offset: 32, mayProceed: access.mayProceed)
+        #expect(first.map(\.position) == Array(0..<32))
+        #expect(second.map(\.position) == [32])
+        #expect((first + second).allSatisfy { $0.name == "Avery" })
         let presentation = library.store.graphPresentationFence.presentationID
         center.post(name: VaultGraphContacts.changeNotification, object: nil)
+        #expect(!access.mayProceed())
+        #expect(sources.contactsReadAccess == nil)
         try #require(await eventually { sources.phases[.contacts] == .changed })
         #expect(sources.connected(.contacts))
         #expect(library.store.graphPresentationFence.presentationID != presentation)
@@ -75,6 +86,28 @@ struct VaultGraphSourcesTests {
         center.post(name: VaultGraphContacts.changeNotification, object: nil)
         try #require(await eventually { sources.phases[.contacts] == .denied })
         #expect(try await library.store.contactsGraphGrant() == nil)
+    }
+
+    @Test func aPersistedLimitedContactSnapshotIsHiddenUntilReconciled() async throws {
+        let library = try await LibraryTestStore()
+        defer { library.remove() }
+        let revision = try await library.store.grantContactsGraphAccess()
+        let permit = try await library.store.beginContactsGraphRefresh(revision: revision, mayProceed: { true })
+        try await library.store.stageContactsGraph(["Avery"], startingAt: 0, refresh: permit, mayProceed: { true })
+        try await library.store.publishGraphSource(permit, completedContactCount: 1, mayProceed: { true })
+        let fake = ContactFixture()
+        fake.state.withLock { $0.access = .limited }
+        let calendar = CalendarService(
+            store: CalendarStore(backend: FakeCalendarBackend()), center: NotificationCenter())
+        let sources = VaultGraphSources(
+            store: library.store, calendar: calendar, contacts: fake.provider, gate: NotesWorkGate(),
+            verifyRecovery: { false }, civilCalendar: { .current }, notifications: NotificationCenter())
+        #expect(sources.contactsReadAccess == nil)
+        await sources.open()
+        #expect(sources.contactsReadAccess == nil)
+        try #require(await eventually { sources.phases[.contacts] == .changed })
+        #expect(try await library.store.graphContactsGeneration(revision: revision, mayProceed: { true }) == nil)
+        #expect(fake.state.withLock { $0.requests == 0 && $0.reads == 0 })
     }
 
     @Test func calendarGrantsOnlyTheChosenScopeAndDoesNotReadEventsUntilRefresh() async throws {
@@ -106,8 +139,14 @@ struct VaultGraphSourcesTests {
         sources.refresh(.calendar)
         try #require(await eventually { sources.phases[.calendar] == .available })
         #expect(backend.counters.withLock { Set($0.graphScopes) == [scope] })
-        sources.forget(.calendar)
-        try #require(await eventually { !sources.connected(.calendar) })
+        try #require(await eventually { sources.calendarReadAccess?.generation != nil })
+        let readAccess = try #require(sources.calendarReadAccess)
+        #expect(readAccess.grant == grant)
+        database.setAuthorization(.denied)
+        backend.postChange()
+        #expect(!readAccess.mayProceed())
+        #expect(sources.calendarReadAccess == nil)
+        try #require(await eventually { sources.phases[.calendar] == .denied && !sources.connected(.calendar) })
         #expect(try await library.store.calendarGraphGrant() == nil)
     }
 }

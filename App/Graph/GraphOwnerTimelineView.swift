@@ -8,6 +8,7 @@ struct GraphOwnerTimelineView: View {
     let store: LocalStore
     let identityID: String
     let usesSharedDates: Bool
+    let calendarSnapshot: GraphSnapshot?
     let onDateChange: (GraphTimeFilter) -> Void
     let editWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter, GraphWorkplaceAction) -> Void)?
     let open: (LibraryRoute) -> Void
@@ -19,7 +20,7 @@ struct GraphOwnerTimelineView: View {
 
     init(
         store: LocalStore, identityID: String, scope: GraphEvidenceScope = GraphOwnerTimelineModel.scope,
-        time: GraphTimeFilter = .during(nil), usesSharedDates: Bool = false,
+        time: GraphTimeFilter = .during(nil), usesSharedDates: Bool = false, calendarSnapshot: GraphSnapshot? = nil,
         onDateChange: @escaping (GraphTimeFilter) -> Void = { _ in },
         editWorkplace: ((String, GraphEvidenceScope, GraphTimeFilter, GraphWorkplaceAction) -> Void)? = nil,
         open: @escaping (LibraryRoute) -> Void
@@ -27,6 +28,7 @@ struct GraphOwnerTimelineView: View {
         self.store = store
         self.identityID = identityID
         self.usesSharedDates = usesSharedDates
+        self.calendarSnapshot = calendarSnapshot
         self.onDateChange = onDateChange
         self.editWorkplace = editWorkplace
         self.open = open
@@ -53,6 +55,9 @@ struct GraphOwnerTimelineView: View {
                             .background(GraphProtectedTransient())
                         }
                 }
+            }
+            if let calendarSnapshot {
+                GraphInvitationConnections(snapshot: calendarSnapshot, selectedID: identityID)
             }
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(timeline.rows, id: \.evidenceID) { row in
@@ -93,7 +98,7 @@ struct GraphOwnerTimelineView: View {
                 Button("Try Again") { retry += 1 }
             } else if timeline.loading {
                 ProgressView("Loading relationships…")
-            } else if timeline.rows.isEmpty {
+            } else if timeline.rows.isEmpty, calendarSnapshot == nil {
                 Text("No matching relationships.")
                     .foregroundStyle(HaloTokens.Color.ink2.color)
             } else if timeline.hasMore {
@@ -143,10 +148,12 @@ struct GraphRelationshipLabels {
 
     init(
         source: GraphNodeSummary, target: GraphNodeSummary, predicate: GraphNeighbor.Predicate,
-        status: GraphNeighbor.Status, evidenceKind: GraphEvidenceLocation.Source.Kind, time: GraphEvidenceTime
+        status: GraphNeighbor.Status, evidenceKind: GraphEvidenceLocation.Source.Kind?, time: GraphEvidenceTime
     ) {
         let englishPredicate = predicate.rawValue.replacingOccurrences(of: "_", with: " ").lowercased()
-        let predicateLabel = String(localized: String.LocalizationValue(englishPredicate))
+        let predicateLabel =
+            evidenceKind == nil && predicate == .attended
+            ? String(localized: "Invited") : String(localized: String.LocalizationValue(englishPredicate))
         relationship = String(localized: "\(source.title) · \(predicateLabel) · \(target.title)")
         let date: String
         switch time {
@@ -167,6 +174,11 @@ struct GraphRelationshipLabels {
         case .superseded: validity = String(localized: "\(date) · Superseded")
         }
         switch evidenceKind {
+        case nil:
+            provenance =
+                predicate == .occurrenceOf
+                ? String(localized: "Recorded Calendar occurrence")
+                : String(localized: "Calendar invitation · Attendance unknown")
         case .note: provenance = String(localized: "From a note")
         case .meeting: provenance = String(localized: "From a meeting")
         case .owner: provenance = String(localized: "Added in People")

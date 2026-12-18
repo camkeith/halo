@@ -50,6 +50,7 @@ import Testing
             "v32-graph-layout",
             "v33-graph-sources",
             "v34-graph-named-views",
+            "v35-meeting-calendar-proof",
         ]
         for pass in 1...2 {
             let store = fixture.store()

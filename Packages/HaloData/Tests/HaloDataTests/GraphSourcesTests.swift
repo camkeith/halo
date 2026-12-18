@@ -12,16 +12,117 @@ import Testing
     private func stage(
         _ store: LocalStore, grant: CalendarGraphGrant, refresh: GraphSourcePermit, events: [CalendarGraphOccurrence]
     ) async throws {
+        let window = try #require(refresh.calendarWindow)
         for scope in grant.scopes {
-            var start = grant.interval.start
-            while start < grant.interval.end {
-                let end = min(start.addingTimeInterval(31 * 86_400), grant.interval.end)
+            var start = window.start
+            while start < window.end {
+                let end = min(start.addingTimeInterval(31 * 86_400), window.end)
                 let page = try await store.admitCalendarGraphPage(
                     refresh: refresh, scope: scope, interval: DateInterval(start: start, end: end))
                 let matches = events.filter { $0.interval.start >= start && $0.interval.start < end }
                 try await store.stageCalendarGraph(matches, page: page, refresh: refresh) { true }
                 start = end
             }
+        }
+    }
+
+    @Test func explicitRefreshMovesTheWindowWithoutExpandingCalendarConsent() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let civil = Calendar(identifier: .gregorian)
+        let first = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let cutoff = first.addingTimeInterval(86_400)
+        let grant = try await store.grantCalendarGraphAccess(scopes: [work], endingAt: first, calendar: civil)
+        let refresh = try await store.beginCalendarGraphRefresh(grant: grant, endingAt: cutoff, calendar: civil) {
+            true
+        }
+        let window = try #require(refresh.calendarWindow)
+        #expect(window.end == cutoff)
+        #expect(window.start == civil.date(byAdding: .month, value: -12, to: cutoff))
+        await #expect(throws: CalendarGraphGrantError.notGranted) {
+            _ = try await store.admitCalendarGraphPage(
+                refresh: refresh, scope: home, interval: DateInterval(start: window.start, duration: 86_400))
+        }
+        let event = CalendarGraphOccurrence(
+            itemID: "after-opt-in", original: nil, title: "Planning",
+            interval: DateInterval(start: first.addingTimeInterval(3_600), duration: 60),
+            timeZone: civil.timeZone, inviteeNames: ["Avery"])
+        try await stage(store, grant: grant, refresh: refresh, events: [event])
+        try await store.publishGraphSource(refresh) { true }
+        let generation = try #require(try await store.graphCalendarGeneration(grant: grant) { true })
+        let page = try await store.graphCalendarPage(generation: generation, scope: work) { true }
+        #expect(page.proofs.map(\.event) == [event])
+        #expect(try await store.calendarGraphGrant() == grant)
+    }
+
+    @Test func invitationProjectionUsesExactOccurrencesAndRechecksPermission() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let grant = try await store.grantCalendarGraphAccess(
+            scopes: [work, home], endingAt: Date(), calendar: .current)
+        let start = grant.interval.start
+        let events = (0...8).map { index in
+            CalendarGraphOccurrence(
+                itemID: "series", original: start.addingTimeInterval(Double(index) / 1000), title: "Planning",
+                interval: DateInterval(start: start.addingTimeInterval(Double(index) * 120), duration: 60),
+                timeZone: nil, inviteeNames: ["Sam", "Sam"])
+        }
+        let refresh = try await store.beginCalendarGraphRefresh(grant: grant) { true }
+        try await stage(store, grant: grant, refresh: refresh, events: events)
+        try await store.publishGraphSource(refresh) { true }
+        let generation = try #require(try await store.graphCalendarGeneration(grant: grant) { true })
+        let gap = try await store.graphCalendarPage(
+            generation: generation, scope: work, time: .asOf(events[0].interval.end)
+        ) { true }
+        #expect(gap.proofs.isEmpty)
+        let cursor = try #require(gap.nextAfterID)
+        let last = try await store.graphCalendarPage(
+            generation: generation, scope: work, afterID: cursor, time: .during(events[8].interval)
+        ) { true }
+        #expect(last.proofs.map(\.event) == [events[8]])
+        #expect(last.nextAfterID == nil)
+        let citation = try #require(last.proofs.first?.citation)
+        #expect(try await store.resolveGraphInvitation(citation) { true } == events[8])
+        for (scope, original) in [(home, events[8].original), (work, events[7].original)] {
+            let wrong = GraphInvitationCitation(
+                generation: generation, scope: scope, rowID: citation.rowID, itemID: citation.itemID, original: original
+            )
+            await #expect(throws: StoreError.conflict) {
+                try await store.resolveGraphInvitation(wrong) { true }
+            }
+        }
+        await #expect(throws: CancellationError.self) {
+            try await store.resolveGraphInvitation(citation) { false }
+        }
+        let replacement = try await store.beginCalendarGraphRefresh(grant: grant) { true }
+        try await stage(store, grant: grant, refresh: replacement, events: events)
+        try await store.publishGraphSource(replacement) { true }
+        await #expect(throws: StoreError.conflict) {
+            try await store.resolveGraphInvitation(citation) { true }
+        }
+    }
+
+    @Test func contactsCandidatesPreservePositionsUntilRevoke() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let revision = try await store.grantContactsGraphAccess()
+        let refresh = try await store.beginContactsGraphRefresh(revision: revision) { true }
+        try await store.stageContactsGraph(["Sam", "Sam"], startingAt: 0, refresh: refresh) { true }
+        try await store.publishGraphSource(refresh, completedContactCount: 2) { true }
+        let generation = try #require(try await store.graphContactsGeneration(revision: revision) { true })
+        let candidates = try await store.graphContactsPage(generation: generation) { true }
+        #expect(candidates.map(\.position) == [0, 1])
+        #expect(candidates.map(\.name) == ["Sam", "Sam"])
+        #expect(candidates.allSatisfy { $0.generation == generation })
+        try await store.revokeContactsGraphAccess(revision: revision)
+        await #expect(throws: StoreError.conflict) {
+            try await store.graphContactsPage(generation: generation) { true }
         }
     }
 
@@ -173,7 +274,7 @@ import Testing
         while try await store.advanceGraphSourceCleanup(mayProceed: { true }) {}
     }
 
-    @Test func pendingRecoveryBlocksWritesButAllowsForget() async throws {
+    @Test func pendingRecoveryBlocksWritesButAllowsPublishedReadsAndForget() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let initial = fixture.store()
@@ -187,6 +288,9 @@ import Testing
         #expect(throws: StoreError.conflict) { try pending.check() }
         let store = LocalStore(root: fixture.root, keys: fixture.keys, requiresNotesRecovery: true)
         try await store.open()
+        let generation = try #require(try await store.graphContactsGeneration(revision: revision) { true })
+        let candidates = try await store.graphContactsPage(generation: generation) { true }
+        #expect(candidates.map(\.name) == ["Jordan"])
         await #expect(throws: StoreError.recoveryRequired) { try await store.grantContactsGraphAccess() }
         await #expect(throws: StoreError.recoveryRequired) {
             try await store.beginContactsGraphRefresh(revision: revision) { true }

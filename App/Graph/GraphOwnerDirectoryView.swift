@@ -8,6 +8,7 @@ struct GraphOwnerDirectoryView: View {
     let open: (GraphOwnerIdentity) -> Void
     let create: (GraphOwnerIdentity.Kind) -> Void
     var manageContacts: (() -> Void)? = nil
+    var contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil
 
     @State private var directory = GraphOwnerDirectoryModel()
     @State private var retry = 0
@@ -64,6 +65,11 @@ struct GraphOwnerDirectoryView: View {
                 } else if directory.hasMore {
                     Button("Load More") { directory.loadMore() }
                 }
+
+                if directory.kind == .person, directory.query.isEmpty, let access = contactsSource?() {
+                    GraphContactNamesView(store: store, access: access)
+                        .id(access.id)
+                }
             }
             .padding(HaloTokens.Spacing.xl2)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,7 +82,7 @@ struct GraphOwnerDirectoryView: View {
 
     private var emptyMessage: String {
         if directory.kind == .person {
-            return directory.query.isEmpty ? "No people yet." : "No matching people."
+            return directory.query.isEmpty ? "No people added yet." : "No matching people."
         }
         return directory.query.isEmpty ? "No companies yet." : "No matching companies."
     }

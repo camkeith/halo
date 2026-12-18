@@ -7,6 +7,7 @@ import SwiftUI
 struct GraphOwnerDirectoryRoot: View {
     let store: LocalStore
     let library: LibraryWindowModel
+    var contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil
 
     @Environment(\.graphPresentationAccess) private var access
     @State private var newIdentity: GraphIdentityNameEdit?
@@ -22,7 +23,7 @@ struct GraphOwnerDirectoryRoot: View {
                 guard access?.isCurrent != false else { return }
                 newIdentity = GraphIdentityNameEdit(action: .create(kind))
             },
-            manageContacts: contactsAction
+            manageContacts: contactsAction, contactsSource: contactsSource
         )
         .sheet(item: $newIdentity) { edit in
             GraphIdentityNameSheet(edit: edit, store: store, library: library) { identity in

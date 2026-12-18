@@ -15,14 +15,28 @@ private nonisolated final class VaultSourceRun: Sendable {
     func setPaused(_ value: Bool) { paused.withLock { $0 = value } }
 }
 
+nonisolated struct VaultContactsReadAccess: Sendable {
+    let id: UUID
+    let revision: UUID
+    let mayProceed: @Sendable () -> Bool
+    let authorized: @MainActor @Sendable () -> Bool
+    let wait: @MainActor @Sendable () async throws -> Void
+}
+
 @MainActor @Observable
 final class VaultGraphSources {
-    enum Source: Hashable, Sendable { case calendar, contacts }
+    enum Source: Hashable, Sendable, Identifiable {
+        case calendar, contacts
+
+        var id: Self { self }
+    }
     enum Phase: Equatable { case available, choosing, working, recoveryRequired, denied, changed, failed }
     private nonisolated struct WorkPaused: Error {}
 
     private(set) var calendarGrant: CalendarGraphGrant?
     private(set) var contactsGrant: UUID?
+    private(set) var calendarReadAccess: GraphCalendarSourceAccess?
+    private(set) var contactsReadAccess: VaultContactsReadAccess?
     private(set) var limitedContacts = false
     private(set) var choices: [CalendarInfo] = []
     private(set) var phases: [Source: Phase] = [:]
@@ -39,6 +53,9 @@ final class VaultGraphSources {
     @ObservationIgnored private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     @ObservationIgnored private var calendarChanges: (any CalendarChangeObservation)?
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
+    @ObservationIgnored private var readRuns: [Source: VaultSourceRun] = [:]
+    @ObservationIgnored private var withdrawals: [Source: Bool] = [:]
+    @ObservationIgnored private var calendarPermissionCheck = UUID()
     @ObservationIgnored private var opening = false
     @ObservationIgnored private var opened = false
     @ObservationIgnored private let notifications: NotificationCenter
@@ -66,6 +83,7 @@ final class VaultGraphSources {
     }
 
     isolated deinit {
+        for run in readRuns.values { run.retire() }
         for job in jobs.values {
             job.run.retire()
             job.task.cancel()
@@ -169,6 +187,7 @@ final class VaultGraphSources {
                     return
                 }
                 try await self.importCalendar(grant, run: run)
+                self.checkCalendarPermission()
             case .contacts:
                 guard let revision = self.contactsGrant else { return }
                 let access = self.contacts.access()
@@ -200,13 +219,17 @@ final class VaultGraphSources {
 
     private func importCalendar(_ grant: CalendarGraphGrant, run: VaultSourceRun) async throws {
         let admit = admission(run)
+        let cutoff = now()
+        let viewingCalendar = civilCalendar()
         let permit = try await guarded(run) {
-            try await store.beginCalendarGraphRefresh(grant: grant, mayProceed: admit)
+            try await store.beginCalendarGraphRefresh(
+                grant: grant, endingAt: cutoff, calendar: viewingCalendar, mayProceed: admit)
         }
+        guard let window = permit.calendarWindow else { throw StoreError.conflict }
         for scope in grant.scopes.sorted(by: { ($0.sourceID, $0.calendarID) < ($1.sourceID, $1.calendarID) }) {
-            var start = grant.interval.start
-            while start < grant.interval.end {
-                let end = min(start.addingTimeInterval(28 * 86_400), grant.interval.end)
+            var start = window.start
+            while start < window.end {
+                let end = min(start.addingTimeInterval(28 * 86_400), window.end)
                 try await importCalendarPage(
                     DateInterval(start: start, end: end), scope: scope, permit: permit, run: run)
                 start = end
@@ -384,8 +407,14 @@ final class VaultGraphSources {
     }
 
     private func withdraw(_ source: Source, revision: UUID, forget: Bool, phase: Phase) {
+        invalidateReadAccess(source)
+        if let pending = withdrawals[source], pending || !forget { return }
+        withdrawals[source] = forget
         cancel(source)
         start(source) { run in
+            defer {
+                if self.withdrawals[source] == forget { self.withdrawals.removeValue(forKey: source) }
+            }
             switch source {
             case .calendar:
                 if forget {
@@ -409,6 +438,17 @@ final class VaultGraphSources {
         }
     }
 
+    private func invalidateReadAccess(_ source: Source) {
+        readRuns.removeValue(forKey: source)?.retire()
+        switch source {
+        case .calendar:
+            calendarPermissionCheck = UUID()
+            calendarReadAccess = nil
+        case .contacts:
+            contactsReadAccess = nil
+        }
+    }
+
     private func checkPermissions(contactsMayHaveChanged: Bool) {
         checkCalendarPermission()
         checkContactsPermission(changed: contactsMayHaveChanged)
@@ -416,14 +456,29 @@ final class VaultGraphSources {
 
     private func checkCalendarPermission() {
         let revision = calendarGrant?.revision
-        guard revision != nil || phases[.calendar] == .choosing else { return }
+        guard withdrawals[.calendar] == nil, revision != nil || phases[.calendar] == .choosing else { return }
+        // The framework check is asynchronous. Hide any old snapshot while waiting for the answer.
+        invalidateReadAccess(.calendar)
+        let check = calendarPermissionCheck
         Task { [weak self] in
-            guard let self, await calendar.graphSourceAccess() != .fullAccess,
-                calendarGrant?.revision == revision
-            else { return }
-            if let revision {
+            guard let self else { return }
+            let allowed = await calendar.graphSourceAccess() == .fullAccess
+            guard calendarPermissionCheck == check, calendarGrant?.revision == revision else { return }
+            if allowed, let grant = calendarGrant {
+                let run = VaultSourceRun()
+                readRuns[.calendar] = run
+                do {
+                    let generation = try await store.graphCalendarGeneration(
+                        grant: grant, mayProceed: { run.isCurrent })
+                    guard calendarPermissionCheck == check, run.isCurrent else { return }
+                    calendarReadAccess = GraphCalendarSourceAccess(
+                        grant: grant, mayProceed: { run.isCurrent }, generation: generation)
+                } catch {
+                    if calendarPermissionCheck == check { invalidateReadAccess(.calendar) }
+                }
+            } else if !allowed, let revision {
                 withdraw(.calendar, revision: revision, forget: true, phase: .denied)
-            } else if phases[.calendar] == .choosing {
+            } else if !allowed, phases[.calendar] == .choosing {
                 cancel(.calendar)
                 phases[.calendar] = .denied
             }
@@ -433,10 +488,20 @@ final class VaultGraphSources {
     private func checkContactsPermission(changed: Bool) {
         guard let revision = contactsGrant else { return }
         let access = contacts.access()
+        if access == .full && limitedContacts { invalidateReadAccess(.contacts) }
         if !access.canRead {
             withdraw(.contacts, revision: revision, forget: true, phase: .denied)
         } else if access == .limited && (changed || !limitedContacts) {
             withdraw(.contacts, revision: revision, forget: false, phase: .changed)
+        } else if withdrawals[.contacts] == nil, contactsReadAccess == nil {
+            let run = VaultSourceRun()
+            let gate = gate
+            let provider = contacts
+            readRuns[.contacts] = run
+            contactsReadAccess = VaultContactsReadAccess(
+                id: UUID(), revision: revision, mayProceed: { run.isCurrent },
+                authorized: { run.isCurrent && provider.access() == access },
+                wait: { try await gate.waitForVaultWork() })
         }
         limitedContacts = access == .limited
     }

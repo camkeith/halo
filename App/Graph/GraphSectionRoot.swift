@@ -32,6 +32,7 @@ struct GraphSectionRoot: View {
     let store: LocalStore
     let admission: GraphCanvasAdmission?
     let local: LocalGraphRoute?
+    private let calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)?
     @Environment(\.graphPresentationAccess) private var access
     @Bindable var settings: GraphWindowSettings
 
@@ -52,8 +53,10 @@ struct GraphSectionRoot: View {
 
     init(
         library: LibraryWindowModel, store: LocalStore, reader: GraphStore, settings: GraphWindowSettings,
-        admission: GraphCanvasAdmission? = nil, local: LocalGraphRoute? = nil
+        admission: GraphCanvasAdmission? = nil, local: LocalGraphRoute? = nil,
+        calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)? = nil
     ) {
+        self.calendarSource = calendarSource
         playReader = reader
         self.local = local
         self.admission = admission
@@ -85,7 +88,13 @@ struct GraphSectionRoot: View {
         let time =
             local.map { settings.time(for: $0, lensRange: range) }
             ?? settings.asOf.map(GraphTimeFilter.asOf) ?? .during(range)
-        return GraphSectionModel.Request(library.state, time: time, focus: local?.focus, depth: depth)
+        var request = GraphSectionModel.Request(library.state, time: time, focus: local?.focus, depth: depth)
+        if local == nil, library.state.section == .graph, library.state.path.isEmpty, request.allowsCalendar,
+            let source = calendarSource?(), source.generation != nil, source.mayProceed()
+        {
+            request.calendarAccess = source
+        }
+        return request
     }
 
     var body: some View {
@@ -193,7 +202,7 @@ struct GraphSectionRoot: View {
             if previewing, let session = playback, let admission, case .ready(let result) = phase {
                 let layoutID = settings.layoutID
                 GraphPlayOverlay(
-                    result: result, reader: playReader, admission: admission,
+                    result: result, reader: playReader, admission: admission, calendarAccess: request.calendarAccess,
                     generation: { try await model.preparePlayback(presentationID: result.presentationID) },
                     calendar: request.calendar, layout: settings.layout, now: library.state.clock,
                     isCurrent: {
@@ -322,10 +331,15 @@ struct GraphSectionRoot: View {
                             }
                             .disabled(draft?.presentationID == result.presentationID)
                             .padding(HaloTokens.Spacing.lg)
+                        } else if let selectedID = selection.wrappedValue, result.calendarIDs.contains(selectedID) {
+                            GraphInvitationConnections(snapshot: result.snapshot, selectedID: selectedID)
+                                .id(result.presentationID)
+                                .padding(HaloTokens.Spacing.lg)
                         } else if let selectedID = selection.wrappedValue {
                             GraphOwnerTimelineView(
                                 store: store, identityID: selectedID, scope: result.scope, time: time,
-                                usesSharedDates: true
+                                usesSharedDates: true,
+                                calendarSnapshot: result.snapshot.hasRecordingLink(selectedID) ? result.snapshot : nil
                             ) { route in
                                 if playback == nil, isCurrent(result.presentationID) { library.state.open(route) }
                             }
@@ -359,6 +373,12 @@ final class GraphSectionModel {
         var focus: GraphFocus? = nil
         var depth: GraphLocalRank.Depth = .one
         var exclusions: Set<String> = []
+        var calendarAccess: GraphCalendarSourceAccess? = nil
+
+        var allowsCalendar: Bool {
+            query.isEmpty && tagPaths.isEmpty && folderID == nil && focus == nil && exclusions.isEmpty
+                && includeNotes && includeMeetings && ownerIdentities
+        }
     }
 
     struct Content {
@@ -371,6 +391,7 @@ final class GraphSectionModel {
         let activity: GraphActivityTimeline
         let focusID: String?
         let rank: GraphLocalRank.Result?
+        var calendarIDs: Set<String> = []
     }
 
     enum Phase {
@@ -393,7 +414,10 @@ final class GraphSectionModel {
         Self.routes.add(self)
     }
 
-    func phase(for request: Request) -> Phase { request == self.request ? phase : .loading }
+    func phase(for request: Request) -> Phase {
+        guard request == self.request, request.calendarAccess?.mayProceed() != false else { return .loading }
+        return phase
+    }
 
     @ObservationIgnored private var settled: GraphCanvasScene.Strata?
     @ObservationIgnored private(set) var previous: GraphCanvasScene.Strata?
@@ -427,6 +451,7 @@ final class GraphSectionModel {
     }
 
     func restore(_ layout: GraphCanvasScene.Layout, content: Content, selection: String? = nil) async throws {
+        if let selection, content.calendarIDs.contains(selection) { throw CancellationError() }
         foregroundReads += 1
         defer { foregroundReads -= 1 }
         await waitForCheckpoint()
@@ -454,7 +479,9 @@ final class GraphSectionModel {
             } else {
                 ids = Set(content.nodes[start..<min(start + 64, count)].map(\.id))
             }
-            let rows = try await store.graphLayout(layout == .web ? .web : .strata, ids: ids, access: grant)
+            let eligible = ids.subtracting(content.calendarIDs)
+            if eligible.isEmpty { continue }
+            let rows = try await store.graphLayout(layout == .web ? .web : .strata, ids: eligible, access: grant)
             for row in rows {
                 positions[row.id] = SIMD2(row.x, row.y ?? 0)
                 if row.pinned { pins[row.id] = positions[row.id] }
@@ -510,6 +537,7 @@ final class GraphSectionModel {
                     var batch = [GraphLayoutPosition]()
                     for i in start..<min(start + 64, scene.nodes.count) {
                         let id = scene.nodes[i].id
+                        if content.calendarIDs.contains(id) { continue }
                         if web ? webPins[id] != nil : strataPins[id] != nil { continue }
                         let point = scene.positions[i]
                         batch.append(GraphLayoutPosition(id: id, x: point.x, y: web ? point.y : nil, pinned: false))
@@ -541,7 +569,8 @@ final class GraphSectionModel {
         current: @escaping () -> Bool, undo: @escaping (String, String) -> Void
     ) -> Bool {
         guard pin == nil, case .ready(let content) = phase, content.presentationID == presentationID,
-            content.nodes.contains(where: { $0.id == node }), current(), admission?.allowed != false,
+            !content.calendarIDs.contains(node), content.nodes.contains(where: { $0.id == node }),
+            current(), admission?.allowed != false,
             content.fenceID == store.graphPresentationFence.presentationID
         else { return false }
         let web = layout == .web
@@ -586,7 +615,7 @@ final class GraphSectionModel {
     func commitWebPin(node: String, position: SIMD2<Double>?, presentationID: UUID) -> Bool {
         guard position.map(GraphLayout.isValidPosition) != false, case .ready(let current) = phase,
             current.presentationID == presentationID, current.nodes.contains(where: { $0.id == node }),
-            position != nil || webPins[node] != nil
+            !current.calendarIDs.contains(node), position != nil || webPins[node] != nil
         else { return false }
         webPins[node] = position
         return true
@@ -684,7 +713,7 @@ final class GraphSectionModel {
                 // Undo can notify observers before withdrawal ends. Scope reads await exclusive admission.
                 let sources = try await request.sourceScope(in: store)
                 guard let fenceID = store.graphPresentationFence.presentationID else { continue }
-                let snapshot: GraphSnapshot
+                var snapshot: GraphSnapshot
                 let rank: GraphLocalRank.Result?
                 if let focus = request.focus {
                     try await admission?.wait()
@@ -702,10 +731,23 @@ final class GraphSectionModel {
                     rank = nil
                 }
                 guard snapshot.generation == sources.generation else { continue }
+                let libraryNodes = snapshot.nodes
+                if request.allowsCalendar, let access = request.calendarAccess {
+                    let wait: @Sendable () async throws -> Void = { [admission] in
+                        try await admission?.wait()
+                        guard access.mayProceed() else { throw CancellationError() }
+                    }
+                    let invitations = try await GraphCalendarProjection.read(
+                        store: store, access: access, time: request.time, wait: wait)
+                    let recordings = try await GraphCalendarProjection.recordings(
+                        for: invitations, store: store, access: access, scope: sources.scope,
+                        time: request.time, wait: wait)
+                    snapshot = try await snapshot.including(invitations, recordings: recordings)
+                }
                 let nodes = await Self.sorted(snapshot.nodes)
                 var aliases = [String: [String]]()
                 if sources.scope.ownerIdentities {
-                    let ids = await Self.ownerIDs(in: nodes)
+                    let ids = await Self.ownerIDs(in: libraryNodes)
                     if !ids.isEmpty {
                         try await admission?.wait()
                         let confirmed = try await store.graphAliases(for: ids, scope: sources.scope, time: request.time)
@@ -719,7 +761,10 @@ final class GraphSectionModel {
                 guard try await store.vaultExportGeneration() == sources.generation else { continue }
                 let content = Content(
                     fenceID: fenceID, scope: sources.scope, snapshot: snapshot, nodes: nodes, aliases: aliases,
-                    activity: activity, focusID: request.focus?.nodeID, rank: rank)
+                    activity: activity, focusID: request.focus?.nodeID, rank: rank,
+                    calendarIDs: Set(
+                        snapshot.nodes.dropFirst(libraryNodes.count).filter { $0.kind != .meeting }.map(\.id)))
+                guard request.calendarAccess?.mayProceed() != false else { return .failed }
                 guard store.graphPresentationFence.presentationID == fenceID else { continue }
                 return .ready(content)
             } catch StoreError.conflict {
@@ -944,6 +989,7 @@ private struct GraphPlayOverlay: View {
     let result: GraphSectionModel.Content
     let reader: GraphStore
     let admission: GraphCanvasAdmission
+    let calendarAccess: GraphCalendarSourceAccess?
     let generation: @MainActor () async throws -> VaultExportGeneration
     let calendar: Calendar
     let layout: GraphCanvasScene.Layout
@@ -1036,7 +1082,7 @@ private struct GraphPlayOverlay: View {
             let currentGeneration = try await generation()
             var prepared = try await reader.preparePlay(
                 scope: result.scope, generation: currentGeneration, presentationID: result.presentationID,
-                window: window, reduceMotion: reduceMotion, wait: wait)
+                window: window, reduceMotion: reduceMotion, calendarAccess: calendarAccess, wait: wait)
             guard isCurrent() else { return }
             let scene = try await GraphCanvasScene.build(
                 snapshot: prepared.union, calendar: calendar, presentationID: prepared.presentationID,

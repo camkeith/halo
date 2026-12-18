@@ -24,7 +24,9 @@ enum LibraryOwnerViews {
         ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
-        graphAdmission: GraphCanvasAdmission? = nil
+        graphAdmission: GraphCanvasAdmission? = nil,
+        calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)? = nil,
+        contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let graph = library.state.ownedSections.contains(.graph) ? graphStore.map(GraphStore.init(store:)) : nil
         let graphSettings = GraphWindowSettings()
@@ -62,18 +64,20 @@ enum LibraryOwnerViews {
                 return protected(graphStore, ref: ref) {
                     GraphSectionRoot(
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
-                        admission: graphAdmission)
+                        admission: graphAdmission, calendarSource: calendarSource)
                 }
             case .localGraph(let local):
                 guard let graphStore, let graph, let library else { return nil }
                 return protected(graphStore, ref: ref) {
                     GraphSectionRoot(
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
-                        admission: graphAdmission, local: local)
+                        admission: graphAdmission, local: local, calendarSource: calendarSource)
                 }
             case .section(.people):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
-                return protected(graphStore, ref: ref) { GraphOwnerDirectoryRoot(store: graphStore, library: library) }
+                return protected(graphStore, ref: ref) {
+                    GraphOwnerDirectoryRoot(store: graphStore, library: library, contactsSource: contactsSource)
+                }
             case .graphIdentity(let id):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return protected(graphStore, ref: ref) {

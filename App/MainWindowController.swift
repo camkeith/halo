@@ -35,6 +35,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
         graphAdmission: GraphCanvasAdmission? = nil,
+        calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)? = nil,
+        contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil,
         homeShown: @escaping @MainActor () -> Void = {},
         needsRecovery: @escaping @MainActor () -> Bool = { false },
         enterRecovery: @escaping @MainActor () -> Void = {},
@@ -58,7 +60,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
                     library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes,
-                    sources: sources, graphStore: graphStore, graphAdmission: graphAdmission
+                    sources: sources, graphStore: graphStore, graphAdmission: graphAdmission,
+                    calendarSource: calendarSource, contactsSource: contactsSource
                 ),
                 graphTrashFence: model.state.registry.shipped.contains(.people)
                     ? graphStore?.graphPresentationFence : nil,

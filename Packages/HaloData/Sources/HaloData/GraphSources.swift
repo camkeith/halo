@@ -30,6 +30,7 @@ public struct GraphSourcePermit: Sendable {
     let generation: UUID
     let revision: UUID
     let calendar: CalendarGraphGrant?
+    public let calendarWindow: DateInterval?
 
     public func check() throws {
         try Task.checkCancellation()
@@ -69,9 +70,20 @@ extension LocalStore {
     }
 
     public func beginCalendarGraphRefresh(
-        grant: CalendarGraphGrant, mayProceed: @Sendable () -> Bool
+        grant: CalendarGraphGrant, endingAt cutoff: Date? = nil, calendar: Calendar = .current,
+        mayProceed: @Sendable () -> Bool
     ) async throws -> GraphSourcePermit {
-        try await beginGraphRefresh(revision: grant.revision, calendar: grant, mayProceed: mayProceed)
+        let window: DateInterval
+        if let cutoff {
+            guard cutoff.timeIntervalSinceReferenceDate.isFinite,
+                let start = calendar.date(byAdding: .month, value: -12, to: cutoff), start < cutoff
+            else { throw CalendarGraphGrantError.invalidSelection }
+            window = DateInterval(start: start, end: cutoff)
+        } else {
+            window = grant.interval
+        }
+        return try await beginGraphRefresh(
+            revision: grant.revision, calendar: grant, window: window, mayProceed: mayProceed)
     }
 
     public func beginContactsGraphRefresh(
@@ -81,7 +93,8 @@ extension LocalStore {
     }
 
     private func beginGraphRefresh(
-        revision: UUID, calendar: CalendarGraphGrant?, mayProceed: @Sendable () -> Bool
+        revision: UUID, calendar: CalendarGraphGrant?, window: DateInterval? = nil,
+        mayProceed: @Sendable () -> Bool
     ) async throws -> GraphSourcePermit {
         try checkGraphWork(mayProceed)
         let source: GraphImportSource = calendar == nil ? .contacts : .calendar
@@ -109,7 +122,8 @@ extension LocalStore {
             }
             let gate = calendar == nil ? self.contactsGraphReadGate : self.calendarGraphReadGate
             gate.replace(with: generation)
-            return GraphSourcePermit(gate: gate, generation: generation, revision: revision, calendar: calendar)
+            return GraphSourcePermit(
+                gate: gate, generation: generation, revision: revision, calendar: calendar, calendarWindow: window)
         }
     }
 
@@ -221,9 +235,9 @@ extension LocalStore {
     public func admitCalendarGraphPage(
         refresh: GraphSourcePermit, scope: CalendarGraphScope, interval: DateInterval
     ) async throws -> CalendarGraphReadPermit {
-        guard refresh.gate === calendarGraphReadGate, let grant = refresh.calendar,
-            grant.scopes.contains(scope), interval.start >= grant.interval.start,
-            interval.end <= grant.interval.end, interval.duration > 0, interval.duration <= 31 * 86_400
+        guard refresh.gate === calendarGraphReadGate, let grant = refresh.calendar, let window = refresh.calendarWindow,
+            grant.scopes.contains(scope), interval.start >= window.start,
+            interval.end <= window.end, interval.duration > 0, interval.duration <= 31 * 86_400
         else { throw CalendarGraphGrantError.notGranted }
         return try await exclusive {
             try await self.readForNotesWrite { db in
@@ -234,7 +248,7 @@ extension LocalStore {
                         SELECT next_start FROM calendar_graph_cursor
                         WHERE generation=? AND source_id=? AND calendar_id=?
                         """, arguments: [refresh.generation.uuidString, scope.sourceID, scope.calendarID])
-                let expected = next ?? grant.interval.start.timeIntervalSinceReferenceDate
+                let expected = next ?? window.start.timeIntervalSinceReferenceDate
                 guard interval.start.timeIntervalSinceReferenceDate == expected,
                     try Int.fetchOne(
                         db,
@@ -258,7 +272,7 @@ extension LocalStore {
         mayProceed: @Sendable () -> Bool
     ) async throws {
         guard refresh.gate === calendarGraphReadGate, page.gate === refresh.gate,
-            page.refreshID == refresh.generation, let grant = refresh.calendar, events.count <= 512
+            page.refreshID == refresh.generation, let window = refresh.calendarWindow, events.count <= 512
         else { throw StoreError.conflict }
         try page.check()
         let batch = UUID().uuidString
@@ -275,7 +289,7 @@ extension LocalStore {
                     VALUES (?, ?, ?, ?)
                     """,
                 arguments: [
-                    generation, scope.sourceID, scope.calendarID, grant.interval.start.timeIntervalSinceReferenceDate,
+                    generation, scope.sourceID, scope.calendarID, window.start.timeIntervalSinceReferenceDate,
                 ])
             try db.execute(
                 sql: """
@@ -341,7 +355,7 @@ extension LocalStore {
                     WHERE generation=? AND source_id=? AND calendar_id=? AND pending_page=? AND next_start=?
                     """, arguments: [end, generation, scope.sourceID, scope.calendarID, batch, start])
             guard db.changesCount == 1 else { throw StoreError.conflict }
-            if page.interval.end == grant.interval.end {
+            if page.interval.end == window.end {
                 try db.execute(
                     sql: "UPDATE graph_source_generation SET remaining=remaining-1 WHERE id=?",
                     arguments: [generation])

@@ -19,10 +19,12 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     struct Proof: Sendable {
         let id: String
         let edge: Int
-        let source: GraphEvidenceLocation.Source.Kind
+        let source: GraphEvidenceLocation.Source.Kind?
         let observedAt: Date
         let time: GraphEvidenceTime
         let taint: TaintLabel
+
+        var invitation: GraphInvitationProof? = nil
 
         var start: Date {
             switch time {
@@ -85,6 +87,11 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         incident[offsets[node]..<offsets[node + 1]]
     }
 
+    func hasRecordingLink(_ id: String) -> Bool {
+        guard let slot = nodes.firstIndex(where: { $0.id == id && $0.kind == .meeting }) else { return false }
+        return incidentEdges(at: slot).contains { edges[$0].predicate == .occurrenceOf && edges[$0].source == slot }
+    }
+
     func connectedIDs(to id: String) -> Set<String> {
         guard let index = nodes.firstIndex(where: { $0.id == id }) else { return [] }
         return Set(
@@ -123,6 +130,15 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             visibleNodes[edge.target] = true
         }
         return Visibility(nodes: visibleNodes, edges: visibleEdges)
+    }
+
+    @concurrent func including(
+        _ invitations: [GraphInvitationProof], recordings: [GraphInvitationCitation: [GraphNodeSummary]] = [:]
+    ) async throws -> Self {
+        guard !invitations.isEmpty else { return self }
+        var builder = Builder()
+        try builder.appendInvitations(invitations, recordings: recordings, to: self)
+        return try builder.finish(generation: generation, time: time)
     }
 
     fileprivate struct Builder {
@@ -175,9 +191,49 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
                 proofs.append(
                     Proof(
                         id: proof.id, edge: slots[proof.edge], source: proof.source, observedAt: proof.observedAt,
-                        time: proof.time, taint: proof.taint))
+                        time: proof.time, taint: proof.taint, invitation: proof.invitation))
             }
             return slots
+        }
+
+        mutating func appendInvitations(
+            _ invitations: [GraphInvitationProof], recordings: [GraphInvitationCitation: [GraphNodeSummary]],
+            to base: GraphSnapshot
+        ) throws {
+            nodes = base.nodes
+            for (slot, node) in nodes.enumerated() where node.kind == .meeting { nodeIndices[node.id] = slot }
+            edges = base.edges
+            proofs = base.proofs
+            for proof in invitations {
+                try Task.checkCancellation()
+                let event = proof.event
+                let citation = proof.citation
+                let series = GraphCalendarProjection.seriesID(citation)
+                let target = index(GraphNodeSummary(id: series, kind: .event, title: event.title, taint: .mixed))
+                let interval = event.interval
+                let prefix = "calendar:\(citation.generation):\(citation.rowID)"
+                func append(_ node: GraphNodeSummary, id: String, predicate: GraphNeighbor.Predicate) {
+                    let source = index(node)
+                    proofs.append(
+                        Proof(
+                            id: id, edge: edges.count, source: nil, observedAt: interval.start,
+                            time: proof.evidenceTime, taint: .mixed, invitation: proof))
+                    edges.append(
+                        Edge(
+                            id: id, source: source, target: target,
+                            layer: predicate == .attended ? .mention : .meeting, predicate: predicate,
+                            status: .accepted))
+                }
+                for (position, name) in event.inviteeNames.enumerated() {
+                    let id = "\(prefix):\(position)"
+                    append(
+                        GraphNodeSummary(id: id, kind: .person, title: name, taint: .mixed), id: id,
+                        predicate: .attended)
+                }
+                for meeting in recordings[citation] ?? [] {
+                    append(meeting, id: "\(prefix):\(meeting.id)", predicate: .occurrenceOf)
+                }
+            }
         }
 
         mutating func append(_ rows: [GraphNeighbor]) {
@@ -225,7 +281,7 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
                 proofs.append(
                     Proof(
                         id: proof.id, edge: edge, source: proof.source, observedAt: proof.observedAt,
-                        time: proof.time, taint: proof.taint))
+                        time: proof.time, taint: proof.taint, invitation: proof.invitation))
             }
         }
 
@@ -570,6 +626,25 @@ nonisolated struct GraphPlay: Sendable {
     private(set) var index = 0
     fileprivate(set) var playing: Bool
 
+    /// Keep both endpoints and the existing 31-frame ceiling. Sample short invitations between daily ticks.
+    static func instants(window: DateInterval, invitations: [GraphInvitationProof]) -> [Date] {
+        let intervals = max(1, Int(min(30, ceil(window.duration / 86400))))
+        var samples: Set<Date> = [window.start, window.end]
+        func sample(_ dates: [Date]) {
+            let candidates = Set(dates).filter { window.start < $0 && $0 < window.end && !samples.contains($0) }
+                .sorted()
+            let count = min(31 - samples.count, candidates.count)
+            for i in 0..<count { samples.insert(candidates[i * candidates.count / count]) }
+        }
+        sample(invitations.map { $0.event.interval.start })
+        // A recording may have started after its invitation. Sample inside the occurrence too.
+        sample(invitations.map { $0.event.interval.start.addingTimeInterval($0.event.interval.duration / 2) })
+        sample(invitations.map { $0.event.interval.end })
+        sample(
+            (1..<intervals).map { window.start.addingTimeInterval(window.duration * Double($0) / Double(intervals)) })
+        return samples.sorted()
+    }
+
     var current: GraphSnapshot { frames[index] }
     var atEnd: Bool { index == frames.count - 1 }
 
@@ -589,7 +664,7 @@ nonisolated struct GraphPlay: Sendable {
         playing.toggle()
     }
 
-    fileprivate init(
+    init(
         presentationID: UUID, window: DateInterval, frames: [GraphSnapshot], reduceMotion: Bool,
         wait: @Sendable () async throws -> Void
     ) async throws {
@@ -629,22 +704,27 @@ extension GraphStore {
     /// Keep playback out of the committed snapshot cache. Reject oversized timelines as a unit.
     func preparePlay(
         scope: GraphEvidenceScope, generation: VaultExportGeneration, presentationID: UUID,
-        window: DateInterval, reduceMotion: Bool, wait: @Sendable () async throws -> Void
+        window: DateInterval, reduceMotion: Bool, calendarAccess: GraphCalendarSourceAccess? = nil,
+        wait: @Sendable () async throws -> Void
     ) async throws -> GraphPlay {
         let request = revision
         try await wait()
         try await waitForObservation()
         try check(request)
         guard window.duration.isFinite, window.duration > 0 else { throw StoreError.conflict }
-        let intervals = max(1, Int(min(30, ceil(window.duration / 86400))))
+        let invitations: [GraphInvitationProof]
+        if let calendarAccess {
+            // The final frame is inclusive, while During uses a half-open range.
+            let end = Date(timeIntervalSinceReferenceDate: window.end.timeIntervalSinceReferenceDate.nextUp)
+            invitations = try await GraphCalendarProjection.read(
+                store: store, access: calendarAccess, time: .during(DateInterval(start: window.start, end: end)),
+                wait: wait)
+        } else {
+            invitations = []
+        }
         var frames = [GraphSnapshot]()
         var remaining = 125_000
-        for index in 0...intervals {
-            let instant =
-                index == intervals
-                ? window.end
-                : window.start.addingTimeInterval(
-                    window.duration * Double(index) / Double(intervals))
+        for instant in GraphPlay.instants(window: window, invitations: invitations) {
             let time = GraphTimeFilter.asOf(instant)
             var builder = GraphSnapshot.Builder()
             var cursor: GraphViewProjectionCursor?
@@ -660,7 +740,17 @@ extension GraphStore {
             } while cursor != nil
             try await wait()
             try check(request)
-            frames.append(try builder.finish(generation: generation, time: time))
+            var frame = try builder.finish(generation: generation, time: time)
+            if let calendarAccess {
+                let visible = invitations.filter { time.includes($0.evidenceTime) }
+                let recordings = try await GraphCalendarProjection.recordings(
+                    for: visible, store: store, access: calendarAccess, scope: scope, time: time, wait: wait)
+                remaining -= visible.reduce(0) { $0 + $1.event.inviteeNames.count }
+                remaining -= recordings.values.reduce(0) { $0 + $1.count }
+                guard remaining >= 0, calendarAccess.mayProceed() else { throw StoreError.conflict }
+                frame = try await frame.including(visible, recordings: recordings)
+            }
+            frames.append(frame)
         }
         let play = try await GraphPlay(
             presentationID: presentationID, window: window, frames: frames, reduceMotion: reduceMotion, wait: wait)
@@ -668,6 +758,7 @@ extension GraphStore {
         try check(request)
         guard try await store.vaultExportGeneration() == generation else { throw StoreError.conflict }
         try check(request)
+        guard calendarAccess?.mayProceed() != false else { throw CancellationError() }
         return play
     }
 }

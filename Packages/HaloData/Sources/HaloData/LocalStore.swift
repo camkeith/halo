@@ -2342,6 +2342,7 @@ public actor LocalStore {
         let graphMeetingRoots = try migrationSQL(name: "v31-graph-meeting-roots")
         let graphLayout = try migrationSQL(name: "v32-graph-layout")
         let graphSources = try migrationSQL(name: "v33-graph-sources")
+        let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
@@ -2589,6 +2590,9 @@ public actor LocalStore {
             migrator.registerMigration("v34-graph-named-views") { db in
                 try db.execute(sql: graphNamedViews)
             }
+            migrator.registerMigration("v35-meeting-calendar-proof") { db in
+                try db.execute(sql: meetingCalendarProof)
+            }
         }
         return migrator
     }
@@ -2689,7 +2693,7 @@ public actor LocalStore {
         }
     }
 
-    private func notesRecoveryCheck() -> @Sendable (Database) throws -> Void {
+    func notesRecoveryCheck() -> @Sendable (Database) throws -> Void {
         guard requiresNotesRecovery else { return { _ in } }
         let envelope = try? availableRecoveryEnvelope()
         let audioKey = audioKey

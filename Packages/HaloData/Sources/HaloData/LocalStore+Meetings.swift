@@ -30,12 +30,13 @@ extension LocalStore {
     @discardableResult
     public func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof? = nil
     ) async throws -> String {
         let id = Self.newID()
         let stamp = StoreTime.string(from: createdAt)
         let occurrence = occurrenceDate.map { StoreTime.string(from: $0) }
         try await exclusive {
+            let check = calendarProof.map { _ in self.notesRecoveryCheck() }
             try await self.durableWrite { db in
                 try db.execute(
                     sql: """
@@ -47,6 +48,10 @@ extension LocalStore {
                     arguments: [
                         id, stamp, title, stamp, sourceApp, inPerson ? 1 : 0, language, calendarSeriesKey, occurrence,
                     ])
+                // Graph consent and recovery can lapse during capture. The recording still belongs to the owner.
+                if let calendarProof, let check, (try? check(db)) != nil {
+                    try calendarProof.insertIfCurrent(db, meetingID: id)
+                }
             }
         }
         return id

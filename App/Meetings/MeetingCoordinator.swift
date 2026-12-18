@@ -524,14 +524,16 @@ enum MeetingStartSource: Sendable, Equatable {
             case .offer(let candidate): candidate
             case .manual: inPerson ? nil : latestActivity.candidates.first
             }
-        let link = dependencies.calendar.linkAtStart()
+        let permit = dependencies.calendar.hasAccess ? (try? await dependencies.store.meetingCalendarPermit()) : nil
+        let link = dependencies.calendar.linkAtStart(permit: permit)
         let language = dependencies.language()
         let now = dependencies.now()
         let id: String
         do {
             id = try await dependencies.store.createMeeting(
                 createdAt: now, title: link?.title, sourceApp: candidate?.name, inPerson: inPerson,
-                language: language.rawValue, calendarSeriesKey: link?.seriesKey, occurrenceDate: link?.occurrenceDate)
+                language: language.rawValue, calendarSeriesKey: link?.seriesKey, occurrenceDate: link?.occurrenceDate,
+                calendarProof: link?.proof)
         } catch {
             HaloLog.app.notice("meeting state=notStarted")
             return

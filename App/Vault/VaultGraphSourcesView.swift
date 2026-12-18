@@ -17,17 +17,16 @@ struct VaultGraphSourcesView: View {
             row(.contacts)
         }
         .task { await sources.open() }
-        .confirmationDialog(
-            forget.map { "Forget \(name($0))?" } ?? "Forget this source?",
-            isPresented: Binding(get: { forget != nil }, set: { if !$0 { forget = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let forget {
-                Button("Forget", role: .destructive) { sources.forget(forget) }
-            }
-            Button("Keep", role: .cancel) {}
-        } message: {
-            Text("Halo removes the records it imported. The originals stay where they are.")
+        .sheet(item: $forget) { source in
+            HaloDestructiveConfirmation(
+                title: "Forget \(name(source))?",
+                message: "Halo removes its imported records. The originals stay in Calendar and Contacts.",
+                confirmTitle: "Forget",
+                cancel: { forget = nil },
+                confirm: {
+                    forget = nil
+                    sources.forget(source)
+                })
         }
     }
 
@@ -108,7 +107,7 @@ struct VaultGraphSourcesView: View {
         case .available, .choosing:
             if source == .calendar {
                 connected
-                    ? "Connected. Refresh reads invitations in the 12-month window selected at connection."
+                    ? "Connected. Refresh reads invitations from the past 12 months."
                     : "Choose calendars and import invitations from the past 12 months."
             } else if connected {
                 sources.limitedContacts

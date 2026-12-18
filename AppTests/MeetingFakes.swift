@@ -314,14 +314,18 @@ final class GatedMeetingStore: MeetingStore {
 
     var lastMeetingRecoveryBatch: MeetingRecoveryBatch? { get async { await base.lastMeetingRecoveryBatch } }
 
+    func meetingCalendarPermit() async throws -> MeetingCalendarPermit? {
+        try await base.meetingCalendarPermit()
+    }
+
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?
     ) async throws -> String {
         onCreate?()
         return try await base.createMeeting(
             createdAt: createdAt, title: title, sourceApp: sourceApp, inPerson: inPerson, language: language,
-            calendarSeriesKey: calendarSeriesKey, occurrenceDate: occurrenceDate)
+            calendarSeriesKey: calendarSeriesKey, occurrenceDate: occurrenceDate, calendarProof: calendarProof)
     }
 
     func beginMeetingJournal(

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A focused sheet for confirmations that use Halo's destructive button colors.
-struct HaloDestructiveConfirmation: View {
+public struct HaloDestructiveConfirmation: View {
     let title: String
     var message: String? = nil
     let confirmTitle: String
@@ -11,10 +11,23 @@ struct HaloDestructiveConfirmation: View {
     /// leading edge, away from it.
     var alternative: (title: String, action: @MainActor () -> Void)? = nil
 
+    public init(
+        title: String, message: String? = nil, confirmTitle: String,
+        cancel: @escaping @MainActor () -> Void, confirm: @escaping @MainActor () -> Void,
+        alternative: (title: String, action: @MainActor () -> Void)? = nil
+    ) {
+        self.title = title
+        self.message = message
+        self.confirmTitle = confirmTitle
+        self.cancel = cancel
+        self.confirm = confirm
+        self.alternative = alternative
+    }
+
     @FocusState private var cancelFocused: Bool
     @State private var handled = false
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             Text(title)
                 .haloTextStyle(HaloTokens.Typography.titlePane)

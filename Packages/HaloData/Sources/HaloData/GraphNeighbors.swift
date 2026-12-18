@@ -11,6 +11,13 @@ public struct GraphNodeSummary: Equatable, Sendable {
     public let kind: Kind
     public let title: String
     public let taint: TaintLabel
+
+    public init(id: String, kind: Kind, title: String, taint: TaintLabel) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.taint = taint
+    }
 }
 
 public struct GraphNeighborQuery: Equatable, Sendable {
