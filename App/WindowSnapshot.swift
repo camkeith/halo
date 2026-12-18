@@ -859,7 +859,7 @@
             ("dictations-player-contrast", { D.window(.playerContrast) }),
             ("dictations-player-hover", { D.window(.playerHover) }),
             ("dictations-player-jump", { D.window(.playerJump) }),
-            ("notification-toast-learned", { personalToastWindow(.learned(term: "Kathryn", alias: "Catherine")) }),
+            ("notification-toast-learned", { personalToastWindow(.learned(term: "kubectl", alias: "cube cuttle")) }),
             ("notification-toast-teach-confirm", { personalToastWindow(.teachHaloConfirm(text: "Mairéad")) }),
             ("notification-toast-teach-needs-selection", { personalToastWindow(.teachHaloNeedsSelection) }),
             ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),

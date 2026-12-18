@@ -599,7 +599,7 @@
         /// The first rows of the dictionary: every source and path, a starred row.
         private static var dictionaryRows: [DictionarySettingsViewState.Row] {
             [
-                dictionaryRow("1", "Kathryn Gallagher", aliases: ["Catherine Gallagher"], starred: true, uses: 31),
+                dictionaryRow("1", "Jon Miller", aliases: ["John Miller"], starred: true, uses: 31),
                 dictionaryRow("2", "pgvector", aliases: ["PG vector"], uses: 24),
                 dictionaryRow("3", "Kubernetes", source: .imported, uses: 18),
                 dictionaryRow(
@@ -650,11 +650,11 @@
                 suggestions: [.init(id: "s1", wrong: "Neal", right: "Neil")], boosting: .ready, now: personalNow)
         }
 
-        /// The search "kath": Kathryn by name.
+        /// The search "jon": Jon Miller by name.
         static var dictionarySearchState: DictionarySettingsViewState {
             var state = dictionaryState
-            state.search = "kath"
-            state.searchKey = TermFold.key("kath")
+            state.search = "jon"
+            state.searchKey = TermFold.key("jon")
             return state
         }
 

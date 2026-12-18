@@ -106,13 +106,13 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
             self.searchKeys = searchKeys
         }
 
-        /// "Catherine → Kathryn"
+        /// "cube cuttle → kubectl"
         public var pair: String { "\(wrong) → \(right)" }
 
         /// "seen once", "seen 3 times"
         public var seen: String { count == 1 ? "seen once" : "seen \(count) times" }
 
-        /// "Catherine → Kathryn, seen once": the row as one line, which VoiceOver reads.
+        /// "cube cuttle → kubectl, seen once": the row as one line, which VoiceOver reads.
         public var title: String { "\(pair), \(seen)" }
     }
 

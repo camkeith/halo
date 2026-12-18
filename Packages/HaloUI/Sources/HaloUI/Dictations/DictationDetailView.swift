@@ -535,7 +535,7 @@ enum GlidePlanner {
 
 /// A text view laid out by its stack: its height is TextKit 2's usage bounds (estimated past the viewport). A click on
 /// a replacement's words opens its popover; VoiceOver reaches each one through the Changes rotor, which reads it as
-/// "Kathryn, replaced, Catherine" (add-personalization D10).
+/// "kubectl, replaced, cube cuttle" (add-personalization D10).
 final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
     var markers: [DictationReplacementMarker] = []
     var openMarker: (Int) -> Void = { _ in }
