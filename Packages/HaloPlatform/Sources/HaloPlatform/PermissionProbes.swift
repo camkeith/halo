@@ -54,6 +54,26 @@ public struct PermissionProbes: Sendable {
         self.secureInputHolder = secureInputHolder
     }
 
+    /// Undocumented, so the store edition never reads it and treats the Globe key as unknown (D10).
+    @MainActor private static func liveFnUsage() -> Int? {
+        #if HALO_APP_STORE
+            nil
+        #else
+            let domain = "com.apple.HIToolbox" as CFString
+            // Without the synchronize, a change made in System Settings is not seen until relaunch (D5).
+            CFPreferencesAppSynchronize(domain)
+            return CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? Int
+        #endif
+    }
+
+    @MainActor private static func liveSecureInputHolder() -> String? {
+        #if HALO_APP_STORE
+            nil
+        #else
+            SecureInputHolder.currentAppName()
+        #endif
+    }
+
     /// The system calls.
     public static let live = PermissionProbes(
         microphone: { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
@@ -63,14 +83,9 @@ public struct PermissionProbes: Sendable {
         listenAccess: { IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted },
         listenPreflight: { CGPreflightListenEventAccess() },
         postPreflight: { CGPreflightPostEventAccess() },
-        fnUsage: {
-            let domain = "com.apple.HIToolbox" as CFString
-            // Without the synchronize, a change made in System Settings is not seen until relaunch (D5).
-            CFPreferencesAppSynchronize(domain)
-            return CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? Int
-        },
+        fnUsage: { liveFnUsage() },
         secureInput: { IsSecureEventInputEnabled() },
         pasteboard: { PasteboardAccess(NSPasteboard.general.accessBehavior) },
-        secureInputHolder: { SecureInputHolder.currentAppName() }
+        secureInputHolder: { liveSecureInputHolder() }
     )
 }

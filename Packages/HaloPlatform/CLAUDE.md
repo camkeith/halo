@@ -191,7 +191,7 @@ Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `C
 
 ## Store edition (add-macos-testflight)
 
-With `HALO_APP_STORE` no Accessibility call is compiled: `LiveAccessibilityClient` answers nothing, and the AX readers are left out. `ControlPermission` reports event posting, and `HealthReport.hotkeyReady` needs Input Monitoring only. `TextInserter` uses its `pasteGate`: it copies the words, leaves them on the clipboard, and posts one Command-V when posting is allowed, secure input is off and the target is in front. `TermsAssent` never asks. `make test-store` runs `StoreEditionTests`.
+With `HALO_APP_STORE` no Accessibility call is compiled: `LiveAccessibilityClient` answers nothing, and the AX readers are left out. `ControlPermission` reports event posting, and `HealthReport.hotkeyReady` needs Input Monitoring only. `TextInserter` uses its `pasteGate`: it copies the words, leaves them on the clipboard, and posts one Command-V when posting is allowed, secure input is off and the target is in front. `TermsAssent` never asks. `PermissionProbes.live` leaves out the Globe key setting and the Secure Input holder, whose keys are undocumented. `make test-store` runs `StoreEditionTests`.
 
 ## Rules
 
