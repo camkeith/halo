@@ -16,6 +16,54 @@ import Testing
             folders: folders, clipping: clipping, trustedText: trustedText, occurrences: occurrences)
     }
 
+    @Test func unverifiedRecoveryRejectsImportWritesBeforeCreatingFiles() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = LocalStore(root: fixture.root, keys: fixture.keys, requiresNotesRecovery: true)
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let time = Date()
+        let note = entry("map", body: "Imported fixture")
+        let bytes = Data([0, 0xFF, 13, 10])
+        let attachment = VaultImportAttachment(
+            id: UUID(), name: "Map.pdf", contentType: "application/pdf", bytes: Data("%PDF-1.7".utf8))
+        let asset = VaultSourceAsset(
+            id: UUID(), sourceID: "batch", entryID: "board", originalRelativeName: "Board.canvas", kind: .canvas)
+        let staging = await store.stagingURL
+        let attachments = await store.attachmentsURL
+        let requireNoStaging: @Sendable () async throws -> Void = {
+            try #require(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+        }
+
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.beginVaultImport(sourceID: "batch", at: time)
+        }
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.importVaultNote(note, attachments: [attachment], at: time, waitForWork: requireNoStaging)
+        }
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.importVaultSourceAsset(asset, bytes: bytes, waitForWork: requireNoStaging)
+        }
+        #expect(try await store.vaultImportStatuses().isEmpty)
+        #expect(try await store.noteBody(id: note.noteID) == nil)
+        #expect(try await store.vaultSourceAssetBytes(id: asset.id) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+        if FileManager.default.fileExists(atPath: attachments.path) {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: attachments.path).isEmpty)
+        }
+
+        let key = try #require(try await store.pendingVaultRecoveryKey())
+        try await store.confirmVaultRecovery(key: key)
+        try await store.beginVaultImport(sourceID: "batch", at: time)
+        try await store.importVaultNote(note, attachments: [attachment], at: time)
+        try await store.importVaultSourceAsset(asset, bytes: bytes)
+        try await store.finishVaultImport(sourceID: "batch")
+        #expect(try await store.noteBody(id: note.noteID) == note.body)
+        #expect(try await store.attachmentData(name: attachment.name)?.data == attachment.bytes)
+        #expect(try await store.vaultSourceAssetBytes(id: asset.id) == bytes)
+        await store.close()
+    }
+
     @Test func removedSourceCannotBeRecreatedByNextEntryOrRetry() async throws {
         try await withIndexedStore { store, _ in
             try await store.beginVaultImport(sourceID: "batch", at: Date())

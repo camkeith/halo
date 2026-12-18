@@ -34,6 +34,8 @@ These are future Apply and acceptance tasks, not evidence from proposal validati
 
   The native app builds with one shared recovery sheet in Home, Privacy and Notes, including a locked-library entry point. The combined hosted run passed 31 tests without skips across `VaultRecoveryGateTests`, `TodayDictationTests`, `VaultSourceReviewTests`, `VaultJSONLTests` and `VaultImportStoreTests`. The candidate Sources and import changes have a separate hosted run. The full secure-at-release and first-Home acceptance remain open.
 
+  The signed optimized recovery and import run passed 67 tests in nine suites with zero skips. The new store-level regression refused direct note, attachment and Canvas import before recovery verification, checked staging and attachment residue, and read back the same fixture after confirmation. The app coordinator also passed declined recovery and reviewed retry cases. The existing reissue, restore, unconfirmed Forget and Today tests passed in the same run. Receipt `/private/tmp/halo-002-vault-recovery-contract.wdPxq8/VaultRecoveryContract.xcresult`. First-Home and secure-at-release acceptance remain open.
+
 ## 4. Explicit export and Git history
 
 - [ ] 4.1 Compose bounded typed projections and shared invalidation with the Time Views/Notes/data owners. Verify: `HaloData: VaultProjectionTests, VaultExportGenerationTests` inject Purge, Redact, Forget, history removal, retention and thinning around the final fence, plus cancellation, memory pressure and WAL lifetime. Assert invalidated data does not become visible, not just that the job returns failure.
