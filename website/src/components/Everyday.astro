@@ -1,0 +1,22 @@
+---
+// What the app already does that people find out late (redesign-website D22). Static; each line is in
+// README.md as available. It replaces the crash section, which is now one of these.
+const items = [
+  ['Snippets', 'Say a short phrase, get the long text. An address, a link, a reply you send every day.'],
+  ['Hands-free', 'Double-tap the key to lock it on and talk with your hands free. Tap again when you’re done.'],
+  ['Teach Halo', 'Select a name or a term, press your shortcut, and Halo learns to spell it that way.'],
+  ['Play it back', 'Open a dictation and click a word to hear yourself say it, while the audio is kept.'],
+  ['Search everything', 'Find words and exact phrases, by date and by kind, in what you said, wrote and recorded.'],
+  ['Survives a crash', 'Halo saves while you speak. If it quits midway, it transcribes all but the last moment when it reopens.'],
+  ['27 languages', 'English and six more are ready. The others, including Japanese and Mandarin, are in beta.'],
+  ['There when you need it', 'Halo can open at login and wait in the menu bar, with the microphone off until you press the key.'],
+];
+---
+<section class="band band-ground everyday" aria-labelledby="everyday-title">
+  <div class="frame">
+    <h2 id="everyday-title">Small things you’ll use every day.</h2>
+    <dl class="everyday-grid">
+      {items.map(([name, text]) => <div><dt>{name}</dt><dd>{text}</dd></div>)}
+    </dl>
+  </div>
+</section>

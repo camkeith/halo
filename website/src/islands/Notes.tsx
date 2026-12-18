@@ -1,15 +1,15 @@
 // Notes tile (redesign-website D10): a link is typed into a note and settles, and the linked note is
 // listed under Outgoing links, below the notes that already link here; the history opens an earlier
-// version. The two list names are the app's own. It replaces the graph, which this build does not show.
+// version. The two list names are the app's own.
 import { useState } from 'react';
 import { useDemo } from './lib/useDemo';
 import { Split } from './lib/Split';
 import { fadeIn, fadeOut, reveal, rise, type Timeline } from './lib/timeline';
 
 const VERSIONS = [
-  { when: 'Now', line: 'Annual ships first. Monthly waits behind a flag.' },
-  { when: 'Today 10:51', line: 'Annual ships first. Monthly waits.' },
-  { when: 'Yesterday 16:20', line: 'Annual and monthly ship together?' },
+  { when: 'Now', line: 'Launch on Tuesday. The pricing slide goes first in the deck.' },
+  { when: 'Today 10:51 AM', line: 'Launch on Monday. The pricing slide goes first in the deck.' },
+  { when: 'Friday 4:20 PM', line: 'Launch in early December?' },
 ];
 
 function build(t: Timeline) {
@@ -34,9 +34,9 @@ export default function Notes() {
           See{' '}
           <span className="note-link">
             <span className="link-typed" aria-hidden="true">
-              <Split text="[[Pricing review]]" by="char" />
+              <Split text="[[Pricing notes]]" by="char" />
             </span>
-            <span className="link-set">Pricing review</span>
+            <span className="link-set">Pricing notes</span>
           </span>
           <span className="caret c1" aria-hidden="true" />
         </p>
@@ -44,11 +44,11 @@ export default function Notes() {
       <div className="note-links">
         <div>
           <p className="tile-label">Outgoing links</p>
-          <p className="link-new">Pricing review</p>
+          <p className="link-new">Pricing notes</p>
         </div>
         <div>
           <p className="tile-label">Backlinks</p>
-          <p>Weekly sync</p>
+          <p>Weekly review</p>
         </div>
       </div>
       <p className="tile-label">Version history</p>

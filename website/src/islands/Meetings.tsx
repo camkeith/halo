@@ -9,10 +9,10 @@ import { fadeIn, fadeOut, flash, reveal, rise, stamp, type Timeline } from './li
 
 type Who = 'Me' | 'Others';
 const TURNS: Array<{ at: number; who: Who; text: string }> = [
-  { at: 12, who: 'Me', text: 'Can we ship annual pricing first?' },
-  { at: 19, who: 'Others', text: 'Yes, and keep monthly behind a flag until we see four weeks of data.' },
-  { at: 64, who: 'Me', text: "Who’s taking the data-residency question?" },
-  { at: 70, who: 'Others', text: "I’ll write it up by Friday." },
+  { at: 12, who: 'Me', text: 'Are we still on for Monday?' },
+  { at: 19, who: 'Others', text: 'Support needs one more day. Let’s launch on Tuesday.' },
+  { at: 26, who: 'Me', text: 'Tuesday works. Who has the pricing slide?' },
+  { at: 70, who: 'Others', text: 'Dev does. You’ll have it on Friday morning.' },
 ];
 const LENGTH = 96; // seconds
 const WIDTH = 480; // the replay's drawing units
@@ -72,7 +72,7 @@ export default function Meetings() {
   return (
     <div ref={demo.scope} className="demo meet-demo" data-demo="meetings" data-step="1">
       {demo.control}
-      <p className="tile-name">Pricing review</p>
+      <p className="tile-name">Launch review</p>
       <p className="tile-meta">Example · English · 01:36</p>
       <ol className="turns">
         {TURNS.map((turn, i) => (
@@ -112,7 +112,7 @@ export default function Meetings() {
       </div>
       <div className="meet-foot">
         <p className="hallmark-slot">
-          <Hallmark text="on this Mac · Parakeet · 10:43" />
+          <Hallmark text="on this Mac · Parakeet" />
         </p>
         <p className="finishing" aria-hidden="true">
           Halo is writing the transcript now.

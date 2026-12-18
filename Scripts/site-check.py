@@ -988,6 +988,33 @@ def check_tables(p: Page, scope, regions: bool, where: str) -> None:
                 fail(p.path, table["line"], "table region's aria-labelledby must name its caption")
 
 
+NEXT_LABEL = "Coming next"
+
+
+def check_next() -> None:
+    """Every feature site.ts says is not in a standard build carries its label on the features page, and
+    no shipped one does (redesign-website D20)."""
+    source, index = SRC / "site.ts", DIST / "index.html"
+    text = source.read_text(encoding="utf-8")
+    block = re.search(r"export const next = \{(.*?)\n\};", text, re.DOTALL)
+    flags = dict(re.findall(r"^\s*(\w+):\s*(true|false),", block.group(1), re.MULTILINE)) if block else {}
+    if not flags:
+        fail(source, 1, "no `next` list of the features a standard build does not have yet")
+        return
+    if not index.is_file():
+        return  # reported elsewhere
+    html = index.read_text(encoding="utf-8")
+    shown = re.findall(r'data-next="(\w+)"[^>]*>([^<]*)<', html)
+    for feature, label in shown:
+        if flags.get(feature) != "true":
+            fail(index, 1, f'"{feature}" is labelled but site.ts does not list it as coming')
+        if label.strip() != NEXT_LABEL:
+            fail(index, 1, f'"{feature}" is labelled "{label}", not "{NEXT_LABEL}"')
+    for feature, value in flags.items():
+        if value == "true" and feature not in {name for name, _ in shown}:
+            fail(index, 1, f'"{feature}" is not in a standard build yet and the page does not label it')
+
+
 def check_benchmarks() -> None:
     """Rules (a) to (h) of add-asr-benchmarks D12 over the built features and benchmarks pages."""
     index, bench, served = DIST / "index.html", DIST / BENCH_PAGE, DIST / "benchmarks" / "results.json"
@@ -1029,8 +1056,10 @@ def check_benchmarks() -> None:
     for phrase in BENCH_PHRASES:
         if phrase not in section:
             fail(index, 1, f'the Benchmarks section does not say "{phrase}"')
-    # (f) table semantics.
-    check_tables(features, lambda n: n["bench"], regions=False, where="the Benchmarks section")
+    # (f) table semantics. The tables, and the score after cleanup with the reason it is higher, are on
+    # How Halo is measured only (redesign-website D14).
+    if any("werCleaned" in pointer for pointer, _, _ in features.measured):
+        fail(index, 1, "the score after cleanup belongs on How Halo is measured, beside its explanation")
     check_tables(method, lambda n: True, regions=True, where="How Halo is measured")
     # (g) differences in words, never a bare signed number.
     for text, line, _ in method.texts:
@@ -1100,6 +1129,7 @@ def check_dist(site_url: str, availability: str, ground: dict) -> list[str]:
         if path.relative_to(DIST).as_posix() == "index.html":
             total_js = js
     check_csp(html_pages)
+    check_next()
     check_benchmarks()
     summaries.append(f"javascript total (features page, gzip -9): {total_js:,} B of {BUDGET_JS_GZIP:,} B")
     return summaries

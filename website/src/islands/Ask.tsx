@@ -1,78 +1,150 @@
-// Ask tile (redesign-website D10): a question is typed, the answer is written on the Mac in New
-// York with a numbered citation after each claim, and the cited passage opens below. Choosing a
-// citation swaps the passage. Ask changes nothing in the library, so nothing here edits.
+// Ask (redesign-website D21): one question across everything, drawn as the app's Quick Ask. The answer
+// is written in New York, with a numbered citation after each claim, and the source beside it opens at
+// the exact passage. Choosing a number, or a source's card, opens that one. The three sources are the
+// page's own story: the call, the note, and the sentence dictated in the hero. Nothing here edits.
 import { useState } from 'react';
 import { useDemo } from './lib/useDemo';
 import { Hallmark } from './lib/marks';
 import { Split } from './lib/Split';
 import { reveal, rise, stamp, type Timeline } from './lib/timeline';
 
-const QUESTION = 'What did we decide on pricing, and who owes the data-residency answer?';
+const QUESTION = 'What do I still need to do before the launch?';
 const CLAIMS = [
-  'Annual pricing ships first; monthly stays behind a flag until there are four weeks of data.',
-  'The other side of the call owes the data-residency answer, by Friday.',
+  'The launch moved to Tuesday, because support needed one more day.',
+  'Put the pricing slide first in the deck,',
+  'then make sure Maya gets it on Friday.',
 ];
-const SOURCES = [
-  { from: 'Pricing review · Others · 00:19', quote: 'Yes, and keep monthly behind a flag until we see four weeks of data.' },
-  { from: 'Pricing review · Others · 01:10', quote: "I’ll write it up by Friday." },
+interface Source {
+  kind: string;
+  title: string;
+  when: string;
+  /** Who said it and at what time, when the source is a call; then the words. The cited line is marked. */
+  lines: Array<{ who?: string; at?: string; text: string; cited?: boolean }>;
+}
+const SOURCES: Source[] = [
+  {
+    kind: 'Meeting',
+    title: 'Launch review',
+    when: 'Mon 2:02 PM',
+    lines: [
+      { who: 'Me', at: '00:12', text: 'Are we still on for Monday?' },
+      { who: 'Others', at: '00:19', text: 'Support needs one more day. Let’s launch on Tuesday.', cited: true },
+      { who: 'Me', at: '00:26', text: 'Tuesday works.' },
+    ],
+  },
+  {
+    kind: 'Note',
+    title: 'Launch plan',
+    when: 'Edited Mon 2:31 PM',
+    lines: [
+      { text: 'Ten percent on the first day, then everyone.' },
+      { text: 'The pricing slide goes first in the deck.', cited: true },
+      { text: 'Support gets the help page before we start.' },
+    ],
+  },
+  {
+    kind: 'Dictation',
+    title: 'Can you send Maya the deck…',
+    when: 'Mon 9:12 AM',
+    lines: [{ text: 'Can you send Maya the deck on Friday?', cited: true }],
+  },
 ];
-const TOKEN = 50; // ms between answer words
+const TOKEN = 45; // ms between answer words
 
 function build(t: Timeline) {
-  reveal(t, '.ask-question .w', 0, 100);
-  rise(t, '.evidence', 1600);
-  let at = 2000;
-  for (const i of [0, 1]) {
+  reveal(t, '.ask-question .w', 100, 70);
+  rise(t, '.evidence', 1100);
+  let at = 1500;
+  for (const i of [0, 1, 2]) {
     at = reveal(t, `.claim-${i} .w`, at, TOKEN) + TOKEN;
     stamp(t, `.cite-${i}`, at);
-    at += 80;
+    rise(t, `.card-${i}`, at);
+    at += 60;
   }
-  rise(t, '.source', at + 100);
-  stamp(t, '.hallmark', at + 260);
+  rise(t, '.passage', at + 120);
+  stamp(t, '.hallmark', at + 280);
 }
 
 export default function Ask() {
   const [source, setSource] = useState(0);
   const demo = useDemo({ name: 'Ask', build, onStep: () => setSource(0) });
+  const choose = (i: number) => demo.act(() => setSource(i));
   return (
     <div ref={demo.scope} className="demo ask-demo" data-demo="ask" data-step="1">
       {demo.control}
-      <p className="human ask-question">
-        <Split text={QUESTION} by="word" />
-      </p>
-      <p className="evidence">Looked in your meetings · 4 passages in 2 meetings</p>
-      <p className="machine answer">
-        {CLAIMS.map((claim, i) => (
-          <span key={i}>
-            <span className={`claim-${i}`}>
-              <Split text={claim} by="word" />
-            </span>{' '}
-            {demo.hydrated ? (
-              <button
-                className={`anchor cite cite-${i}`}
-                type="button"
-                aria-label={`Show source ${i + 1}`}
-                aria-pressed={i === source}
-                onClick={() => demo.act(() => setSource(i))}
-              >
-                {i + 1}
-              </button>
-            ) : (
-              <span className={`anchor cite cite-${i}`}>{i + 1}</span>
-            )}{' '}
-          </span>
-        ))}
-      </p>
-      <div className="source">
+      <div className="ask-thread">
+        <p className="ask-question">
+          <Split text={QUESTION} by="word" />
+        </p>
+        <p className="evidence">Looked in your meetings, notes and dictations · 3 passages in 3 items</p>
+        <p className="machine answer">
+          {CLAIMS.map((claim, i) => (
+            <span key={i}>
+              <span className={`claim-${i}`}>
+                <Split text={claim} by="word" />
+              </span>{' '}
+              {demo.hydrated ? (
+                <button
+                  className={`anchor cite cite-${i}`}
+                  type="button"
+                  aria-label={`Show source ${i + 1}`}
+                  aria-pressed={i === source}
+                  onClick={() => choose(i)}
+                >
+                  {i + 1}
+                </button>
+              ) : (
+                <span className={`anchor cite cite-${i}`}>{i + 1}</span>
+              )}{' '}
+            </span>
+          ))}
+        </p>
+        <ul className="ask-cards">
+          {SOURCES.map((s, i) => {
+            const face = (
+              <>
+                <span className="card-number">{i + 1}</span>
+                <span className="card-title">{s.title}</span>
+                <span className="card-when">{s.when}</span>
+              </>
+            );
+            return (
+              <li key={s.title} className={`card-${i}`}>
+                {demo.hydrated ? (
+                  <button type="button" className="ask-card" aria-pressed={i === source} onClick={() => choose(i)}>
+                    {face}
+                  </button>
+                ) : (
+                  <span className="ask-card">{face}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="hallmark-slot">
+          <Hallmark text="on this Mac · Qwen3.5-9B" />
+        </p>
+      </div>
+      <div className="passage">
         {SOURCES.map((s, i) => (
-          <p key={s.from} className="source-line" aria-hidden={i !== source}>
-            <span className="source-from">{s.from}</span> <span className="gold-wash">{s.quote}</span>
-          </p>
+          <div key={s.title} className="passage-face" aria-hidden={i !== source}>
+            <p className="tile-meta">{s.kind}</p>
+            <p className="tile-name">{s.title}</p>
+            <ul className="passage-lines">
+              {s.lines.map((line) => (
+                <li key={line.text}>
+                  {line.who && (
+                    <span className="who">
+                      {line.who} <span className="ts">{line.at}</span>
+                    </span>
+                  )}
+                  <span className={line.cited ? 'gold-wash' : undefined}>{line.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
       </div>
-      <p className="hallmark-slot">
-        <Hallmark text="on this Mac · Qwen3.5-9B · 16:20" />
-      </p>
     </div>
   );
 }

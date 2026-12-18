@@ -58,6 +58,19 @@ export const release = releases[channel];
 // A deploy builds without site-check, so a live channel without its address stops the build too.
 if (!release.href) throw new Error(`site.ts: the ${channel} channel has no address`);
 
+// Features the page shows before a standard build has them. While one is true, every place that shows it
+// says "Coming next" (components/Soon.astro). Set it to false when the feature ships: the label goes, and
+// Scripts/site-check.py fails if a label is missing or left behind. The sorted list of what works today,
+// what is built but switched off and what is planned is in redesign-website design.md D20.
+export const next = {
+  people: true, // People and companies: built, switched off in standard builds
+  graph: true, // Graph: built, switched off in standard builds
+  meaning: true, // search by meaning: planned
+  summaries: true, // meeting summaries and action items: planned
+  speakers: true, // telling speakers apart on a call: planned
+  tools: true, // an agent that edits and uses tools, with Undo: planned
+};
+
 export const requirement = 'Apple silicon, macOS 26 or later';
 
 // Each page's own description sentence; description() adds the availability sentence.

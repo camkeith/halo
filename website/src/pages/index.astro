@@ -1,9 +1,9 @@
 ---
-// The features page (redesign-website D2): one instrument, read from top to bottom. A dark stage
-// the visitor drives, the facts under it, how dictation works, what leaves the Mac, the path of a
-// voice, names, history, the library, the bar and notch, the measurements, the price, the questions
-// and the same one action again. Each demonstration is a React island hydrated about one viewport
-// before it scrolls in (add-website D31), whose server render is its end frame.
+// The features page (redesign-website D2): the hero the visitor drives, four facts, how dictation works,
+// the second brain, the small everyday things, names, what leaves the Mac, the path of a voice, the bar
+// and notch, the measurement, the price, the questions and the same one action again. Each demonstration
+// is a React island hydrated about one viewport before it scrolls in (add-website D31), whose server
+// render is its end frame.
 import Base from '../layouts/Base.astro';
 import Plate from '../components/Plate.astro';
 import Download from '../components/Download.astro';
@@ -12,22 +12,15 @@ import ProofStrip from '../components/ProofStrip.astro';
 import Leaves from '../components/Leaves.astro';
 import Pipeline from '../components/Pipeline.astro';
 import Names from '../components/Names.astro';
-import History from '../components/History.astro';
+import Brain from '../components/Brain.astro';
+import Everyday from '../components/Everyday.astro';
 import Benchmarks from '../components/Benchmarks.astro';
 import Price from '../components/Price.astro';
 import Faq from '../components/Faq.astro';
 import Closing from '../components/Closing.astro';
 import Hero from '../islands/Hero';
 import Dictation from '../islands/Dictation';
-import Meetings from '../islands/Meetings';
-import Notes from '../islands/Notes';
-import Ask from '../islands/Ask';
 import BarNotch from '../islands/BarNotch';
-import { Glyph } from '../islands/lib/marks';
-import { LiveMark } from '../islands/lib/live';
-// The app's own window, rendered by `make snapshots` with fixture data (redesign-website D10).
-import libraryLight from '../assets/app/library-light.webp?url';
-import libraryDark from '../assets/app/library-dark.webp?url';
 
 // Hydrate about one viewport early, so arming happens out of view (D31, K20).
 const early = { rootMargin: '100% 0px' };
@@ -37,7 +30,6 @@ const steps = [
   ['Let go', 'When you release the key, Halo types the text. With cleanup on, Halo removes fillers, repeated words and corrections you speak. Undo AI Edit in Dictations restores the original transcript.'],
   ['Lands', 'Count off three or more items and cleanup sets them out as a list. In a terminal the text is pasted and Return is never pressed. If there is no text field, Halo copies the text so you can paste it. With history on, Halo also saves it to Dictations.'],
 ];
-const planned = ['Meeting summaries and action items', 'Telling speakers apart on a call', 'Exporting meetings', 'People and graph views of your library'];
 ---
 <Base title="Halo · Dictation that stays on your Mac" page="index" stage>
   <main>
@@ -83,95 +75,20 @@ const planned = ['Meeting summaries and action items', 'Telling speakers apart o
       </div>
     </section>
 
+    <Brain />
+    <Everyday />
+    <Names />
     <Leaves />
     <Pipeline />
-    <Names />
-    <History />
-
-    <section id="library" class="band band-ground library" aria-labelledby="library-title">
-      <div class="frame">
-        <div class="section-head">
-          <h2 id="library-title">It remembers, so you can ask.</h2>
-          <p>Dictations, meetings and notes go into one encrypted library on your Mac. Search it, link it, and ask it questions.</p>
-        </div>
-        <figure class="app-window">
-          <picture>
-            <source media="screen and (prefers-color-scheme: dark)" srcset={libraryDark} />
-            <img src={libraryLight} width="2100" height="1120" loading="lazy" decoding="async" alt="Halo’s library window. The sidebar lists Home, Notes, Meetings and Dictations, with folders and tags below. A timeline of today shows a note, two dictations and a meeting in order." />
-          </picture>
-          <figcaption>The library in Halo, with example content.</figcaption>
-        </figure>
-        <div class="bento">
-          <section class="cell cell-meet" aria-labelledby="meet-title">
-            <div class="cell-copy">
-              <h3 id="meet-title">Meetings, with no bot on the call</h3>
-              <p>You start the recording. Halo keeps your microphone and the call as two separate tracks, shows captions live, and writes the transcript when you stop.</p>
-            </div>
-            <Plate class="cell-plate" caption="A call forms as live captions on two tracks, Me and Others; after it stops, the transcript is marked as made on this Mac and can be replayed from any turn.">
-              <Meetings client:visible={early} />
-            </Plate>
-          </section>
-          <section class="cell cell-notes" aria-labelledby="notes-title">
-            <div class="cell-copy">
-              <h3 id="notes-title">Notes that link both ways</h3>
-              <p>Plain Markdown with links, backlinks and version history. Import a folder of Markdown, and export it again whenever you like.</p>
-            </div>
-            <Plate class="cell-plate" caption="A link typed into a note settles and is listed under Outgoing links, above the note’s backlinks, and the version history opens earlier wording.">
-              <Notes client:visible={early} />
-            </Plate>
-          </section>
-          <section class="cell cell-ask" aria-labelledby="ask-title">
-            <div class="cell-copy">
-              <h3 id="ask-title">Answers that show their source</h3>
-              <p>Ask about anything in your library. A model on your Mac writes the answer and numbers each source, so you can read the passage and open the note, dictation or meeting it came from. Best with 16 GB of memory or more.</p>
-            </div>
-            <Plate class="cell-plate" caption="A question about a meeting is answered in two sentences, each with a numbered citation that opens the passage it came from.">
-              <Ask client:visible={early} />
-            </Plate>
-          </section>
-          <section class="cell cell-planned" aria-labelledby="planned-title">
-            <h3 id="planned-title">Planned, not here yet</h3>
-            <ul>{planned.map((item) => <li>{item}</li>)}</ul>
-          </section>
-        </div>
-      </div>
-    </section>
 
     <section class="band band-sunken bar-section" aria-labelledby="bar-title">
       <div class="frame">
         <div class="section-head">
           <h2 id="bar-title">Always within reach, never in your way.</h2>
-          <p>A small bar shows when Halo is listening, paused or writing, and leaves focus in the app you’re typing into. On a Mac with a notch, dictation can live around the notch instead. Choose a state below to see it.</p>
+          <p>A small bar shows when Halo is listening, paused or writing, and leaves focus in the app you’re typing into. On a Mac with a notch, dictation can live around the notch instead.</p>
         </div>
-        <Plate class="stage-plate" caption="The floating bar shows listening and writing and then a sentence in a draft, then the same kind of dictation plays around the notch instead, and the bar ends paused; a strip below shows each state at true size and can preview that state.">
+        <Plate class="stage-plate" caption="The floating bar shows listening and writing and then a sentence in a draft, then the same kind of dictation plays around the notch instead, and the bar ends paused.">
           <BarNotch client:visible={early} />
-          <ul class="strip strip-ssr" slot="after">
-            <li class="specimen">
-              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-ssr-warm" state="warm" /></span><span class="bar-label">Warming up</span></span>
-            </li>
-            <li class="specimen">
-              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-ssr-listen" state="listening" /></span><span class="bar-label">Listening</span> <span class="bar-timer">00:07</span><span class="bar-btn" aria-hidden="true"><Glyph name="pause" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
-              <span class="spec-caption">Live while you speak</span>
-            </li>
-            <li class="specimen">
-              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-ssr-pause" state="paused" badge /></span><span class="bar-label">Paused</span> <span class="bar-timer">00:41</span><span class="bar-btn" aria-hidden="true"><Glyph name="resume" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
-            </li>
-            <li class="specimen">
-              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-ssr-write" state="writing" streak /><i class="glyph-writing"></i></span><span class="bar-label">Writing</span></span>
-            </li>
-            <li class="specimen">
-              <span class="bar bar-meeting"><span class="rec-dot" aria-hidden="true"></span><span class="bar-label">Recording</span> <span class="bar-timer">18:42</span><span class="bar-btn" aria-hidden="true"><Glyph name="pause" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="stop" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="open" /></span></span>
-              <span class="spec-caption">While a meeting records</span>
-            </li>
-            <li class="specimen">
-              <span class="notice"><Glyph name="warn" /><span><span class="notice-title">Couldn’t type into Notes.</span> <span class="notice-line">Copied. Press ⌘V to paste.</span></span></span>
-              <span class="spec-caption">A notice, when Halo can’t type</span>
-            </li>
-            <li class="specimen">
-              <span class="island-spec lydite"><span class="wing-l" aria-hidden="true"><LiveMark id="lv-ssr-island" state="listening" /></span><span class="wing-r"><span class="vh">Listening</span><span class="bar-timer">00:07</span></span></span>
-              <span class="spec-caption">Around the notch</span>
-            </li>
-          </ul>
         </Plate>
       </div>
     </section>
