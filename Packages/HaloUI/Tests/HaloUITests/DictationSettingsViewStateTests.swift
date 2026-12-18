@@ -469,22 +469,31 @@ import Testing
     @Test func on() {
         let state = S(loginItem: .enabled)
         #expect(state.openAtLogin)
-        #expect(state.approvalLine == nil)
+        #expect(state.loginItemLine == nil)
         #expect(S.openAtLoginTitle == "Open Halo at login")
-        #expect(S.footer == "Your dictation keys work only while Halo is running.")
+        #expect(
+            S.footer
+                == "Halo starts without opening its window. It keeps running while your Mac sleeps, so your dictation "
+                + "keys work after it wakes. If you quit Halo, they stop until you open it again.")
     }
 
     @Test func off() {
         #expect(!S(loginItem: .notRegistered).openAtLogin)
         #expect(!S(loginItem: .notFound).openAtLogin)
-        #expect(S(loginItem: .notRegistered).approvalLine == nil)
+        #expect(S(loginItem: .notRegistered).loginItemLine == nil)
     }
 
     @Test func requiresApproval() {
         let state = S(loginItem: .requiresApproval)
         #expect(state.openAtLogin)
-        #expect(state.approvalLine == "macOS needs your approval in Login Items.")
+        #expect(state.loginItemLine == "macOS needs your approval in Login Items.")
         #expect(S.openLoginItemsTitle == "Open Login Items Settings")
+    }
+
+    @Test func aRefusedChangeSaysSo() {
+        let state = S(loginItem: .notRegistered, loginItemFailed: true)
+        #expect(!state.openAtLogin)
+        #expect(state.loginItemLine == "macOS couldn't change this setting. Try it in Login Items.")
     }
 
     @Test func generalNoticesRowsAndDefaults() {

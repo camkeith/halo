@@ -135,6 +135,17 @@ private struct ActionsRow: View {
                 Button(button.title) { actions.perform(button, asPrimary: false) }
                     .buttonStyle(HaloButtonStyle(.plain, size: .large))
             }
+            if state.currentStep == .complete {
+                // Pinned here, so it shows however many rows Complete has (add-startup-setting D2).
+                Toggle(
+                    GeneralSettingsViewState.openAtLoginTitle,
+                    isOn: Binding(get: { state.openAtLogin }, set: { actions.setOpenAtLogin($0) })
+                )
+                .toggleStyle(.checkbox)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .padding(.leading, HaloTokens.Spacing.lg)
+            }
             Spacer(minLength: HaloTokens.Spacing.md)
             if let primary = state.primaryButton, let title = state.primaryTitle {
                 if primary == .holdToTalk {

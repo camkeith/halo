@@ -317,6 +317,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
+        live.loginItemFailed = false
         if let meetings = sources.meetings { live.calendar = meetings.calendarAccess() }
         refreshSpeech()
         updateMeter()
@@ -411,7 +412,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         GeneralSettingsActions(
             setOpenAtLogin: { [weak self] on in
                 guard let self else { return }
-                sources.loginItem.set(on)
+                live.loginItemFailed = !sources.loginItem.set(on)
                 live.loginItem = sources.loginItem.status()
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
@@ -675,6 +676,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 @Observable final class SettingsLive {
     var environment = InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
+    var loginItemFailed = false
     var level = MicrophoneCapture.floor
     var selectedLanguageModel: ModelSpec.ID?
     /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
@@ -734,7 +736,8 @@ private struct GeneralHost: View {
     var body: some View {
         GeneralSettingsView(
             state: GeneralSettingsViewState(
-                loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden,
+                loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
+                menuBarIconHidden: StatusItemPlacement.current.hidden,
                 notices: Self.notices(settings), updates: updates?.settingsState),
             actions: actions)
     }

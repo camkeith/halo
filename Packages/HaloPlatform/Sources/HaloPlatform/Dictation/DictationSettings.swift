@@ -16,7 +16,6 @@ import Observation
         public static let microphone = "dictation.microphone"
         /// The chosen microphone's name as last seen, for the missing-device line (D6, D14).
         public static let microphoneName = "dictation.microphoneName"
-        public static let loginItemOffered = "general.loginItemOffered"
         /// A `SpeechEngineID` raw value, or absent for Automatic.
         public static let speechPin = "dictation.speechPin"
         /// `automatic`, `notch` or `floatingBar` (add-notch-island D15).
@@ -128,11 +127,6 @@ import Observation
         didSet { defaults.set(microphoneName, forKey: Key.microphoneName) }
     }
 
-    /// Onboarding has registered Halo to open at login once (D11 General).
-    public var loginItemOffered: Bool {
-        didSet { defaults.set(loginItemOffered, forKey: Key.loginItemOffered) }
-    }
-
     /// Where Halo draws capture: `automatic`, `notch` or `floatingBar`. Stored as a string so this package
     /// does not import HaloUI.
     public var showHaloIn: String {
@@ -220,7 +214,6 @@ import Observation
             case let uid?: .device(uid: uid)
             }
         microphoneName = defaults.string(forKey: Key.microphoneName)
-        loginItemOffered = defaults.object(forKey: Key.loginItemOffered) as? Bool ?? false
         speechPin = defaults.string(forKey: Key.speechPin).flatMap(SpeechEngineID.init(rawValue:))
         showHaloIn = defaults.string(forKey: Key.showHaloIn) ?? "automatic"
         showLatency = defaults.object(forKey: Key.showLatency) as? Bool ?? true

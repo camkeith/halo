@@ -1,81 +1,43 @@
-import Foundation
-import HaloPlatform
+import AppKit
 import HaloUI
 import Testing
 
 @testable import Halo
 
-/// Open at login (add-dictation design.md D11 "General pane"): registered once when onboarding first completes, an
-/// "off" choice that sticks across relaunches, and the approval line, with a fake service and a settings suite. No
-/// test registers the test host with `SMAppService`.
+/// Open at login (add-startup-setting): only the user's choice registers Halo, a refusal is reported, and a login
+/// launch starts without a window. The service is fake: no test registers the test host with `SMAppService`.
 @Suite @MainActor struct LoginItemTests {
     @MainActor final class FakeService {
         var status = GeneralSettingsViewState.LoginItem.notRegistered
-        var registers = 0
-        var unregisters = 0
+        var refuses = false
 
         var loginItem: LoginItem {
             LoginItem(
                 status: { self.status },
-                register: {
-                    self.registers += 1
-                    self.status = .enabled
-                },
-                unregister: {
-                    self.unregisters += 1
-                    self.status = .notRegistered
-                },
+                register: { try self.change(to: .enabled) },
+                unregister: { try self.change(to: .notRegistered) },
                 openSystemSettingsLoginItems: {})
         }
-    }
 
-    /// A settings store over its own suite; `relaunch` reads the same suite again, as a new process would.
-    final class Store {
-        let name = "io.github.camkeith.halo.tests.login.\(UUID().uuidString)"
-        lazy var defaults = UserDefaults(suiteName: name)!
-
-        @MainActor func relaunch() -> DictationSettings {
-            DictationSettings(defaults: defaults, globe: { .doNothing })
+        private func change(to status: GeneralSettingsViewState.LoginItem) throws {
+            if refuses { throw NSError(domain: "test", code: 1) }
+            self.status = status
         }
-
-        deinit { UserDefaults().removePersistentDomain(forName: name) }
     }
 
-    @Test func completingOnboardingRegistersOnce() {
-        let store = Store()
+    @Test func theToggleRegistersAndUnregisters() {
         let service = FakeService()
-        let settings = store.relaunch()
-        service.loginItem.offerOnce(settings)
-        #expect(service.registers == 1)
-        #expect(settings.loginItemOffered)
-        #expect(GeneralSettingsViewState(loginItem: service.loginItem.status()).openAtLogin)
-    }
-
-    @Test func aSecondCompletionOrARelaunchDoesNotRegisterAgain() {
-        let store = Store()
-        let service = FakeService()
-        service.loginItem.offerOnce(store.relaunch())
-        service.status = .notRegistered
-        let settings = store.relaunch()
-        service.loginItem.offerOnce(settings)
-        service.loginItem.offerOnce(settings)
-        #expect(service.registers == 1)
-    }
-
-    @Test func offSticksAcrossARelaunch() {
-        let store = Store()
-        let service = FakeService()
-        service.loginItem.offerOnce(store.relaunch())
-        service.loginItem.set(false)
-        #expect(service.unregisters == 1)
-        #expect(!GeneralSettingsViewState(loginItem: service.loginItem.status()).openAtLogin)
-
-        service.loginItem.offerOnce(store.relaunch())
-        #expect(service.registers == 1)
+        #expect(service.loginItem.set(true))
+        #expect(service.status == .enabled)
+        #expect(service.loginItem.set(false))
         #expect(service.status == .notRegistered)
+    }
 
-        service.loginItem.set(true)
-        #expect(service.registers == 2)
+    @Test func aRefusalIsReportedAndKeepsTheStatus() {
+        let service = FakeService()
+        service.refuses = true
+        #expect(!service.loginItem.set(true))
+        #expect(service.status == .notRegistered)
     }
 
     @Test func requiresApprovalShowsTheApprovalLine() {
@@ -83,6 +45,36 @@ import Testing
         service.status = .requiresApproval
         let state = GeneralSettingsViewState(loginItem: service.loginItem.status())
         #expect(state.openAtLogin)
-        #expect(state.approvalLine == "macOS needs your approval in Login Items.")
+        #expect(state.loginItemLine == "macOS needs your approval in Login Items.")
+    }
+
+    // MARK: Login launches
+
+    private func launchEvent(
+        id: Int = Int(kAEOpenApplication), reason: Int? = Int(keyAELaunchedAsLogInItem)
+    ) -> NSAppleEventDescriptor {
+        let event = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(id), targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        if let reason {
+            event.setParam(
+                NSAppleEventDescriptor(enumCode: OSType(reason)), forKeyword: AEKeyword(keyAEPropData))
+        }
+        return event
+    }
+
+    @Test func onlyALoginItemOpenEventIsALoginLaunch() {
+        #expect(LaunchRoute.openedAtLogin(launchEvent()))
+        #expect(!LaunchRoute.openedAtLogin(nil))
+        #expect(!LaunchRoute.openedAtLogin(launchEvent(reason: nil)))
+        #expect(!LaunchRoute.openedAtLogin(launchEvent(reason: Int(keyAELaunchedAsServiceItem))))
+        #expect(!LaunchRoute.openedAtLogin(launchEvent(id: Int(kAEReopenApplication))))
+    }
+
+    @Test func aLoginLaunchIsQuietUnlessHaloNeedsTheUser() {
+        #expect(!LaunchRoute.mainWindow.showsWindow(openedAtLogin: true, termsNeeded: false))
+        #expect(LaunchRoute.mainWindow.showsWindow(openedAtLogin: false, termsNeeded: false))
+        #expect(LaunchRoute.mainWindow.showsWindow(openedAtLogin: true, termsNeeded: true))
+        #expect(LaunchRoute.onboarding(.typing).showsWindow(openedAtLogin: true, termsNeeded: false))
     }
 }

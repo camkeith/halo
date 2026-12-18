@@ -142,6 +142,14 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
+        /// macOS refused the last login item change (add-startup-setting D4).
+        static func generalLoginRefusedWindow() -> NSWindow {
+            let window = SettingsFixtures.window(
+                dictation, general: GeneralSettingsViewState(loginItem: .notRegistered, loginItemFailed: true))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            return window
+        }
+
         /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
         /// The Meetings pane at its model rows, or with `atTop` at its first rows (detection and auto-stop).
         static func meetingsWindow(installed: Bool, atTop: Bool = false) -> NSWindow {

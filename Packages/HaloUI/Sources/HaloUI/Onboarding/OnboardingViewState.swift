@@ -501,6 +501,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var shortcuts: ShortcutsStepState?
     /// The sheet Complete's "Your shortcuts" block reads (add-onboarding-shortcuts D9).
     public var completionSheet: ShortcutSheet?
+    /// Complete's "Open Halo at login" checkbox (add-startup-setting D2).
+    public var openAtLogin: Bool
 
     public init(
         currentStep: OnboardingStep,
@@ -532,7 +534,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         guideLines: [String] = [],
         animateTurn: Bool = false,
         shortcuts: ShortcutsStepState? = nil,
-        completionSheet: ShortcutSheet? = nil
+        completionSheet: ShortcutSheet? = nil,
+        openAtLogin: Bool = false
     ) {
         self.currentStep = currentStep
         self.numberedSteps = numberedSteps
@@ -564,6 +567,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.animateTurn = animateTurn
         self.shortcuts = shortcuts
         self.completionSheet = completionSheet
+        self.openAtLogin = openAtLogin
     }
 
     // MARK: Step index
@@ -1252,6 +1256,7 @@ public struct OnboardingActions: Sendable {
     public var setLanguage: @MainActor @Sendable (String) -> Void
     /// The Microphone step's picker: a device UID, or nil for Automatic (add-dictation D12).
     public var setMicrophone: @MainActor @Sendable (String?) -> Void
+    public var setOpenAtLogin: @MainActor @Sendable (Bool) -> Void
     /// Welcome's Terms and Privacy Policy, both opened inside Halo.
     public var openTerms: @MainActor @Sendable () -> Void
     public var openPrivacy: @MainActor @Sendable () -> Void
@@ -1281,6 +1286,7 @@ public struct OnboardingActions: Sendable {
         toggleModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
+        setOpenAtLogin: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
         openPrivacy: @escaping @MainActor @Sendable () -> Void = {},
         level: (@MainActor @Sendable () -> Double)? = nil,
@@ -1306,6 +1312,7 @@ public struct OnboardingActions: Sendable {
         self.toggleModel = toggleModel
         self.setLanguage = setLanguage
         self.setMicrophone = setMicrophone
+        self.setOpenAtLogin = setOpenAtLogin
         self.openTerms = openTerms
         self.openPrivacy = openPrivacy
         self.shortcuts = shortcuts

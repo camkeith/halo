@@ -2297,6 +2297,19 @@ import Testing
         #expect(shown == 1)
     }
 
+    /// Complete's checkbox starts off and is only an answer once the user changes it (add-startup-setting D2).
+    @Test func openAtLoginIsTheUsersChoice() {
+        let harness = Harness(step: .complete)
+        defer { harness.cleanUp() }
+        #expect(!harness.model.state.openAtLogin)
+        #expect(harness.model.openAtLoginChoice == nil)
+        harness.model.actions.setOpenAtLogin(true)
+        #expect(harness.model.state.openAtLogin)
+        #expect(harness.model.openAtLoginChoice == true)
+        harness.model.actions.setOpenAtLogin(false)
+        #expect(harness.model.openAtLoginChoice == nil)
+    }
+
     // MARK: Starting key (add-onboarding-shortcuts D20)
 
     @Test func globeActingStartsOnControlAndOption() {

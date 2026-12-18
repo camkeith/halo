@@ -30,7 +30,6 @@ struct DictationSettingsTests {
         #expect(settings.keySpace)
         #expect(settings.microphone == .automatic)
         #expect(settings.microphoneName == nil)
-        #expect(!settings.loginItemOffered)
         #expect(settings.speechPin == nil)
         #expect(settings.showHaloIn == "automatic")
         #expect(settings.showLatency)
@@ -123,7 +122,6 @@ struct DictationSettingsTests {
         first.keySpace = false
         first.microphone = .device(uid: "USB-1")
         first.microphoneName = "Desk Mic"
-        first.loginItemOffered = true
         let second = settings()
         #expect(second.language == .de)
         #expect(second.hasStoredLanguage)
@@ -133,7 +131,6 @@ struct DictationSettingsTests {
         #expect(!second.keySpace)
         #expect(second.microphone == .device(uid: "USB-1"))
         #expect(second.microphoneName == "Desk Mic")
-        #expect(second.loginItemOffered)
         second.microphone = .automatic
         #expect(settings().microphone == .automatic)
         #expect(suite.defaults.string(forKey: DictationSettings.Key.microphone) == "automatic")

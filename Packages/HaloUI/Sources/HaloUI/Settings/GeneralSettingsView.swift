@@ -70,15 +70,19 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     }
 
     public var loginItem: LoginItem
+    /// macOS refused the last change to the login item (add-startup-setting D4).
+    public var loginItemFailed: Bool
     /// Halo's menu bar icon is parked behind the camera housing (improve-notch-island D7).
     public var menuBarIconHidden: Bool
     public var notices: Notices
     public var updates: Updates?
 
     public init(
-        loginItem: LoginItem, menuBarIconHidden: Bool = false, notices: Notices = Notices(), updates: Updates? = nil
+        loginItem: LoginItem, loginItemFailed: Bool = false, menuBarIconHidden: Bool = false,
+        notices: Notices = Notices(), updates: Updates? = nil
     ) {
         self.loginItem = loginItem
+        self.loginItemFailed = loginItemFailed
         self.menuBarIconHidden = menuBarIconHidden
         self.notices = notices
         self.updates = updates
@@ -94,7 +98,9 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public static let noticesFooter = "Notices about a dictation you just made always show."
 
     public static let openAtLoginTitle = "Open Halo at login"
-    public static let footer = "Your dictation keys work only while Halo is running."
+    public static let footer =
+        "Halo starts without opening its window. It keeps running while your Mac sleeps, so your dictation keys work "
+        + "after it wakes. If you quit Halo, they stop until you open it again."
     public static let openLoginItemsTitle = "Open Login Items Settings"
     public static let appearanceTitle = "Appearance"
     public static let appearanceLine = "Halo follows the system appearance."
@@ -110,9 +116,10 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     /// The toggle reads on while Halo is registered, approved or waiting for approval.
     public var openAtLogin: Bool { loginItem == .enabled || loginItem == .requiresApproval }
 
-    /// The approval line, shown while macOS waits for the user in Login Items.
-    public var approvalLine: String? {
-        loginItem == .requiresApproval ? "macOS needs your approval in Login Items." : nil
+    /// The line under the toggle: macOS refused the change, or waits for the user in Login Items.
+    public var loginItemLine: String? {
+        if loginItemFailed { return "macOS couldn't change this setting. Try it in Login Items." }
+        return loginItem == .requiresApproval ? "macOS needs your approval in Login Items." : nil
     }
 }
 
@@ -174,7 +181,7 @@ public struct GeneralSettingsView: View {
         SettingsPane {
             Section {
                 Toggle(S.openAtLoginTitle, isOn: binding(state.openAtLogin, actions.setOpenAtLogin))
-                if let line = state.approvalLine {
+                if let line = state.loginItemLine {
                     SettingsActionLine(text: line, title: S.openLoginItemsTitle, action: actions.openLoginItems)
                 }
             } footer: {

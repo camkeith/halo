@@ -568,6 +568,7 @@
             ("diagnostics-copied", { F.diagnosticsWindow(F.diagnosticsCopied) }),
             ("diagnostics-hidden-icon", { F.tallDiagnosticsWindow(F.diagnosticsHiddenIcon) }),
             ("settings-general", { S.generalWindow() }),
+            ("settings-general-login-refused", { S.generalLoginRefusedWindow() }),
             ("settings-general-updates", { S.generalUpdatesWindow(offline: false) }),
             ("settings-general-updates-offline", { S.generalUpdatesWindow(offline: true) }),
             ("settings-general-notices", { S.generalNoticesWindow() }),

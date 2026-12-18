@@ -60,6 +60,8 @@ struct OnboardingInputs: Equatable {
     var sheet: ShortcutSheet?
     /// The Shortcuts step's live values; nil off the step.
     var shortcuts: ShortcutsInputs?
+    /// Complete's "Open Halo at login" checkbox (add-startup-setting D2).
+    var openAtLogin = false
 
     var dictationKeyBlockedByVoiceOver: Bool { voiceOver && dictationKey == .controlOption }
 }
@@ -121,7 +123,8 @@ extension OnboardingModel {
             guideLines: guideLines(inputs),
             animateTurn: inputs.animateTurn,
             shortcuts: shortcutsState(inputs),
-            completionSheet: inputs.sheet
+            completionSheet: inputs.sheet,
+            openAtLogin: inputs.openAtLogin
         )
     }
 

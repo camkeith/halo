@@ -350,9 +350,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             // Onboarding replaces the main window until it is complete, at the saved step (D12).
-            switch producers.launch.route {
+            let route = producers.launch.route
+            let showsWindow = route.showsWindow(
+                openedAtLogin: LaunchRoute.openedAtLogin(NSAppleEventManager.shared().currentAppleEvent),
+                termsNeeded: TermsAssent(defaults: .standard).needsAcceptance)
+            switch route {
             case .mainWindow:
-                showMainWindow()
+                // Opened at login: the Dock icon, the menu bar item and the dictation keys are enough (D3).
+                if showsWindow { showMainWindow() } else { HaloLog.app.notice("launch at login window=0") }
             case .onboarding:
                 let onboarding = makeOnboarding(
                     monitor: monitor, installs: installs, speech: speech, selfTests: selfTests, dictation: wiring)
@@ -1608,7 +1613,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { hub.client() }, installs: installs,
             selfTests: selfTests, transcriber: .live(speech), dictation: .live(dictation),
-            practiceNote: PracticeNote(), choice: downloadChoice)
+            practiceNote: PracticeNote(), choice: downloadChoice,
+            openAtLogin: GeneralSettingsViewState(loginItem: LoginItem.live.status()).openAtLogin)
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }
@@ -1621,8 +1627,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishOnboarding() {
-        // Open at login is on by default: registered once, the first time onboarding completes (add-dictation D11).
-        if let dictation { LoginItem.live.offerOnce(dictation.settings) }
+        // Only a changed checkbox on Complete touches the login item (add-startup-setting D2).
+        if let choice = onboardingModel?.openAtLoginChoice { LoginItem.live.set(choice) }
         onboardingWindowController?.close()
         onboardingWindowController = nil
         onboardingModel = nil
