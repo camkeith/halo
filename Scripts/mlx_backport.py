@@ -74,8 +74,9 @@ def check_sources(packages, pins, manifest, *, must_be_patched):
 def compiler_evidence(derived, configuration, core, manifest, action, toolchain):
     variant = "Objects-normal-tsan" if action == "test-tsan" else "Objects-normal"
     intermediates = derived / "Build/Intermediates.noindex"
-    if action == "release-lane-archive":
-        intermediates /= "ArchiveIntermediates/Distribution/IntermediateBuildFilesPath"
+    archives = {"release-lane-archive": "Distribution", "store-archive": "HaloAppStore"}
+    if action in archives:
+        intermediates = intermediates / "ArchiveIntermediates" / archives[action] / "IntermediateBuildFilesPath"
     # Xcode 27 names SwiftPM Clang target build directories with a -t suffix.
     target = "Cmlx-t.build" if re.match(r"^Xcode 27(?:[.\s]|$)", toolchain) else "Cmlx.build"
     objects = (intermediates / "mlx-swift.build" / configuration

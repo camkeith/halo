@@ -1094,6 +1094,19 @@ import Testing
         }
     }
 
+    /// The store edition cannot confirm a paste, so it says where the words are (add-macos-testflight D3).
+    @Test func theStoreEditionSaysWhereAnUnconfirmedPasteIs() throws {
+        let kept = try #require(
+            NoticeMapping.notice(for: .inserted(.unverified), context: .init(saved: true), isAppStore: true))
+        #expect(kept.title == "Paste sent.")
+        #expect(kept.detail == "Not there? Press \u{2318}V, or see Dictations.")
+        #expect(kept.role == .info && kept.action == nil && kept.life == 4)
+        let copied = try #require(NoticeMapping.notice(for: .inserted(.unverified), isAppStore: true))
+        #expect(copied.detail == "Not there? Press \u{2318}V.")
+        #expect(NoticeMapping.notice(for: .inserted(.verified), isAppStore: true) == nil)
+        #expect(NoticeMapping.notice(for: .inserted(.unverified), isAppStore: false) == nil)
+    }
+
     @Test func figmaNotAllowedGivesD5InFull() throws {
         let notice = try #require(
             NoticeMapping.notice(for: .failed(.copiedInstead(.appNotAllowed, appName: "Figma"))))

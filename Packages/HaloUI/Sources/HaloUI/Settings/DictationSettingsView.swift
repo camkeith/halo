@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// The Settings window's Dictation pane (add-dictation design.md D11, D14, add-notch-island Show Halo in): Status first and only when something
@@ -72,9 +73,11 @@ public struct DictationSettingsView: View {
                 Text(S.learnTitle)
                 Text(S.learnFootnote)
             }
-            Toggle(isOn: binding(state.screenNames, actions.setScreenNames)) {
-                Text(S.screenNamesTitle)
-                Text(S.screenNamesFootnote)
+            if !HaloEdition.isAppStore {
+                Toggle(isOn: binding(state.screenNames, actions.setScreenNames)) {
+                    Text(S.screenNamesTitle)
+                    Text(S.screenNamesFootnote)
+                }
             }
         }
     }

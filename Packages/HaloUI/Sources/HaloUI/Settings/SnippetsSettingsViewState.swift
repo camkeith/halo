@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// What the Settings window's Snippets pane shows (add-personalization D14, D16), as values with every string the
 /// pane reads. The App maps the library's snippets into it with their `SnippetFold.key` search keys; the edit sheet
@@ -68,7 +69,9 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
         self.locked = locked
     }
 
-    public static let headerLine = "Say a phrase, and Halo types the text you saved."
+    public static let headerLine =
+        HaloEdition.isAppStore
+        ? "Say a phrase, and Halo writes the text you saved." : "Say a phrase, and Halo types the text you saved."
     public static let searchPrompt = "Search"
     public static let addTitle = "Add Snippet"
     public static let importTitle = "Import…"

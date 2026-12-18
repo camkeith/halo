@@ -1,3 +1,5 @@
+import AppKit
+import Carbon
 import CoreGraphics
 import Foundation
 import HaloCore
@@ -94,6 +96,9 @@ public final class TextInserter {
     private let pasteKey: @MainActor () -> CGKeyCode?
     private let inputMode: @MainActor () -> Bool
     private let osVersion: OperatingSystemVersion
+    /// The store edition's last check before Command-V, nil in the direct edition (add-macos-testflight D3). Set, it
+    /// also means that no field can be read back, so a paste leaves the words on the clipboard.
+    private let pasteGate: (@MainActor (pid_t) -> Bool)?
     /// Halo's own windows, which take the words on the main actor (`OwnWindowText`).
     public let ownWindow: OwnWindowText
 
@@ -114,6 +119,7 @@ public final class TextInserter {
         pasteKey: @escaping @MainActor () -> CGKeyCode?,
         inputMode: @escaping @MainActor () -> Bool,
         osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        pasteGate: (@MainActor (pid_t) -> Bool)? = nil,
         ownWindow: OwnWindowText = .live
     ) {
         self.accessibility = accessibility
@@ -126,6 +132,7 @@ public final class TextInserter {
         self.pasteKey = pasteKey
         self.inputMode = inputMode
         self.osVersion = osVersion
+        self.pasteGate = pasteGate
         self.ownWindow = ownWindow
     }
 
@@ -134,6 +141,17 @@ public final class TextInserter {
         sourceBundleID: String, accessibility: any AccessibilityClient, ownWindow: OwnWindowText = .live
     ) -> TextInserter {
         let resolver = PasteKeyResolver()
+        #if HALO_APP_STORE
+            // Without a key that types "v" the words stay on the clipboard: this edition never types text.
+            let inputMode: @MainActor () -> Bool = { true }
+            let pasteGate: (@MainActor (pid_t) -> Bool)? = { pid in
+                !IsSecureEventInputEnabled() && ControlPermission.processTrusted()
+                    && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            }
+        #else
+            let inputMode: @MainActor () -> Bool = InputSourceState.isInputMode
+            let pasteGate: (@MainActor (pid_t) -> Bool)? = nil
+        #endif
         return TextInserter(
             accessibility: accessibility,
             pasteboard: PasteboardWriter(sourceBundleID: sourceBundleID),
@@ -143,7 +161,8 @@ public final class TextInserter {
             scope: ControlPermission.liveScope,
             trusted: ControlPermission.trusted(forBundleID:),
             pasteKey: { resolver.current() },
-            inputMode: InputSourceState.isInputMode,
+            inputMode: inputMode,
+            pasteGate: pasteGate,
             ownWindow: ownWindow)
     }
 
@@ -298,6 +317,11 @@ public final class TextInserter {
             }
             return (verified, nil)
         case .paste(let keyCode):
+            if let pasteGate {
+                let pasted = await pasteKeepingCopy(
+                    text, keyCode: keyCode, target: target, gate: pasteGate, proceed: proceed)
+                return (pasted, nil)
+            }
             let terminal = target.appClass == .terminal
             let shaped = terminal ? TerminalText.shape(text) : text
             let allowed = mayReadClipboard
@@ -354,6 +378,31 @@ public final class TextInserter {
             }
         }
         return (result, nil)
+    }
+
+    /// Copies the words, then sends one Command-V if `gate` still allows it (add-macos-testflight D3). Nothing confirms
+    /// the paste, so the words stay on the clipboard whatever happens. A closed gate (secure input, no permission, or
+    /// another app in front) ends as a copy.
+    private func pasteKeepingCopy(
+        _ text: String, keyCode: CGKeyCode, target: InsertionTarget, gate: @MainActor (pid_t) -> Bool,
+        proceed: @escaping @Sendable () -> Bool
+    ) async -> InsertionResult {
+        var result = InsertionResult(
+            route: .clipboardOnly(.typingOff), appClass: target.appClass, outcome: .cancelled)
+        _ = await poster.waitForModifierRelease(proceed: proceed)
+        guard proceed() else { return result }
+        let shaped = target.appClass == .terminal ? TerminalText.shape(text) : text
+        copyInstead(shaped, reason: .typingOff, appName: target.app.name, snapshot: nil, &result)
+        guard result.restore == .kept, gate(target.app.pid) else { return result }
+        result.route = .paste(keyCode: keyCode)
+        guard await poster.postPaste(keyCode: keyCode, to: target.app.pid, proceed: proceed) else {
+            result.outcome = .cancelled
+            return result
+        }
+        result.dispatchedAt = clock.now
+        result.verify = .unverified
+        result.outcome = .inserted(.unverified)
+        return result
     }
 
     /// Halo's own window: the focused text view takes the words on the main actor, a password field refuses them, and

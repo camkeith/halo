@@ -127,6 +127,14 @@ struct DiagnosticsInputs: Equatable {
 
     private var typingRow: Row {
         let list = report.regime.typingListName
+        if HaloEdition.isAppStore {
+            let allowed = report.scope == .full
+            return Row(
+                id: "typing", name: "Pasting into apps", status: allowed ? .ready : .info,
+                words: "\(allowed ? "Allowed" : "Clipboard only") · \(list)",
+                consequence: allowed ? nil : "Halo copies your words; you press ⌘V.",
+                fix: allowed ? nil : settingsFix(.typing))
+        }
         let words =
             switch report.scope {
             case .full: "Every app"
@@ -192,13 +200,15 @@ struct DiagnosticsInputs: Equatable {
             case .changeInputSource: "Change Input Source"
             case .emojiAndSymbols: "Show Emoji & Symbols"
             case .startDictation: "Start Dictation"
-            case .systemDefault: "System default"
+            case .systemDefault: HaloEdition.isAppStore ? "Not checked" : "System default"
             }
         guard key == .fn else {
             return Row(id: "globe", name: "Globe key", status: .ready, words: "\(words) · Not used by Halo")
         }
-        guard report.globe != .doNothing else {
-            return Row(id: "globe", name: "Globe key", status: .ready, words: words)
+        // The store edition does not read this setting (add-macos-testflight D10), so it has nothing to warn about.
+        guard report.globe != .doNothing, !HaloEdition.isAppStore else {
+            return Row(
+                id: "globe", name: "Globe key", status: report.globe == .doNothing ? .ready : .info, words: words)
         }
         let action = report.globe == .systemDefault ? "its default action" : words
         return Row(
@@ -215,9 +225,12 @@ struct DiagnosticsInputs: Equatable {
         // hotkeys. Only the focused password field is refused (add-dictation D13).
         let holder = report.secureInputApp ?? "An app"
         let holding = key.map { "Holding \($0.displayName) still works; " } ?? ""
+        let effect =
+            HaloEdition.isAppStore
+            ? "Halo copies your words and doesn't paste until it's off." : "Halo won't type into password fields."
         return Row(
             id: "secureInput", name: "Secure input", status: .attention, words: "On",
-            consequence: "\(holder) has secure input on. \(holding)Halo won't type into password fields.")
+            consequence: "\(holder) has secure input on. \(holding)\(effect)")
     }
 
     private func modelRow(_ spec: ModelSpec) -> Row {

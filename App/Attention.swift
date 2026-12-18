@@ -15,9 +15,10 @@ func needsAttention(
     listener: ListenerState = .off, failedChecks: Set<ModelSpec.ID> = []
 ) -> Bool {
     if report.microphone != .granted { return true }
-    if report.scope == .notGranted && !skipped.contains(.typing) { return true }
+    // In the store edition pasting is optional, and Input Monitoring is always its own step.
+    if !HaloEdition.isAppStore && report.scope == .notGranted && !skipped.contains(.typing) { return true }
     // The hotkey step is in the flow on 27.3, and before 27.3 only when typing is not fully granted (D4).
-    let hotkeyNeeded = report.regime == .protectionOverride || report.scope != .full
+    let hotkeyNeeded = HaloEdition.isAppStore || report.regime == .protectionOverride || report.scope != .full
     if hotkeyNeeded && !report.hotkeyReady && !skipped.contains(.hotkey) { return true }
     // macOS refused the tap while the permission reads granted: the dictation key does nothing (QA DIAG-8).
     if report.hotkeyReady && listener == .failed && !skipped.contains(.hotkey) { return true }

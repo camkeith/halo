@@ -581,6 +581,7 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
     def test_xcode_27_uses_its_own_target_evidence(self):
         xcode27 = dict(self.env, FAKE_XCODE_VERSION="Xcode 27.2\nBuild version 27B52")
         for action, configuration, setting in (("build", "Debug", "DERIVED"),
+                                                ("store-build", "AppStoreDebug", "DERIVED"),
                                                 ("release-lane-build", "Debug", "DERIVED"),
                                                 ("release-lane-archive", "Distribution", "LANE_DERIVED")):
             with self.subTest(action=action):

@@ -3178,23 +3178,28 @@ public actor LocalStore {
     }
 
     private static func fileVaultState() -> String {
-        let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/fdesetup")
-        process.arguments = ["status"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = Pipe()
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            let text = String(decoding: data, as: UTF8.self)
-            if text.contains("FileVault is On") { return "on" }
-            if text.contains("FileVault is Off") { return "off" }
+        #if HALO_APP_STORE
+            // App Sandbox blocks fdesetup; the answer only feeds a log line (add-macos-testflight D4).
             return "unknown"
-        } catch {
-            return "unknown"
-        }
+        #else
+            let process = Process()
+            process.executableURL = URL(filePath: "/usr/bin/fdesetup")
+            process.arguments = ["status"]
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = Pipe()
+            do {
+                try process.run()
+                process.waitUntilExit()
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                let text = String(decoding: data, as: UTF8.self)
+                if text.contains("FileVault is On") { return "on" }
+                if text.contains("FileVault is Off") { return "off" }
+                return "unknown"
+            } catch {
+                return "unknown"
+            }
+        #endif
     }
 }
 

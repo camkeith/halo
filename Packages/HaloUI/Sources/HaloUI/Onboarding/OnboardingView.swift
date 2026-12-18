@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// The onboarding window's content (design.md D9): the plate in the leading `plateWidth`, and a column that owns
@@ -172,6 +173,8 @@ private struct ActionsRow: View {
 /// Welcome's agreement line, in body style and ink, directly above the actions row (update-legal-terms OD-15).
 /// Both document names are links that open inside Halo.
 public enum WelcomeLegalCopy {
+    /// The store edition asks for no agreement: its Terms are only a link (add-macos-testflight D5).
+    public static let linksOnly = "Terms of Service · Privacy Policy"
     public static let full =
         "By clicking Get Started or Download Later, you agree to the Terms of Service, which include binding individual arbitration and a waiver of class actions and jury trials (you can opt out within 30 days), and you acknowledge the Privacy Policy."
 }
@@ -181,7 +184,7 @@ private struct WelcomeLegalLine: View {
     let openPrivacy: @MainActor () -> Void
 
     var body: some View {
-        Text(LegalAssentText.attributed(WelcomeLegalCopy.full))
+        Text(LegalAssentText.attributed(HaloEdition.isAppStore ? WelcomeLegalCopy.linksOnly : WelcomeLegalCopy.full))
             .haloTextStyle(HaloTokens.Typography.body)
             .foregroundStyle(HaloTokens.Color.ink.color)
             .tint(HaloTokens.Color.ink.color)
