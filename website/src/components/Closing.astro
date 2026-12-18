@@ -1,0 +1,27 @@
+---
+// The closing call to action (redesign-website D13): the hero's words and the hero's button. The
+// band below it is the ribbon at rest, as milled lines, clear of the words at every width; it is
+// neutral, because nothing is listening.
+import Download from './Download.astro';
+
+const STEP = 42;
+const lines = Array.from({ length: 11 }, (_, j) => {
+  const v = (j / 10) * 2 - 1;
+  const at = (x: number) => {
+    const u = x / 210 + 0.2;
+    return 120 - 26 * Math.sin(u * 0.5 + 0.9) - v * 84 * Math.cos(u - 0.4 * Math.sin(2 * u));
+  };
+  // Quadratic curves through the samples' midpoints, so the lines bend instead of turning corners.
+  let d = `M-30 ${at(-30).toFixed(1)}`;
+  for (let x = 0; x <= 1480; x += STEP)
+    d += `Q${x} ${at(x).toFixed(1)} ${x + STEP / 2} ${((at(x) + at(x + STEP)) / 2).toFixed(1)}`;
+  return d;
+}).join('');
+---
+<section class="closing lydite" aria-labelledby="closing-title">
+  <div class="frame closing-row">
+    <h2 id="closing-title">Hold a key. Say it. Keep it.</h2>
+    <div><Download details badge /></div>
+  </div>
+  <svg class="milled" viewBox="0 0 1440 240" preserveAspectRatio="none" aria-hidden="true"><path d={lines} /></svg>
+</section>

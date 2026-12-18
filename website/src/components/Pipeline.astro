@@ -1,0 +1,84 @@
+---
+// "Where your voice goes" (redesign-website D7): one line from the microphone to the cursor, inside
+// one boundary. The ribbon of a voice settles into words, loses its fillers and stops at a cursor; it is drawn
+// as the section scrolls in (CSS only) and stands complete wherever that is not supported. Gold is
+// the microphone's stretch (listening) and nothing else.
+const W = 1200;
+const MID = 70;
+// Station columns are W / 5 = 240 units wide: speech, its settling into words, words, cleanup, text.
+const MIC = 240;
+const WORDS = 490;
+
+// The voice is the mark's own twisted, milled ribbon, seen from the side (DESIGN.md: Halo never draws
+// a waveform). It turns over at each entry of TURNS and is already open where it enters the frame, so
+// the gold ends exactly where a face ends; past the microphone it narrows to the line the words stand on.
+const TURNS = [-90, 78, MIC, 398, WORDS];
+const half = (x: number) => (x < MIC ? 38 + 5 * Math.sin(x / 29) : 40 * (1 - (x - MIC) / (WORDS - MIC)) ** 0.9);
+const middle = (x: number) => MID - (x < MIC ? 5 * Math.sin(x / 34) * Math.sin((Math.PI * x) / MIC) : 0);
+const faces = TURNS.slice(1).map((to, i) => {
+  const from = TURNS[i];
+  const start = Math.max(from, 0);
+  // One milled lane of the face at v, from -1 (one edge) to 1 (the other).
+  const lane = (v: number) =>
+    Array.from({ length: 21 }, (_, k) => {
+      const x = start + ((to - start) * k) / 20;
+      const u = ((x - from) / (to - from) - 0.5) * Math.PI;
+      return `${x.toFixed(1)} ${(middle(x) - v * half(x) * Math.cos(u - 0.4 * Math.sin(2 * u))).toFixed(1)}`;
+    });
+  return {
+    live: to <= MIC,
+    fill: `face-${i}`,
+    face: `M${lane(1).join('L')}L${lane(-1).reverse().join('L')}Z`,
+    milled: [-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75].map((v) => `M${lane(v).join('L')}`).join(''),
+  };
+});
+// Words are raised blocks; in the cleanup column two fillers are cut and drawn dashed.
+const words = [[34], [58], [28], [46], [22, 1], [50], [30, 1], [44]];
+let x = WORDS;
+let kept = '';
+let cut = '';
+for (const [w, filler] of words) {
+  if (filler) cut += `M${x} ${MID}V44H${x + w}V${MID}`;
+  else kept += `H${x}V36H${x + w}V${MID}`;
+  x += w + 18;
+}
+const stations = [
+  ['Microphone', 'while you hold the key', 'Halo listens only while you dictate, record a meeting or check your microphone level.'],
+  ['Speech to text', 'Neural Engine', 'A speech model on your Mac turns sound into words.'],
+  ['Your spellings', 'your dictionary', 'Names and terms you saved are written your way.'],
+  ['Cleanup', 'CPU', 'Fillers, repeated words and corrections you speak come out. Halo checks every answer and uses its own rules when words look added, lost or changed.'],
+  ['Your cursor', 'the app you were in', 'The text lands in one piece, with a record of it in your encrypted library.'],
+];
+---
+<section class="band pipeline lydite" aria-labelledby="pipeline-title">
+  <div class="frame">
+    <div class="section-head">
+      <h2 id="pipeline-title">Where your voice goes.</h2>
+      <p>From the microphone to your cursor, without leaving your Mac.</p>
+    </div>
+    <div class="circuit">
+      <p class="circuit-label">This Mac</p>
+      <svg class="signal" viewBox={`0 0 ${W} 120`} preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          {faces.map((f) => (
+            <linearGradient id={f.fill} class={f.fill}><stop offset="0" /><stop offset="0.5" /><stop offset="1" /></linearGradient>
+          ))}
+        </defs>
+        {[true, false].map((live) => (
+          <g class={live ? 'signal-live' : 'signal-line'}>
+            {faces.filter((f) => f.live === live).map((f) => (
+              <><path class="face" fill={`url(#${f.fill})`} d={f.face} /><path class="milled-line" d={f.milled} /></>
+            ))}
+            {!live && <><path class="words" d={`M${WORDS} ${MID}${kept}H1080V28M1080 ${MID}V112`} /><path class="signal-cut" d={cut} /></>}
+          </g>
+        ))}
+      </svg>
+      <ol class="stations">
+        {stations.map(([name, where, what]) => (
+          <li><h3>{name}</h3> <p class="where">{where}</p> <p>{what}</p></li>
+        ))}
+      </ol>
+    </div>
+    <p class="circuit-out"><span aria-hidden="true"></span>Network: not used for dictation</p>
+  </div>
+</section>
