@@ -12,11 +12,11 @@ The two notch views now add one `.inVisibleRect` area in `init`, which is simple
 
 The other users stay as they are: `CalendarTimeGridView`, `GraphCanvasView`, `AskWash`, `SpeedControl`, `TranscriptPlayerView` and `WaveformView` add their area on the call, which comes before the first entry. `FloatingBarController` adds its area itself and corrects a stale rect on the same call (probed: a resized view is right on entry). `LedgerSelection` already adds its area once.
 
-### D2. The inactive window's toolbar band is the system's
+### D2. The toolbar band in a window that is not key is the system's
 
-On macOS 27.3 an inactive window with a unified toolbar draws a lighter toolbar region and a hairline below it. A plain SwiftUI `NavigationSplitView` window does the same. The same window has neither while it is key. `MainWindowChromeTests` captured windows that were not key.
+On macOS 27.3 a window with a unified toolbar that is not key draws a lighter toolbar region and a hairline below it. A plain SwiftUI `NavigationSplitView` window does the same. The same window has neither while it is key: 84 of 84 captures of Halo's window while key had no band, and 14 of 14 while another window was key had it. Being main is not enough: while a panel holds the keyboard, the window keeps its colored traffic lights and shows the band (3 of 3). `MainWindowChromeTests` captured windows that were not key.
 
-| Tried in the inactive probe window | Band | Hairline |
+| Tried in a probe window that was not key | Band | Hairline |
 |---|---|---|
 | `.scrollEdgeEffectStyle(.soft)`, `.scrollEdgeEffectHidden`, `List`, an `NSScrollView`, `titlebarSeparatorStyle = .none` | stays | stays |
 | `ground` painted under the toolbar | covered | stays |
@@ -24,7 +24,7 @@ On macOS 27.3 an inactive window with a unified toolbar draws a lighter toolbar 
 
 Home, Dictations' list and the library's List passed only because the Lens bar paints opaque `ground` up through the toolbar.
 
-Halo keeps the system's look. DESIGN.md takes macOS 27's chrome as it comes, and fix-main-window-chrome D2 rules out window-level overrides. On macOS 27 the test captures the key window, as `make snapshots` already requires; on macOS 26 it still captures an inactive one. The cost: no test covers the inactive look on macOS 27.
+Halo keeps the system's look. DESIGN.md takes macOS 27's chrome as it comes, and fix-main-window-chrome D2 rules out window-level overrides. On macOS 27 the test captures the key window, as `make snapshots` already requires; on macOS 26 it still captures one that is not key. Checking for key only before the wait was not enough: 3 of 6 repeat runs failed with the band. The test now accepts a capture only if the window was key on both sides of it, tries three times, and then fails. A mismatch in a key window always fails. The cost: no test covers the look of a window that is not key on macOS 27.
 
 ### D3. Clicks before the first layout
 
