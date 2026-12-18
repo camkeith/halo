@@ -12,6 +12,7 @@ log="$PWD/build/store-snapshots.log"
 
 arguments=(-HaloSnapshotWindows "$shots")
 if [ -n "$only" ]; then arguments+=(-HaloSnapshotOnly "$only"); fi
+rm -f "$log"  # open appends, and an old "snapshot done" would pass a failed run
 /usr/bin/lockf -k /tmp/halo-snapshots.lock open -W -n "$app" --stdout "$log" --args "${arguments[@]}"
 ditto "$shots" build/store-snapshots
 if ! grep -qx 'snapshot done' "$log"; then

@@ -54,8 +54,8 @@ files.user-selected.read-write
 network.client
 personal-information.addressbook
 personal-information.calendars"
-# Xcode adds get-task-allow to a development build. An archive must not carry it.
-case "$APP" in *.xcarchive/*) debug="" ;; *) debug="get-task-allow" ;; esac
+# Xcode adds get-task-allow to a development build. Only the development id may carry it, wherever the app lies.
+case "$id" in *.storedev) debug="get-task-allow" ;; *) debug="" ;; esac
 # A distribution signature adds these two; they name the same team and app.
 for b in "$APP" "$SPEECH" "$LLM"; do
     want=$shared
@@ -68,7 +68,8 @@ for b in "$APP" "$SPEECH" "$LLM"; do
 done
 report sandbox "$p"
 
-# 3. No Accessibility API, no updater and no tool launch path in any Mach-O file, linked or looked up by name.
+# 3. No Accessibility API, no updater, no tool launch path and no undocumented name in any Mach-O file, linked or
+#    looked up by name.
 p=""
 count=0
 while IFS= read -r -d '' f; do
@@ -76,10 +77,13 @@ while IFS= read -r -d '' f; do
     count=$((count + 1))
     name=${f#"$APP/Contents/"}
     nm -u "$f" 2> /dev/null | grep -qE '_(AXUIElement|AXIsProcessTrusted|AXObserver|kAX)' && p+="$name links Accessibility; "
-    strings -a "$f" | grep -qE 'AXUIElement|AXIsProcessTrusted|AXTrustedCheck' && p+="$name names Accessibility; "
+    strings -a "$f" | grep -qE 'AXUIElement|AXIsProcessTrusted|AXObserver|AXTrustedCheck' && p+="$name names Accessibility; "
     otool -L "$f" | grep -q Sparkle && p+="$name links Sparkle; "
     strings -a "$f" | grep -qE 'SPUUpdater|SPUStandardUpdater' && p+="$name names Sparkle; "
     strings -a "$f" | grep -q '/usr/bin/fdesetup' && p+="$name runs fdesetup; "
+    nm -u "$f" 2> /dev/null | grep -qE '_(CGS|SLS)[A-Z]' && p+="$name links a private window server symbol; "
+    strings -a "$f" | grep -qE 'kCGSSession|AppleFnUsageType|screenIs(Unl|L)ocked|beginMenuTrackingNotification' \
+        && p+="$name has an undocumented name; "
 done < <(find "$APP" -type f -print0)
 [ "$count" -ge 3 ] || p+="found only $count Mach-O files; "
 [ -z "$(find "$APP" -iname '*sparkle*' -print -quit)" ] || p+="Sparkle files in the bundle; "
@@ -94,6 +98,20 @@ p=""
 privacy="$APP/Contents/Resources/PrivacyInfo.xcprivacy"
 [ "$(plutil -extract NSPrivacyTracking raw "$privacy" 2> /dev/null)" = false ] || p+="privacy manifest tracking; "
 [ "$(plutil -extract NSPrivacyCollectedDataTypes raw "$privacy" 2> /dev/null)" = 0 ] || p+="privacy manifest data types; "
+missing=$(/usr/bin/python3 -I -c '
+import plistlib, sys
+types = plistlib.load(open(sys.argv[1], "rb")).get("NSPrivacyAccessedAPITypes", [])
+given = {t["NSPrivacyAccessedAPIType"] for t in types if t.get("NSPrivacyAccessedAPITypeReasons")}
+need = ["UserDefaults", "FileTimestamp", "DiskSpace", "SystemBootTime"]
+print(" ".join(n for n in need if "NSPrivacyAccessedAPICategory" + n not in given))' "$privacy" 2> /dev/null \
+    || echo unreadable)
+[ -z "$missing" ] || p+="privacy manifest reasons: $missing; "
+for key in Microphone AudioCapture Contacts CalendarsFullAccess; do
+    [ -n "$(plist "$APP" "NS${key}UsageDescription")" ] || p+="NS${key}UsageDescription; "
+done
+minimum=$(plist "$APP" LSMinimumSystemVersion)
+built=$(vtool -show-build "$APP/Contents/MacOS/Halo" 2> /dev/null | sed -n 's/^ *minos //p' | head -1)
+[ -n "$minimum" ] && [ "$minimum" = "$built" ] || p+="minimum system ${minimum:-missing}, built for $built; "
 # The owner answers the export question; a key here would answer it for them.
 [ -z "$(plist "$APP" ITSAppUsesNonExemptEncryption)" ] || p+="ITSAppUsesNonExemptEncryption is set; "
 for b in "$SPEECH" "$LLM"; do
