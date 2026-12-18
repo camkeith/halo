@@ -142,12 +142,13 @@ This ledger describes future work, not completed runs. `release-*` targets, sele
 
 ## 8. GitHub launch page (owner request, 2026-12-18)
 
-Part of the 0.0.2 release. Do 8.1 to 8.4 after the store edition, model selection, macOS 27.3 and website branches merge, because they edit README.md too. 8.5 runs when the installer is published.
+Part of the 0.0.2 release. Do 8.1 to 8.5 after the store edition, model selection, macOS 27.3 and website branches merge, because they edit README.md too. 8.6 runs when the installer is published.
 
 - [ ] 8.1 Move the detailed README text into `docs/` (features, build guide, release pipeline) without losing any of it. Point `Scripts/docs-check.sh` (pinned Xcode, make targets) and `WindowSnapshotRegistryTests` (snapshot counts) at the new files. Verify: `make docs-check`, the registry test, and every moved heading present in `docs/`.
 - [ ] 8.2 Rewrite README.md to one or two screens: banner, one sentence, download button, demo, three features with screenshots (dictation, meetings, notes you can ask questions about), how the privacy works, supported Macs, then links to the build guide, benchmarks and license. Describe only what the released build does. Verify: view it rendered on GitHub in light and dark.
 - [ ] 8.3 Record a demo of about 10 seconds (hold the key, speak, text appears) and take the screenshots from the release build with sample content only, never a real library. Verify: watch it and check every frame for private data.
 - [ ] 8.4 Prepare the repository page: description, topics, website link and a 1280 x 640 social preview image. Use no competitor names. The owner uploads the preview image in the repository settings, because GitHub has no API for it.
-- [ ] 8.5 Turn on the download button once the notarized installer is on the published release, and set the website link once the site is live. Verify: both links work while signed out.
+- [ ] 8.5 Redesign the banner (`step_banner` in `Design/Brand/source/make.py`) after the new website look is settled, so the two match. The current one leaves out notes and Ask, shows none of the app and leaves the right side empty. Keep the thick hourglass, show the product, and make a light version for GitHub's light theme. Build the 8.4 social preview from the same artwork. Verify: `make lint` (brand colors), and view both at README width and at phone width on GitHub.
+- [ ] 8.6 Turn on the download button once the notarized installer is on the published release, and set the website link once the site is live. Verify: both links work while signed out.
 
 Claims: use Halo's own published measurements with a link to the method. Never show clone counts as popularity; on 2026-12-18 there were 1,503 unique cloners but 18 unique visitors, which points to automation. Add a star badge only after a few hundred stars, and a download count only after the installer is public.
