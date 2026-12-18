@@ -100,6 +100,10 @@ Distribution storage code that the live app does not reach yet: the protected to
 - `LocalStore.openCommitted(_:)` opens only an already committed destination under its writer lease, with no source or recovery-secret provider.
 - `make release-fixtures SUITE=relocation` runs `ShippingRelocationTests` with pinned SQLCipher and synthetic keys only. `KeyStoreTests` checks the shipping item query.
 
+## Store edition (add-macos-testflight)
+
+The library stays in the app's own container. The sandbox blocks `fdesetup`, so the open log line says `filevault=unknown`.
+
 ## Rules
 
 - Only `Halo.app` links this package. `HaloAppTests` imports it with `link: false`. Neither XPC service imports it (lint guard 9, `storeConfinement`).
