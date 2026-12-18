@@ -26,14 +26,15 @@ public struct SpellLookup: Sendable {
 }
 
 /// The live common-word source (add-personalization D5): a word the spell checker knows is common. Main actor only,
-/// because `NSSpellChecker` states no thread safety; the passes get the answers as a `CommonWords` value. Answers are
-/// memoized per language for the app's run, and each call makes at most `lookupLimit` new lookups: words past the cap
-/// stay unknown and so count as common, which only makes snap refuse more.
+/// because `NSSpellChecker` states no thread safety; the passes get the answers as a `CommonWords` value. A word it does
+/// not know in lowercase is asked again as written and with a capital, for "Monday" and "Kunde". Answers are memoized
+/// per language for the app's run, and each call looks up at most `lookupLimit` new words: words past the cap stay
+/// unknown and so count as common, which only makes snap refuse more.
 @MainActor public final class SpellCheckerCommonWords {
     public static let lookupLimit = 64
 
     private let lookup: SpellLookup
-    /// Lowercased word to "is correctly spelled", per spell checker language.
+    /// A form as it was asked to "is correctly spelled", per spell checker language.
     private var memo: [String: [String: Bool]] = [:]
     private var checkerLanguages: [DictationLanguage: String] = [:]
 
@@ -46,22 +47,33 @@ public struct SpellLookup: Sendable {
         let checker = checkerLanguage(for: language)
         var known = memo[checker] ?? [:]
         var notCommon = Set<String>()
+        var capitalized = Set<String>()
         var lookups = 0
-        for word in Set(words.map { $0.lowercased() }) where !word.isEmpty {
-            let correct: Bool
-            if let answer = known[word] {
-                correct = answer
-            } else if lookups < Self.lookupLimit {
+        func isCorrect(_ form: String) -> Bool {
+            if let answer = known[form] { return answer }
+            let answer = lookup.isCorrect(form, checker)
+            known[form] = answer
+            return answer
+        }
+        for word in Set(words) where !word.isEmpty {
+            let lower = word.lowercased()
+            let forms = [lower, lower.prefix(1).uppercased() + lower.dropFirst(), word]
+            // A word known in lowercase needs no other answer.
+            if known[lower] != true, !forms.allSatisfy({ known[$0] != nil }) {
+                guard lookups < Self.lookupLimit else { continue }
                 lookups += 1
-                correct = lookup.isCorrect(word, checker)
-                known[word] = correct
-            } else {
-                continue
             }
-            if !correct { notCommon.insert(word) }
+            guard !isCorrect(lower) else { continue }
+            notCommon.insert(lower)
+            if forms.dropFirst().contains(where: isCorrect) { capitalized.insert(lower) }
         }
         memo[checker] = known
-        return CommonWords(notCommon: notCommon)
+        return CommonWords(notCommon: notCommon, capitalized: capitalized)
+    }
+
+    /// Whether the language has a spell checker of its own, so that its answers are about the language.
+    public func hasChecker(for language: DictationLanguage) -> Bool {
+        checkerLanguage(for: language).hasPrefix(language.rawValue)
     }
 
     /// The spell checker's name for the language: exact, then a regional variant, then English.

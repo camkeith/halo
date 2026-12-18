@@ -41,11 +41,13 @@ struct PersonalizationRecallScoreTests {
         var distractors = 0
         var falseAlarms = 0
         var replacements: Int?
+        /// Everyday words the speaker said and the transcript had right, which snap replaced with a listed name.
+        var everydayOverwritten: Int?
         var recall: Double { spoken == 0 ? 0 : Double(found) / Double(spoken) }
         var exactRecall: Double { spoken == 0 ? 0 : Double(exact) / Double(spoken) }
 
         enum CodingKeys: String, CodingKey {
-            case spoken, found, exact, distractors, falseAlarms, replacements, recall, exactRecall
+            case spoken, found, exact, distractors, falseAlarms, replacements, everydayOverwritten, recall, exactRecall
         }
 
         func encode(to encoder: any Encoder) throws {
@@ -56,6 +58,7 @@ struct PersonalizationRecallScoreTests {
             try container.encode(distractors, forKey: .distractors)
             try container.encode(falseAlarms, forKey: .falseAlarms)
             try container.encodeIfPresent(replacements, forKey: .replacements)
+            try container.encodeIfPresent(everydayOverwritten, forKey: .everydayOverwritten)
             try container.encode(recall, forKey: .recall)
             try container.encode(exactRecall, forKey: .exactRecall)
         }
@@ -70,6 +73,11 @@ struct PersonalizationRecallScoreTests {
         let ctcCbw1Snap: Row
         let ctcCbw0: Row
         let ctcCbw0Snap: Row
+        /// Everyday words in the references, and those the spell checker knows only with a capital.
+        let everydayWords: Int
+        let everydayCapitalizedWords: Int
+        /// `everydayOverwritten` for Ultra plus snap with every call's names in one dictionary of 1,000 terms.
+        let everydayOverwrittenThousandTerms: Int
         let snapP50MillisecondsCallList: Double
         let snapP50MillisecondsThousandTerms: Double
         let commonWordsFirstLookupMilliseconds: Double
@@ -99,7 +107,10 @@ struct PersonalizationRecallScoreTests {
         let firstLookup = Self.milliseconds(since: firstStart)
 
         var rows = Array(repeating: Row(), count: 6)
-        for index in [1, 3, 5] { rows[index].replacements = 0 }
+        for index in [1, 3, 5] {
+            rows[index].replacements = 0
+            rows[index].everydayOverwritten = 0
+        }
         var lookupTimes: [Double] = []
         var snapTimes: [Double] = []
         for item in cases {
@@ -117,15 +128,21 @@ struct PersonalizationRecallScoreTests {
                 Self.tally(&rows[offset * 2], text, item)
                 Self.tally(&rows[offset * 2 + 1], snapped.text, item)
                 rows[offset * 2 + 1].replacements! += snapped.replacements.count
+                rows[offset * 2 + 1].everydayOverwritten! += Self.everydayOverwritten(
+                    snapped.replacements, in: item.text)
             }
         }
 
-        let thousandTimes = Self.thousandTermTimes(cases, hypotheses, speller)
+        let thousand = Self.thousandTerms(cases, hypotheses, speller)
+        let everyday = cases.flatMap { Self.words($0.text) }.filter(Self.isEveryday)
         let report = Report(
             split: Self.split, clips: cases.count, ultra: rows[0], ultraSnap: rows[1], ctcCbw1: rows[2],
             ctcCbw1Snap: rows[3], ctcCbw0: rows[4], ctcCbw0Snap: rows[5],
+            everydayWords: everyday.count,
+            everydayCapitalizedWords: everyday.count { !SpellLookup.live.isCorrect($0.lowercased(), "en") },
+            everydayOverwrittenThousandTerms: thousand.overwritten,
             snapP50MillisecondsCallList: Self.median(snapTimes),
-            snapP50MillisecondsThousandTerms: Self.median(thousandTimes),
+            snapP50MillisecondsThousandTerms: Self.median(thousand.times),
             commonWordsFirstLookupMilliseconds: firstLookup,
             commonWordsPerClipP50Milliseconds: Self.median(lookupTimes),
             commonWordsPerClipMaxMilliseconds: lookupTimes.max() ?? 0,
@@ -181,14 +198,15 @@ struct PersonalizationRecallScoreTests {
     // MARK: Timing
 
     /// Snap's time per clip on Ultra's output with the call list padded to 1,000 terms by the other calls' names.
-    @MainActor static func thousandTermTimes(
+    @MainActor static func thousandTerms(
         _ cases: [Case], _ hypotheses: [Int: Hypothesis], _ speller: SpellCheckerCommonWords
-    ) -> [Double] {
+    ) -> (times: [Double], overwritten: Int) {
         var pool: [String] = []
         var seen = Set<String>()
         for name in cases.flatMap(\.keywords) where seen.insert(TermFold.key(name)).inserted { pool.append(name) }
         let poolWords = answers(speller, for: pool.flatMap(SnapPass.lookupWords))
-        return cases.map { item in
+        var overwritten = 0
+        let times = cases.map { item in
             var terms = item.keywords
             var keys = Set(terms.map(TermFold.key))
             for name in pool where terms.count < paddedSize && keys.insert(TermFold.key(name)).inserted {
@@ -203,8 +221,31 @@ struct PersonalizationRecallScoreTests {
             let text = hypotheses[item.id]!.ultra
             let commonWords = poolWords.merging(speller.answers(for: SnapPass.lookupWords(text), language: .en))
             let start = ContinuousClock.now
-            _ = SnapPass.apply(text, glossary: glossary, commonWords: commonWords)
-            return milliseconds(since: start)
+            let snapped = SnapPass.apply(text, glossary: glossary, commonWords: commonWords)
+            let time = milliseconds(since: start)
+            overwritten += everydayOverwritten(snapped.replacements, in: item.text)
+            return time
+        }
+        return (times, overwritten)
+    }
+
+    /// A word the spell checker knows as written, in lowercase or with a capital ("Monday"). Asked directly, so the
+    /// count does not depend on the rule it checks.
+    @MainActor static func isEveryday(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        return word.contains(where: \.isLetter)
+            && Set([word, lower, lower.prefix(1).uppercased() + lower.dropFirst()]).contains {
+                SpellLookup.live.isCorrect($0, "en")
+            }
+    }
+
+    /// Replacements of everyday words the reference has too: heard right, then changed to another word.
+    @MainActor static func everydayOverwritten(_ replacements: [Replacement], in reference: String) -> Int {
+        let said = words(reference)
+        return replacements.count { change in
+            TermFold.match(change.original) != TermFold.match(change.replacement)
+                && contains(said, change.original, exact: false) && !contains(said, change.replacement, exact: false)
+                && words(change.original).allSatisfy(isEveryday)
         }
     }
 
