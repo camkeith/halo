@@ -94,6 +94,7 @@ This ledger describes future work, not completed runs. `release-*` targets, sele
 
   - Local pre-cut QA on `e17f6137e` passed all 19 Release smoke checks. The Release app and both XPC services were signed with the same Developer ID and secure timestamps. Signature verification passed again from the read-only rehearsal image. All three bundles report 0.0.2 build 2, the mounted app fingerprint matches the staged copy, and the mounted privacy and terms match the source commit. Receipt `/private/tmp/halo-002-direct-release.QCpaTw/signing-rehearsal.json`. The unsigned rehearsal DMG and its signed app are for local QA. Apple notarization and clean-machine qualification remain open.
   - Apple accepted authentication for the local `halo-release` Keychain profile through the read-only notary history command. The 0.0.2 submission and verification are pending on the qualified release build.
+  - On `e4dc9bb3f`, the packaging fixtures passed all 28 cases with native disk-image access, and the acceptance fixtures passed all five. The standard process sandbox blocked `hdiutil create` in five packaging cases. The native run exercised image creation, mounted readback and ejection. Logs: `/private/tmp/halo-002-packaging-gates.2DWKYH`.
 
 ## 4. Update client and feed (P0 first)
 
