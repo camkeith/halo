@@ -10,6 +10,13 @@
 - [ ] 1.3 Give the app and services access to their verified shared models, and test the beta’s XPC identity checks, encrypted library, keychain access and model access under development signing. Verify denial of wrong-team, wrong-ID and unsigned peers.
   - On 2026-12-18 the `AppStoreDebug` build, launched through LaunchServices, got replies from both services on every launch (first launch about 3.3 s, later ones 0.04 to 0.7 s). Earlier diagnostics without the app group got none. Several things changed at once, so the group is the likely cause and not a proven one.
   - The encrypted library opened, and reopened after relaunches without sealing a new recovery key. Parakeet Ultra and s1-mini loaded from the group container and transcribed and cleaned a 4 s WAV (about 112 ms to text, 116 ms cleanup). Peer refusal tests have not run.
+  - On 2026-12-18 the sandboxed app downloaded Parakeet CTC 110M from Hugging Face into the group container, and `HaloLLM` loaded Qwen3.5-4B and answered a prompt (first token 80 ms). `SMAppService.mainApp.status` answered `notFound`, which is the answer before the first registration. Registering is left to a person.
+- [ ] 1.4 Decide on a caller rule for the services, on an installed TestFlight build. Candidate, for both directions: `identifier "<peer id>" and anchor apple generic and entitlement["com.apple.security.application-groups"] = "<team>.<app id>"`.
+  - On 2026-12-18 `codesign --verify -R` matched the development app, its speech service and the development-signed archive. It refused another id, Keynote and an ad hoc copy that claims the group. No TestFlight-signed app was available, so the rule is not in the code. Run the same check on the TestFlight build's app and both services. If all three match, add the rule and refusal tests for a wrong signer.
+- [x] 1.5 Keep the editions' keychain items apart (design D8).
+  - `make test-store` opens a library twice beside direct-edition items made for the test, and none of those items changes. The sandboxed development app did the same beside items under the old name: their dates did not change, and three `.appstore` items appeared.
+- [x] 1.6 Make Markdown import and both exports work on a picked folder (design D9).
+  - `make store-probe` on 2026-12-18: the folder above the grant was refused, two notes were imported, each export ran twice, and Halo's own storage was refused as a target. The same `VaultRoot` code without `HALO_APP_STORE` still fails there with `io`.
 
 ## 2. Dictation scope and behavior
 
@@ -25,6 +32,7 @@
   - Still needed from a person: grant Microphone, Input Monitoring and event posting, hold the physical key in another app, and see the words arrive. The gate stays closed until then.
 - [ ] 2.2 Verify system-wide dictation and match onboarding, menus, permissions, privacy text and beta notes to the verified flows. Verify that the direct build still exposes its existing system-wide dictation flows.
   - Onboarding, Settings, Diagnostics and notices were reviewed as light and dark `make store-snapshots` PNGs. The direct edition passes `make smoke` and its touched test suites. Privacy text, beta notes and verified flows are still open.
+- [ ] 2.3 Approve store wording for the Privacy Policy and the Terms, starting from `AppStore/legal-draft.md`, and bundle it in this edition (design D11). Hold the upload until then.
 
 ## 3. Upload and acceptance
 

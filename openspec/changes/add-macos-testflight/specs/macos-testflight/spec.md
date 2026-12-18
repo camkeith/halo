@@ -11,17 +11,40 @@ Halo SHALL produce a macOS App Store Connect archive with App Sandbox enabled in
 
 ### Requirement: Store edition contents
 
-The store edition SHALL link no Accessibility API and no updater, and its interface SHALL not mention features that it lacks. It SHALL show the Terms as a link and SHALL not require agreement at launch. The direct edition SHALL keep its behavior.
+The store edition SHALL link no Accessibility API and no updater and SHALL use no undocumented system name, and its interface SHALL not mention features that it lacks. It SHALL show the Terms as a link and SHALL not require agreement at launch. The direct edition SHALL keep its behavior.
 
 #### Scenario: Check a built app
 
 - **WHEN** `make store-check` inspects a store build
-- **THEN** it passes only if the app and both services are sandboxed with exactly the declared entitlements, no Accessibility or Sparkle code is present, and no file is quarantined
+- **THEN** it passes only if the app and both services are sandboxed with exactly the declared entitlements, no Accessibility code, Sparkle code or undocumented name is present, the usage texts, minimum system version and privacy reasons are set, and no file is quarantined
 
 #### Scenario: First launch
 
 - **WHEN** a person opens the store edition for the first time
 - **THEN** Welcome links the Terms and the Privacy Policy, and setup continues without an agreement
+
+### Requirement: Editions share no keys
+
+The store edition SHALL keep its login keychain items under names that the direct edition does not use, and SHALL NOT read or change the direct edition's items. The direct edition's names SHALL stay as they are.
+
+#### Scenario: First store launch beside the direct edition
+
+- **WHEN** the store edition opens its library for the first time on a Mac that holds the direct edition's keychain items
+- **THEN** it creates its own keys and recovery key, and the direct edition's items are unchanged
+
+### Requirement: Import and export in a picked folder
+
+The store edition SHALL import Markdown from, and export to, a folder that the person picks. It SHALL accept the sandbox's refusal to open a parent folder only after the picked folder and its boundary were both checked, and SHALL refuse Halo's own storage. The direct edition SHALL treat that refusal as an error.
+
+#### Scenario: Export to a picked folder
+
+- **WHEN** a person picks a folder for either export and later exports there again
+- **THEN** both exports finish, and the second replaces the first
+
+#### Scenario: Pick Halo's own storage
+
+- **WHEN** the picked folder is the library's folder or lies inside it
+- **THEN** Halo refuses it
 
 ### Requirement: Shared models fail closed
 
@@ -44,7 +67,7 @@ The store edition SHALL put each dictation on the clipboard before it tries to p
 #### Scenario: Pasting is allowed
 
 - **WHEN** a dictation finishes with event posting allowed, secure input off and the target app in front
-- **THEN** Halo sends one Command-V and the words stay on the clipboard
+- **THEN** Halo sends one Command-V, the words stay on the clipboard, and a notice says where they are if they did not arrive, naming Dictations only when the dictation was saved there
 
 ### Requirement: Verified local beta behavior
 

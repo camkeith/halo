@@ -30,6 +30,7 @@ App Sandbox does not support the Accessibility API, so this edition links none o
 - The hold key is the same listen-only tap and needs Input Monitoring. Recorded chords are Carbon hotkeys and need no permission.
 - The words go on the clipboard first and stay there. Halo then posts one Command-V only if posting is allowed, secure input is off and the target app is still in front. Otherwise the notice says "Copied. Press ⌘V to paste."
 - Nothing confirms a paste here, so the result is always `unverified` and the previous clipboard is not restored. Losing the previous clipboard is the price of never losing the words.
+- Halo cannot tell a paste that landed from one sent where no text field was focused. So each paste shows "Paste sent." for 4 seconds, with "Not there? Press ⌘V, or see Dictations." The mention of Dictations appears only once the dictation is committed there.
 - `CGPreflightPostEventAccess` answers for pasting. macOS fixes that answer at launch, so onboarding offers Quit and Reopen.
 - Teach Halo uses the copied word instead of the selection.
 - Onboarding, Settings, Diagnostics, notices and menus in this edition name only what it has. Pasting is optional, so its missing permission is information and not a problem.
@@ -50,12 +51,29 @@ Hold TestFlight upload until a locally signed sandbox build demonstrates the glo
 
 The bundle carries the display name, category, copyright and `PrivacyInfo.xcprivacy` (no tracking, no collected data, and only the required-reason APIs that the code uses). `ITSAppUsesNonExemptEncryption` is left out because the owner must answer it. The evidence: the library is SQLCipher built on CommonCrypto, audio and key sealing use CryptoKit, and downloads use HTTPS through URLSession.
 
+### D8. Keychain names of its own
+
+Both editions may carry the id `io.github.camkeith.halo`, and login keychain items are not part of a sandbox container. With one shared name, a first store launch would reuse the direct edition's library keys and replace its pending recovery key. `HaloEdition.keychainService` adds `.appstore` in this edition and returns the direct edition's name unchanged. Every `kSecAttrService` goes through it (lint guard 21).
+
+### D9. Folders a person picks
+
+The sandbox grants the picked folder and refuses the one above it. `VaultRoot.validateAncestry` walks up to `/` to prove that no protected folder is above the pick, so import and both exports always failed. In this edition only, the walk ends at that refusal (`EPERM`), and only after the root and the boundary were both seen. The app can always open its own containers, so a protected folder is met before any refusal. Every other error still fails, and the direct edition still fails on `EPERM`. Halo keeps no access to a folder after the import or export, so there are no bookmarks.
+
+`make store-probe` proves this in the real sandbox without a person: it opens the Debug store app on a synthetic folder, and Launch Services grants that folder as an open panel would.
+
+### D10. No undocumented names
+
+This edition leaves out the window server's Secure Input holder key, the Globe key preference, the two screen lock notifications and the menu tracking notification. `make store-check` fails if one returns. What changes: Diagnostics says "An app" has secure input on, the Globe key row says "Not checked", onboarding starts with Control and Option, and the notch relies on sleep instead of lock.
+
+### D11. Legal text
+
+`AppStore/legal-draft.md` holds draft store wording for the Privacy Policy and the Terms. It is not bundled and not in force. The build still bundles the direct edition's text, which is wrong for this edition, so upload waits for approved wording.
+
 ## Risks / Trade-offs
 
 - Xcode archive validation accepts signing and packaging. Microphone access, interprocess access, local key persistence and system-wide dictation require runtime evidence from a TestFlight install.
 - A separate bundle identity gives the beta separate local preferences and permissions. Reusing an identifier requires testing conflict behavior with an installed direct build before inviting testers.
 - App Review applies 2.4.5 to pasting inconsistently. Some apps that post Command-V are on the store and others were rejected. This edition stays useful if pasting must be removed, because copying does not depend on it.
 - macOS 27.3 files event posting under System & App Protection Override. Whether a sandboxed app appears there, and which option it needs, is unproven until a person grants it.
-- `docs/legal/privacy.md` and `terms.md` describe the direct edition, Accessibility reads included. The owner needs store wording before submission.
-- The services do not check who connects to them in this edition. An embedded XPC service is private to its app, but wrong-team and unsigned refusal tests still have not run.
+- The services do not check who connects to them in this edition. An embedded XPC service is private to its app. A rule on the app group entitlement works for development signatures, but nobody has seen TestFlight's signature yet, and a wrong rule would make the services refuse their own app. Task 1.4 tracks it.
 - Apple account permissions, provisioning, compliance questions and beta review can affect availability. Verify actual account access and processing before promising a testing date.
