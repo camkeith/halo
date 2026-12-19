@@ -15,7 +15,8 @@ Every item and name is invented. "Now" is Tuesday 2026-11-17, 12:00 UTC.
 - `answers/`: what Ask should say, for scoring whole answers. `keys.jsonl` gives each answerable question the
   patterns a right answer must contain. `unanswerable-dev.jsonl` and `unanswerable-heldout.jsonl` hold 24 more
   questions each that the library cannot answer. Most are close misses: the library has the subject but not the
-  fact. They were committed before any answer was generated.
+  fact. They were committed before any answer was generated. `dates.jsonl` adds 16 questions for the development library
+  with a wrong, open or unclear date, or with May and March as ordinary words; a right answer is not hidden by the date.
 
 An answer to an answerable question is right when every pattern matches, a refusal when it says the library does
 not have it, and otherwise wrong. An answer to an unanswerable question is right when it refuses and made up when it

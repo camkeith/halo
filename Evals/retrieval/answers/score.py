@@ -32,6 +32,8 @@ def percentile(values, share):
 def main():
     here = pathlib.Path(__file__).resolve().parent
     keys = {row["id"]: row["required"] for row in map(json.loads, open(here / "keys.jsonl"))}
+    dates = [json.loads(line) for line in open(here / "dates.jsonl")]
+    keys.update((row["id"], row["required"]) for row in dates if "required" in row)
     blind = "--blind" in sys.argv
     for path in [a for a in sys.argv[1:] if not a.startswith("--")]:
         rows = [json.loads(line) for line in open(path)]
@@ -50,13 +52,16 @@ def main():
                 print(tag, r["id"], "REFUSED" if r["refused"] else "OTHER", "|", r["reply"].replace("\n", " / "))
             continue
         print(path)
-        for arm in arms:
-            mine = [r for r in rows if r["arm"] == arm]
+        dated = {row["id"] for row in dates}
+        for arm, name in [(arm, name) for name in ("questions", "dates") for arm in arms]:
+            mine = [r for r in rows if r["arm"] == arm and (r["id"] in dated) == (name == "dates")]
+            if not mine:
+                continue
             known = [r for r in mine if r["id"] in keys]
             unknown = [r for r in mine if r["id"] not in keys]
             first = [r["firstTokenMilliseconds"] for r in mine]
             print(
-                f"  {arm}: right {sum(r['matched'] for r in known)}/{len(known)}"
+                f"  {name} {arm}: right {sum(r['matched'] for r in known)}/{len(known)}"
                 f", refused though answerable {sum(r['refused'] and not r['matched'] for r in known)}"
                 f", other {sum(not r['refused'] and not r['matched'] for r in known)}"
                 f" | unanswerable: refused {sum(r['refused'] for r in unknown)}/{len(unknown)}"

@@ -36,6 +36,10 @@ struct AskAnswerEvalTests {
         var questions: [RetrievalCorpus.Question] = try RetrievalCorpus.rows(
             heldOut ? "Evals/retrieval/heldout/questions.jsonl" : "Evals/retrieval/questions.jsonl")
         questions += try RetrievalCorpus.rows("Evals/retrieval/answers/unanswerable-\(set).jsonl")
+        if !heldOut { questions += try RetrievalCorpus.rows("Evals/retrieval/answers/dates.jsonl") }
+        // A run may end early, and made-up answers matter most.
+        questions =
+            questions.filter { $0.stratum == "unanswerable" } + questions.filter { $0.stratum != "unanswerable" }
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         try await RetrievalCorpus.fill(fixture.store, heldOut: heldOut)
