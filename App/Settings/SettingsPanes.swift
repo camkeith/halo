@@ -341,6 +341,9 @@ enum MeetingsPaneBuilder {
             }
         return MeetingsSettingsViewState(
             askWhenCallStarts: settings.askWhenCallStarts, autoStopSilence: settings.autoStopSilence,
-            consentReminder: settings.consentReminder, meetingAudio: audio, calendar: calendarRow, models: models)
+            consentReminder: settings.consentReminder, summarizes: settings.summarizeAutomatically,
+            template: settings.summaryTemplate.rawValue,
+            templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+            meetingAudio: audio, calendar: calendarRow, models: models)
     }
 }

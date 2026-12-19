@@ -46,6 +46,8 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         public static let audioRetention = "meetings.audioRetention"
         public static let othersAudioRetention = "meetings.othersAudioRetention"
         public static let lastProbe = "meetings.lastProbe"
+        public static let summarizeAutomatically = "meetings.summarizeAutomatically"
+        public static let summaryTemplate = "meetings.summaryTemplate"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -63,6 +65,16 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
     /// Remind me to tell people I'm recording (D15). Default on.
     public var consentReminder: Bool {
         didSet { defaults.set(consentReminder, forKey: Key.consentReminder) }
+    }
+
+    /// Write a summary when a meeting's final transcript is ready (add-meeting-notes). Default on.
+    public var summarizeAutomatically: Bool {
+        didSet { defaults.set(summarizeAutomatically, forKey: Key.summarizeAutomatically) }
+    }
+
+    /// What a new summary looks for (add-meeting-notes). Default General.
+    public var summaryTemplate: MeetingSummaryTemplate {
+        didSet { defaults.set(summaryTemplate.rawValue, forKey: Key.summaryTemplate) }
     }
 
     /// The first-use consent was continued (D14).
@@ -110,6 +122,9 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         askWhenCallStarts = defaults.object(forKey: Key.askWhenCallStarts) as? Bool ?? true
         autoStopSilence = defaults.object(forKey: Key.autoStopSilence) as? Bool ?? true
         consentReminder = defaults.object(forKey: Key.consentReminder) as? Bool ?? true
+        summarizeAutomatically = defaults.object(forKey: Key.summarizeAutomatically) as? Bool ?? true
+        summaryTemplate =
+            defaults.string(forKey: Key.summaryTemplate).flatMap(MeetingSummaryTemplate.init(rawValue:)) ?? .general
         consentShown = defaults.bool(forKey: Key.consentShown)
         firstUseDone = defaults.bool(forKey: Key.firstUseDone)
         presentingHintShown = defaults.bool(forKey: Key.presentingHintShown)
