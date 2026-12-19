@@ -204,6 +204,20 @@ import Testing
     }
 
     /// Only current text has vectors, so adding them would push the earlier version out (add-context-retrieval D6).
+    @Test func aMuchWeakerMeaningIsLeftOutOfAsk() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let near = try await fixture.store.insertDictation(
+            rawText: "Harbor can mend the shingles in May.", cleanedText: nil, bundleID: nil, createdAt: now)
+        try await fixture.store.insertDictation(
+            rawText: "Buy milk, then look at the gutter.", cleanedText: nil, bundleID: nil, createdAt: now)
+        let embedder = ConceptEmbedder(concepts: [["roof", "gutter", "shingles"], ["milk"]])
+        try await embedder.index(fixture.store)
+        let result = try await AskRetriever(store: fixture.store, embedder: embedder).retrieve(
+            "roof", scope: dictations, now: now, calendar: calendar)
+        #expect(result.sources.map(\.itemID) == [near])
+    }
+
     @Test(arguments: ["original wording boiler", "earlier versions boiler quote"])
     func aQuestionAboutEarlierVersionsUsesWordSearchAlone(question: String) async throws {
         let fixture = try await TemporaryStore()

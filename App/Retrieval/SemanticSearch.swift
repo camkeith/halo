@@ -12,6 +12,9 @@ nonisolated enum SemanticSearch {
     /// most of what comes back for a question the library cannot answer, and few real answers.
     static let space = EmbeddingSpace(
         modelID: model.id, revision: model.revision, dimensions: 512, scheme: 1, floor: 0.45)
+    /// Ask leaves out passages this much less similar than the closest one, so the prompt stays short and the first
+    /// word comes sooner. The smallest margin that lost no answer on the development set.
+    static let askMargin: Float = 0.15
     /// Two notes score higher than a question and its answer do. Picked by reading the development set's closest
     /// pairs, where no list of right answers exists.
     static let relatedFloor: Float = 0.55

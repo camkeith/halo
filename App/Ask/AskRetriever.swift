@@ -97,9 +97,10 @@ nonisolated struct AskRetriever: Sendable {
         if let vector = await vector, let space = embedder?.space {
             let request =
                 indexedQuery(query, scope: scope) ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
-            let close = try await store.semanticPassages(
+            let found = try await store.semanticPassages(
                 near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
                 limit: Self.searchLimit)
+            let close = found.filter { $0.score >= found[0].score - SemanticSearch.askMargin }
             if !close.isEmpty { fuse(close, query: query, time: time, now: now, into: &result) }
             items = Set(result.sources.compactMap { Item(source: $0) })
         }
