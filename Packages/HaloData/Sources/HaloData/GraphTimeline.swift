@@ -25,7 +25,7 @@ extension LocalStore {
                 "change_field", "change_set", "note", "note_version", "note_version_section", "section_blob",
                 "attachment", "source_item", "source_version", "source_occurrence",
                 "note_tag", "tag", "folder",
-                "meeting", "transcript_segment", "transcript_block", "transcript_block_part",
+                "meeting", "transcript_segment", "transcript_block", "transcript_block_part", "graph_name_choice",
             ] {
                 try db.registerAccess(to: Table<Row>(table))
             }

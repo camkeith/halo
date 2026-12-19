@@ -137,13 +137,6 @@ enum GraphLifecycle {
                             OR entity_id IN (SELECT value FROM json_each(?)) RETURNING lineage_id
                         """, arguments: [lineageIDs, entityIDs]))
         }
-        let inboxSets = try String.fetchAll(
-            db,
-            sql: """
-                SELECT f.change_set_id FROM change_field f JOIN graph_review r ON f.object_id=r.dedup_key
-                WHERE f.object_kind=? AND r.lineage_id IN (SELECT value FROM json_each(?))
-                """, arguments: [GraphInboxJournal.objectKind, lineageIDs])
-        try tombstone(db, ids: Set(inboxSets))
         for table in ["suppression", "graph_review"] {
             try db.execute(
                 sql: "DELETE FROM \(table) WHERE lineage_id IN (SELECT value FROM json_each(?))",
@@ -175,6 +168,13 @@ enum GraphLifecycle {
         lineages.formUnion(revisions.map { $0["lineage_id"] as String })
         var changeIDs = Set(revisions.map { $0["change_id"] as String })
 
+        changeIDs.formUnion(
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT change_set_id FROM change_field
+                    WHERE object_kind=? AND object_id IN (SELECT value FROM json_each(?))
+                    """, arguments: [GraphBundleJournal.objectKind, entityIDs]))
         if try db.tableExists("graph_alias_revision") {
             let aliases = try Row.fetchAll(
                 db,

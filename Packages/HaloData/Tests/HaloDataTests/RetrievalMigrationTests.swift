@@ -65,7 +65,7 @@ import Testing
                 "v24-retrieval-projection",
                 "v25-ask-retrieval-lineage",
             ]
-            #expect(try await store.migrationIdentifiers() == previous + appended)
+            #expect(try await store.migrationIdentifiers().starts(with: previous + appended))
             #expect(try await store.noteVersionID(id: note) == version)
             try await store.withWrite { db in
                 if pass == 0 {

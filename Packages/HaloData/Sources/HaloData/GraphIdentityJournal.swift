@@ -33,7 +33,9 @@ extension LocalStore {
         let stamp = StoreTime.retrievalStamp(from: time)
         return try await exclusive {
             try await self.write { db in
-                try GraphIdentityJournal.create(db, kind: kind, name: name, stamp: stamp)
+                let edit = try GraphIdentityJournal.create(db, kind: kind, name: name, stamp: stamp)
+                try GraphWorkPriority.raise(db, matching: [name])
+                return edit
             }
         }
     }
@@ -46,8 +48,10 @@ extension LocalStore {
         let stamp = StoreTime.retrievalStamp(from: time)
         return try await exclusive {
             try await self.write { db in
-                try GraphIdentityJournal.rename(
+                let edit = try GraphIdentityJournal.rename(
                     db, nodeKey: id, expected: expectedRevision, name: name, stamp: stamp)
+                if edit != nil { try GraphWorkPriority.raise(db, matching: [name]) }
+                return edit
             }
         }
     }
@@ -122,8 +126,14 @@ enum GraphIdentityJournal {
         let visible: Bool
         // Undo Create also hides an identity, but only explicit Trash carries a date.
         let trashedAt: String?
+        /// The node key of the record the owner merged this one into. Older states have none.
+        let mergedInto: String?
 
-        init(name: String, revision: String = LocalStore.newID(), visible: Bool = true, trashedAt: String? = nil) {
+        init(
+            name: String, revision: String = LocalStore.newID(), visible: Bool = true, trashedAt: String? = nil,
+            mergedInto: String? = nil
+        ) {
+            self.mergedInto = mergedInto
             self.name = name
             self.revision = revision
             self.visible = visible
@@ -249,7 +259,42 @@ enum GraphIdentityJournal {
         guard let owner = try owner(db, key: nodeKey), owner.trashEntry != nil,
             owner.state.revision == expected
         else { throw StoreError.conflict }
+        try remove(db, owner)
+    }
+
+    /// Records merged into this one hold its other names, so they go with it.
+    private static func remove(_ db: Database, _ owner: Owner) throws {
+        for record in try merged(db, into: owner.key) {
+            if let other = try Self.owner(db, key: record.id) { try remove(db, other) }
+        }
         try GraphLifecycle.removeOwner(db, id: owner.id, member: owner.member)
+    }
+
+    static func merge(
+        _ db: Database, _ other: GraphOwnerIdentity, into survivor: GraphOwnerIdentity, stamp: String
+    ) throws -> String {
+        guard let owner = try owner(db, key: other.id), owner.state.visible,
+            owner.state.revision == other.revision, stamp >= owner.stamp
+        else { throw StoreError.conflict }
+        return try apply(
+            db, owner: owner, next: State(name: owner.state.name, visible: false, mergedInto: survivor.id),
+            message: "graph.identity.merge", stamp: stamp)
+    }
+
+    static func merged(_ db: Database, into key: String) throws -> [GraphMergedIdentity] {
+        guard try db.tableExists("entity") else { return [] }
+        let keys = try String.fetchAll(
+            db,
+            sql: """
+                SELECT DISTINCT e.node_key FROM graph_identity_revision r JOIN entity e ON e.id=r.entity_id
+                JOIN entity s ON s.id=r.other_id WHERE r.operation='merge' AND s.node_key=? ORDER BY e.node_key
+                """, arguments: [key])
+        return try keys.compactMap { candidate in
+            guard let owner = try owner(db, key: candidate), owner.state.mergedInto == key,
+                let date = StoreTime.retrievalDate(from: owner.stamp)
+            else { return nil }
+            return GraphMergedIdentity(id: candidate, displayName: owner.state.name, mergedAt: date)
+        }
     }
 
     static func endpointMember(

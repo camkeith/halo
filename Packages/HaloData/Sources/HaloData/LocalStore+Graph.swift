@@ -19,7 +19,16 @@ public struct GraphEvidenceLocation: Equatable, Sendable {
             }
         }
 
-        fileprivate var range: Range<Int>? {
+        /// The graph node of the note or meeting that holds the text.
+        public var nodeKey: String? {
+            switch self {
+            case .note(let id, _, _): NoteGraph.noteKey(id)
+            case .meeting(let id, _, _, _): "meeting:\(id)"
+            case .owner: nil
+            }
+        }
+
+        var range: Range<Int>? {
             switch self {
             case .note(_, _, let range), .meeting(_, _, _, let range): range
             case .owner: nil
@@ -204,7 +213,9 @@ enum GraphEvidenceReader {
         if let targetValid: Bool = evidence["mention_target_valid"] {
             guard targetValid, let destination: String = evidence["dst_key"],
                 let indices = Range(NSRange(range), in: anchor.text),
-                try mentionNames.matches(db, name: String(anchor.text[indices]), destination: destination, time: time)
+                let source = anchor.source.nodeKey,
+                try mentionNames.matches(
+                    db, name: String(anchor.text[indices]), source: source, destination: destination, time: time)
             else { return nil }
         }
         return (

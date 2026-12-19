@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import GRDB
 import HaloCore
@@ -8,7 +7,11 @@ public struct GraphNoteMentionSnapshot: Sendable {
     public let noteID: String
     public let versionID: String
     public let body: String
-    public let people: [GraphOwnerIdentity]
+    /// The spellings to look for.
+    public var names: [GraphMentionName] { roster.names }
+    /// The people and companies those spellings belong to.
+    public var people: [GraphOwnerIdentity] { roster.people }
+    let roster: GraphMentionRoster
     fileprivate let generation: VaultExportGeneration
 }
 
@@ -43,9 +46,9 @@ extension LocalStore {
                     arguments: [id])
             else { return nil }
             let body = try SectionManifest.body(db, versionID: version)
+            let roster = try GraphMentionRoster.load(db, mayProceed: mayProceed)
             return GraphNoteMentionSnapshot(
-                noteID: id, versionID: version, body: body,
-                people: try GraphMentionValidation.people(db, includeTies: includeTies, mayProceed: mayProceed),
+                noteID: id, versionID: version, body: body, roster: includeTies ? roster : roster.withoutTies(),
                 generation: generation)
         }
         try Task.checkCancellation()
@@ -66,9 +69,7 @@ extension LocalStore {
         try await withTaskCancellationHandler {
             try check()
             let count = snapshot.body.utf16.count
-            let hashes = try GraphMentionValidation.hashes(
-                matches, text: snapshot.body, people: snapshot.people, check: check)
-            let groups = Dictionary(grouping: snapshot.people) { GraphResolver.nameKey($0.displayName) }
+            let texts = try snapshot.roster.texts(of: matches, in: snapshot.body, check: check)
             try await exclusive {
                 let session = vaultExportSession
                 try check()
@@ -80,24 +81,28 @@ extension LocalStore {
                         row["current_version_id"] as String? == snapshot.versionID
                     else { throw StoreError.conflict }
                     let runs = try TaintRuns.load(db, versionID: snapshot.versionID)
-                    for (match, hash) in zip(matches, hashes) {
+                    let decisions = try GraphNameDecision.load(db, source: NoteGraph.noteKey(snapshot.noteID))
+                    for (match, text) in zip(matches, texts) {
                         try check()
                         let taint = try TaintRuns.maximum(in: match.range, count: count, runs: runs)
                         // The indexer may return any one of the tied IDs for an overlapping span.
-                        // Only the complete roster determines whether this can be a link.
-                        guard let person = snapshot.people.first(where: { $0.id == match.personID }),
-                            let group = groups[GraphResolver.nameKey(person.displayName)]
-                        else { throw StoreError.invalidText }
-                        if group.count > 1 {
+                        // The complete roster and the owner's answer for this note decide whether it links.
+                        switch snapshot.roster.resolve(text, decisions: decisions) {
+                        case .none:
+                            continue
+                        case .tie(let group):
                             if group.count <= 20 {
                                 try GraphInboxItem(
-                                    noteID: snapshot.noteID, versionID: snapshot.versionID, range: match.range,
-                                    candidates: group, stamp: row["created_at"]
+                                    source: .note(
+                                        id: snapshot.noteID, version: snapshot.versionID, range: match.range),
+                                    name: text, candidates: group, stamp: row["created_at"]
                                 ).enqueue(db, stamp: row["created_at"], taint: taint)
                             }
-                            continue
+                        case .owner(let id):
+                            try snapshot.insert(
+                                db, match: GraphNoteMentionMatch(personID: id, range: match.range),
+                                stamp: row["created_at"], hash: GraphMentionRoster.quoteHash(text), taint: taint)
                         }
-                        try snapshot.insert(db, match: match, stamp: row["created_at"], hash: hash, taint: taint)
                     }
                     try check()
                 }
@@ -159,53 +164,5 @@ extension GraphNoteMentionSnapshot {
                     observed_at,quote_hash,taint) VALUES (?,?,'note',?,?,?,?,?,?,?)
                 """, arguments: [evidence, edge, noteID, versionID, start, end, stamp, hash, taint.rawValue])
         try db.execute(sql: "INSERT INTO graph_edge_lineage VALUES (?,?)", arguments: [evidence, lineage])
-    }
-}
-
-enum GraphMentionValidation {
-    /// Reuse the roster for the proofs in one read at the same committed time.
-    final class ReadNames {
-        private var destinations: [String: String]?
-
-        func matches(_ db: Database, name: String, destination: String, time: GraphTimeFilter) throws -> Bool {
-            if destinations == nil {
-                let instant: Date? = if case .asOf(let date) = time { date } else { nil }
-                let people = try GraphMentionValidation.people(db, asOf: instant) { !Task.isCancelled }
-                destinations = Dictionary(
-                    uniqueKeysWithValues: people.map { (GraphResolver.nameKey($0.displayName), $0.id) })
-            }
-            return destinations?[GraphResolver.nameKey(name)] == destination
-        }
-    }
-
-    static func people(_ db: Database, asOf instant: Date? = nil, includeTies: Bool = false, mayProceed: () -> Bool)
-        throws -> [GraphOwnerIdentity]
-    {
-        let visible = try GraphIdentityJournal.visibleOwners(db, kind: .person, asOf: instant, mayProceed: mayProceed)
-        var people: [GraphOwnerIdentity] = []
-        var counts: [String: Int] = [:]
-        for person in visible {
-            guard mayProceed() else { throw CancellationError() }
-            let name = GraphResolver.nameKey(person.displayName)
-            guard name.contains(" ") else { continue }
-            counts[name, default: 0] += 1
-            people.append(person)
-        }
-        return includeTies ? people : people.filter { counts[GraphResolver.nameKey($0.displayName)] == 1 }
-    }
-
-    static func hashes(
-        _ matches: [GraphNoteMentionMatch], text: String, people: [GraphOwnerIdentity], check: () throws -> Void
-    ) throws -> [String] {
-        let count = text.utf16.count
-        return try matches.map { match in
-            try check()
-            guard match.range.lowerBound >= 0, match.range.upperBound <= count, !match.range.isEmpty,
-                let indices = Range(NSRange(match.range), in: text),
-                let person = people.first(where: { $0.id == match.personID }),
-                GraphResolver.nameKey(String(text[indices])) == GraphResolver.nameKey(person.displayName)
-            else { throw StoreError.invalidText }
-            return SHA256.hash(data: Data(text[indices].utf8)).map { String(format: "%02x", $0) }.joined()
-        }
     }
 }
