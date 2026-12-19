@@ -49,6 +49,13 @@ public struct AskQuery: Equatable, Sendable {
 
     /// A date and no words: read the items in the range instead of searching (D8 step 3).
     public var dateOnly: Bool { range != nil && terms.isEmpty }
+    public var withoutDates: AskQuery {
+        var query = self
+        query.range = nil
+        query.afterDay = nil
+        query.beforeDay = nil
+        return query
+    }
     /// Neither words nor a time restriction: nothing to search for.
     public var isEmpty: Bool { range == nil && snapshot == nil && terms.isEmpty }
 }

@@ -100,22 +100,28 @@ nonisolated struct AskRetriever: Sendable {
                 try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
             }
             if let vector = await vector, let space = embedder?.space {
-                let request =
-                    indexedQuery(query, scope: scope)
-                    ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
-                let found = try await store.semanticPassages(
-                    near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
-                    limit: Self.searchLimit)
-                let close = found.filter { $0.score >= found[0].score - SemanticSearch.askMargin }
+                func near(_ query: AskQuery, limit: Int) async throws -> [SemanticHit] {
+                    let request =
+                        indexedQuery(query, scope: scope)
+                        ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
+                    return try await store.semanticPassages(
+                        near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
+                        limit: limit)
+                }
+                let found = try await near(query, limit: Self.searchLimit)
+                var best = found.first?.score ?? 0
+                if query.range != nil, result.passages.isEmpty, !found.isEmpty {
+                    // No word matches in those dates, so a much closer passage from another date is the answer.
+                    best = try await near(query.withoutDates, limit: 1).first?.score ?? best
+                }
+                let close = found.filter { $0.score >= best - SemanticSearch.askMargin }
                 if !close.isEmpty { fuse(close, query: query, time: time, now: now, into: &result) }
                 items = Set(result.sources.compactMap { Item(source: $0) })
             }
             // Halo may have misread the dates, and a wrong date must not hide the answer: look once more without them.
             guard result.passages.isEmpty, query.range != nil, query.snapshot == nil, !query.terms.isEmpty
             else { break }
-            query.range = nil
-            query.afterDay = nil
-            query.beforeDay = nil
+            query = query.withoutDates
             result.evidence.dates?.widened = true
         }
         if let dates = result.evidence.dates, dates.widened, !result.passages.isEmpty {

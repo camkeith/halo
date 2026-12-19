@@ -436,6 +436,30 @@ import Testing
         #expect(missing.evidenceLine == "Nothing in your dictations matched, from March 8, 2026 or at any other date.")
     }
 
+    /// Something always lies a little near in meaning. It must not pass for the answer when another day has it.
+    @Test func aWeakMatchInsideTheDatesDoesNotHideTheAnswer() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        for (month, day, text) in [(12, 8, "Lunch with the neighbours."), (11, 3, "The splitter is old.")] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        // "internet" means the same as "splitter" and shares one of three meanings with "lunch".
+        let embedder = ConceptEmbedder(
+            concepts: [["internet", "splitter", "lunch"], ["internet", "splitter"], ["internet", "splitter"]])
+        try await embedder.index(fixture.store)
+        let retriever = AskRetriever(store: fixture.store, embedder: embedder)
+        func ask(_ question: String) async throws -> AskRetriever.Result {
+            try await retriever.retrieve(question, scope: dictations, now: try at(12, 18), calendar: calendar)
+        }
+        let wrong = try await ask("internet last week")
+        #expect(wrong.passages.first?.text == "The splitter is old.")
+        #expect(wrong.evidence.dates?.widened == true && !wrong.datesNote.isEmpty)
+        let right = try await ask("internet on November 3, 2026")
+        #expect(right.passages.map(\.text) == ["The splitter is old."])
+        #expect(right.evidence.dates?.widened == false)
+    }
+
     @Test(arguments: [false, true]) func aPlainDateStaysNarrow(byMeaning: Bool) async throws {
         let fixture = try await datedStore()
         defer { fixture.remove() }
