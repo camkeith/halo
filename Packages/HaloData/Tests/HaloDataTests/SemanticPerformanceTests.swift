@@ -11,6 +11,36 @@ struct SemanticPerformanceTests {
     static let count = 50_000
     static let space = EmbeddingSpace(modelID: "perf", revision: "1", dimensions: 512, scheme: 1, floor: 0.05)
 
+    /// The library's share of indexing: finding passages without a vector and committing them, with no model.
+    @Test func indexingOverhead() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let count = 5_000
+        for index in 0..<count {
+            _ = try await store.insertDictation(
+                rawText: "Number \(index). " + String(repeating: "The gutter and the brick. ", count: 15),
+                cleanedText: nil, bundleID: nil, createdAt: Date(timeIntervalSince1970: Double(index)))
+        }
+        try await store.useSemanticSpace(Self.space)
+        let queue = SemanticIndexQueue(store: store, embedder: InstantEmbedder())
+        let started = ContinuousClock.now
+        while try await queue.advance(mayProceed: { true }) != .idle {}
+        let spent = ContinuousClock.now - started
+        let progress = try await store.semanticProgress()
+        #expect(progress.indexed == count && progress.total == count)
+        print("semantic index passages=\(count) msEach=\(spent / .milliseconds(1) / Double(count))")
+        await store.close()
+    }
+
+    private struct InstantEmbedder: PassageEmbedder {
+        var space: EmbeddingSpace { SemanticPerformanceTests.space }
+        func embed(_ texts: [String], purpose: EmbeddingPurpose) async throws -> [[Float]] {
+            texts.map { _ in [Float](repeating: 1, count: 512) }
+        }
+    }
+
     @Test func fiftyThousandPassages() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

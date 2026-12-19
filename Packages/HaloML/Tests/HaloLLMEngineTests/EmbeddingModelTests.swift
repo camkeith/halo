@@ -18,11 +18,12 @@ struct EmbeddingModelTests {
 
     static let dimensions = 512
     let directory = URL(filePath: ProcessInfo.processInfo.environment["HALO_RETRIEVAL_EVAL"]!)
+    let gate = GPUGate()
     let manager: ModelManager
 
     init() {
         manager = ModelManager.production(
-            gate: GPUGate(), defaults: UserDefaults(suiteName: "EmbeddingModelTests-\(UUID())")!,
+            gate: gate, defaults: UserDefaults(suiteName: "EmbeddingModelTests-\(UUID())")!,
             root: directory.appending(path: "models"))
     }
 
@@ -49,6 +50,35 @@ struct EmbeddingModelTests {
         let query = try await embed(["When is someone coming to fix the radiators?"], .query)[0]
         let scores = together.map { Self.cosine(query, $0) }
         #expect(scores[0] == scores.max())
+    }
+
+    /// The manager runs a step without giving up its actor, so a call to it after the guard closes returns when the
+    /// step already on the GPU is done. No other step may start before the guard opens.
+    @Test(.timeLimit(.minutes(5))) func dictationWaitsForAtMostOneStep() async throws {
+        let text = String(repeating: "The marketing budget was cut by ten percent this quarter. ", count: 10)
+        _ = try await embed(["warm up"], .passage)
+        let indexing = Task {
+            while !Task.isCancelled { _ = try await embed(Array(repeating: text, count: 16), .passage) }
+        }
+        defer { indexing.cancel() }
+        let clock = ContinuousClock()
+        var drains: [Double] = []
+        for hold in 1...100 {
+            try await Task.sleep(for: .milliseconds(150 + hold % 7 * 20))
+            let start = clock.now
+            await gate.setGuard(held: true, sequence: UInt64(hold * 2))
+            _ = await manager.status()
+            drains.append((clock.now - start) / .milliseconds(1))
+            // A second call is immediate only while nothing runs.
+            try await Task.sleep(for: .milliseconds(50))
+            let held = clock.now
+            _ = await manager.status()
+            #expect(clock.now - held < .milliseconds(100))
+            await gate.setGuard(held: false, sequence: UInt64(hold * 2 + 1))
+        }
+        drains.sort()
+        print("embedding drain n=100 p50=\(drains[50]) p95=\(drains[95]) max=\(drains[99])")
+        #expect(drains[99] < 300)
     }
 
     @Test(.timeLimit(.minutes(15))) func writesVectorsForTheQuestionSet() async throws {
