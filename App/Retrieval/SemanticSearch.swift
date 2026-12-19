@@ -54,6 +54,8 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
     @ObservationIgnored private var store: LocalStore?
     @ObservationIgnored private var runner: RetrievalBackfillRunner?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var loggedPause: SearchIndexStatus.Pause??
+    @ObservationIgnored private var loggedAt = ContinuousClock.now
     /// Clears the index after the model was removed. A new start waits for it.
     @ObservationIgnored private var removal: Task<Void, Never>?
     /// Whether the owner removed the model in Settings, also before the last launch. A model that only reads as
@@ -109,6 +111,26 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, idle: VaultExchange.isIdle())
     }
 
+    /// Also logs each start and pause, and the counts about twice a minute until they stop changing.
+    private func mayRun() -> Bool {
+        let pause = pause
+        if loggedPause != .some(pause) || ContinuousClock.now - loggedAt >= .seconds(30) {
+            let changed = loggedPause != .some(pause)
+            loggedPause = pause
+            loggedAt = .now
+            let before = status
+            Task {
+                await refresh()
+                guard let status, changed || status.indexed != before?.indexed || status.total != before?.total
+                else { return }
+                HaloLog.store.notice(
+                    "semantic index indexed=\(status.indexed, privacy: .public) total=\(status.total, privacy: .public) pause=\(pause?.rawValue ?? "none", privacy: .public)"
+                )
+            }
+        }
+        return pause == nil
+    }
+
     static func pause(recording: Bool, onPower: Bool, lowPower: Bool, idle: Bool) -> SearchIndexStatus.Pause? {
         if recording { return .meeting }
         if !onPower { return .battery }
@@ -139,7 +161,7 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
     private func start(_ store: LocalStore) {
         guard task == nil else { return }
         let runner = RetrievalBackfillRunner(
-            store: store, embedder: embedder, mayRun: { [weak self] in self.map { $0.pause == nil } ?? false },
+            store: store, embedder: embedder, mayRun: { [weak self] in self?.mayRun() ?? false },
             shouldPause: resources.shouldPause,
             onError: { error in
                 let reason = DictationHistory.reason(error)
@@ -173,5 +195,6 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
         task = nil
         runner = nil
         status = nil
+        loggedPause = nil
     }
 }

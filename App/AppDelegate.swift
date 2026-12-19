@@ -1672,9 +1672,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
         private func seedStoreIfRequested(_ store: LocalStore) async throws {
             let arguments = ProcessInfo.processInfo.arguments
-            guard let index = arguments.firstIndex(of: "-HaloSeedStore"), arguments.indices.contains(index + 1),
-                arguments[index + 1] == "YES"
+            guard let index = arguments.firstIndex(of: "-HaloSeedStore"), arguments.indices.contains(index + 1)
             else { return }
+            // A number adds that many short dictations, to watch background work over a larger library.
+            if let count = Int(arguments[index + 1]) {
+                for number in 0..<count {
+                    _ = try await store.insertDictation(
+                        rawText: "halo-seed-marker \(number)", cleanedText: nil, bundleID: nil, createdAt: Date())
+                }
+                HaloLog.store.notice("store seeded")
+                return
+            }
+            guard arguments[index + 1] == "YES" else { return }
             let id = try await store.insertDictation(
                 rawText: "halo-seed-marker", cleanedText: nil, bundleID: nil, createdAt: Date())
             _ = try await store.writeRecording(

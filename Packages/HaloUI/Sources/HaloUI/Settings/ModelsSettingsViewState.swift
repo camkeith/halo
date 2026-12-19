@@ -257,7 +257,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
 
 /// How much of the library search by meaning covers, and why it is not adding more now.
 public struct SearchIndexStatus: Sendable, Equatable {
-    public enum Pause: Sendable, Equatable { case battery, lowPower, meeting, inUse }
+    public enum Pause: String, Sendable, Equatable { case battery, lowPower, meeting, inUse }
 
     public var indexed: Int
     public var total: Int
