@@ -66,8 +66,10 @@ extension LocalStore {
                         version, meeting, stamp, draft.template, draft.modelID, draft.milliseconds,
                         input.transcriptKey, input.record.redactionGeneration, draft.droppedLines,
                     ])
+                let taint = try Self.summaryTaint(db, meeting: meeting)
                 for (position, line) in draft.lines.enumerated() {
-                    try Self.insertSummaryLine(db, line, version: version, meeting: meeting, position: position)
+                    try Self.insertSummaryLine(
+                        db, line, version: version, meeting: meeting, position: position, taint: taint)
                 }
                 let set = try MeetingSummaryJournal.activate(
                     db, meeting: meeting, version: version, createdAt: stamp)
@@ -81,18 +83,31 @@ extension LocalStore {
         }
     }
 
+    /// The highest label of everything the model read: every segment, whatever a line cites, since anyone's words can
+    /// steer any line, and a title that came from an invitation. The transcript still has the input's key here.
+    private static func summaryTaint(_ db: Database, meeting: String) throws -> TaintLabel {
+        let outside = try Bool.fetchOne(
+            db, sql: "SELECT in_person=1 OR calendar_series_key IS NOT NULL FROM meeting WHERE id=?",
+            arguments: [meeting])
+        return try String.fetchAll(
+            db, sql: "SELECT DISTINCT taint FROM transcript_segment WHERE meeting_id=?", arguments: [meeting]
+        ).reduce(outside == true ? .mixed : .firstParty) { result, stored in
+            guard let label = TaintLabel(rawValue: stored) else { throw StoreError.invalidJournal }
+            return TaintRuns.maximum(result, label)
+        }
+    }
+
     private static func insertSummaryLine(
-        _ db: Database, _ line: MeetingSummaryLineDraft, version: String, meeting: String, position: Int
+        _ db: Database, _ line: MeetingSummaryLineDraft, version: String, meeting: String, position: Int,
+        taint: TaintLabel
     ) throws {
         guard !line.segmentIDs.isEmpty else { throw StoreError.invalidJournal }
-        var taint = TaintLabel.firstParty
         for segment in line.segmentIDs {
             guard
-                let stored = try String.fetchOne(
-                    db, sql: "SELECT taint FROM transcript_segment WHERE id=? AND meeting_id=?",
-                    arguments: [segment, meeting]), let label = TaintLabel(rawValue: stored)
+                try Int.fetchOne(
+                    db, sql: "SELECT 1 FROM transcript_segment WHERE id=? AND meeting_id=?",
+                    arguments: [segment, meeting]) != nil
             else { throw StoreError.invalidJournal }
-            taint = TaintRuns.maximum(taint, label)
         }
         let id = newID()
         try db.execute(
