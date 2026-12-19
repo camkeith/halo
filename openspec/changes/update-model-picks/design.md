@@ -38,6 +38,16 @@ The port ran and passed 29 of 30 Ask tasks, but the model adds action items that
 
 `make catalog MODELS=<folder>` reads models from that folder, so a maintainer can measure a model without installing it in Halo's store. Entries of models not found there are kept.
 
+### D5. An engine update keeps the chosen model
+
+Quick checks are kept per engine, so the update makes every installed model due for its check again. Two things went wrong then on a Mac with Qwen3.6 in use: the checks ran in list order, so Ask answered with the 4B until Qwen3.6 was checked (each model also has a speed check), and in Low Power Mode no check ran, so Ask waited for good.
+
+- The model a question waits for is checked first, then Ask's chosen model, then the main model, then the others.
+- Ask waits for the chosen model's check. It does not answer with another model that was checked sooner.
+- A check that a question waits for also runs in Low Power Mode and on a hot Mac. After an error that is not the model's fault, such as too little free memory, it is tried again after 30 s.
+
+Nothing is deleted and nothing is selected for the owner. Qwen4 becomes the main model only through Use as Main Model.
+
 ## Risks
 
 - **New publisher and a young pin.** `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq` comes from an individual account, and its commit is from 2026-12-13. It is 7 days old on 2026-12-20; do not release before then. Its tokenizer and chat template match mlx-community's build, and every file is pinned by SHA-256.

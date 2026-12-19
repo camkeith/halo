@@ -16,4 +16,5 @@
 - [ ] 3.1 Wait until the 3-bit pin is 7 days old (2026-12-20).
 - [ ] 3.2 Run the hosted app tests and `make snapshots` for Settings, Models and Terms when the screen is free.
 - [ ] 3.3 Run the 32 GB pick on a 32 GB Mac beside dictation.
-- [ ] 3.4 Update the model names in the website's demonstrations.
+- [x] 3.4 Update the model names in the website's demonstrations. Verify: `make site-check`.
+- [x] 3.5 Keep the chosen model through the engine update (D5). Verify: `LanguageModelCoordinatorTests`.

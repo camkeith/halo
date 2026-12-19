@@ -58,6 +58,11 @@ import Testing
         }
     }
 
+    @Test func theHallmarkNamesTheModelWithoutItsConversion() {
+        let names = ModelRegistry.languageModels.map { MeetingSummaryMapping.modelName($0.id) }
+        #expect(names == ["Qwen3.5-4B", "Qwen3.5-9B", "Qwen3.6-35B-A3B", "Qwen4-35B-A3B", "Qwen4-35B-A3B"])
+    }
+
     @Test func aFinishedMeetingGetsACheckedSummaryByItself() async throws {
         let rig = try await Rig([.phases([.loading(fraction: 0), .prefill, .writing], then: Self.reply)])
         let id = try await rig.meeting()
