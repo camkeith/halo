@@ -109,6 +109,11 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     static let statusPollInterval: Duration = .seconds(2)
     /// Checks wait this long after a `.normal` notice that follows `.warning` or `.critical` (D10).
     static let pressureSettle: Duration = .seconds(10)
+    /// A question that memory pressure keeps from its check ends after this, as a checked model's answer does.
+    static let questionMemoryWait: Duration = .seconds(30)
+    /// A question waits this long for an installed model's check, whatever else holds it. Longer than
+    /// `conditionRetry`, so that a check the service ended can run again for the same question.
+    static let questionCheckWait: Duration = .seconds(120)
     /// How often a check held by Low Power Mode or thermal state, or a switch queued for memory, looks again.
     static let conditionRetry: Duration = .seconds(30)
     static let queuedSwitchPoll: Duration = .seconds(2)
@@ -179,6 +184,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     @ObservationIgnored private var memoryRefusedChecks: Set<String> = []
     /// Why the check that a question waits for could not run, by model id, until the next question waits.
     private var awaitedErrors: [ModelSpec.ID: LLMServiceError] = [:]
+    /// How long a question has waited for an installed model's check, at the two limits, by question.
+    private var questionWaits: [UUID: Duration] = [:]
     /// Questions waiting for a model's quick check, by model id.
     @ObservationIgnored private var askWaits: [ModelSpec.ID: Int] = [:]
 
@@ -379,18 +386,48 @@ private nonisolated final class PressureSource: @unchecked Sendable {
             memoryRefusedChecks.remove("quick|\(Self.checkKey(spec))")
         }
         awaitedErrors[id] = nil
+        let question = UUID()
+        var timer: Task<Void, Never>?
+        defer {
+            timer?.cancel()
+            questionWaits[question] = nil
+        }
         runDueChecks()
-        for await (readiness, error) in Observations({ (self.askReadiness(id), self.awaitedErrors[id]) }) {
+        for await (readiness, error, waited, pressure) in Observations({
+            (
+                self.askReadiness(id), self.awaitedErrors[id], self.questionWaits[question],
+                self.pressureHeld && self.runningCheck != .quick(id)
+            )
+        }) {
             try Task.checkCancellation()
             if let error { throw error }
             switch readiness {
-            case .pending: continue
+            case .pending:
+                // The memory is named only when it is the known cause: pressure keeps the check from being sent, or
+                // (above) the check was refused for it. A check already sent goes on under pressure.
+                if waited != nil, pressure { throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) }
+                if waited == Self.questionCheckWait { throw AskRunner.Model.StillChecking() }
+                // A download may take as long as it needs; the time counts from the installed model.
+                guard timer == nil, case .ready = installs.readiness[id] else { continue }
+                timer = questionTimer(question)
             case .ready: return true
             case .unavailable: return false
             case .checkFailed: throw LLMServiceError.quickCheckFailed("modelCheckFailed")
             }
         }
         return false
+    }
+
+    private func questionTimer(_ question: UUID) -> Task<Void, Never> {
+        let sleep = sleep
+        return Task { [weak self] in
+            do {
+                try await sleep(Self.questionMemoryWait)
+                self?.questionWaits[question] = Self.questionMemoryWait
+                try await sleep(Self.questionCheckWait - Self.questionMemoryWait)
+                self?.questionWaits[question] = Self.questionCheckWait
+            } catch {}
+        }
     }
 
     /// The LLM budget for the This Mac line; nil below 16 GiB or without a working set (D5). Never asks the service.

@@ -397,6 +397,8 @@ enum AskViewInputs {
             modelCheckFailure(
                 modelID: reply?.modelID,
                 recovery: canOpenModels ? .openModels : nil)
+        case .failed where details?.failure == AskLogLine.FailureReason.modelCheckRunning.rawValue:
+            stillChecking(modelID: reply?.modelID, recovery: canTryAgain ? .tryAgain : nil)
         case .failed where details?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue:
             memoryFailure(
                 modelID: reply?.modelID, refusal: details?.memoryRefusal,
@@ -409,6 +411,11 @@ enum AskViewInputs {
     static func modelCheckFailure(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
         let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "The model"
         return .failed("\(name) didn't load because its file check failed.", recovery: recovery)
+    }
+
+    static func stillChecking(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "the model"
+        return .failed("Halo is still checking \(name). Try again in a moment.", recovery: recovery)
     }
 
     static func memoryFailure(

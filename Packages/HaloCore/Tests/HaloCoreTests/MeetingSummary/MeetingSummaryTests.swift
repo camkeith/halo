@@ -53,6 +53,27 @@ import Testing
         }
     }
 
+    @Test func aLineCanHoldSeveralObjects() throws {
+        let one = #"{"kind":"overview","text":"Use {name} or }, {\"kind\": here","refs":[1]}"#
+        let two = #"{"kind":"topic","heading":"Plan","text":"Ends in {","refs":[2]}"#
+        let three = #"{ "text" : "Send }", "kind" : "action", "refs" : [3] }"#
+        let all = try reply([one, two, three].joined(separator: "\n"))
+        #expect(all.lines.map(\.text) == [#"Use {name} or }, {"kind": here"#, "Ends in {", "Send }"])
+        for joined in [
+            "\(one),\(two),\(three)", "\(one) \(two)\(three)", "[\(one), \(two) , \(three)]",
+            "Notes: \(one),\(two),\n\(three),",
+        ] {
+            #expect(try reply(joined) == all, "\(joined)")
+        }
+        // A broken one costs only itself.
+        let broken = #"{"kind":"decision","text":"Cut "off","refs":[1]}"#
+        #expect(try reply("\(one),\(broken),\(two),\(three)") == all)
+        #expect(try reply(#"\#(one),\#(two),\#(three),{"kind":"decision","text":"Cut off"#) == all)
+        // An object inside another one is no line.
+        let nested = #"{"kind":"overview","text":"A","refs":[1],"more":{"kind":"decision","text":"B","refs":[1]}}"#
+        #expect(try reply(nested).lines.map(\.text) == ["A"])
+    }
+
     /// Speech recognition can repeat one word for minutes, and a model can write any number.
     @Test(arguments: [5, 20, 10_000]) func aRepeatedScaleWordStaysText(count: Int) {
         func run(_ word: String) -> [String] { Array(repeating: word, count: count) }
@@ -469,6 +490,13 @@ import Testing
         #expect(poor.prompts.count == 2)
         #expect(try await write([first, "Sorry."]).lines == poor.lines)
 
+        // Several on one line, in the reply and in the answer.
+        let joined = try await write([
+            whole + "\n" + [7, 9, 11].map { topic($0) }.joined(separator: ","),
+            "[" + [7, 9, 11].map { topic($0, refs: #","refs":[\#($0 + 1)]"#) }.joined(separator: ",") + "]",
+        ])
+        #expect(joined.lines == asked.lines && joined.dropped == 0)
+
         let full = try await write([whole + "\n" + topic(7, refs: #","refs":[8,99]"#)])
         #expect(full.lines.count == 2 && full.prompts.count == 1)
     }
@@ -495,6 +523,198 @@ import Testing
         _ = try? await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
             .write(source(turns), template: .general)
         #expect(await replies.prompts.count == 3)
+    }
+
+    // MARK: Openings with several sentences
+
+    /// Where the sentences end is a guess. A doubtful end is none: then the pieces are judged together.
+    @Test(arguments: [
+        (
+            "The price is $95. The old one was 12.5 percent higher.",
+            ["The price is $95.", "The old one was 12.5 percent higher."]
+        ),
+        ("We open at 9 a.m. Jon has the key.", ["We open at 9 a.m. Jon has the key."]),
+        ("Dr. Smith approved the plan. Mr. Lee signed.", ["Dr. Smith approved the plan.", "Mr. Lee signed."]),
+        ("It moves to Jan. 12. The shop agreed.", ["It moves to Jan. 12.", "The shop agreed."]),
+        ("Acme Inc. paid. Prof. Lee called the U.S. team.", ["Acme Inc. paid.", "Prof. Lee called the U.S. team."]),
+        ("The plan is ready.", ["The plan is ready."]),
+        ("No sentence end", ["No sentence end"]),
+    ]) func anOpeningIsCutAtItsSentences(text: String, expected: [String]) {
+        let line = MeetingSummaryReply.Line(kind: .overview, text: text, refs: [1, 2])
+        let cut = line.sentences(isEnglish: true)
+        #expect(cut.map(\.text) == expected && cut.allSatisfy { $0.refs == [1, 2] })
+        // Only an opening is cut.
+        let topic = MeetingSummaryReply.Line(kind: .topic, text: text, refs: [1], heading: "Plan")
+        #expect(topic.sentences(isEnglish: true) == [topic])
+    }
+
+    private func part(_ first: String, _ next: String) -> [MeetingSummaryPart?] {
+        MeetingSummaryReply.Line(kind: .overview, text: first + " " + next, refs: [1]).sentences(isEnglish: true)
+            .map(\.part)
+    }
+
+    /// Both stay or both go.
+    @Test(arguments: [
+        ("The marble was dropped.", "It costs too much."), ("The marble was dropped.", "She's away."),
+        ("The marble was dropped.", "The shop is closed that day."),
+        ("The marble was dropped.", "Jon cancelled them on Monday."),
+        ("The marble was dropped.", "The rent there is four thousand dollars."),
+        ("The marble was dropped.", "After that the price is twenty dollars."),
+        ("The marble was dropped.", "Until then the backups run by hand."),
+        ("The marble was dropped.", "Still, the sink stays."), ("The marble was dropped.", "Yet the price rose."),
+        ("The marble was dropped.", "The sink stays for now."), ("The marble was dropped.", "Mostly in Ohio."),
+        ("The marble was dropped.", "Except the interns, who get nothing."),
+    ]) func aSentenceThatPointsBackNeedsTheOneBeforeIt(first: String, next: String) {
+        #expect(part(first, next) == [.init(before: next), .init(after: first)])
+    }
+
+    @Test func aSentenceThatStandsAloneNeedsNoOther() {
+        #expect(part("The marble was dropped.", "Italy made the sink.") == [.init(), .init()])
+        #expect(part("The marble was dropped.", "There are two sinks.") == [.init(), .init()])
+        // Which words point back is known for English only.
+        let german = MeetingSummaryReply.Line(
+            kind: .overview, text: "Der Umzug ist am Montag. Das kostet 95 Euro.", refs: [1])
+        #expect(german.sentences(isEnglish: false) == [german])
+    }
+
+    /// The review refuses the second sentence, and without it the first one says too much.
+    @Test(arguments: [
+        ("Everyone gets the raise in April.", "Except the interns, who get nothing."),
+        ("The plant in Ohio closes.", "This is only a rumor."),
+        ("The picnic is at the lake.", "Cameron then chose the park."),
+        ("The shop opens in March.", "That needs the permit from the county office in Dayton."),
+        ("Everyone gets the raise in April.", "Interns don\u{2019}t."),
+    ]) func aSentenceGoesWithItsLimit(first: String, next: String) async throws {
+        let said: [(MeetingTrack, String)] = [(.others, first), (.me, next)]
+        let both = try await opening(said, "\(first) \(next)", refs: "[1,2]")
+        #expect(both.shown == [first, next])
+        let refused = try await opening(
+            said, "\(first) \(next)", refs: "[1,2]",
+            verdict: "{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
+        #expect(refused.shown.isEmpty)
+    }
+
+    /// Only three are shown, and the fourth takes the third back.
+    @Test func aLimitBeyondTheThirdSentenceCounts() async throws {
+        let said =
+            kitchen + [(.me, "Everyone gets the raise in April."), (.others, "Except the interns, who get nothing.")]
+        let found = try await opening(
+            said,
+            "The green marble countertop arrived last week. The sink moved to the window wall. Everyone gets the raise in April. Except the interns, who get nothing.",
+            refs: "[1,3,4,5]")
+        #expect(
+            found.shown == ["The green marble countertop arrived last week.", "The sink moved to the window wall."])
+    }
+
+    private func opening(
+        _ lines: [(MeetingTrack, String)], _ text: String, refs: String, verdict: String? = nil
+    ) async throws -> (shown: [String], cited: [[String]], reviews: [String]) {
+        let talk = turns(
+            lines + Array(repeating: (.others, "Nothing else came up about the kitchen today, honestly."), count: 6))
+        let replies = Replies([#"{"kind":"overview","text":"\#(text)","refs":\#(refs)}"#], verdict: verdict)
+        let output = try? await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+            .write(source(talk), template: .general)
+        return (output?.lines.map(\.text) ?? [], output?.lines.map(\.segmentIDs) ?? [], await replies.reviews)
+    }
+
+    private let kitchen: [(MeetingTrack, String)] = [
+        (.others, "The green marble countertop arrived last week with a crack in it."),
+        (.me, "Good. And the quartz is ninety-five dollars a square foot installed."),
+        (.others, "The sink moved to the window wall, the plumber confirmed that."),
+    ]
+
+    @Test func oneWeakSentenceLeavesTheOthers() async throws {
+        let found = try await opening(
+            kitchen,
+            "The green marble countertop arrived last week. The oven was returned to the store. The sink moved to the window wall.",
+            refs: "[1,3]")
+        #expect(
+            found.shown == ["The green marble countertop arrived last week.", "The sink moved to the window wall."])
+        // Each one cites only what shows it.
+        #expect(found.cited == [["s1"], ["s3"]])
+        // A sentence the review calls wrong goes alone too.
+        let refused = try await opening(
+            kitchen, "The green marble countertop arrived last week. The sink moved to the window wall.", refs: "[1,3]",
+            verdict: "{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
+        #expect(refused.shown == ["The green marble countertop arrived last week."])
+    }
+
+    @Test func aSentenceThatPointsBackIsShownAndReviewedWithTheOneBeforeIt() async throws {
+        let kept = try await opening(
+            kitchen, "The green marble countertop arrived last week. It has a crack.", refs: "[1]")
+        #expect(kept.shown.count == 2)
+        #expect(
+            kept.reviews.first?.contains(
+                "Note 2: The green marble countertop arrived last week. It has a crack.\n> Others: The green marble")
+                == true)
+        // "It" is the marble here, and nobody would know that.
+        let loose = try await opening(
+            kitchen,
+            "The granite island was returned. It is ninety-five dollars a square foot installed. The sink moved to the window wall.",
+            refs: "[2,3]")
+        #expect(loose.shown == ["The sink moved to the window wall."])
+        // The same when the review refuses the first one.
+        let refused = try await opening(
+            kitchen, "The green marble countertop arrived last week. It has a crack. It moved.", refs: "[1,3]",
+            verdict: (1...3).map { "{\"note\":\($0),\"ok\":\($0 > 1)}" }.joined(separator: "\n"))
+        #expect(refused.shown.isEmpty)
+    }
+
+    /// Without a combined opening each part lends one sentence that stands alone; with one, it is cut the same way.
+    @Test func theOpeningOfALongMeetingIsCutToo() async throws {
+        let turns = long(700)
+        let parts = MeetingSummaryWriter.parts(turns).count
+        let written = #"""
+            {"kind":"overview","text":"Shipping crates to harbor. Crates are shipping without delay. Harbor station is covered.","refs":[2]}
+            {"kind":"topic","heading":"Crates","text":"Shipping crates to harbor station","refs":[2]}
+            """#
+        func openings(_ combined: String) async throws -> [String] {
+            let replies = Replies(Array(repeating: written, count: parts) + [combined])
+            return try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+                .write(source(turns), template: .general).lines.filter { $0.kind == .overview }.map(\.text)
+        }
+        // The first sentence goes on in the second, which stands alone.
+        let lent = try await openings("Sorry.")
+        #expect(lent == ["Crates are shipping without delay."])
+        let combined =
+            #"{"kind":"overview","text":"Crates go to the harbor station. A bakery was acquired in Paris.","refs":[1]}"#
+        #expect(try await openings(combined) == ["Crates go to the harbor station."])
+    }
+
+    /// A sentence has fewer words to go by than a whole line, so it needs more proof. All three come from real replies.
+    @Test func aSentenceAloneNeedsMoreProof() async throws {
+        // They said every other Saturday.
+        let open: [(MeetingTrack, String)] = [
+            (.me, "Then let's open every other Saturday, starting in February, with Saturday hours from nine.")
+        ]
+        let month = try await opening(
+            open, "The oven was returned. Saturday opening hours are every other month starting February.", refs: "[1]")
+        #expect(month.shown.isEmpty)
+        let right = try await opening(
+            open, "The oven was returned. Saturday opening is every other Saturday starting February.", refs: "[1]")
+        #expect(right.shown.count == 1)
+        // Numbers of every line show nothing, so the line is judged as a whole.
+        let all = try await opening(
+            kitchen, "The green marble countertop arrived last week. The sink moved to the window wall.",
+            refs: "[1,2,3,4,5,6,7]")
+        #expect(all.shown == ["The green marble countertop arrived last week. The sink moved to the window wall."])
+        // The refused sentence goes on about the adults: there are four.
+        let trip = try await opening(
+            [
+                (.others, "We have twenty-six children and only three adults for the class trip. We need a fourth."),
+                (.me, "I can come, I have the day off."),
+            ],
+            "The class trip has twenty-six children and three adults. Cameron agreed to join as the fourth adult.",
+            refs: "[1,2]")
+        #expect(trip.shown.isEmpty)
+    }
+
+    @Test func anOpeningStaysAtThreeSentences() async throws {
+        let text = (1...5).map { "Topic number \($0) is about shipping crates." }.joined(separator: " ")
+        let replies = Replies([#"{"kind":"overview","text":"\#(text)","refs":[2,3,4,5,6]}"#])
+        let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+            .write(source(long(20)), template: .general)
+        #expect(output.lines.map(\.segmentIDs) == [["s2"], ["s3"], ["s4"]] && output.droppedLines == 0)
     }
 
     @Test func aLongTranscriptIsReadInPartsThatCoverEveryLine() async throws {

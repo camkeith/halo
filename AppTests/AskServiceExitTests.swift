@@ -370,6 +370,35 @@ import Testing
         #expect(session.draft == draft)
     }
 
+    /// A question that gave up on a model's check names the memory, without numbers, only when that was the cause.
+    @Test(arguments: [false, true]) func aQuestionThatGaveUpOnACheckSaysWhy(memory: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = MemoryRefusal()
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen9B, contextTokens: 8_192) {
+            if memory { throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) }
+            throw AskRunner.Model.StillChecking()
+        }
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner, resolveModel: { model })
+        var chatID: String?
+        session.draft = "What did we decide about the orchard?"
+        await session.sendFirst { chatID = $0 }
+        let id = try #require(chatID)
+        await runner.waitForReply(in: id)
+        let thread = try #require(try await fixture.store.conversation(id: id))
+        let version = try #require(thread.selectedPath().first)
+        let details = try await fixture.store.replyDetails(conversationID: id)[version.id]
+        let result = AskViewInputs.replyResult(version.reply, details: details, canRetry: true)
+        #expect(result.notice?.recovery == .tryAgain)
+        #expect(
+            result.notice?.message
+                == (memory
+                    ? "Not enough free memory for Qwen3.5-9B-4bit right now."
+                    : "Halo is still checking Qwen3.5-9B-4bit. Try again in a moment."))
+        #expect(await service.requests.isEmpty)
+    }
+
     /// With a smaller qualified model installed, the memory refusal offers it for this reply only (D9): the retry
     /// runs on the smaller model, and the next question still uses the chosen model.
     @Test func notEnoughMemoryOffersSmallerModelForThisReplyOnly() async throws {

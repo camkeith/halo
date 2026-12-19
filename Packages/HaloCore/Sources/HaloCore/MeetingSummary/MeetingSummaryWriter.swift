@@ -83,7 +83,9 @@ public struct MeetingSummaryWriter: Sendable {
                 part, source: source, template: template, position: parts.count > 1 ? (index, parts.count) : nil,
                 mayRetry: true)
             lines += result.lines
-            openings += result.lines.first { $0.kind == .overview }.map { [$0] } ?? []
+            // A sentence that stands alone.
+            openings +=
+                result.lines.first { $0.kind == .overview && ($0.part ?? .init()) == .init() }.map { [$0] } ?? []
             dropped += result.droppedLines
         }
         if parts.count > 1 {
@@ -104,6 +106,7 @@ public struct MeetingSummaryWriter: Sendable {
             (line.kind == .overview || line.kind == .topic)
                 && (talk?.promisesWork(line.text) == true || tasks.contains { $0.isRestated(by: line.text) })
         }
+        lines = Self.withoutLooseEnds(lines)
         // A model may say its opening again as a topic.
         let opening = lines.filter { $0.kind == .overview }.map { MeetingSummaryWords.content($0.text) }
         lines.removeAll { line in
@@ -116,6 +119,16 @@ public struct MeetingSummaryWriter: Sendable {
             for index in lines.indices { lines[index].text = MeetingSummaryWords.addressed(lines[index].text) }
         }
         return Output(lines: lines, droppedLines: dropped)
+    }
+
+    /// A sentence of an opening goes with the one it cannot stand without.
+    private static func withoutLooseEnds(_ lines: [MeetingSummaryLineDraft]) -> [MeetingSummaryLineDraft] {
+        let kept = lines.filter { line in
+            [line.part?.after, line.part?.before].compactMap(\.self).allSatisfy { text in
+                lines.contains { $0.text == text }
+            }
+        }
+        return kept.count == lines.count ? kept : withoutLooseEnds(kept)
     }
 
     private static func isEnglish(_ source: Source) -> Bool { source.language?.hasPrefix("en") == true }
@@ -169,8 +182,9 @@ public struct MeetingSummaryWriter: Sendable {
         if mayRetry {
             reply.lines = try await withRefs(reply.lines, written: written, after: messages, by: check)
         }
+        reply.lines = reply.lines.flatMap { $0.sentences(isEnglish: check.isEnglish) }
         let checked = check.lines(reply)
-        let reviewed = try await reviewed(checked.kept, by: check)
+        let reviewed = Self.withoutLooseEnds(try await reviewed(checked.kept, by: check))
         return Output(lines: reviewed, droppedLines: checked.dropped + checked.kept.count - reviewed.count)
     }
 
@@ -185,7 +199,7 @@ public struct MeetingSummaryWriter: Sendable {
         func isCited(_ line: MeetingSummaryReply.Line) -> Bool {
             line.refs.contains { (1...check.turns.count).contains($0) }
         }
-        let raw = written.split(whereSeparator: \.isNewline)
+        let raw = MeetingSummaryReply.objects(in: written)
         let open = lines.filter { !isCited($0) && !($0.kind == .action && check.isEnglish) }.compactMap { line in
             raw.first { MeetingSummaryReply(String($0))?.lines == [line] }
         }
@@ -232,7 +246,12 @@ public struct MeetingSummaryWriter: Sendable {
             guard !open.isEmpty else { break }
             try Task.checkCancellation()
             let notes = open.map { index in
-                MeetingSummaryPrompt.Note(line: lines[index], turns: check.context(of: lines[index]))
+                var line = lines[index]
+                if let before = lines.first(where: { $0.text == line.part?.after }) {
+                    line.text = before.text + " " + line.text
+                    line.segmentIDs += before.segmentIDs
+                }
+                return MeetingSummaryPrompt.Note(line: line, turns: check.context(of: line))
             }
             let result = try await generate(
                 MeetingSummaryPrompt.reviewMessages(notes, othersName: check.othersName), 40 + open.count * 20)
@@ -262,13 +281,18 @@ public struct MeetingSummaryWriter: Sendable {
             turns: turns, othersName: source.othersName, startedAt: source.startedAt,
             isEnglish: Self.isEnglish(source), calendar: source.calendar)
         let written = reply.lines.filter { $0.kind == .overview }.prefix(MeetingSummaryCheck.maximumOverviews)
+            .flatMap { $0.sentences(isEnglish: check.isEnglish) }
         let openings = written.compactMap { line -> MeetingSummaryLineDraft? in
             guard let cited = notes.citations(for: line) else { return nil }
             let segments = Set(cited.flatMap { lines[$0].segmentIDs })
-            return check.opening(line.text, cited: turns.indices.filter { segments.contains(turns[$0].id) })
+            var opening = check.opening(line.text, cited: turns.indices.filter { segments.contains(turns[$0].id) })
+            opening?.part = line.part
+            return opening
         }
-        let kept = try await reviewed(openings, by: check)
-        return kept.isEmpty ? nil : Output(lines: kept, droppedLines: written.count - kept.count)
+        let shown = Array(openings.prefix(MeetingSummaryCheck.maximumOverviews))
+        let kept = Self.withoutLooseEnds(try await reviewed(shown, by: check))
+        return kept.isEmpty
+            ? nil : Output(lines: kept, droppedLines: written.count - openings.count + shown.count - kept.count)
     }
 
     /// Cuts a long transcript at the longest silence near each limit, with a few lines of overlap so a promise and
