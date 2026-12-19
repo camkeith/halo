@@ -111,7 +111,7 @@
 
         private func wait(until predicate: () -> Bool) async throws {
             let clock = ContinuousClock()
-            let deadline = clock.now + .seconds(10)
+            let deadline = clock.now + waitLimit(.seconds(10))
             while !predicate(), clock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }

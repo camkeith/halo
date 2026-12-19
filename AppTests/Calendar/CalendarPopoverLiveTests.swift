@@ -863,7 +863,8 @@ import Testing
     /// The popover's frame once it has held still for 200 ms.
     private func settledFrame(of child: NSWindow) async throws -> NSRect {
         var last = child.frame
-        for _ in 0..<20 {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
+        while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(200))
             if child.frame == last { return last }
             last = child.frame
@@ -894,7 +895,7 @@ import Testing
 
         func hold() {
             entered.withLock { $0 = true }
-            _ = release.wait(timeout: .now() + 10)
+            _ = release.wait(timeout: .now() + waitLimit(.seconds(10)) / .seconds(1))
         }
     }
 }

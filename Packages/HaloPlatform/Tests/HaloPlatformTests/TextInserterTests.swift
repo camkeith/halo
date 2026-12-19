@@ -677,10 +677,11 @@ struct TextInserterTests {
         // A real clock: a fake one would end the wait at once and leave the read running against the pasteboard
         // that `releaseGlobally()` then removes (an `NSPasteboard` type-cache crash under `make test`).
         let small = await ClipboardSnapshotter(name: name, limit: 1024).start()
-            .value(within: .seconds(5), clock: SystemInsertionClock())
+            .value(within: waitLimit(.seconds(5)), clock: SystemInsertionClock())
         #expect(small == nil)
         let whole = try #require(
-            await ClipboardSnapshotter(name: name).start().value(within: .seconds(5), clock: SystemInsertionClock()))
+            await ClipboardSnapshotter(name: name).start().value(
+                within: waitLimit(.seconds(5)), clock: SystemInsertionClock()))
         #expect(whole.changeCount == pasteboard.changeCount)
         let tiff = ClipboardSnapshot.Entry(type: NSPasteboard.PasteboardType.tiff.rawValue, data: Data(count: 4096))
         #expect(whole.items.flatMap { $0 }.contains(tiff))

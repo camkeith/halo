@@ -442,7 +442,8 @@ import Testing
         await model.retry(id: id, engine: "appleSpeech")
         #expect(model.state.detail?.shownText == "violet harbor")
         undo.undo()
-        for _ in 0..<200 where model.state.detail?.shownText != "So the meeting is at 3." {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while model.state.detail?.shownText != "So the meeting is at 3.", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(model.state.detail?.shownText == "So the meeting is at 3.")
@@ -523,7 +524,8 @@ import Testing
         // The library is open, so Try Again reads the list again here instead of asking the app to reopen it.
         failing.failing.withLock { $0 = false }
         model.actions.tryAgain()
-        for _ in 0..<200 where model.state.detail?.shownText != "zebra quartz" {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while model.state.detail?.shownText != "zebra quartz", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(model.state(voiceOverRunning: false).emptyKind == .none)
@@ -764,7 +766,7 @@ import Testing
         model.start()
         #expect(model.state.detail?.transcribe == "Transcribe")
         var shown = false
-        let deadline = ContinuousClock.now + timingBudget(.seconds(2))
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while !shown, ContinuousClock.now < deadline {
             await history.post(.transcribing(id: id))
             try await Task.sleep(for: .milliseconds(10))

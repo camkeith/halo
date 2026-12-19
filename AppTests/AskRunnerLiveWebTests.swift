@@ -270,7 +270,7 @@ import Testing
 
     private func eventually(_ predicate: () async -> Bool) async -> Bool {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(4))
+        let deadline = clock.now.advanced(by: waitLimit(.seconds(4)))
         while clock.now < deadline {
             if await predicate() { return true }
             try? await Task.sleep(for: .milliseconds(10))

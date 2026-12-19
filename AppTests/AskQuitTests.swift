@@ -104,7 +104,7 @@ import Testing
         let timer = Timer(timeInterval: 0.025, repeats: true) { _ in }
         RunLoop.main.add(timer, forMode: .modalPanel)
         defer { timer.invalidate() }
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while replies.isEmpty, ContinuousClock.now < deadline {
             RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.025))
         }
@@ -167,7 +167,7 @@ import Testing
     private func waitUntil(
         at location: SourceLocation = #_sourceLocation, _ condition: () async -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while await !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(await condition(), sourceLocation: location)
     }
@@ -205,7 +205,7 @@ import Testing
             async throws -> LLMResult
         {
             onEvent(.init(requestID: request.id, sequence: 1, kind: .text("Partial before quit")))
-            try await Task.sleep(for: .seconds(10))
+            try await Task.sleep(for: waitLimit(.seconds(10)))
             throw LLMServiceError.cancelled
         }
 

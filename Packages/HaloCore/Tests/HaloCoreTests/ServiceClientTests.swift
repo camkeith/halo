@@ -62,7 +62,7 @@ import Testing
 
         #expect(reply.version == "remote")
         // NSXPC may run the reply before the client's queue delivers the event sent ahead of it.
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while sink.events.withLock({ $0 }).isEmpty, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -117,7 +117,7 @@ import Testing
             return
         }
 
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while await client.hasConnection, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -135,7 +135,7 @@ import Testing
             _ = try await client.ping()
         }
 
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while delegate.invalidations.withLock({ $0 }) == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }

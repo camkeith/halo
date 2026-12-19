@@ -434,7 +434,7 @@ import Testing
     }
 
     private func waitForGraphState(_ predicate: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if await predicate() { return }
             try Task.checkCancellation()

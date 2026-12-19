@@ -56,7 +56,7 @@ import Testing
                 guard call == 1 else { return .idle }
                 started.continuation.yield(())
                 do {
-                    try await Task.sleep(for: .seconds(3))
+                    try await Task.sleep(for: waitLimit(.seconds(3)))
                     Issue.record("Meeting capture did not cancel the step")
                     return .idle
                 } catch {

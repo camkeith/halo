@@ -1416,14 +1416,14 @@ import Testing
             rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil, createdAt: now)
         await model.reload()
         #expect(model.state.arrivals == [fresh])
-        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+        try await waitUntil(timeout: waitLimit(.milliseconds(500))) { model.state.arrivals.isEmpty }
 
         let long = try await store.store.insertDictation(
             rawText: "A long hands-free dictation.", cleanedText: nil, bundleID: nil,
             createdAt: Date().addingTimeInterval(-300))
         await model.reload()
         #expect(model.state.arrivals == [long])
-        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+        try await waitUntil(timeout: waitLimit(.milliseconds(500))) { model.state.arrivals.isEmpty }
 
         // A dictation cut off by a crash comes back at the next open as recovered: no motion.
         let id = UUID()
@@ -1637,7 +1637,7 @@ actor SearchStub {
 
 /// Polls `condition` every 20 ms for up to five seconds.
 @MainActor func waitUntil(
-    timeout: Duration = .seconds(5), sourceLocation: SourceLocation = #_sourceLocation,
+    timeout: Duration = waitLimit(.seconds(5)), sourceLocation: SourceLocation = #_sourceLocation,
     _ condition: @MainActor () async throws -> Bool
 ) async throws {
     let clock = ContinuousClock()

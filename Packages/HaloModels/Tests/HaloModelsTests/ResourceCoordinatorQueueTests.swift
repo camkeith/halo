@@ -74,7 +74,7 @@ enum TestModels {
     private func eventually(
         _ coordinator: ResourceCoordinator, _ id: ModelSpec.ID, _ condition: (ModelReadiness?) -> Bool
     ) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if condition(coordinator.readiness[id]) { return true }
             try await Task.sleep(for: .milliseconds(5))
@@ -250,7 +250,7 @@ enum TestModels {
         #expect(try await eventually(coordinator, Self.a.id) { $0 == .ready(fixture.installDirectory(Self.a)) })
         let before = fixture.source.requests.count
         coordinator.requestDownload(Self.a.id)
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while fixture.source.requests.count < before + Self.a.files.count, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
