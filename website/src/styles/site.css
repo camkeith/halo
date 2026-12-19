@@ -564,7 +564,6 @@ time[data-measured] { white-space: nowrap; }
 
 /* On How Halo is measured each table sits in a focusable region that scrolls inside itself. */
 .bench-region { margin: var(--space-2xl) 0; overflow-x: auto; }
-.bench-region .bench-wide { min-width: 520px; }
 .bench-region .bench-table caption {
   /* The caption stays in view and wraps to the region's width while a wide table scrolls. */
   position: sticky;
@@ -581,6 +580,9 @@ time[data-measured] { white-space: nowrap; }
 @media (max-width: 599px) {
   .bench-table th, .bench-table td { padding-right: var(--space-md); }
   .bench-table, .fig { font-size: var(--type-body-size); }
+  /* Every figure fits a phone without sideways scrolling: what goes is a difference between two figures
+     in the same row, and a row name that the caption already gives. */
+  .wide-only { display: none; }
 }
 
 /* 404 (D4) */
