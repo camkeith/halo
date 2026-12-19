@@ -28,7 +28,10 @@ enum LibraryOwnerViews {
         calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)? = nil,
         contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
-        let graph = library.state.ownedSections.contains(.graph) ? graphStore.map(GraphStore.init(store:)) : nil
+        let graphReads: @Sendable () async throws -> Void = graphAdmission?.layoutWait ?? { @Sendable in }
+        let graph =
+            library.state.ownedSections.contains(.graph)
+            ? graphStore.map { GraphStore(store: $0, wait: graphReads) } : nil
         let graphSettings = GraphWindowSettings()
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in

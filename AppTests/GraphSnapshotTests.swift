@@ -1,5 +1,6 @@
 import Foundation
 import HaloCore
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -275,6 +276,38 @@ import Testing
         }
         await #expect(throws: CancellationError.self) { try await cancelled.value }
         #expect(try await graph.load(scope: scope, time: .during(nil)).nodes.isEmpty)
+    }
+
+    /// A dictation that starts during a long read stops it before the next page, and the read then finishes.
+    @Test func aLongReadStopsBetweenPagesWhileSomeoneDictates() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        _ = try await store.createNote(title: "Plan", body: "Outline", at: start)
+        _ = try await store.createNote(title: "Links", body: String(repeating: "[[Plan]] ", count: 100), at: start)
+        let pause = BuildPause()
+        let pages = Mutex(0)
+        let graph = GraphStore(store: store) {
+            if pages.withLock({ count in
+                count += 1
+                return count
+            }) == 2 {
+                await pause.suspend()
+            }
+        }
+        let scope = all
+        let finished = Mutex(false)
+        let read = Task {
+            let snapshot = try await graph.load(scope: scope, time: .during(nil))
+            finished.withLock { $0 = true }
+            return snapshot
+        }
+        await pause.waitForArrival()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(pages.withLock { $0 } == 2 && !finished.withLock { $0 })
+        await pause.release()
+        #expect(try await read.value.proofs.count == 100)
     }
 
     @Test func identicalReadsShareABuildAndReuseTheResidentSnapshot() async throws {
