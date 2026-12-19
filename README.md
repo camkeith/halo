@@ -210,7 +210,7 @@ open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloSeedStore YES
 log stream --predicate 'subsystem == "io.github.camkeith.halo" AND category == "store"'
 ```
 
-The log line `store opened` names the cipher and the cache cap. It does not name the marker text. The database is under `~/Library/Application Support/io.github.camkeith.halo.dev/HaloData.noindex`. Quit without granting a permission if onboarding appears.
+The log line `store opened` names the cipher and the cache cap. It does not name the marker text. A number instead of `YES` writes that many short dictations and no audio. The database is under `~/Library/Application Support/io.github.camkeith.halo.dev/HaloData.noindex`. Quit without granting a permission if onboarding appears.
 
 To download Parakeet v2, the optional English fallback (464 MB), in a Debug build:
 
