@@ -388,6 +388,11 @@ import Testing
     @Test func limitsRefuseInsteadOfDropping() async throws {
         try await withAskStore { store, _ in
             await #expect(throws: StoreError.invalidText) { try await store.save("  ", from: .typed([])) }
+            for marks in ["...", "\"", "\u{1F44D}\u{1F44D}", "Jon\u{0} leads Harbor"] {
+                await #expect(throws: StoreError.invalidText) {
+                    try await store.save(marks, from: .typed(typed(marks)))
+                }
+            }
             let long = String(repeating: "x", count: 281)
             await #expect(throws: StoreError.invalidText) { try await store.save(long, from: .typed(typed(long))) }
             for letter in ["a", "b"] {
@@ -438,13 +443,48 @@ import Testing
         }
     }
 
+    /// Undo opens a version again, so it keeps the same limits.
+    @Test func undoKeepsTheLimits() async throws {
+        try await withAskStore { store, _ in
+            let wishes = ["a", "b", "c"].map { "Answer " + String(repeating: $0, count: 160) }
+            let first = try await store.save(wishes[0], kind: .preference, from: .typed(typed(wishes[0])))
+            try await store.save(wishes[1], kind: .preference, from: .typed(typed(wishes[1])))
+            let change = try await store.setMemoryKind(id: first, .fact, at: askEpoch)
+            let third = try await store.save(wishes[2], kind: .preference, from: .typed(typed(wishes[2])))
+            let before = try await store.memories()
+            await #expect(throws: MemoryError.tooManyPreferences) {
+                try await store.undoChangeSet(id: change, at: askEpoch)
+            }
+            #expect(try await store.memories() == before, "nothing was written")
+            try await store.forget(third)
+            #expect(try await store.undoChangeSet(id: change, at: askEpoch).state == .undone)
+            #expect(try await store.memories().allSatisfy { $0.kind == .preference })
+        }
+    }
+
+    /// The history is in the order it was written, whatever the Mac's clock said.
+    @Test func aClockSetBackDoesNotReorderTheHistory() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads Harbor", at: noon("2026-12-19"))
+            let words = "Cameron leads Harbor"
+            let edit = try await store.changeMemory(
+                id: id, to: words, marks: typed(words), on: nil, timeZone: memoryZone, at: noon("2026-01-02"))
+            let history = try await store.memoryHistory(id: id)
+            #expect(history.map(\.words) == [words, "Jon leads Harbor", "Jon leads Harbor"])
+            #expect(history.map(\.isOpen) == [true, false, false])
+            _ = try await store.undoChangeSet(id: edit, at: noon("2026-01-02"))
+            #expect(try await store.memories().map(\.words) == ["Jon leads Harbor"])
+        }
+    }
+
     @Test func undoStopsOnceSomethingWasBuiltOnIt() async throws {
         try await withAskStore { store, _ in
             let id = try await store.tell("Jon leads Harbor")
             let words = "Cameron leads Harbor"
             let first = try await store.changeMemory(id: id, to: words, marks: typed(words), on: nil, at: askEpoch)
             let end = try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
-            #expect(try await store.undoChangeSet(id: first, at: askEpoch).keptFields == ["version"])
+            let early = try await store.undoChangeSet(id: first, at: askEpoch)
+            #expect(early.keptFields == ["version"] && early.state == .available, "nothing was undone")
             #expect(try await store.memories().isEmpty)
             #expect(try await store.undoChangeSet(id: end, at: askEpoch).keptFields.isEmpty)
             let chat = try await askChat(store, text: "Who leads Harbor?")

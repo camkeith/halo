@@ -272,9 +272,9 @@ import Testing
         await reopened.close()
     }
 
-    /// Words without spaces, without letters, and with the search index's own signs.
+    /// Words without spaces, and with signs that the search index drops or reads as its own.
     @Test(arguments: [
-        "\u{7D04}\u{7FF0}\u{9818}\u{5C0E}\u{6D77}\u{6E2F}", "\u{1F44D}\u{1F44D}", "\"Harbor\" OR NEAR(docks) * ^",
+        "\u{7D04}\u{7FF0}\u{9818}\u{5C0E}\u{6D77}\u{6E2F}", "C\u{1F44D}\u{1F44D}", "\"Harbor\" OR NEAR(docks) * ^",
     ])
     func wordsTheIndexCannotSplitAreStillFound(words: String) async throws {
         try await withAskStore { store, _ in
@@ -288,6 +288,29 @@ import Testing
             #expect(try await store.replyText(repeating.replyID) == "")
             #expect(try await store.replyText(unrelated.replyID) == "Nothing.")
         }
+    }
+
+    /// Search operators, private-use signs and Halo's own mark: none of them stops a Forget or the next open.
+    @Test(arguments: [
+        "AND", "a \"b\" c", "NOT (x) OR y*", "it's -5% {halo_words : x}", "c++ + f#: 3^2",
+        "\u{DC}n\u{EF}c\u{F6}d\u{E9} \u{DF} \u{130}stanbul", "a\nb\tc",
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family trip", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}",
+        "\u{E000}x\u{E001} y", "[forgotten]",
+    ])
+    func oddWordsAreForgottenToo(words: String) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.save(words, from: .typed(typed(words)))
+        let reply = try await store.answer("So: \(words)")
+        #expect(try await store.forget(id))
+        #expect(try await store.replyText(reply.replyID) == "")
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await askCount(reopened, "memory") == 0)
+        await reopened.close()
     }
 
     /// Two memories from one message: the other one stays, and can still be changed and undone.

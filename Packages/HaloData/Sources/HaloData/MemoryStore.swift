@@ -34,6 +34,7 @@ enum MemoryStore {
 
     // MARK: Read
 
+    /// In the order they were written, newest first. The Mac's clock can be set back.
     static func versions(_ db: Database, where clause: String, _ arguments: StatementArguments = []) throws
         -> [MemoryVersion]
     {
@@ -51,7 +52,7 @@ enum MemoryStore {
         return try Row.fetchAll(
             db,
             sql: """
-                SELECT * FROM memory WHERE \(clause) ORDER BY recorded_at DESC, rowid DESC
+                SELECT * FROM memory WHERE \(clause) ORDER BY rowid DESC
                 """, arguments: arguments
         ).map { try version($0, sources: sources[$0["id"]] ?? []) }
     }
@@ -114,10 +115,15 @@ enum MemoryStore {
 
     // MARK: Write
 
-    /// Trimmed words, or a refusal. The words are otherwise kept as they were said.
+    /// Trimmed words, or a refusal. The words are otherwise kept as they were said. Marks alone say nothing, and no search
+    /// could find an answer that repeats them. A search also stops at a NUL, so those words could never be forgotten.
     static func checked(_ words: String) throws -> String {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty, words.unicodeScalars.count <= maximumLength else { throw StoreError.invalidText }
+        guard words.contains(where: { $0.isLetter || $0.isNumber }), !words.contains("\0"),
+            words.unicodeScalars.count <= maximumLength
+        else {
+            throw StoreError.invalidText
+        }
         return words
     }
 
@@ -132,6 +138,11 @@ enum MemoryStore {
 
     /// Refuses what would pass a limit. `replacing` is the memory whose open version the new one takes over.
     static func requireRoom(_ db: Database, for draft: Draft, replacing: String? = nil) throws {
+        try requireRoom(db, draft.kind, draft.words, replacing: replacing)
+    }
+
+    fileprivate static func requireRoom(_ db: Database, _ kind: MemoryKind, _ words: String, replacing: String?) throws
+    {
         let current = try Row.fetchAll(
             db,
             sql: """
@@ -139,9 +150,9 @@ enum MemoryStore {
                 WHERE expired_at IS NULL AND valid_to IS NULL AND memory_id IS NOT ?
                 """, arguments: [replacing])
         guard current.count < maximumOpen else { throw MemoryError.tooManyMemories }
-        guard draft.kind == .preference else { return }
+        guard kind == .preference else { return }
         let preferences = current.filter { $0["kind"] == MemoryKind.preference.rawValue }.map { $0["words"] as String }
-        guard AskPrompt.tokens((preferences + [draft.words]).joined(separator: "\n")) <= preferenceTokens else {
+        guard AskPrompt.tokens((preferences + [words]).joined(separator: "\n")) <= preferenceTokens else {
             throw MemoryError.tooManyPreferences
         }
     }
@@ -331,7 +342,7 @@ enum MemoryJournal {
     }
 
     /// Puts back what one change replaced, as if it had not happened. When a later change or an answer already built on
-    /// it, nothing is written and `version` is kept.
+    /// it, nothing is written: the set stays `available`, with `version` kept. Throws like an edit at a limit.
     static func undo(_ db: Database, changeSetID: String) throws -> UndoResult {
         func ids(_ column: String) throws -> [String] {
             try String.fetchAll(
@@ -350,11 +361,16 @@ enum MemoryJournal {
                     """, arguments: [id])
             guard free == true else {
                 return UndoResult(
-                    changeSetID: changeSetID, state: .undone, keptFields: ["version"], recordedChangeSetID: nil)
+                    changeSetID: changeSetID, state: .available, keptFields: ["version"], recordedChangeSetID: nil)
             }
         }
         for id in added { try db.execute(sql: "DELETE FROM memory WHERE id = ?", arguments: [id]) }
-        for id in try ids("before_version_id") { try reopen(db, id) }
+        for id in try ids("before_version_id") {
+            if let old = try MemoryStore.versions(db, where: "memory.id = ?", [id]).first {
+                try MemoryStore.requireRoom(db, old.kind, old.words, replacing: old.memoryID)
+            }
+            try reopen(db, id)
+        }
         try db.execute(sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
         return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: [], recordedChangeSetID: nil)
     }

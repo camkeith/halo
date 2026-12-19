@@ -439,6 +439,9 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **"All the main words"** needs at least two main words. One alone, such as "tea", would name half the library.
 - **A dictation that the journal cannot hand over yet** refuses Forget before anything is written. It has to be asked again.
 - **No half-forgotten state.** The first version marked the rows first and finished at the next open, over both databases. The review found ways in which that stayed unfinished, forgot more than the question had named, or kept the library from opening. Everything that can refuse now comes first, and one transaction erases. The price: a Forget that stopped before its commit must be asked again.
+- **Words need a letter or a number.** Marks and emoji alone say nothing, and no search finds an answer that repeats them. Words with a NUL character are refused too, because a search stops there.
+- **Undo keeps the limits.** Opening an old version again is checked like an edit. An Undo that a later change stops leaves its set available and says that nothing was undone.
+- **History is in the order it was written,** since a clock can be set back.
 - **A title counts as made from a request** when it is exactly the title Halo makes from that message, or when it holds the words.
 - **A second memory from the same message** stays when the first is forgotten. Its message then reads "[forgotten]", so its history shows "You told Halo".
 - **A fact with words from outside, changed on the Save card,** has only the message as its source, so it goes when that chat is deleted.

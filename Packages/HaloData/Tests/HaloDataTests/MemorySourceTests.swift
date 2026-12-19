@@ -219,6 +219,22 @@ import Testing
         }
     }
 
+    /// Undo of an edit cannot bring back the version that went with its source.
+    @Test func undoDoesNotReviveAFactWhoseSourceIsErased() async throws {
+        try await withAskStore { store, _ in
+            let (id, one) = try await take(.note, store, words)
+            let next = "Harbor has three docks"
+            let edit = try await store.correctMemory(id: id, to: next, marks: typed(next), at: askEpoch)
+            let (_, two) = try await take(.note, store, next)
+            try await store.deleteNoteNow(id: one)
+            #expect(try await store.memoryHistory(id: id).map(\.words) == [next])
+            _ = try await store.undoChangeSet(id: edit, at: askEpoch)
+            #expect(try await store.memories().map(\.words) == [next])
+            try await store.deleteNoteNow(id: two)
+            #expect(try await store.memoryHistory(id: id).isEmpty)
+        }
+    }
+
     /// The library cannot follow a dictation that is still in the journal.
     @Test(arguments: [true, false]) func aFactFromARecentDictationWaitsForIt(isSettled: Bool) async throws {
         let fixture = StoreFixture()
