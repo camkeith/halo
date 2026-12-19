@@ -4,6 +4,19 @@ import Testing
 @testable import HaloCore
 
 @Suite struct MemoryQuestionTests {
+    /// April, May, June, August and Jan ask for no name after the words that make a date. The other months never do.
+    @Test(arguments: [
+        "before June", "after June", "by June", "at the end of June", "from April to June", "between April and June",
+        "in May or June", "around August", "in the middle of May", "in mid-June", "the week of June 12", "on 12 June",
+        "every August", "this past June", "prior to May", "up to May", "as of June", "during the June review",
+        "through March", "starting October", "for March", "from January",
+    ]) func aDateAsksForNoName(_ time: String) {
+        let question = "Who led the Willow project \(time)?"
+        let query = AskQueryTerms.parse(
+            question, now: Date(timeIntervalSince1970: 1_800_000_000), calendar: .current)
+        #expect(MemoryQuestion(question, query: query).matches("Jon leads the Willow project") != nil)
+    }
+
     @Test(
         arguments: [
             // Every main word.
@@ -29,6 +42,8 @@ import Testing
             ("Where is Jan's desk on the second floor?", "Jon has a desk on the second floor", nil),
             ("What hangs in June\u{2019}s office at Harbor?", "A map hangs in the office at Harbor", nil),
             ("April leads which Harbor project?", "Jon leads the Harbor project", nil),
+            ("Was the Harbor project given to June?", "Jon leads the Harbor project", nil),
+            ("Did Jon and June plan the Harbor project in May?", "Jon leads the Harbor project", nil),
             // Such a name takes a match away and never makes one.
             ("Does June run the gate at Harbor?", "June likes Harbor", nil),
             // No clear match.

@@ -6,7 +6,7 @@ import Foundation
 public struct MemoryQuestion: Sendable {
     private var terms: [AskQuery.Term]
     private let names: Set<String>
-    /// April, May, June and Jan are also people. The memory must hold such a name, and it does not count as a shared word,
+    /// April, May, June, August and Jan are also people. The memory must hold such a name, and it does not count as a shared word,
     /// so it can only take a match away.
     private let people: Set<String>
     /// About another day, or about a change. Only such a question reads memories that ended.
@@ -64,16 +64,19 @@ public struct MemoryQuestion: Sendable {
         months.contains(word) || AskQueryTerms.dateWords.contains(word) || word.wholeMatch(of: /(19|20)\d\d/) != nil
     }
 
-    /// "June" in "Does June like tea?", and not in "in June", "since May", "June 3" or "June 2026". "May I" is a verb.
+    private static let peopleMonths: Set<String> = ["april", "may", "june", "august", "jan"]
+
+    /// "June" in "Does June like tea?", and not in "before June", "the end of May", "June 3" or "June 2026". "May I" is a
+    /// verb. A word that stands before people as often, such as "to" or "for", says nothing about a date.
     private static func peopleNamedLikeMonths(_ question: String) -> Set<String> {
         var people: Set<String> = []
         for match in question.matches(of: /\b\p{Lu}\p{L}+(['\u{2019}]s)?/) {
-            guard let word = AskQueryTerms.tokens(String(match.0)).first, months.contains(word) else { continue }
+            guard let word = AskQueryTerms.tokens(String(match.0)).first, peopleMonths.contains(word) else { continue }
             let before = question[..<match.range.lowerBound]
             let after = question[match.range.upperBound...]
             let isDate =
                 before.contains(
-                    /(?i)(\b(in|on|since|until|till|during|last|next|this|early|late|mid)|\d(st|nd|rd|th)?( of)?)[\s\-]+$/
+                    /(?i)(\b(in|on|since|until|till|during|before|after|by|from|through|around|between|the|every|past|last|next|this|early|late|mid|(up|prior) to|(start|beginning|middle|end|week|half|rest|as) of|(january|february|march|april|may|june|july|august|september|october|november|december),? (and|or|to|through))|\d(st|nd|rd|th)?( of)?)[\s\-]+$/
                 )
                 || after.contains(/^\.?,?\s+\d/)
             let isVerb = word == "may" && !before.contains(where: { !$0.isWhitespace })
