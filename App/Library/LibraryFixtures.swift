@@ -405,6 +405,13 @@
             railState(shipped(), dictations: railSeeds)
         }
 
+        /// `railNow` with Home's offer to teach Halo the person's words (add-word-calibration D15).
+        @MainActor static var railTeachOffer: LibraryWindowState {
+            var state = railNow
+            state.offersWordCalibration = true
+            return state
+        }
+
         /// `railNow` with Wednesday's 11:04 row at the top, so Wednesday's header has scrolled away and is pinned.
         @MainActor static var railPast: LibraryWindowState {
             var state = railNow

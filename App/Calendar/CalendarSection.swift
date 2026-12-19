@@ -282,7 +282,12 @@ import SwiftUI
         }
     }
 
-    var subtitle: String { CalendarHeaderText.subtitle(count: periodEventCount, view: model.period.view) }
+    /// Empty until the period has been read, so "No events" is never shown for a calendar Halo has not looked at.
+    var subtitle: String {
+        let count = periodEventCount
+        guard count > 0 || model.service.hasRead(model.period.interval) else { return "" }
+        return CalendarHeaderText.subtitle(count: count, view: model.period.view)
+    }
 
     /// The hidden calendars that still exist, by identifier or by source and title (review E12).
     var hiddenCalendarCount: Int { model.service.hiddenCalendarIDs.count }

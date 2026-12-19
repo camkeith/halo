@@ -172,12 +172,14 @@ public enum SnapPass {
         return found
     }
 
-    /// The fuzzy word rules: no common word on either side, the same number of words (no absorbed neighbour, no
-    /// first name to full name), and for several words each one a name part that matches the term's word in place.
+    /// The fuzzy word rules: no common word on either side and no weekday, month or German noun heard ("Monday" stays
+    /// with "Mundey" in the dictionary), the same number of words (no absorbed neighbour, no first name to full name),
+    /// and for several words each one a name part that matches the term's word in place.
     private static func fuzzyWordsAllowed(_ span: Span, _ entry: GlossaryEntry, _ commonWords: CommonWords) -> Bool {
         let term = termWords(entry)
         guard span.words.count == term.count else { return false }
-        guard !span.words.indices.contains(where: { span.isCommon($0, commonWords) }) else { return false }
+        guard span.words.indices.allSatisfy({ span.letterRuns[$0] || commonWords.isReplaceable(span.words[$0]) })
+        else { return false }
         guard !term.contains(where: commonWords.isCommon) else { return false }
         guard term.count > 1 else { return true }
         for (spoken, written) in zip(span.words, term) {

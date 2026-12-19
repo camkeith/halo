@@ -27,6 +27,8 @@ enum NoticeMapping {
         var speech = Speech.serviceFailed
         /// The dictation's audio was kept, so Retry can run (D10); otherwise D11.
         var audioKept = false
+        /// The store edition still says where a pasted dictation's words are (add-macos-testflight D3).
+        var pasteNoticeDue = false
 
         init(
             saved: Bool = false, savedToToday: Bool = false, microphoneAllowed: Bool = true,
@@ -42,12 +44,10 @@ enum NoticeMapping {
     }
 
     /// The row for how a dictation ended; nil for an insert, a cancel or a discard. The store edition cannot see
-    /// whether a paste landed, so there it says where the words are (add-macos-testflight D3).
-    static func notice(
-        for outcome: DictationOutcome, context: Context = Context(), isAppStore: Bool = HaloEdition.isAppStore
-    ) -> HaloNotice? {
+    /// whether a paste landed, so there the first few say where the words are (add-macos-testflight D3).
+    static func notice(for outcome: DictationOutcome, context: Context = Context()) -> HaloNotice? {
         switch outcome {
-        case .inserted(.unverified) where isAppStore: NoticeCatalog.pasteSent(saved: context.saved)
+        case .inserted(.unverified) where context.pasteNoticeDue: NoticeCatalog.pasteSent(saved: context.saved)
         case .inserted, .cancelled, .discarded: nil
         case .failed(let failure): notice(for: failure, context: context)
         }

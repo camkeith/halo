@@ -13,8 +13,10 @@
   - On 2026-12-18 the sandboxed app downloaded Parakeet CTC 110M from Hugging Face into the group container, and `HaloLLM` loaded Qwen3.5-4B and answered a prompt (first token 80 ms). `SMAppService.mainApp.status` answered `notFound`, which is the answer before the first registration. Registering is left to a person.
 - [ ] 1.4 Decide on a caller rule for the services, on an installed TestFlight build. Candidate, for both directions: `identifier "<peer id>" and anchor apple generic and entitlement["com.apple.security.application-groups"] = "<team>.<app id>"`.
   - On 2026-12-18 `codesign --verify -R` matched the development app, its speech service and the development-signed archive. It refused another id, Keynote and an ad hoc copy that claims the group. No TestFlight-signed app was available, so the rule is not in the code. Run the same check on the TestFlight build's app and both services. If all three match, add the rule and refusal tests for a wrong signer.
+  - Settle this on the first TestFlight build, before wider testing. A wrong rule would stop speech and language models for every tester.
 - [x] 1.5 Keep the editions' keychain items apart (design D8).
   - `make test-store` opens a library twice beside direct-edition items made for the test, and none of those items changes. The sandboxed development app did the same beside items under the old name: their dates did not change, and three `.appstore` items appeared.
+  - A library that a `storedev` build made before this fix (`19cb08e67`) does not open in a later build, because its keys are under the old names. It needs its recovery key, or a fresh library. The direct edition's library is not affected.
 - [x] 1.6 Make Markdown import and both exports work on a picked folder (design D9).
   - `make store-probe` on 2026-12-18: the folder above the grant was refused, two notes were imported, each export ran twice, and Halo's own storage was refused as a target. The same `VaultRoot` code without `HALO_APP_STORE` still fails there with `io`.
 

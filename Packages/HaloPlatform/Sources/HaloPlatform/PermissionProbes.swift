@@ -54,7 +54,7 @@ public struct PermissionProbes: Sendable {
         self.secureInputHolder = secureInputHolder
     }
 
-    /// Undocumented, so the store edition never reads it and treats the Globe key as unknown (D10).
+    /// Undocumented, so the store edition never reads it and reports `notRead` (D10).
     @MainActor private static func liveFnUsage() -> Int? {
         #if HALO_APP_STORE
             nil

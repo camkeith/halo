@@ -40,6 +40,8 @@ public enum MicrophonePhase: String, Sendable, Equatable, CaseIterable {
 /// What the Globe key does on its own; raw values match HaloPlatform's `GlobeKeyAction` (design.md D5, D10).
 public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
     case doNothing, changeInputSource, emojiAndSymbols, startDictation, systemDefault
+    /// The store edition does not read the setting, so its advice is a check (add-macos-testflight D10).
+    case notRead
 
     /// The Globe key advice Try it and Settings show while the key's action is not Do Nothing; nil for Do Nothing.
     public var advice: String? {
@@ -50,6 +52,7 @@ public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
         case .emojiAndSymbols: action = "Your Globe key opens Emoji & Symbols."
         case .startDictation: action = "Your Globe key starts Apple Dictation."
         case .systemDefault: action = "Your Globe key may open Emoji or switch input sources."
+        case .notRead: return "If Fn opens Emoji or switches input sources, set your Globe key to Do Nothing."
         }
         return "\(action) Set it to Do Nothing to use Fn with Halo."
     }

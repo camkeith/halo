@@ -337,7 +337,10 @@ struct CalendarYearView: View {
                 Text(month.title).haloTextStyle(HaloTokens.Typography.headline)
             }
             .buttonStyle(CalendarMonthTitleStyle())
-            .onKeyPress(.return) {
+            // Focusable with Keyboard navigation off too, as a Month pill is: macOS 27.3 then refuses a plain
+            // button focus, even from an accessibility client.
+            .focusable(interactions: .edit)
+            .onKeyPress(keys: [.return, .space]) { _ in
                 section.openMonth(month.month)
                 return .handled
             }
