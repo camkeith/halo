@@ -49,7 +49,7 @@ Decisions 6 to 12 record what was built for search by meaning in December 2026. 
 
    | Set | Word search | Words and meaning | Mean reciprocal rank |
    |---|---|---|---|
-   | Development, 75 answerable | 21 | 73 | 0.266 to 0.856 |
+   | Development, 75 answerable | 22 | 73 | 0.279 to 0.856 |
    | Held out, 35 answerable | 14 | 31 | 0.408 to 0.785 |
    | Held out, no shared words, 18 | 0 | 14 | 0 to 0.610 |
    | Held out, paraphrase, 8 | 7 | 8 | 0.886 to 1.000 |
@@ -71,7 +71,7 @@ Decisions 6 to 12 record what was built for search by meaning in December 2026. 
 
    | Questions | Qwen3.5-4B | Qwen3.5-9B |
    |---|---|---|
-   | Right, development, 75 | 24, 65 | 18, 54 |
+   | Right, development, 75 | 25, 65 | 18, 54 |
    | Right, held out, 35 | 17, 28 | 11, 22 |
    | Right, about dates, 12 | 6, 4 | 6, 6 |
    | Said it did not know, unanswerable, 65 | 59, 60 | 63, 64 |
