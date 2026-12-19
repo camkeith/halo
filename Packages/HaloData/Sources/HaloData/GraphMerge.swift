@@ -130,7 +130,8 @@ enum GraphBundleJournal {
             db, sets: sets, subject: other.id, survivor: survivor.id, message: "graph.merge", stamp: stamp)
     }
 
-    /// What merges that ended left switched off on other records.
+    /// What erasing a record also takes from other records: names that are switched off there, and the workplaces
+    /// and answers that merges left behind when they ended.
     struct Copies {
         var aliases: [String] = []
         var workplaces: [String] = []
@@ -138,10 +139,10 @@ enum GraphBundleJournal {
         var answers: [String] = []
     }
 
-    /// The copies that carry this record's names, workplaces and answers. A name can have travelled on through a
-    /// second merge, so names are followed by spelling. Copies in use stay: the owner gave that record the name too,
-    /// or another merge still needs it to come apart.
-    static func endedCopies(_ db: Database, of id: String) throws -> Copies {
+    /// A switched-off name came from a merge that ended, from an answer taken back, or from the owner. Names are
+    /// matched by spelling, since one can have travelled on through a second merge. Names in use stay: the owner gave
+    /// that record the name too. So do names another merge still needs to come apart.
+    static func endedCopies(_ db: Database, of id: String, names: Set<String>) throws -> Copies {
         guard try db.tableExists("graph_alias_revision"), try db.tableExists("graph_name_choice") else {
             return .init()
         }
@@ -158,16 +159,12 @@ enum GraphBundleJournal {
             aliases: try String.fetchAll(
                 db,
                 sql: """
-                    \(moved), names AS (
-                        SELECT lookup_key FROM graph_alias_revision WHERE entity_id=?1
-                        UNION SELECT a.lookup_key FROM graph_alias_revision a JOIN moved m ON m.change_id=a.change_id
-                        WHERE m.subject=?1
-                    )
-                    SELECT a.alias_id FROM graph_alias_revision a JOIN moved m ON m.change_id=a.change_id
-                    WHERE a.entity_id<>?1 AND a.lookup_key IN (SELECT lookup_key FROM names)
+                    \(moved)
+                    SELECT a.alias_id FROM graph_alias_revision a LEFT JOIN moved m ON m.change_id=a.change_id
+                    WHERE a.entity_id<>?1 AND a.lookup_key IN (SELECT value FROM json_each(?2))
                       AND NOT EXISTS (SELECT 1 FROM entity_alias used WHERE used.id=a.alias_id)
-                    GROUP BY a.alias_id HAVING max(m.in_effect)=0
-                    """, arguments: [id]),
+                    GROUP BY a.alias_id HAVING coalesce(max(m.in_effect),0)=0
+                    """, arguments: [id, String(decoding: try JSONEncoder().encode(names), as: UTF8.self)]),
             workplaces: try String.fetchAll(
                 db,
                 sql: """

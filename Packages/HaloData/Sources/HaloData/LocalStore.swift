@@ -1981,7 +1981,7 @@ public actor LocalStore {
         let cutoff = instant.addingTimeInterval(-StoreTime.retentionSeconds)
         let trashCutoff = StoreTime.string(from: cutoff)
         let (purgesGraphSources, expiredIdentities) = try await read { db in
-            let expired = try GraphIdentityJournal.trash(db).filter { $0.trashedAt <= cutoff }.map(\.identity)
+            let expired = try GraphIdentityJournal.expired(db, cutoff: cutoff)
             let sourcesDue =
                 try Bool.fetchOne(
                     db,

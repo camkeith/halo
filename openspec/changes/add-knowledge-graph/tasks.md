@@ -49,6 +49,8 @@ Checked against the code on `feature/ship-graph`. A box is ticked only when ever
 
 - **Undoing merges out of order.** Merge A into B and B into C, then undo the first merge; or merge A into B, move B to Trash, then undo. A comes back, and B or C keeps A's name, so the note becomes an Inbox question. No wrong link is made and nothing is lost. The window's Undo goes newest first, so a person is not expected to reach it.
 - **"As of" around a merge.** For a date before the merge, the note is linked to neither record. The Graph shows too little, never something false.
+- **A name another record really had.** If Jon was called Pat Ortiz and was renamed, without Undo, forgetting a different Pat Ortiz keeps the earlier name in Jon's history. It goes when Jon is erased.
+- **Undoing an Add after merging someone into it.** Add Pat, merge Jon into Pat, then undo the Add before the merge. Both are hidden, and the hidden Pat is not erased by the 30 days or by forgetting another Pat, because that would erase Jon. Redo, then undoing the merge, brings both back. The window's Undo goes newest first, so a person is not expected to reach it.
 
 ## 1. Confirm the base and gates
 

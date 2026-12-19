@@ -77,8 +77,8 @@ enum GraphLifecycle {
         _ = try retire(db, members: "SELECT NULL WHERE 0", arguments: [], endpoint: key)
     }
 
-    static func removeOwner(_ db: Database, id: String, member: String) throws {
-        let copies = try GraphBundleJournal.endedCopies(db, of: id)
+    static func removeOwner(_ db: Database, id: String, member: String, names: Set<String>) throws {
+        let copies = try GraphBundleJournal.endedCopies(db, of: id, names: names)
         if !copies.answers.isEmpty {
             try db.execute(
                 sql: """
@@ -91,6 +91,17 @@ enum GraphLifecycle {
                 db, members: "SELECT id FROM graph_membership WHERE kind='owner' AND source_id=?",
                 arguments: [id], owner: (id, member), copies: copies)
         else { throw StoreError.conflict }
+    }
+
+    /// Only for edits that cancel out, so the record's current state does not depend on them.
+    static func removeIdentityEdits(_ db: Database, sets: Set<String>) throws {
+        guard !sets.isEmpty else { return }
+        try db.execute(
+            sql: """
+                DELETE FROM graph_identity_revision WHERE operation='status'
+                  AND change_id IN (SELECT value FROM json_each(?))
+                """, arguments: [try json(sets.sorted())])
+        try tombstone(db, ids: sets)
     }
 
     private static func retire(

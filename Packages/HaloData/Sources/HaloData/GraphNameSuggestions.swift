@@ -278,15 +278,17 @@ enum GraphSuggestionJournal {
             arguments: [hash])
     }
 
-    /// Names the owner already handled: every person and company, in Trash or merged too, and every alias. A record
-    /// taken back with Undo does not count, so its name is offered again.
+    /// Names the owner already handled: every person and company, in Trash or merged too, and every other name, also
+    /// one the owner removed. A record or a name taken back with Undo does not count, so it is offered again.
     private static func known(_ db: Database) throws -> Set<String> {
         let takenBack = try GraphIdentityJournal.takenBack(db)
         let rows = try Row.fetchAll(
             db,
             sql: """
                 SELECT id AS entity_id,display_name AS name FROM entity
-                UNION SELECT entity_id,spelling FROM graph_alias_revision WHERE active=1
+                UNION SELECT entity_id,spelling FROM entity_alias
+                UNION SELECT r.entity_id,r.spelling FROM graph_alias_revision r JOIN change_set c ON c.id=r.change_id
+                WHERE r.active=1 AND c.undo_state<>'undone'
                 """)
         return Set(rows.filter { !takenBack.contains($0["entity_id"]) }.map { GraphResolver.nameKey($0["name"]) })
     }

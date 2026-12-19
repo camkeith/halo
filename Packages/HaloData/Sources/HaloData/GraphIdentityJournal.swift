@@ -156,6 +156,12 @@ enum GraphIdentityJournal {
             return TrashedGraphIdentity(identity: identity(state), trashedAt: date)
         }
 
+        /// When the owner took it back with Undo right after adding it: hidden, but not in Trash and not merged.
+        var takenBackAt: Date? {
+            guard !state.visible, state.trashedAt == nil, state.mergedInto == nil else { return nil }
+            return StoreTime.retrievalDate(from: stamp)
+        }
+
         func identity(_ state: State) -> GraphOwnerIdentity {
             GraphOwnerIdentity(id: key, kind: kind, displayName: state.name, revision: state.revision)
         }
@@ -226,9 +232,18 @@ enum GraphIdentityJournal {
         try hidden(db).compactMap(\.trashEntry).sorted { $0.trashedAt > $1.trashedAt }
     }
 
-    /// Records the owner took back with Undo right after adding them: hidden, but not in Trash and not merged.
     static func takenBack(_ db: Database) throws -> Set<String> {
-        Set(try hidden(db).filter { $0.trashEntry == nil && $0.state.mergedInto == nil }.map(\.id))
+        Set(try hidden(db).filter { $0.takenBackAt != nil }.map(\.id))
+    }
+
+    /// Due for erasure: in Trash since the cutoff, or taken back since then. Redo can bring back a record that was
+    /// taken back, but nothing shows it, so it does not stay longer than Trash would keep it.
+    static func expired(_ db: Database, cutoff: Date) throws -> [GraphOwnerIdentity] {
+        try hidden(db).filter { owner in
+            if let trashed = owner.trashEntry { return trashed.trashedAt <= cutoff }
+            guard let date = owner.takenBackAt, date <= cutoff else { return false }
+            return try merged(db, into: owner.key).isEmpty
+        }.map { $0.identity($0.state) }
     }
 
     private static func hidden(_ db: Database) throws -> [Owner] {
@@ -253,10 +268,13 @@ enum GraphIdentityJournal {
         var count = 0
         for target in targets {
             do {
-                try erase(db, nodeKey: target.id, expected: target.revision)
+                try db.inSavepoint {
+                    try erase(db, nodeKey: target.id, expected: target.revision)
+                    return .commit
+                }
                 count += 1
             } catch StoreError.conflict where expired != nil {
-                // A stale or shared identity fails before mutation. Leave it in Trash so maintenance
+                // A stale or shared identity changes nothing. Leave it in Trash so maintenance
                 // can still open the library and purge unrelated items. Explicit Empty Trash reports it.
                 continue
             }
@@ -265,18 +283,79 @@ enum GraphIdentityJournal {
     }
 
     static func erase(_ db: Database, nodeKey: String, expected: String) throws {
-        guard let owner = try owner(db, key: nodeKey), owner.trashEntry != nil,
+        guard let owner = try owner(db, key: nodeKey), owner.trashEntry != nil || owner.takenBackAt != nil,
             owner.state.revision == expected
         else { throw StoreError.conflict }
         try remove(db, owner)
     }
 
-    /// Records merged into this one hold its other names, so they go with it.
+    /// Records merged into this one hold its other names, so they go with it. So does everything taken back that
+    /// still spells one of its names: records the owner added and undid, and undone edits of other records.
     private static func remove(_ db: Database, _ owner: Owner) throws {
+        let names = try names(db, id: owner.id)
         for record in try merged(db, into: owner.key) {
             if let other = try Self.owner(db, key: record.id) { try remove(db, other) }
         }
-        try GraphLifecycle.removeOwner(db, id: owner.id, member: owner.member)
+        try GraphLifecycle.removeOwner(db, id: owner.id, member: owner.member, names: names)
+        try removeUndoneEdits(db) { names.contains(GraphResolver.nameKey($0.name)) }
+        try removeUndoneEdits(db) { $0.mergedInto == owner.key }
+        for other in try hidden(db) where other.takenBackAt != nil {
+            // Removing one can remove another. One that still holds a merged record keeps that record's only way back.
+            guard let other = try Self.owner(db, key: other.key), try merged(db, into: other.key).isEmpty,
+                try !names.isDisjoint(with: Self.names(db, id: other.id))
+            else { continue }
+            try remove(db, other)
+        }
+    }
+
+    /// Every name the record has or had, as lookup keys.
+    private static func names(_ db: Database, id: String) throws -> Set<String> {
+        let states = try Row.fetchAll(
+            db, sql: "SELECT before_value,after_value FROM change_field WHERE object_kind=? AND object_id=?",
+            arguments: [objectKind, id])
+        var names = Set(
+            try states.flatMap { try [decode($0["before_value"]), decode($0["after_value"])] }
+                .compactMap { $0.map { GraphResolver.nameKey($0.name) } })
+        if try db.tableExists("graph_alias_revision") {
+            names.formUnion(
+                try String.fetchAll(
+                    db, sql: "SELECT lookup_key FROM graph_alias_revision WHERE entity_id=?", arguments: [id]))
+        }
+        return names
+    }
+
+    /// Another record that was renamed to this name, or merged into this record, and then put back, is exactly what
+    /// it was before. The edits between hold the name or the identifier, so they go. A rename that was not undone
+    /// stays: that name is part of the other record's own history.
+    private static func removeUndoneEdits(_ db: Database, where matches: (State) -> Bool) throws {
+        let edits = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT f.object_id,f.change_set_id,f.before_value,f.after_value
+                FROM change_field f JOIN change_set c ON c.id=f.change_set_id
+                WHERE f.object_kind=?1 AND f.field_name=?2 AND f.object_id IN (
+                    SELECT u.object_id FROM change_field u JOIN change_set s ON s.id=u.change_set_id
+                    WHERE u.object_kind=?1 AND s.undo_state='undone'
+                      AND s.message_key IN ('graph.identity.rename','graph.identity.merge')
+                ) ORDER BY f.object_id,c.seq
+                """, arguments: [objectKind, fieldName])
+        var removed = Set<String>()
+        var run: (object: String, origin: State, sets: [String])?
+        for edit in edits {
+            let object: String = edit["object_id"]
+            guard let before = try decode(edit["before_value"]), let after = try decode(edit["after_value"]) else {
+                run = nil
+                continue
+            }
+            if run?.object != object { run = nil }
+            if run == nil, !matches(before), matches(after) { run = (object, before, []) }
+            run?.sets.append(edit["change_set_id"])
+            if let ended = run, !matches(after) {
+                if after == ended.origin { removed.formUnion(ended.sets) }
+                run = nil
+            }
+        }
+        try GraphLifecycle.removeIdentityEdits(db, sets: removed)
     }
 
     static func merge(
