@@ -86,6 +86,8 @@ public struct MemorySource: Equatable, Sendable {
     public let taint: TaintLabel
     /// Read from the item, never stored.
     public let isInTrash: Bool
+    /// The library has no such item (any more), so it proves nothing.
+    public let isMissing: Bool
 }
 
 /// One stored version of a memory. It is never edited: a change adds versions (add-agent-memory D1).
@@ -113,8 +115,12 @@ public struct MemoryVersion: Equatable, Sendable, Identifiable {
     /// The current version: believed, and true until further notice.
     public var isOpen: Bool { expiredAt == nil && until == nil }
 
-    /// False while every source of a taken fact is in Trash. The owner's own words do not depend on their source.
-    public var isUsable: Bool { made != .taken || sources.isEmpty || !sources.allSatisfy(\.isInTrash) }
+    /// False while everything that is left of a taken fact's sources is in Trash. One whose last item reached the end of
+    /// its keeping time stays usable, and the owner's own words do not depend on their source.
+    public var isUsable: Bool {
+        let left = sources.filter { !$0.isMissing }
+        return made != .taken || left.isEmpty || !left.allSatisfy(\.isInTrash)
+    }
 
     /// Whether the words were true on a calendar day, as far as the dates prove it.
     public func standing(on day: String) -> Standing {

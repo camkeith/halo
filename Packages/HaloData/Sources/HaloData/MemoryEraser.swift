@@ -319,7 +319,7 @@ enum MemorySources {
         ORDER BY ask_conversation.trashed_at IS NOT NULL, copy.rowid LIMIT 1
         """
 
-    /// The taken versions whose every source is among the removals.
+    /// The taken versions that these removals leave without any source. One whose item is gone already proves nothing.
     static func lost(_ db: Database, to removals: [MemoryRemoval]) throws -> [String] {
         let conditions = try removals.map(matching)
         guard !conditions.isEmpty else { return [] }
@@ -330,7 +330,9 @@ enum MemorySources {
             sql: """
                 SELECT id FROM memory WHERE made = 'taken'
                   AND id IN (SELECT version_id FROM memory_source WHERE \(gone))
-                  AND NOT EXISTS (SELECT 1 FROM memory_source WHERE version_id = memory.id AND NOT (\(gone)))
+                  AND NOT EXISTS (
+                    SELECT 1 FROM memory_source
+                    WHERE version_id = memory.id AND (\(MemoryStore.trashed)) IS NOT NULL AND NOT (\(gone)))
                 """, arguments: arguments + arguments)
     }
 

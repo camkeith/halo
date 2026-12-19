@@ -41,7 +41,7 @@ enum MemoryStore {
         for row in try Row.fetchAll(
             db,
             sql: """
-                SELECT memory_source.*, \(inTrash) AS in_trash
+                SELECT memory_source.*, \(trashed) AS trashed
                 FROM memory_source JOIN memory ON memory.id = memory_source.version_id
                 WHERE \(clause) ORDER BY version_id, ordinal
                 """, arguments: arguments)
@@ -56,10 +56,10 @@ enum MemoryStore {
         ).map { try version($0, sources: sources[$0["id"]] ?? []) }
     }
 
-    /// Whether the item of a `memory_source` row is in Trash. One without a row here is not: a dictation can still be
-    /// in the dictation journal.
-    static let inTrash = """
-        COALESCE(CASE memory_source.kind
+    /// Whether the item of a `memory_source` row is in Trash. NULL when the library has no such item: it reached the end
+    /// of its keeping time, or it is a spoken request that is still in the dictation journal.
+    static let trashed = """
+        CASE memory_source.kind
           WHEN 'note' THEN (SELECT trashed_at IS NOT NULL FROM note WHERE id = source_id)
           WHEN 'meeting' THEN (SELECT trashed_at IS NOT NULL FROM meeting WHERE id = source_id)
           WHEN 'dictation' THEN (SELECT trashed_at IS NOT NULL FROM dictation WHERE id = source_id)
@@ -68,7 +68,7 @@ enum MemoryStore {
             JOIN ask_turn ON ask_turn.id = ask_version.turn_id
             JOIN ask_conversation AS chat ON chat.id = ask_turn.conversation_id
             WHERE ask_version.id = source_id)
-          END, 0)
+          ELSE 0 END
         """
 
     static func open(_ db: Database, memoryID: String) throws -> MemoryVersion {
@@ -108,9 +108,10 @@ enum MemoryStore {
         else { throw StoreError.invalidJournal }
         var range: Range<Int>?
         if let start: Int = row["start_utf16"], let end: Int = row["end_utf16"] { range = start..<end }
+        let trashed: Bool? = row["trashed"]
         return MemorySource(
             kind: kind, id: row["source_id"], revision: row["revision"], blockID: row["block_id"], range: range,
-            observedAt: observedAt, taint: taint, isInTrash: row["in_trash"])
+            observedAt: observedAt, taint: taint, isInTrash: trashed == true, isMissing: trashed == nil)
     }
 
     // MARK: Write
@@ -211,7 +212,7 @@ enum MemoryStore {
     }
 
     static func provenance(
-        _ db: Database, of origin: MemoryOrigin, words: String, isJournaled: Bool
+        _ db: Database, of origin: MemoryOrigin, words: String
     ) throws -> Provenance {
         switch origin {
         case .asked(let versionID, let range, let edited):
@@ -245,7 +246,7 @@ enum MemoryStore {
             return Provenance(
                 made: own ? .typed : .taken, taint: typed.taint, sources: [typed] + dictations(spans))
         case .taken(let item):
-            let source = try itemSource(db, item, isJournaled: isJournaled)
+            let source = try itemSource(db, item)
             return Provenance(made: .taken, taint: source.taint, sources: [source])
         }
     }
@@ -265,14 +266,14 @@ enum MemoryStore {
 
     /// The item's own trust label. An imported note counts as text from outside, also when the owner marked the import
     /// as own writing (D2).
-    private static func itemSource(_ db: Database, _ item: MemoryItem, isJournaled: Bool) throws -> SourceDraft {
+    private static func itemSource(_ db: Database, _ item: MemoryItem) throws -> SourceDraft {
         var source = SourceDraft(
             kind: .dictation, id: item.id, blockID: item.blockID, range: item.range, taint: .firstParty)
         switch item.kind {
         case .dictation:
             let kept = try Bool.fetchOne(
                 db, sql: "SELECT trashed_at IS NULL FROM dictation WHERE id = ?", arguments: [item.id])
-            guard kept ?? isJournaled else { throw StoreError.conflict }
+            guard kept == true else { throw StoreError.conflict }
         case .note:
             guard
                 let note = try Row.fetchOne(

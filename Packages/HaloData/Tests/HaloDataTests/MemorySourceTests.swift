@@ -198,6 +198,44 @@ import Testing
         }
     }
 
+    /// A source that reached the end of its keeping time proves nothing any more, so the fact goes with the last one that
+    /// does (review M4).
+    @Test func anExpiredSourceDoesNotHoldAFact() async throws {
+        try await withAskStore { store, _ in
+            let dictation = try await store.insertDictation(
+                rawText: words, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let (id, note) = try await take(.note, store, words)
+            try await store.save(words, from: .taken(MemoryItem(.dictation, id: dictation)))
+            #expect(try await store.memories().first?.sources.map(\.isMissing) == [false, false])
+            #expect(try await store.memoryLoss(from: [.notes([note])]).memories.isEmpty, "the dictation still says it")
+            try await store.runRetention(at: askEpoch.addingTimeInterval(40 * 86_400))
+            #expect(try await store.memories().first?.sources.map(\.isMissing) == [false, true])
+            #expect(try await store.memories().first?.isUsable == true)
+            try await store.trashNote(id: note, at: askEpoch)
+            #expect(try await store.memories().first?.isUsable == false)
+            #expect(try await store.memoryLoss(from: [.notes([note])]).memories.map(\.memoryID) == [id])
+            try await store.deleteNoteNow(id: note)
+            #expect(try await store.memoryHistory(id: id).isEmpty)
+        }
+    }
+
+    /// The library cannot follow a dictation that is still in the journal.
+    @Test(arguments: [true, false]) func aFactFromARecentDictationWaitsForIt(isSettled: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        let dictation = try await store.journaledDictation(words, settled: isSettled)
+        let origin = MemoryOrigin.taken(MemoryItem(.dictation, id: dictation))
+        if isSettled {
+            try await store.save(words, from: origin)
+            #expect(try await store.memories().first?.sources.map(\.isMissing) == [false])
+        } else {
+            await #expect(throws: StoreError.conflict) { try await store.save(words, from: origin) }
+        }
+        await store.close()
+    }
+
     @Test func aRedactedPassageTakesOnlyItsFacts() async throws {
         try await withAskStore { store, _ in
             let call = try await finishedMeeting(store, at: askEpoch, seconds: 3, state: .processing)

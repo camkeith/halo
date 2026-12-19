@@ -34,13 +34,12 @@ extension LocalStore {
         let words = try MemoryStore.checked(words)
         let stamp = StoreTime.retrievalStamp(from: time)
         return try await exclusive {
-            var journaled = false
+            // A fact follows its dictation through the library, so one that cannot leave the journal yet is refused.
             if case .taken(let item) = origin, item.kind == .dictation {
-                journaled = try await self.isJournaled(item.id)
+                try await self.reconcileDictationJournals(ids: [item.id])
             }
-            let isJournaled = journaled
             return try await self.write { db in
-                let found = try MemoryStore.provenance(db, of: origin, words: words, isJournaled: isJournaled)
+                let found = try MemoryStore.provenance(db, of: origin, words: words)
                 guard confirmed || (kind == .fact && found.made == .told) else { throw MemoryError.needsSave }
                 guard kind == .fact || found.made != .taken else { throw MemoryError.notOwnWords }
                 let key = MemoryStore.key(words)

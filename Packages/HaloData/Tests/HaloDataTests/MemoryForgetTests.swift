@@ -130,6 +130,7 @@ import Testing
         let dictation = try await store.journaledDictation("Remember that \(words)")
         let id = try await store.tell(words, dictation: dictation)
         let used = try await store.answer("It is Jon.", reading: [try await store.openVersion(id)])
+        _ = try await store.memoryForgetQuestion(id: id)  // moves the dictation into the library
         let memories = try await store.memories()
         await store.stopForget(at: .prepared)
         let reports = Reports()

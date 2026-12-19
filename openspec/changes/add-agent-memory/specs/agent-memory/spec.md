@@ -184,11 +184,15 @@ Forget SHALL erase in one transaction, after everything that can refuse. When it
 - **THEN** the memory is forgotten, the library still opens, and Halo tries again
 
 ### Requirement: Memories follow their sources
-A memory in the owner's own words SHALL stay when its source is deleted. One taken from a source SHALL be listed but not used while its only source is in Trash. Before its only source is erased or redacted, Halo SHALL give the number of such memories and of answers that used them, and offer Delete and Keep. A kept memory SHALL stay with its trust label. A source that ends by its own retention window SHALL leave memories in place.
+A memory in the owner's own words SHALL stay when its source is deleted. One taken from a source SHALL be listed but not used while its only source is in Trash. Before its only source is erased or redacted, Halo SHALL give the number of such memories and of answers that used them, and offer Delete and Keep. A kept memory SHALL stay with its trust label. A source that ends by its own retention window SHALL leave memories in place, and SHALL NOT count as a source after that.
 
 #### Scenario: Keep a fact from a deleted call
 - **WHEN** the owner permanently deletes a call that is the only source of two facts and chooses Keep
 - **THEN** the call is erased, and both facts stay, shown as kept by the owner on that day
+
+#### Scenario: An expired dictation and a deleted note
+- **WHEN** a fact came from a dictation and a note, the dictation reached the end of its keeping time, and the owner permanently deletes the note
+- **THEN** the question before it names the fact, and the fact goes with the note unless the owner keeps it
 
 #### Scenario: A call in Trash
 - **WHEN** the only call behind a fact is moved to Trash

@@ -316,7 +316,7 @@ The commit also stops a reply being written from the memory, and its report clea
 
 Forget keeps no mark or hash of what was forgotten, because a short sentence can be guessed from a hash.
 
-**When a source goes,** each version is judged by its own sources, and a fact never outlives its last one. A `taken` version goes when its last source row goes. A change copies the sources of a taken fact to the new version, so an edited call fact still goes with its call:
+**When a source goes,** each version is judged by its own sources, and a fact never outlives its last one. Only a source whose item still exists counts, and so does Keep. A dictation that reached the end of its own window leaves the fact in place by itself, but it does not hold the fact when the last other source goes, or is in Trash. A `taken` version goes when its last source row goes. A change copies the sources of a taken fact to the new version, so an edited call fact still goes with its call:
 
 | | Moved to Trash | Put back | Erased or redacted | Expired by its own window |
 |---|---|---|---|---|
@@ -438,6 +438,7 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **A second memory from the same message** stays when the first is forgotten. Its message then reads "[forgotten]", so its history shows "You told Halo".
 - **A fact with words from outside, changed on the Save card,** has only the message as its source, so it goes when that chat is deleted.
 - **A chat that reaches the end of its keeping time** still hands its source to a copy that stays, or a later Forget could not find that copy.
+- **A fact from a dictation that just ended** is refused until the dictation is in the library (seconds), because the library decides what follows it.
 - **A redacted passage** also takes facts from that call whose exact passage is not known.
 
 ## Where the review was not followed to the letter
