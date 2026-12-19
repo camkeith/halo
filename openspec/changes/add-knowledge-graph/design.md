@@ -145,6 +145,11 @@ The owner asked for sensible choices without questions. These are the choices ma
 | S9 | People, Inbox and every other read here wait on the dictation gate that the canvas already used. |
 | S10 | Settings › Privacy has one switch, Suggest people and companies, on by default. Off erases what was found (dismissals too) and keeps added people. Calendar History and Contacts are managed in Sources, beside their Forget, not twice. |
 | S11 | Contact names are a list with Add Person. Adding makes the owner's own record, which stays when Contacts is forgotten. |
+| S12 | An answer to "Who is this?" belongs to one name in one note or meeting. `graph_name_choice` keeps a hash of the name, so an answer about "Alex" never touches "Alex Kim" there, and two shared names are two questions. `v37` was changed in place, because no build with it has shipped. |
+| S13 | Erasing a person, by Forget or after 30 days in Trash, also erases the names, workplaces and neutral answers that an undone or separated merge left switched off on other records, with their change history. A name is followed through a second merge. A name the other record uses now stays, and so does one that a merge still in effect needs to come apart. The cost: Redo of such a merge is gone, and so is the other record's older history of that one switched-off name. |
+| S14 | A dismissed name stays dismissed through Trash, Restore, an edit and a new transcript. The dismissal goes when every note and meeting that held the name is erased, or was read again to the end without it. |
+| S15 | Names are read off the store, about 16,000 characters at a time, and reading stops between pieces when a dictation starts. A dictation's first save during a 954,000 character note waited 1.53 to 1.55 s before and 0.006 to 0.013 s after (four tries each, busy M4 Max, debug build). |
+| S16 | Forget keeps the page until the record is gone. If nothing was erased, the page stays and a notice says so. If only the cleanup of the library file failed, the page closes and the notice says that some data could not be erased. |
 
 ## Dependency pins
 

@@ -33,7 +33,7 @@ Checked against the code on `feature/ship-graph`. A box is ticked only when ever
 | 1.3 | Missing | No frozen G4 or G5 samples. O2 and O5 are decided in `design.md` without them: nothing is accepted automatically. |
 | 2.1 | Partly | `v23-knowledge-graph` to `v37-graph-name-review`; `MigrationTests`, `OpenTests`, `GraphSchemaTests` pass, and `GraphNameReviewTests` opens a v22 library twice. The full attachment and Undo upgrade matrix was not run. |
 | 2.2 | Partly | `LocalStore+Graph.swift`, `GraphNeighbors.swift`; `GraphEvidenceTests`, `EdgeTests`, `GraphPurgeTests`, `NoteIndexTests`, `GraphNeighborTests`, `GraphTimelineTests` pass. There is no `GraphTemporalTests`, so recurrence gaps and DST have no suite of their own. |
-| 2.3 | Partly | `PurgeScanTests`, `GraphLifecycleTests`, `GraphMergeTests.forgetLeavesNothingInTheFile` and `GraphTransientWithdrawalTests` pass. Both orders of a publication race are not covered for every writer. |
+| 2.3 | Partly | `PurgeScanTests`, `GraphLifecycleTests`, `GraphMergeTests` (Forget and 30 days in Trash, also after an undone or separated merge) and `GraphTransientWithdrawalTests` pass. Both orders of a publication race are not covered for every writer. |
 | 3.1 | Built | `GraphResolver`; `GraphResolverTests` (14 tests). |
 | 3.2 | Partly | `VaultGraphSources`, `VaultGraphContacts`, `CalendarService.graphSourcePage`; `GraphSourcesTests`, `VaultGraphSourcesTests`. The named suites do not exist and the real macOS prompts were never answered. |
 | 3.3 | Partly | Background seeding, aliases and companies, `NLTagger` names as suggestions; `GraphMentionTests`, `GraphNoteWorkTests`, `GraphMeetingWorkTests`, `GraphNameReviewTests`. Nothing writes co-occurrence, activity days or layer C. |
@@ -44,6 +44,11 @@ Checked against the code on `feature/ship-graph`. A box is ticked only when ever
 | 4.4 | Partly | 16 `graph-*` entries and `library-vault-sources`, seen in light and dark with key windows. VoiceOver and the real permission prompts need a person. |
 | 5.1 to 5.5 | Missing | No G4, G5 or G0 run with graph load. The background reader still waits for a dictation to finish. |
 | 5.6 | Built | README, CLAUDE.md, package guides, Privacy Policy and its bundled copy, the Settings switch, and the digit map in `design.md`. |
+
+### Known limits
+
+- **Undoing merges out of order.** Merge A into B and B into C, then undo the first merge; or merge A into B, move B to Trash, then undo. A comes back, and B or C keeps A's name, so the note becomes an Inbox question. No wrong link is made and nothing is lost. The window's Undo goes newest first, so a person is not expected to reach it.
+- **"As of" around a merge.** For a date before the merge, the note is linked to neither record. The Graph shows too little, never something false.
 
 ## 1. Confirm the base and gates
 

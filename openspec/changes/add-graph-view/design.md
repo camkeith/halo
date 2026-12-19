@@ -105,6 +105,7 @@ Pre-merge reserve quiet M4 Max, run real shipping renderer/layout under `graph-l
 | V6 | Graph, People, Inbox and Trash sit in a native host that starts below the toolbar, so `ColumnGround` (Calendar's empty ground scroll view) is drawn behind the host and `MainWindowView` names the pushed pages. `MainWindowChromeTests` covers People and Inbox. Their own scroll views stop at the toolbar edge. |
 | V7 | A company page has the same Graph inspector as a person page (`GraphFocus.company`), and the Graph says Company, not Organization. |
 | V8 | The whole-library read waits for the dictation gate before each page of 64 proofs (`GraphStore.wait`), not only before the read starts. Per-proof statements are compiled once per connection and bind with `+?`, because a bare `?` made SQLite compile them again for each value. A date range change still reads the library again, so it misses the 300 ms target on a very large library; deriving it from the snapshot in memory is the next step. |
+| V9 | With no connections at any date, the Graph hides the time strip, since there is nothing to move through. A date range or search that hides everything keeps it. |
 
 ## Integration
 
