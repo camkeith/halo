@@ -213,10 +213,10 @@ import Testing
 
     @Test func personArrivesWithPeople() {
         let query = SearchQuery.parse("person:ana", visibleKinds: all)
-        #expect(query.problems == ["person: arrives with People."])
+        #expect(query.problems == ["person: isn’t a filter. Search for the name, or open People."])
         #expect(query.isEmpty)
         let grouped = SearchQuery.parse("(person:ana OR budget)", visibleKinds: all)
-        #expect(grouped.problems == ["person: arrives with People."])
+        #expect(grouped.problems == ["person: isn’t a filter. Search for the name, or open People."])
         #expect(grouped.plan(for: .dictation)?.match == "\"budget\"")
     }
 

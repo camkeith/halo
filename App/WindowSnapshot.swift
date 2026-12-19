@@ -445,7 +445,7 @@
             ("library-shipping-search-similar", { L.window(L.searchSimilar("call")) }),
             ("library-shipping-search-similar-only", { L.window(L.searchSimilar("passport")) }),
             ("library-shipping-search-none-range", { L.window(L.searching("dentist", range: L.today)) }),
-            ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
+            ("library-shipping-search-problem", { L.window(L.searching("pricing OR call tag:work")) }),
             ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
             ("library-shipping-search-capped", { L.window(L.searchCapped) }),
             ("library-shipping-search-narrow", { L.searchNarrow }),
