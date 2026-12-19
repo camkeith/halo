@@ -39,3 +39,4 @@
 - [x] 6.1 Check all 22 entries against the code and record each result in `sweep.md`.
 - [x] 6.2 Fix the ones still broken outside other changes' files (`LedgerSelectionCornersTests`, `HallmarkFitTests`, `ModelsSettingsViewStateTests`, `DictationSettingsViewStateTests`, `DiagnosticsReportTests`, `SettingsInputsTests`).
 - [x] 6.3 Review the library list, palette, Settings, Diagnostics and Welcome entries in light and dark.
+- [x] 6.4 Show 40 words of a search excerpt with the match in view, the whole excerpt as help, and a notice that names only the ignored operators typed (`LibrarySearchTests`, `SearchQueryTests`, `LibraryViewStateTests`; `library-shipping-search-*` in light and dark, `-narrow` at 720 pt).

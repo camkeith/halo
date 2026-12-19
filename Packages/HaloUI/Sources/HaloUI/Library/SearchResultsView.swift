@@ -11,6 +11,8 @@ struct SearchResultsView: View {
     let canOpen: (LibraryRoute) -> Bool
     let asTimeline: Bool
 
+    @State private var width = HaloTokens.Layout.mainWindowWidthMin / 2
+
     var body: some View {
         if let noResult = results.noResult {
             NoResultView(problems: results.problems, noResult: noResult) { action in
@@ -38,6 +40,7 @@ struct SearchResultsView: View {
                 }
             }
             .libraryListChrome()
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { self.width = $0 }
             .contextMenu(forSelectionType: String.self) { ids in
                 RowMenu(ids: ids, state: $state, actions: actions, canOpen: canOpen)
             } primaryAction: { ids in
@@ -54,23 +57,37 @@ struct SearchResultsView: View {
         ForEach(rows) { row in
             let excerptIsTitle = row.kind == .dictation && row.excerpt != nil
             let item = state.item(row.kind, row.itemID)
+            let ledger =
+                item.map { LibraryViewState.dictationLedger($0, showFineness: state.showFineness) } ?? DictationLedger()
+            let excerpt = row.excerpt.map {
+                Excerpt.drawn($0, line: lineLength(gutter: width, hasLedger: !ledger.isEmpty))
+            }
             let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
             TimelineRowView(
                 time: gutter(row),
                 title: excerptIsTitle
-                    ? Self.styled(row.excerpt ?? [], style: HaloTokens.Typography.body) : AttributedString(row.title),
-                caption: excerptIsTitle ? nil : row.excerpt.map { .excerpt(Self.styled($0)) },
-                ledger: item.map { LibraryViewState.dictationLedger($0, showFineness: state.showFineness) }
-                    ?? DictationLedger(),
+                    ? Self.styled(excerpt ?? [], style: HaloTokens.Typography.body) : AttributedString(row.title),
+                caption: excerptIsTitle ? nil : excerpt.map { .excerpt(Self.styled($0)) },
+                ledger: ledger,
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle,
                 gutter: width,
                 copy: copyAction(item?.hasCopyText == true, id: row.itemID, actions: actions),
                 open: open
             )
             .ledgerRow(selected: state.selection.contains(row.id), open: open)
+            // The whole excerpt: the row draws at most two lines of it.
+            .help(row.excerpt?.map(\.text).joined() ?? "")
             .tag(row.id)
             .draggable(row.id)
         }
+    }
+
+    /// About how many characters of body text fit beside the time and the ledger column, on the low side.
+    private func lineLength(gutter: CGFloat, hasLedger: Bool) -> Int {
+        let taken =
+            gutter + HaloTokens.Layout.contentInset * 2 + TimelineRowView.trailingInset + HaloTokens.Spacing.xl
+            + (hasLedger ? 90 : 0)
+        return max(24, Int((width - taken) / 7))
     }
 
     /// Wide enough for a date with its year ("Nov 27, 2025") in Martian Mono 11.

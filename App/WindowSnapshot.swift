@@ -428,6 +428,7 @@
             ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
             ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
             ("library-shipping-search-capped", { L.window(L.searchCapped) }),
+            ("library-shipping-search-narrow", { L.searchNarrow }),
             ("library-shipping-lens-empty", { L.window(L.lensEmpty) }),
             ("library-shipping-lens-custom", { L.customRange }),
             ("library-shipping-palette", { L.window(L.overlay(.palette, registry: L.shipping)) }),
