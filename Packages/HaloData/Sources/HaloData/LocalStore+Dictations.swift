@@ -688,7 +688,7 @@ extension LocalStore {
             })
     }
 
-    private static func isTombstoned(_ db: Database, _ pair: TombstonePair) throws -> Bool {
+    static func isTombstoned(_ db: Database, _ pair: TombstonePair) throws -> Bool {
         try Bool.fetchOne(
             db,
             sql: """

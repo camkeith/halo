@@ -260,7 +260,8 @@ report notesConfinement "$(
 # 21. Every login keychain item is named through HaloEdition.keychainService, so the direct and store editions never
 #     share one (add-macos-testflight D8). ShippingKeychainReader reads a provisioned access group instead.
 report keychainNames "$(
-    grep -rn --include='*.swift' --exclude-dir=.build 'kSecAttrService:' App Services Packages/*/Sources \
+    grep -rn --include='*.swift' --exclude-dir=.build 'kSecAttrService' App Services Packages/*/Sources \
+        | grep -vE '^[^:]+:[0-9]+: *//' \
         | grep -v 'HaloEdition\.keychainService(' \
         | grep -v '^Packages/HaloData/Sources/HaloData/ShippingKeychainReader\.swift:'
 )"

@@ -1,77 +1,65 @@
 ---
 // The questions people ask before they install (redesign-website D11): static details and summary,
-// no script. Every answer follows README.md, docs/legal and the measured results.
+// no script: the height opens and closes in CSS (D27). A question has its own address. Every answer follows README.md and docs/legal.
 import Link from './Link.astro';
-import { channel, licensing, repository } from '../site';
-import { show } from '../lib/benchmarks';
+import { channel, licensing, release, repository } from '../site';
 ---
-<section id="questions" class="band band-ground faq" aria-labelledby="faq-title">
+<section id="questions" tabindex="-1" class="band band-ground faq" aria-labelledby="faq-title">
   <div class="frame faq-grid">
     <h2 id="faq-title">Questions, answered plainly.</h2>
     <div class="faq-list">
       {channel === 'soon' && (
-        <details>
+        <details id="q-when" tabindex="-1">
           <summary>When can I get it?</summary>
+        <div class="reply"><div>
           <p>Halo is being tested now, and there is no date yet. Developers can <Link href={repository}>build it from source</Link> today.</p>
+          <p>{release.support}</p>
+        </div></div>
         </details>
       )}
-      <details>
-        <summary>Does my voice ever leave my Mac?</summary>
-        <p>No. Halo turns speech into text on your Mac and never sends your recordings or your words to us. The full list of what can leave is in <Link href="#leaves">What leaves your Mac</Link>.</p>
-      </details>
-      <details>
-        <summary>Do I have to hold the key?</summary>
-        <p>No. Double-tap to lock it on, pause when you like, or choose another key. One dictation can run for up to 60 minutes.</p>
-      </details>
-      <details>
-        <summary>Does it work offline?</summary>
-        <p>Yes. Once the speech models are downloaded, dictation, cleanup, search and meeting transcripts need no network. So does Ask, once you add its model.</p>
-      </details>
-      <details>
+      <details id="q-free" tabindex="-1">
         <summary>Is it free? What about my company?</summary>
-        <p>It is free for personal use, and for organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year. Larger organizations need a commercial license. Work you do for an employer counts as your employer’s use, even on your own Mac. <Link href={licensing}>See licensing</Link></p>
+        <div class="reply"><div>
+          <p>It is free for personal use, and for organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year. Larger organizations need a commercial license. Work you do for an employer counts as your employer’s use, even on your own Mac. <Link href={licensing}>See licensing</Link></p>
+        </div></div>
       </details>
-      <details>
+      <details id="q-macs" tabindex="-1">
         <summary>Which Macs does it run on?</summary>
-        <p>A Mac with Apple silicon and macOS 26 or later. 8 GB of memory is enough for dictation and meetings, and 16 GB or more is recommended for Ask. Intel Macs are not supported.</p>
+        <div class="reply"><div>
+          <p>A Mac with Apple silicon and macOS 26 or later. 8 GB of memory is enough for dictation and meetings, and 16 GB or more is recommended for Ask. Intel Macs are not supported.</p>
+        </div></div>
       </details>
-      <details>
+      <details id="q-permissions" tabindex="-1">
         <summary>What permissions does Halo need, and what does it read?</summary>
-        <p>Microphone, to hear you. Accessibility, which some versions of macOS call Device Control and Data Access or System &amp; App Protection Override, to type into other apps. Input Monitoring, to notice your dictation key; it does not record your typing. Meeting audio, only if you record calls. You can decline any of them. Without Accessibility, Halo copies the words and you paste them.</p>
-        <p>Depending on your settings, when you start dictating Halo reads the text around your cursor, the window title and the names in the open conversation, to fit the sentence, spell names and learn a spelling you fixed. Before and after it types, it reads the whole field to check that the words arrived. It never types into a password field or takes a screenshot. <Link href="/privacy/#permissions-halo-asks-for">Every read, in the Privacy Policy</Link></p>
+        <div class="reply"><div>
+          <p>Microphone, to hear you. Accessibility, which some versions of macOS call Device Control and Data Access or System &amp; App Protection Override, to type into other apps. Input Monitoring, to notice your dictation key; it does not record your typing. Meeting audio, only if you record calls. You can decline any of them. Without Accessibility, Halo copies the words and you paste them.</p>
+          <p>Depending on your settings, when you start dictating Halo reads the text around your cursor, the window title and the names in the open conversation, to fit the sentence, spell names and learn a spelling you fixed. Before and after it types, it reads the whole field to check that the words arrived. It never types into a password field or takes a screenshot. <Link href="/privacy/#permissions-halo-asks-for">Every read, in the Privacy Policy</Link></p>
+        </div></div>
       </details>
-      <details>
+      <details id="q-different" tabindex="-1">
         <summary>How is it different from the dictation built into macOS?</summary>
-        <p>Halo removes fillers, repeated words and corrections you speak, learns your names and terms, keeps a searchable encrypted history with the audio, and recovers a dictation if something crashes. It also records meetings without a bot, keeps notes, and answers questions about all of it.</p>
+        <div class="reply"><div>
+          <p>Halo removes fillers, repeated words and corrections you speak, learns your names and terms, keeps a searchable encrypted history with the audio, and recovers a dictation if something crashes. It also records meetings without a bot, keeps notes, and answers questions about all of it.</p>
+        </div></div>
       </details>
-      <details>
+      <details id="q-cleanup" tabindex="-1">
         <summary>Will it change what I said?</summary>
-        <p>Cleanup takes out fillers and repeated words, applies corrections you speak, such as “Thursday, no wait, Friday”, and fixes punctuation and capitals. Saying “scratch that” drops what you just said. Halo checks every cleanup answer and uses its own rules when words look added, lost or changed. It can still get one wrong, so the original is kept: Undo AI Edit brings it back. You can also turn cleanup off.</p>
+        <div class="reply"><div>
+          <p>Cleanup takes out fillers and repeated words, applies corrections you speak, such as “Thursday, no wait, Friday”, and fixes punctuation and capitals. Saying “scratch that” drops what you just said. Halo checks every cleanup answer and uses its own rules when words look added, lost or changed. It can still get one wrong, so the original is kept: Undo AI Edit brings it back. You can also turn cleanup off.</p>
+        </div></div>
       </details>
-      <details>
-        <summary>How accurate is it?</summary>
-        <p>On <span data-measured="/short/clips">{show('/short/clips')}</span> short public English clips, <span data-measured="/short/werRaw">{show('/short/werRaw')}</span> of words were wrong before cleanup, measured on <span data-measured="/mac/chip">{show('/mac/chip')}</span> on <span data-measured="/measured">{show('/measured')}</span>. Your voice, room and microphone will differ. Halo makes mistakes, so read what matters. <Link href="/benchmarks/">How Halo is measured</Link></p>
-      </details>
-      <details>
-        <summary>Which languages does it understand?</summary>
-        <p>25 European languages, plus Japanese and Mandarin. English, German, French, Spanish, Portuguese, Italian and Dutch are ready; the others are in beta. Japanese and Mandarin need their language installed in macOS. You choose the language; Halo does not detect it.</p>
-      </details>
-      <details>
-        <summary>Can I record calls?</summary>
-        <p>Yes, and no bot joins. Halo records only after you start it. You are responsible for telling people and getting their consent where you need it. Halo reminds you before you record.</p>
-      </details>
-      <details>
+      <details id="q-size" tabindex="-1">
         <summary>How big is the download, and will it slow my Mac?</summary>
-        <p>Setup downloads about 1.1 GB of speech and cleanup models. Plan for about 1.7 GB of disk space. A model for Ask is optional and adds 3 to 21 GB, depending on your Mac’s memory.</p>
-        <p>The speech model stays loaded while Halo is open, so it is ready when you press the key. The microphone is off unless something is listening, and the Ask model pauses while you dictate.</p>
+        <div class="reply"><div>
+          <p>Setup downloads about 1.1 GB of speech and cleanup models. Plan for about 1.7 GB of disk space. A model for Ask is optional and adds 3 to 21 GB, depending on your Mac’s memory.</p>
+          <p>The speech model stays loaded while Halo is open, so it is ready when you press the key. The microphone is off unless something is listening, and the Ask model pauses while you dictate.</p>
+        </div></div>
       </details>
-      <details>
+      <details id="q-data" tabindex="-1">
         <summary>How do I take my data out, or delete it?</summary>
-        <p>Export your notes as plain Markdown files with their attachments, or export notes, dictation text, dictionary and snippets in one folder of plain data files (JSONL). Audio, meetings and Ask chats cannot be exported yet. You can delete any dictation, meeting, note or chat; it waits in Trash for up to 30 days unless you erase it sooner.</p>
-      </details>
-      <details>
-        <summary>Can I read the code?</summary>
-        <p>Yes. Halo is source-available under the PolyForm Small Business License 1.0.0, so you can read it and build it yourself. <Link href={repository}>Source on GitHub</Link></p>
+        <div class="reply"><div>
+          <p>Export your notes as plain Markdown files with their attachments, or export notes, dictation text, dictionary and snippets in one folder of plain data files (JSONL). Audio, meetings and Ask chats cannot be exported yet. You can delete any dictation, meeting, note or chat; it waits in Trash for up to 30 days unless you erase it sooner.</p>
+        </div></div>
       </details>
     </div>
   </div>

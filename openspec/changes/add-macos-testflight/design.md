@@ -30,7 +30,7 @@ App Sandbox does not support the Accessibility API, so this edition links none o
 - The hold key is the same listen-only tap and needs Input Monitoring. Recorded chords are Carbon hotkeys and need no permission.
 - The words go on the clipboard first and stay there. Halo then posts one Command-V only if posting is allowed, secure input is off and the target app is still in front. Otherwise the notice says "Copied. Press ⌘V to paste."
 - Nothing confirms a paste here, so the result is always `unverified` and the previous clipboard is not restored. Losing the previous clipboard is the price of never losing the words.
-- Halo cannot tell a paste that landed from one sent where no text field was focused. So each paste shows "Paste sent." for 4 seconds, with "Not there? Press ⌘V, or see Dictations." The mention of Dictations appears only once the dictation is committed there.
+- Halo cannot tell a paste that landed from one sent where no text field was focused. So the first three pastes show "Paste sent." for 4 seconds, with "Not there? Press ⌘V, or see Dictations." The count is in the edition's preferences, and Reset Settings clears it. Later pastes stay quiet, because a notice each time would stop being read. The same rule holds with history off, where the notice names Paste Last Transcript instead of Dictations. A save that fails is different: it shows and announces "Couldn't save to Dictations." every time, in place of the paste notice and without using up the count. Paste Last Transcript and Dictations in the status menu never depend on the notice.
 - `CGPreflightPostEventAccess` answers for pasting. macOS fixes that answer at launch, so onboarding offers Quit and Reopen.
 - Teach Halo uses the copied word instead of the selection.
 - Onboarding, Settings, Diagnostics, notices and menus in this edition name only what it has. Pasting is optional, so its missing permission is information and not a problem.
@@ -63,7 +63,7 @@ The sandbox grants the picked folder and refuses the one above it. `VaultRoot.va
 
 ### D10. No undocumented names
 
-This edition leaves out the window server's Secure Input holder key, the Globe key preference, the two screen lock notifications and the menu tracking notification. `make store-check` fails if one returns. What changes: Diagnostics says "An app" has secure input on, the Globe key row says "Not checked", onboarding starts with Control and Option, and the notch relies on sleep instead of lock.
+This edition leaves out the window server's Secure Input holder key, the Globe key preference, the two screen lock notifications and the menu tracking notification. `make store-check` fails if one returns. What changes: Diagnostics says "An app" has secure input on, the Globe key row says "Not checked", onboarding starts with Control and Option, someone who chooses Fn is told to press Fn and how to check the Globe key instead of being told it is set wrong, and the notch relies on sleep instead of lock.
 
 ### D11. Legal text
 

@@ -113,7 +113,7 @@ import Testing
                 $0.globe = globe
                 $0.globeGuideLines = ["Keyboard › Press 🌐 key to › Do Nothing"]
             }
-            if globe == .doNothing {
+            if globe == .doNothing || globe == .notRead {
                 #expect(state.keyConflict == nil)
                 #expect(state.keyConflictLine == nil)
                 #expect(state.keyConflictGuideLines.isEmpty)

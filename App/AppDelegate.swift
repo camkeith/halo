@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show. Internal so a test can attach
     /// one.
     var shortcutSheetController: ShortcutSheetWindowController?
+    private var wordCalibration: WordCalibrationWindowController?
     private var voiceOverObservation: NSKeyValueObservation?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
@@ -623,10 +624,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = parent ?? mainWindowController?.window else { return }
         vaultExports.present(
             kind, in: window, using: store, protecting: vaultProtectedRoots(store), gate: notesGate,
-            meetingIsRecording: { [weak self] in
-                if case .recording? = self?.meetings?.activity { return true }
-                return false
-            })
+            meetingIsRecording: { [weak self] in self?.meetingIsRecording ?? false })
+    }
+
+    private var meetingIsRecording: Bool {
+        if case .recording? = meetings?.activity { return true }
+        return false
     }
 
     private func vaultProtectedRoots(_ store: LocalStore) -> [URL] {
@@ -1021,6 +1024,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         coordinator.willCapture = { [weak self, weak playback] in
+            // Before the meeting's microphone opens, so none of the take is in it (add-word-calibration D18).
+            self?.wordCalibration?.meetingStarted()
             self?.retrievalBackfill?.captureWillStart()
             playback?.pause()
             self?.player?.pause()
@@ -1211,7 +1216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             environment: DictationsModel.Environment(
                 chord: { [weak monitor = healthMonitor] voiceOverRunning in
                     DictationsModel.chordName(
-                        key: settings.key, globeFree: (monitor?.report.globe ?? .doNothing) == .doNothing,
+                        key: settings.key, globeFree: monitor?.report.globe.acts != true,
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
@@ -1277,10 +1282,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         vocabulary.store = personal
         teachHalo?.store = personal
         settingsWindowController?.reloadLibrary()
+        wordCalibration?.libraryOpened()
+        libraryModel.state.offersWordCalibration = !libraryDefaults.bool(forKey: Self.calibrationOfferDone)
         Task {
             await personal.rebuild()
             observeBoostingModel()
         }
+    }
+
+    /// Set once the person closed Home's offer, saved words or finished a session (add-word-calibration D15).
+    private static let calibrationOfferDone = "calibration.homeOfferDone"
+
+    private static func isDictating(_ state: HaloPlatform.DictationState) -> Bool {
+        switch state {
+        case .listening, .paused, .finalizing: true
+        case .idle, .inserted, .failed: false
+        }
+    }
+
+    private func retireCalibrationOffer() {
+        libraryDefaults.set(true, forKey: Self.calibrationOfferDone)
+        libraryModel.state.offersWordCalibration = false
+    }
+
+    /// Teach Halo Your Words, or Say It for one dictionary word (add-word-calibration D2).
+    private func showWordCalibration(word: String? = nil) {
+        // A take listens as a dictation does, so it needs the same agreement to the terms.
+        guard TermsAssent(defaults: .standard).acceptsCurrent else {
+            showMainWindow()
+            return presentTermsAssentIfNeeded()
+        }
+        guard let controller = wordCalibration ?? makeWordCalibration() else { return }
+        wordCalibration = controller
+        controller.show(word: word)
+    }
+
+    private func makeWordCalibration() -> WordCalibrationWindowController? {
+        guard let dictation, let speechClient, let healthMonitor else { return nil }
+        let controller = dictation.controller
+        let settings = dictation.settings
+        let vocabulary = dictation.vocabulary
+        let commonWords = dictation.commonWords
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        let window = WordCalibrationWindowController(
+            environment: WordCalibrationSession.Environment(
+                capture: { [hub = dictation.hub] in InputDevice.current() == nil ? nil : hub.client() },
+                transcriber: .live(speechClient),
+                block: { [weak self] in
+                    WordCalibrationWindowController.block(
+                        libraryOpen: self?.personalizationStore != nil, microphone: healthMonitor.report.microphone,
+                        route: self?.selfTests?.speechRoute(pin: settings.speechPin).engine,
+                        status: self?.selfTests?.speechStatus, dictating: Self.isDictating(controller.state),
+                        meeting: self?.meetingIsRecording ?? false)
+                },
+                language: { settings.language },
+                preferredEngine: { [weak self] in
+                    self?.selfTests?.preferredEngine(pin: settings.speechPin) ?? settings.speechPin
+                },
+                glossary: { vocabulary.glossary },
+                commonWords: WordCalibrationSession.commonWords(commonWords),
+                removed: { [weak self] in await self?.personalizationStore?.removedSpellings(term: $0) ?? [] },
+                finalText: { transcript in
+                    await DictationRetryCleanup.fields(
+                        transcript, bundleID: nil, cleanup: dictation.retryCleanup,
+                        vocabulary: RetryVocabulary(
+                            glossary: vocabulary.glossary, snippets: vocabulary.snippets,
+                            commonWords: { commonWords.answers(for: $0, language: $1) })
+                    ).cleanedText ?? ""
+                },
+                save: { [weak self] in
+                    guard let store = self?.personalizationStore else { throw StoreError.notOpen }
+                    return try await store.teachWords($0)
+                },
+                undo: { [weak self] in await self?.personalizationStore?.undoTeachWords($0, words: $1) ?? false },
+                boostingMissing: { [weak self] in
+                    guard settings.language == .en else { return false }
+                    if case .ready = self?.resourceCoordinator?.readiness[boosting] { return false }
+                    return true
+                },
+                fixBlock: { [weak self] block in
+                    switch block {
+                    case .microphone(denied: false):
+                        Task {
+                            _ = await PermissionRequests.microphone()
+                            healthMonitor.refresh()
+                        }
+                    case .microphone(denied: true): SystemSettingsPane.microphone.open()
+                    case .modelMissing: self?.showSettings(tab: "Models")
+                    case .modelLoading, .libraryClosed, .dictating, .meeting: break
+                    }
+                },
+                showDictionary: { [weak self] in self?.showSettings(tab: "Dictionary") },
+                completed: { [weak self] in self?.retireCalibrationOffer() },
+                log: { [weak self] in self?.personalizationStore?.logTake($0, words: $1) }))
+        Task { [weak window] in
+            for await signal in controller.signals() {
+                if case .keyDown = signal { window?.dictationStarted() }
+            }
+        }
+        return window
     }
 
     /// Tells the store when the boosting model's readiness changes, so a download starts boosting at once (D6).
@@ -1507,7 +1607,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             personalizationChanged: { [weak self] in
                 Task { await self?.personalizationStore?.rebuild() }
-            })
+            },
+            teachWords: { [weak self] in self?.showWordCalibration() },
+            dismissTeachWords: { [weak self] in self?.retireCalibrationOffer() })
         return model
     }
 
@@ -1712,7 +1814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let dictation else { return nil }
         let globe = healthMonitor?.report.globe ?? .doNothing
         return ShortcutSheetInputs.make(
-            settings: dictation.settings, globeActs: globe != .doNothing, lookup: DictationShortcuts.live.lookup,
+            settings: dictation.settings, globeActs: globe.acts, lookup: DictationShortcuts.live.lookup,
             registry: .shipping, voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled,
             quickAskRegistered: quickAskShortcut?.isRegistered == true)
     }
@@ -1754,6 +1856,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cleanup: dictation.cleanupSettings,
                 personalization: dictation.personalization,
                 personalStore: { [weak self] in self?.personalizationStore },
+                teachWords: { [weak self] in self?.showWordCalibration(word: $0) },
                 postPaneOutcome: { [weak self] in self?.notices?.post($0.notice) },
                 postTrashNotice: { [weak self] key, title, undo in
                     self?.notices?.postToast(
@@ -2126,6 +2229,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hasRetryAudio: { [weak self] session in await self?.history?.hasRetryAudio(session: session) ?? false },
                 hasCommittedTranscript: { [weak self] session in
                     await self?.history?.hasCommittedTranscript(session: session) ?? false
+                },
+                saveResult: { [weak self] session in
+                    await self?.history?.saveResult(session: session) ?? .failed(reported: false)
+                },
+                showNotSaved: { [weak self] session in
+                    guard let self else { return }
+                    showNotSaved(id: DictationHistory.key(session), outOfSpace: localStore?.isLowOnSpace ?? false)
                 },
                 quickAsk: { [weak self] in self?.dialQuickAsk },
                 gettingReady: gettingReady,

@@ -207,13 +207,15 @@ public enum NoticeCatalog {
         }
     }
 
-    /// The store edition's paste (add-macos-testflight D3). Nothing there can tell whether a text field took it, so this
-    /// follows every paste: calm, no button, 4 s. The words were copied first, so they are still on the clipboard.
+    /// The store edition's paste (add-macos-testflight D3). Nothing there can tell whether a text field took it. The
+    /// words were copied first, so they are still on the clipboard. `saved` is false when Dictations keeps nothing.
     public static func pasteSent(saved: Bool) -> HaloNotice {
         make(
             saved ? .d2 : .d3, key: "outcome", .p1, .info, .symbol("doc.on.clipboard"), "Paste sent.",
-            saved ? "Not there? Press \u{2318}V, or see Dictations." : "Not there? Press \u{2318}V.", nil,
-            home: saved ? .dictations : .menuLine)
+            saved
+                ? "Not there? Press \u{2318}V, or see Dictations."
+                : "Not there? Press \u{2318}V, or use Paste Last Transcript.",
+            nil, home: saved ? .dictations : .menuLine)
     }
 
     /// The pasteboard rejected the payload before Halo could send the paste shortcut.

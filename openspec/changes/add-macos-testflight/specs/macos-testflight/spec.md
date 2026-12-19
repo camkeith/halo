@@ -67,7 +67,22 @@ The store edition SHALL put each dictation on the clipboard before it tries to p
 #### Scenario: Pasting is allowed
 
 - **WHEN** a dictation finishes with event posting allowed, secure input off and the target app in front
-- **THEN** Halo sends one Command-V, the words stay on the clipboard, and a notice says where they are if they did not arrive, naming Dictations only when the dictation was saved there
+- **THEN** Halo sends one Command-V, and the words stay on the clipboard and available to Paste Last Transcript
+
+#### Scenario: Learn where the words are
+
+- **WHEN** one of the first three pastes on a Mac is sent, and the dictation was saved or history is off
+- **THEN** a notice says where the words are if they did not arrive, naming Dictations only when the dictation was saved there
+
+#### Scenario: Later pastes
+
+- **WHEN** a later paste is sent
+- **THEN** Halo shows and announces nothing, also with history off
+
+#### Scenario: Saving fails
+
+- **WHEN** a paste is sent and the dictation could not be saved although history is on
+- **THEN** Halo shows and announces one notice that says so, every time
 
 ### Requirement: Verified local beta behavior
 

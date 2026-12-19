@@ -136,6 +136,13 @@ import Testing
         #expect(state.subtitle == "2 events this week")
     }
 
+    /// "No events" is a claim about the calendar, so it waits for the first read to finish.
+    @Test func theSubtitleWaitsForTheFirstRead() async {
+        let harness = CalendarSectionHarness()
+        #expect(harness.section.subtitle == "")
+        #expect(await eventually { harness.section.subtitle == "No events this week" })
+    }
+
     @Test(arguments: [CalendarViewKind.month, .year])
     func theSubtitleCountsFloatingEventsOnTheirDisplayDate(view: CalendarViewKind) async {
         // Use a display zone that shifts January 1 at midnight backwards, or December 31 at night forwards,
