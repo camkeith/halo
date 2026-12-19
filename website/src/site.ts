@@ -71,9 +71,11 @@ export const next = {
   tools: true, // an agent that edits and uses tools, with Undo: planned
 };
 
-// The model the Ask scene names in its hallmark: the app's default for a Mac with 32 GB or more. When the
-// recommended models change, change it here, and check the sizes in components/Faq.astro ("3 to 31 GB").
+// The language model the page names, in the hallmarks of Ask and of a meeting's summary: the app's default for
+// a Mac with 32 GB or more. When the recommended models change, change these two lines, and the same size in
+// README.md and docs/releases. Nothing else on the page names a language model.
 export const askModel = 'Qwen4-35B-A3B';
+export const askDownload = '3 to 31 GB';
 
 export const requirement = 'Apple silicon, macOS 26 or later';
 

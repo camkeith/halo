@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Docs guard run by `make docs-check` (design.md D13). Prints a FAIL line per problem and exits 1
-# if any, including a missing README.md or CLAUDE.md. Usage: Scripts/docs-check.sh [root]
+# if any, including a missing README.md, CLAUDE.md or docs/building.md. Usage: Scripts/docs-check.sh [root]
 set -uo pipefail
 
 ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -21,7 +21,7 @@ PROSE='^(a|an|any|each|every|it|no|one|sure|that|the|them|these|this|those|up)$'
 # on CI when node was not on PATH.
 db=$(make -C "$ROOT" -qp 2>/dev/null || true)
 docs=()
-for f in "$ROOT/README.md" "$ROOT/CLAUDE.md" "$ROOT"/Packages/*/CLAUDE.md; do
+for f in "$ROOT/README.md" "$ROOT/CLAUDE.md" "$ROOT"/docs/{features,building,releasing}.md "$ROOT"/Packages/*/CLAUDE.md; do
     [ -f "$f" ] && docs+=("$f")
 done
 for f in "${docs[@]+"${docs[@]}"}"; do
@@ -46,12 +46,13 @@ else
     fail "CLAUDE.md missing"
 fi
 
-# 3. README.md states the pinned Xcode version.
-if [ -f "$ROOT/README.md" ]; then
+# 3. README.md exists, and the build guide states the pinned Xcode version.
+[ -f "$ROOT/README.md" ] || fail "README.md missing"
+if [ -f "$ROOT/docs/building.md" ]; then
     version=$(cat "$ROOT/.xcode-version")
-    grep -qF "Xcode $version" "$ROOT/README.md" || fail "README.md does not mention Xcode $version"
+    grep -qF "Xcode $version" "$ROOT/docs/building.md" || fail "docs/building.md does not mention Xcode $version"
 else
-    fail "README.md missing"
+    fail "docs/building.md missing"
 fi
 
 [ $failed -eq 0 ] && echo "ok docs-check"

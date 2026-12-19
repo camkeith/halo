@@ -534,42 +534,19 @@ def step_lockup():
 
 
 # ------------------------------------------------------------------ banner
-GROUND_DARK, RULE_DARK = "#101412", "#2c322f"   # tokens.json color.ground / color.rule, dark
-BANNER_TAG = ("Dictate into any app. Capture every meeting.", "Heard and written on this Mac.")
+GROUND_DARK, RULE_DARK = "#101412", "#2c322f"   # tokens.json color.ground / color.rule, dark (the sheet)
 
 
 def step_banner():
-    """README and social banner, Persuade surface: left-weighted on a 12-column grid, a Lydite plate
-    with fine grain holding the thick mark (left 5 columns), the wordmark and one line of copy
-    (right 7). No glow, no spotlight gradient, no gold rule: gold is the mark and nothing else."""
-    W, H, M, GUT = 1600, 400, 40, 24
-    rng = np.random.default_rng(11)
-    colw = (W - 2 * M - 11 * GUT) / 12
-    px0, py0, px1, py1 = M + 0.5, M + 0.5, round(M + 5 * colw + 4 * GUT) + 0.5, H - M - 0.5
-    plate = rrect_d(px0, py0, px1 - px0, py1 - py0, 12)   # xl radius; half-pixel edges for a crisp rule
-    a = np.asarray(rsvg(svg_doc(W, H, "", f'<path d="{plate}" fill="#fff"/>'), W, H))[:, :, 3] / 255.0
-    col = np.ones((H, W, 3)) * hexrgb(GROUND_DARK)
-    col = col * (1 - a[..., None]) + stone(col, rng) * a[..., None]   # grain on the plate only
-    col += tpdf_noise(col.shape, rng, 1.0)
-    img = Image.fromarray(np.clip(np.round(col), 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-    # the plate's 1 px rule edge, the thick mark centred in the plate
-    body = f'<path d="{plate}" fill="none" stroke="{RULE_DARK}" stroke-width="1"/>'
-    g = master_at((px0 + px1) / 2, H / 2, 232)
-    defs, mk = compose(mark_layers(g, THICK_SKINS["dark"], pfx="bn"))
-    body += mk
-    # wordmark (ink) and two lines of copy (ink-2), 48 px right of the plate as in the system's hero
-    tx = px1 + 48
-    cap, base1 = 80, 196
-    _, _, m1 = word_at(WORD["text"], cap)
-    d1, _, m1 = word_at(WORD["text"], cap, x=tx - m1["ink"][0], baseline=base1)
-    body += f'<path d="{d1}" fill="{INK[1]}"/>'
-    for i, line in enumerate(BANNER_TAG):
-        tag = dict(wght=400, wdth=100, tracking=0.0)
-        _, _, m2 = word_at(line, 19, **tag)
-        d2, _, _ = word_at(line, 19, x=tx - m2["ink"][0], baseline=base1 + 62 + i * 38, **tag)
-        body += f'<path d="{d2}" fill="{INK_2[1]}"/>'
-    img.alpha_composite(rsvg(svg_doc(W, H, defs, body), W, H))
-    img.convert("RGB").save(OUT / "logo/halo-banner.png", optimize=True)
+    """The README banners and the social preview (banner.py), each at twice its size in points."""
+    from banner import SHAPES
+    for name, (draw, looks) in SHAPES.items():
+        for look in looks:
+            art = draw(look)
+            im = rsvg(art.svg(), 2 * art.w, 2 * art.h)
+            if name == "social":                     # a link card has no ground of its own to show through
+                im = im.convert("RGB")
+            im.save(OUT / f"logo/halo-{name}-{look}.png", optimize=True)
 
 
 # ------------------------------------------------------------------ verify
@@ -776,15 +753,16 @@ def step_sheet():
 
     # ---- row E: lockups + banner + small marks
     y = yy + 36
-    label(M, y, "Lockups (halo-lockup.svg, halo-lockup-dark.svg) and README banner (halo-banner.png)")
+    label(M, y, "Lockups (halo-lockup.svg, halo-lockup-dark.svg) and README banner (halo-banner-dark.png, halo-banner-light.png)")
     lw, lh = (float(v) for v in re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"',
                                           (OUT / "logo/halo-lockup.svg").read_text()).groups())
     lk = rsvg(OUT / "logo/halo-lockup.svg", 560, round(560 * lh / lw))
     S.alpha_composite(tile(lk, (600, 300), LIME), (M, y + 40))
     lk = rsvg(OUT / "logo/halo-lockup-dark.svg", 560, round(560 * lh / lw))
     S.alpha_composite(tile(lk, (600, 300), LYD), (M + 620, y + 40))
-    bn = Image.open(OUT / "logo/halo-banner.png").convert("RGBA").resize((1040, 260), Image.LANCZOS)
-    S.alpha_composite(bn, (M + 1240, y + 60))
+    for i, look in enumerate(("dark", "light")):
+        bn = Image.open(OUT / f"logo/halo-banner-{look}.png").convert("RGBA").resize((508, 223), Image.LANCZOS)
+        S.alpha_composite(bn, (M + 1240 + i * 524, y + 78))
 
     # ---- row F: palette
     y = y + 40 + 300 + 40
