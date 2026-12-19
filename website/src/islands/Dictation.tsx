@@ -1,10 +1,7 @@
-// Dictation island (add-website D12): Hold, Let go, Lands. From 1024 by 700 with motion the plate
-// is sticky beside the three step blocks and an observer on the blocks plays each step; below
-// that it plays the three steps as one chained timeline on entry. The end frame of each step is
-// CSS on [data-step]; the server renders step 3. The spoken words appear only in the Said lane,
+// Dictation island (add-website D12): Hold, Let go, Lands, played as one chained
+// timeline on entry. The end frame of each step is CSS on [data-step]; the server renders step 3. The spoken words appear only in the Said lane,
 // outside the window, and stay there with the cut words struck through; the text lands in the window
 // in one piece after release (K2). The sentence is one the shipped cleanup handles this way.
-import { useEffect, useRef } from 'react';
 import { useDemo } from './lib/useDemo';
 import { DELAY, Glyph, Hallmark, Keycap } from './lib/marks';
 import { LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
@@ -14,7 +11,6 @@ import { fadeIn, fadeOut, reveal, rise, stamp, wipeIn, type Point, type Timeline
 
 const SPEECH = 170; // ms per spoken word (D10)
 const CLEAN = 'Let’s move the pricing review to Friday and send the deck tonight.';
-const SCENE = '(min-width: 1024px) and (min-height: 700px) and (prefers-reduced-motion: no-preference)';
 
 function hold(t: Timeline) {
   const m = t.m;
@@ -124,54 +120,13 @@ function lands(t: Timeline) {
 const STEPS = [hold, letGo, lands];
 
 export default function Dictation() {
-  const scene = useRef<MediaQueryList | null>(null);
   const demo = useDemo({
     name: 'dictation',
-    // The scroll-driven scene does not loop (useDemo skips loop while driven). The chained
-    // play below that width restarts from Hold.
     loop: true,
     steps: 3,
+    first: 2, // the sentence is said, and the key is about to go up
     build: (t, step) => STEPS[step - 1](t),
-    driven: () => (scene.current ??= window.matchMedia(SCENE)).matches,
   });
-
-  // The sticky scene (D12): an observer on the step blocks picks the active step. Entering a later
-  // step finishes the earlier ones and plays it; going back shows that step's end frame through
-  // the 120 ms opacity transitions of the changed elements; nothing plays in reverse.
-  useEffect(() => {
-    const root = demo.scope.current;
-    const section = root?.closest<HTMLElement>('.dict-scene');
-    if (!root || !section || !demo.hydrated || !demo.motion() || !window.matchMedia(SCENE).matches) return;
-    section.classList.add('is-scene');
-    const blocks = Array.from(section.querySelectorAll<HTMLElement>('.step'));
-    const marker = section.querySelector<HTMLElement>('.rail-marker');
-    const plate = root.closest<HTMLElement>('.plate');
-    const r = plate?.getBoundingClientRect();
-    let landed = Boolean(r && r.bottom > 0 && r.top < window.innerHeight);
-    let current = landed ? 3 : 0;
-    if (!landed) demo.show(0);
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (!e.isIntersecting) continue;
-          const n = blocks.indexOf(e.target as HTMLElement) + 1;
-          blocks.forEach((b, i) => b.classList.toggle('is-active', i === n - 1));
-          if (marker) marker.style.transform = `translateY(${(e.target as HTMLElement).offsetTop}px)`;
-          if (landed) demo.show(n);
-          else if (n > current) demo.playStep(n);
-          else if (n < current) demo.show(n);
-          landed = false;
-          current = n;
-        }
-      },
-      { rootMargin: '-45% 0px -45% 0px' },
-    );
-    blocks.forEach((b) => io.observe(b));
-    return () => {
-      io.disconnect();
-      section.classList.remove('is-scene');
-    };
-  }, [demo.hydrated]);
 
   return (
     <div ref={demo.scope} className="demo dict-demo" data-demo="dictation" data-step="3">

@@ -86,6 +86,9 @@ actor DictationHistory {
     private var attachment = UUID()
     private var sessions: [UUID: Session] = [:]
     private var subscribers: [UUID: AsyncStream<DictationHistoryChange>.Continuation] = [:]
+    /// The newest session that began under "Don't keep", and the newest whose failed save was posted (`saveResult`).
+    private var offSession: UUID?
+    private var reportedSession: UUID?
 
     init(settings: DictationHistorySettings, pausePlayback: @escaping @MainActor @Sendable () -> Void) {
         let (stream, continuation) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: .unbounded)
@@ -148,6 +151,19 @@ actor DictationHistory {
             return committed && !Task.isCancelled
         }
         return false
+    }
+
+    /// What became of a dictation's words. `failed` is never the person's choice; `reported` when `notSaved` already
+    /// said so.
+    enum SaveResult: Equatable, Sendable {
+        case saved, off
+        case failed(reported: Bool)
+    }
+
+    /// The store edition's paste asks this after it settled (add-macos-testflight D3).
+    func saveResult(session: UUID) async -> SaveResult {
+        if await hasCommittedTranscript(session: session) { return .saved }
+        return offSession == session ? .off : .failed(reported: reportedSession == session)
     }
 
     /// Call before settlement to require proof of that event's exact stored outcome.
@@ -256,6 +272,7 @@ actor DictationHistory {
     }
 
     private func begin(_ start: DictationHistoryStart, windows: Windows) async {
+        if !windows.keep { offSession = start.id }
         guard let store else {
             HaloLog.app.notice("history unavailable reason=notOpen")
             return
@@ -303,6 +320,7 @@ actor DictationHistory {
         } catch {
             HaloLog.app.notice("history journal failed reason=\(Self.reason(error), privacy: .public)")
             // The bar may already have said "Saved to Dictations"; say that it was not (QA RES-2).
+            reportedSession = id
             post(.notSaved(id: Self.key(id), diskFull: StoreError.isDiskFull(error)))
             return
         }

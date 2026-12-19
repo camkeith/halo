@@ -369,6 +369,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var footer: LibraryFooter
     /// The key available for instruction, if VoiceOver does not reserve the configured chord.
     public var dictationKeyName: String?
+    /// Home offers to teach Halo the person's words until they close it or do it (add-word-calibration D15).
+    public var offersWordCalibration = false
     /// Dictation text by id (cleaned, else raw) for the read-only item view.
     public var texts: [String: String]
     /// Row ids whose time glyph shows the copied checkmark right now.

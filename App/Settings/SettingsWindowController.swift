@@ -25,6 +25,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var personalization: PersonalizationSettings
         /// The dictionary and snippets once the library is open; nil before, or while it is locked.
         var personalStore: @MainActor () -> PersonalizationStore?
+        /// Teach Halo Your Words, or Say It with that word (add-word-calibration D2).
+        var teachWords: @MainActor (String?) -> Void = { _ in }
         var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         var postTrashNotice:
             @MainActor (_ key: String, _ title: String, _ undo: @escaping @MainActor () -> Bool) ->
@@ -226,7 +228,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 cancelBoosting: { coordinator?.cancel(boosting) },
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
                 postOutcome: sources.postPaneOutcome, postTrashNotice: sources.postTrashNotice,
-                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary))
+                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary,
+                teachWords: sources.teachWords))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(
                 store: sources.personalStore,

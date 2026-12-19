@@ -1445,6 +1445,7 @@ public enum ChangeMessage {
     /// The message keys of journaled dictionary, alias and snippet writes.
     public static let personalizationKeys: [String] = [
         "added-word", "edited-word", "starred-word", "removed-word", "learned-words", "taught-word",
+        "taught-words",
         "imported-words", "cleared-learned-words", "deleted-all-words", "added-snippet", "edited-snippet",
         "removed-snippet", "trashed-snippets", "imported-snippets", "restored-word", "restored-spelling",
         "restored-suggestion", "restored-snippet",
@@ -1459,6 +1460,7 @@ public enum ChangeMessage {
         case "removed-word": "Remove Word"
         case "learned-words": "Learn Words"
         case "taught-word": "Teach Word"
+        case "taught-words": "Teach Words"
         case "imported-words": "Import Words"
         case "cleared-learned-words": "Clear Learned Words"
         case "deleted-all-words": "Delete All Words"
@@ -1560,6 +1562,7 @@ public enum ChangeMessage {
         case "removed-word": "Removed a word"
         case "learned-words": "Learned words"
         case "taught-word": "Taught a word"
+        case "taught-words": "Taught words"
         case "imported-words": "Imported words"
         case "cleared-learned-words": "Moved learned words to Trash"
         case "deleted-all-words": "Moved every word to Trash"

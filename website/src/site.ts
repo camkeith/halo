@@ -23,7 +23,7 @@ interface Release {
   href: string;
   /** Ends every page description, and stands beside the button. */
   availability: string;
-  /** What to know before pressing the button. */
+  /** What to know before pressing the button; for `soon`, what to do after pressing it. */
   support: string;
 }
 
@@ -58,12 +58,29 @@ export const release = releases[channel];
 // A deploy builds without site-check, so a live channel without its address stops the build too.
 if (!release.href) throw new Error(`site.ts: the ${channel} channel has no address`);
 
+// Features the page shows before a standard build has them. While one is true, every place that shows it
+// says "Coming next" (components/Soon.astro). Set it to false when the feature ships: the label goes, and
+// Scripts/site-check.py fails if a label is missing or left behind. The sorted list of what works today,
+// what is built but switched off and what is planned is in redesign-website design.md D20.
+export const next = {
+  people: true, // People and companies: built, switched off in standard builds
+  graph: true, // Graph: built, switched off in standard builds
+  meaning: true, // search by meaning: planned
+  summaries: true, // meeting summaries and action items: planned
+  speakers: true, // telling speakers apart on a call: planned
+  tools: true, // an agent that edits and uses tools, with Undo: planned
+};
+
+// The model the Ask scene names in its hallmark: the app's default for a 32 GB Mac. When the recommended
+// models change, change it here, and check the sizes in components/Faq.astro ("3 to 21 GB").
+export const askModel = 'Qwen3.5-9B';
+
 export const requirement = 'Apple silicon, macOS 26 or later';
 
 // Each page's own description sentence; description() adds the availability sentence.
 const descriptions = {
   index:
-    'Hold a key and talk. Halo types clean text into the app you’re using, and your voice never leaves your Mac.',
+    'Halo types what you say in any app, keeps your meetings and notes, and answers questions about them. Your voice never leaves your Mac.',
   notFound: 'Halo is a Mac app for local dictation.',
   privacy: 'How Halo handles your data: what stays on your Mac and what can leave it.',
   terms: 'The terms for using the Halo app and this website.',

@@ -119,10 +119,13 @@ import Testing
             eventContinuation.yield(event)
         }
 
+        /// Every sample a recording yields.
+        var sample: Float = 0
+
         func beginRecording() -> AsyncStream<[Float]> {
             recordings += 1
             let (stream, continuation) = AsyncStream.makeStream(of: [Float].self)
-            for _ in 0..<10 { continuation.yield([Float](repeating: 0, count: MicrophoneCapture.chunkSize)) }
+            for _ in 0..<10 { continuation.yield([Float](repeating: sample, count: MicrophoneCapture.chunkSize)) }
             recording = continuation
             return stream
         }

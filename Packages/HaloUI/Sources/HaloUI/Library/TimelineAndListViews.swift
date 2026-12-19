@@ -76,6 +76,39 @@ struct HomeHeaderRow: View {
     }
 }
 
+/// Home's one quiet offer to teach Halo the person's words (add-word-calibration D15). Its close button retires it
+/// for good; the session stays in Settings › Dictionary.
+struct TeachWordsOfferRow: View {
+    static let line = "Halo can learn how you say names and work terms."
+    static let dismissTitle = "Don't Show Again"
+
+    let actions: LibraryActions
+
+    var body: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            Text(Self.line)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Teach Halo Your Words", action: actions.teachWords)
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .fixedSize()
+            Spacer(minLength: HaloTokens.Spacing.sm)
+            Button(action: actions.dismissTeachWords) {
+                Image(systemName: "xmark")
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .frame(width: TimelineRowView.trailingSlot, height: TimelineRowView.trailingSlot)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(Self.dismissTitle)
+            .accessibilityLabel(Self.dismissTitle)
+        }
+        .padding(.vertical, HaloTokens.Spacing.xs)
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
+    }
+}
+
 /// A key as the keyboard shows it: its name in Martian Mono on `sunken`, inside a `border` stroke.
 struct Keycap: View {
     let name: String

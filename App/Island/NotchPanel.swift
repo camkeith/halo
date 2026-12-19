@@ -261,12 +261,16 @@ final class NotchSensorView: NSView {
     var onClick: (() -> Void)?
     var onSecondaryClick: ((NSEvent) -> Void)?
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
+    /// Added once: `.inVisibleRect` follows the size, and macOS 27.3 calls `updateTrackingAreas()` only once the pointer
+    /// is in the window, so an area added there is missing at rest.
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         let options: NSTrackingArea.Options = [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect]
-        addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil))
     }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onEnter?() }
@@ -329,12 +333,15 @@ final class NotchApproachView: NSView {
     var onMove: (() -> Void)?
     var onExit: (() -> Void)?
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
+    /// Added once, for the same reason as the sensor's.
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         let options: NSTrackingArea.Options = [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect]
-        addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil))
     }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { [] }
