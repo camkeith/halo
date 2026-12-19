@@ -456,6 +456,35 @@ import Testing
         #expect(!query.searchesEveryDate)
     }
 
+    /// Their ordinary words are nothing to search for, so without the search model the day is still read.
+    @Test(arguments: [
+        "what was I working on yesterday", "what did I work on yesterday?", "what's new since yesterday",
+        "what did I think about yesterday", "what did I get done yesterday", "what happened yesterday",
+        "what did we talk about yesterday", "what did I plan yesterday", "what did I finish yesterday",
+        "anything new from yesterday", "yesterday, what was I thinking about?", "what did I spend my time on yesterday",
+        "where did I leave off yesterday", "what have I started since yesterday", "what kept me busy yesterday",
+        "did I make any progress yesterday", "give me the highlights of yesterday", "what was on my mind yesterday",
+    ])
+    func anOpenQuestionReadsItsDay(question: String) {
+        let query = parse(question)
+        #expect(query.dateOnly && query.afterDay == "2026-12-06" && !query.searchesEveryDate)
+    }
+
+    @Test(arguments: [
+        ("what did I say about work last week", ["work"]), ("my notes on work from last week", ["work"]),
+        ("anything from work yesterday", ["work"]), ("what did I say about the plan yesterday", ["plan"]),
+        ("what did I think about the cobalt plan yesterday", ["think", "cobalt", "plan"]),
+        ("what was I working on with Ana yesterday", ["working", "ana"]),
+        ("did I finish the report yesterday", ["finish", "report"]),
+        ("what's new with cobalt today", ["new", "cobalt"]),
+        ("what is the plan for Friday", ["plan"]), ("what did we decide yesterday", ["decide"]),
+        ("when is the meeting on Monday", ["meeting"]), ("the new york trip last week", ["new", "york", "trip"]),
+        ("\"time\" yesterday", ["time"]), ("what am I working on", ["working"]), ("what's new", ["new"]),
+    ])
+    func aTopicBesideOrdinaryWordsIsStillSearched(question: String, terms: [String]) {
+        #expect(parse(question).terms.map(\.text) == terms)
+    }
+
     @Test func aTopicThatNamesATimeIsStillSearched() {
         #expect(parse("what should I not do?").isEmpty)
         #expect(parse("what have I said so far this week").dateOnly)

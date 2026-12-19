@@ -278,6 +278,22 @@ public enum AskQueryTerms {
         "written", "record", "recorded", "way", "early", "late", "whole", "entire", "past", "far", "date", "present",
     ]
 
+    /// The ordinary words of an open question about a time, as in "what was I working on yesterday". They are nothing
+    /// to search for when a date was read and no other word is left.
+    private static let openWords: Set<String> = [
+        "accomplish", "accomplished", "achieve", "achieved", "actually", "ask", "asked", "asking", "busy", "came",
+        "chat", "chatted", "come", "complete", "completed", "discuss", "discussed", "discussing", "feel", "feeling",
+        "felt", "finish", "finished", "finishing", "focus", "focused", "focusing", "gone", "happen", "happened",
+        "happening", "highlight", "highlights", "important", "interesting", "keep", "kept", "learn", "learned",
+        "learning", "learnt", "leave", "left", "made", "main", "mainly", "make", "making", "meet", "met", "mind",
+        "mostly", "new", "note", "noted", "overview", "plan", "planned", "planning", "plans", "progress", "really",
+        "saying", "speak", "speaking", "spend", "spending", "spent", "spoke", "start", "started", "stuff", "talk",
+        "talked", "talking", "think", "thinking", "thought", "thoughts", "time", "told", "tried", "try", "trying",
+        "update", "updates", "went", "work", "worked", "working",
+    ]
+    /// Words that introduce a topic, so an open word right after one is searched for: "notes on work".
+    private static let topicLeads: Set<String> = ["on", "for", "from", "regarding", "concerning"]
+
     // MARK: - Words that change a time
 
     private static let timesOfDay: Set<String> = [
@@ -439,7 +455,14 @@ public enum AskQueryTerms {
         func isTime(_ word: String) -> Bool {
             timeWords.contains(word) || word.wholeMatch(of: /\d{1,2}(st|nd|rd|th|am|pm)?/) != nil
         }
-        let rest = time.rest.filter { !limitWords.contains($0) }
+        // "The plan for Friday" may have been written on any day.
+        let isOpen =
+            !time.dates.isEmpty
+            && !time.dates.contains { $0.name != .other && time.words[..<$0.place.lowerBound].last == "for" }
+        let rest = time.rest.enumerated().filter { index, word in
+            let leadsToIt = index > 0 && topicLeads.contains(time.rest[index - 1])
+            return !limitWords.contains(word) && (!isOpen || leadsToIt || !openWords.contains(word))
+        }.map(\.element)
         let namesTime = rest.contains { isTime($0) && !shiftingWords.contains($0) && !pickingWords.contains($0) }
         return !hasTerms(rest.filter { !isTime($0) }) && (!time.dates.isEmpty || namesTime)
     }

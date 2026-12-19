@@ -417,6 +417,46 @@ import Testing
         }
     }
 
+    /// No dictation here says "working", "new" or "think". The day is the question, with or without the search model.
+    @Test(arguments: [false, true]) func anOpenQuestionReadsItsDayAndATopicIsSearched(byMeaning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        // December 14 is the Monday before December 18.
+        for (day, text) in [
+            (14, "Lunch with Jon."), (14, "The boiler is loud."), (17, "Cut the grass."), (18, "Rain."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(12, day))
+        }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        let monday: Set = ["Lunch with Jon.", "The boiler is loud."]
+        for (question, texts) in [
+            ("What was I working on this Monday?", monday), ("what happened on Monday", monday),
+            ("what did I talk about on December 14", monday), ("What's new today?", ["Rain."]),
+            ("what did I get done today", ["Rain."]), ("what did I think about yesterday", ["Cut the grass."]),
+            ("what was I trying to finish yesterday", ["Cut the grass."]),
+            ("what have I been working on since yesterday", ["Cut the grass.", "Rain."]),
+        ] as [(String, Set<String>)] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == texts, "\(question)")
+            #expect(result.evidence.dates?.widened == false, "\(question)")
+        }
+        // The stand-in for the search model finds these unrelated words alike, so topics are checked by word alone.
+        if byMeaning { return }
+        let boiler = try await retriever.retrieve(
+            "what did I think about the boiler on Monday", scope: dictations, now: try at(12, 18), calendar: calendar)
+        #expect(boiler.passages.map(\.text) == ["The boiler is loud."])
+        // A topic that finds nothing is not answered with the rest of its day.
+        for question in ["what did I say about work yesterday", "did I finish the zeppelin yesterday"] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(result.passages.isEmpty, "\(question)")
+            #expect(result.evidenceLine.hasPrefix("Nothing in your dictations matched"), "\(question)")
+        }
+    }
+
     @Test(arguments: [false, true]) func aDatedSearchThatFindsNothingLooksAtOtherDates(byMeaning: Bool) async throws {
         let fixture = try await datedStore()
         defer { fixture.remove() }
