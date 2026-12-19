@@ -57,10 +57,22 @@ public struct TokenizerBridge: MLXLMCommon.Tokenizer {
         if let tools { context["tools"] = Value.array(tools) }
         context["enable_thinking"] = false
         do {
-            return try upstream.applyChatTemplate(messages: messages, tools: nil, additionalContext: context)
+            return try upstream.applyChatTemplate(
+                messages: messages.map(Self.joiningCalls), tools: nil, additionalContext: context)
         } catch Tokenizers.TokenizerError.missingChatTemplate {
             throw MLXLMCommon.TokenizerError.missingChatTemplate
         }
+    }
+}
+
+extension TokenizerBridge {
+    /// Puts the calls of an earlier reply (`LLMMessage.calls`) back after its text, as the model wrote them.
+    private static func joiningCalls(_ message: [String: any Sendable]) -> [String: any Sendable] {
+        guard let calls = message["calls"] as? String else { return message }
+        var message = message
+        message["calls"] = nil
+        message["content"] = (message["content"] as? String ?? "") + calls
+        return message
     }
 }
 

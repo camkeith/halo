@@ -86,6 +86,14 @@ struct LLMRealModelTests {
         }
     }
 
+    /// Reads only the installed chat templates (add-agent-tools D2).
+    @Test func installedTemplatesTeachTheDialectHaloReads() {
+        for spec in ModelRegistry.languageModels where Self.isInstalled(spec) {
+            let folder = ModelStoreLocation.installDirectory(for: spec, root: Self.root)
+            #expect(ToolCallFormat.prompted(in: folder) == .xmlFunction, "\(spec.id)")
+        }
+    }
+
     @Test func generateRoundTrip() async throws {
         #expect(await manager.activate(ActivateRequest(spec: ModelRegistry.qwen35_4B, loadNow: true)) != .selected)
         let result = try await manager.generate(ask("Name one planet in the solar system."))

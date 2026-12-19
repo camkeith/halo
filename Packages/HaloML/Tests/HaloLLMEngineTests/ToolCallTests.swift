@@ -1,0 +1,150 @@
+import Foundation
+import HaloCore
+import Jinja
+import MLXLMCommon
+import Testing
+
+@testable import HaloLLMEngine
+
+/// Reading the calls in a reply (add-agent-tools D2). Every installed language model's template teaches one dialect,
+/// Qwen's XML functions; `LLMRealModelTests` checks that on the installed folders.
+@Suite struct ToolCallTests {
+    static let tools = [
+        LLMTool(
+            name: "create_note", description: "Creates a \"note\".",
+            parameters:
+                #"{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"}},"required":["title","text"],"additionalProperties":false}"#
+        ),
+        LLMTool(
+            name: "open_item", description: "Reads an item.",
+            parameters: #"{"type":"object","properties":{"item":{"type":"integer"}},"required":["item"]}"#),
+    ]
+
+    static func call(_ name: String, _ arguments: [(String, String)]) -> String {
+        let parameters = arguments.map { "<parameter=\($0.0)>\n\($0.1)\n</parameter>\n" }.joined()
+        return "<tool_call>\n<function=\(name)>\n\(parameters)</function>\n</tool_call>"
+    }
+
+    /// Reads `text` whole, and again in pieces of `size` characters, as it streams. Both must give the same.
+    static func read(_ text: String, size: Int = 3) -> (text: String, calls: [LLMToolCall], malformed: Int) {
+        var whole = ToolCallReader(format: .xmlFunction, tools: tools)
+        let visible = whole.read(text) + whole.finish()
+        var streamed = ToolCallReader(format: .xmlFunction, tools: tools)
+        var pieces = ""
+        var rest = Substring(text)
+        while !rest.isEmpty {
+            pieces += streamed.read(String(rest.prefix(size)))
+            rest = rest.dropFirst(size)
+        }
+        pieces += streamed.finish()
+        #expect(pieces == visible)
+        #expect(streamed.calls == whole.calls && streamed.malformed == whole.malformed)
+        return (visible, whole.calls.map { LLMToolCall($0) }, whole.malformed)
+    }
+
+    @Test func theTemplateNamesTheDialect() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ToolCallTests-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(ToolCallFormat.prompted(in: folder) == nil)
+        let template = folder.appending(path: "chat_template.jinja")
+        // The template source spells the line break as an escape.
+        try #"{{- '<tool_call>\n<function=example_function_name>\n' }}"#.write(
+            to: template, atomically: true, encoding: .utf8)
+        #expect(ToolCallFormat.prompted(in: folder) == .xmlFunction)
+        try "{{- message.content }}".write(to: template, atomically: true, encoding: .utf8)
+        #expect(ToolCallFormat.prompted(in: folder) == nil)
+    }
+
+    @Test func textBeforeACallStaysText() {
+        let reply = Self.read("Let me look. " + Self.call("open_item", [("item", "3")]))
+        #expect(reply.text == "Let me look. ")
+        #expect(reply.calls == [LLMToolCall(name: "open_item", arguments: #"{"item":3}"#)])
+        #expect(reply.malformed == 0)
+    }
+
+    @Test func twoCallsInOneReplyKeepTheirOrder() {
+        // The same parameter in both calls is not a repeated one.
+        let first = Self.call("create_note", [("title", "Pier"), ("text", "Call Jon about a/b")])
+        let second = Self.call("create_note", [("title", "Harbor"), ("text", "x > y")])
+        for separator in ["\n", ""] {
+            let reply = Self.read(first + separator + second)
+            #expect(
+                reply.calls == [
+                    LLMToolCall(name: "create_note", arguments: #"{"text":"Call Jon about a/b","title":"Pier"}"#),
+                    LLMToolCall(name: "create_note", arguments: #"{"text":"x > y","title":"Harbor"}"#),
+                ])
+            #expect(reply.malformed == 0)
+        }
+    }
+
+    @Test func aCallThatWasCutOffIsMalformedAndNotText() {
+        let whole = Self.call("create_note", [("title", "Pier"), ("text", "A long text")])
+        let reply = Self.read("Sure. " + whole.prefix(whole.count - 40))
+        #expect(reply.text == "Sure. ")
+        #expect(reply.calls.isEmpty)
+        #expect(reply.malformed == 1)
+    }
+
+    /// The library keeps the last of two values without a word, so Halo looks for itself.
+    @Test func aRepeatedParameterIsMalformed() {
+        let repeated = Self.call("create_note", [("title", "Pier"), ("text", "a"), ("title", "Harbor")])
+        let reply = Self.read(repeated + Self.call("open_item", [("item", "3")]))
+        #expect(reply.calls.map(\.name) == ["open_item"])
+        #expect(reply.malformed == 1)
+    }
+
+    @Test func aToolThatWasNotOfferedIsMalformed() {
+        let reply = Self.read(Self.call("delete_note", [("title", "Pier")]))
+        #expect(reply.calls.isEmpty && reply.text.isEmpty)
+        #expect(reply.malformed == 1)
+    }
+
+    /// The last round offers no tools. A call that the model still writes must not reach the owner as text.
+    @Test func withoutToolsEveryCallIsMalformed() {
+        var reader = ToolCallReader(format: .xmlFunction, tools: [])
+        let text = reader.read("Done. " + Self.call("open_item", [("item", "3")])) + reader.finish()
+        #expect(text == "Done. ")
+        #expect(reader.calls.isEmpty && reader.malformed == 1)
+    }
+
+    @Test func aReplyWithoutCallsIsItsText() {
+        let text = "Use <b>bold</b> when a < b, and `x -> y`.\n\n- [ ] Call Jon"
+        let reply = Self.read(text)
+        #expect(reply.text == text)
+        #expect(reply.calls.isEmpty && reply.malformed == 0)
+    }
+
+    @Test func aToolRendersItsSchemaInTheWrittenOrder() throws {
+        let value = try Self.tools[0].templateValue()
+        guard case .object(let tool) = value, case .object(let function)? = tool[.string("function")],
+            case .object(let parameters)? = function[.string("parameters")]
+        else {
+            Issue.record("not an object")
+            return
+        }
+        func names(_ keys: some Sequence<ObjectKey>) -> [String] {
+            keys.compactMap { if case .string(let name) = $0 { name } else { nil } }
+        }
+        #expect(names(tool.keys) == ["type", "function"])
+        #expect(names(function.keys) == ["name", "description", "parameters"])
+        #expect(names(parameters.keys) == ["type", "properties", "required", "additionalProperties"])
+        guard case .string(let description)? = function[.string("description")] else {
+            Issue.record("no description")
+            return
+        }
+        #expect(description == "Creates a \"note\".")
+    }
+
+    @Test func earlierCallsRenderAsTheModelWroteThem() async throws {
+        let tokenizer = try await FixtureTokenizer.load()
+        let raw = "Let me look." + Self.call("open_item", [("item", "3")])
+        let rendered = try tokenizer.render([["role": "assistant", "content": "", "calls": raw]], tools: nil)
+        #expect(try rendered == tokenizer.render([["role": "assistant", "content": raw]], tools: nil))
+    }
+
+    @Test func aSchemaThatIsNotJSONIsRefused() {
+        let tool = LLMTool(name: "t", description: "", parameters: "{")
+        #expect(throws: LLMServiceError.malformedSpec) { try tool.templateValue() }
+    }
+}
