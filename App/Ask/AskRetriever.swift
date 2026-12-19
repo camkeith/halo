@@ -130,13 +130,24 @@ nonisolated struct AskRetriever: Sendable {
                         limit: limit)
                 }
                 let found = try await near(query, limit: Self.searchLimit)
-                var best = found.first?.score ?? 0
-                if query.range != nil, result.passages.isEmpty, !found.isEmpty {
-                    // No word matches in those dates, so a much closer passage from another date is the answer.
-                    best = try await near(query.withoutDates, limit: 1).first?.score ?? best
-                }
+                let best = found.first?.score ?? 0
                 let close = found.filter { $0.score >= best - SemanticSearch.askMargin }
+                // No word matches in those dates, so a much closer passage from another date may be the answer.
+                var elsewhere: [SemanticHit] = []
+                if query.range != nil, result.passages.isEmpty, !found.isEmpty {
+                    let all = try await near(query.withoutDates, limit: Self.searchLimit)
+                    let closest = all.first?.score ?? best
+                    elsewhere = all.filter {
+                        $0.score > best + SemanticSearch.askMargin && $0.score >= closest - SemanticSearch.askMargin
+                    }
+                }
                 if !close.isEmpty { fuse(close, query: query, time: time, now: now, into: &result) }
+                if !elsewhere.isEmpty {
+                    var others = Result(evidence: result.evidence, evidenceLine: "")
+                    fuse(elsewhere, query: query.withoutDates, time: time, now: now, into: &others)
+                    add(others, to: &result)
+                    result.evidence.dates?.weak = true
+                }
                 items = Set(result.sources.compactMap { Item(source: $0) })
             }
             // Halo may have misread the dates, and a wrong date must not hide the answer: look once more without them.
@@ -147,6 +158,9 @@ nonisolated struct AskRetriever: Sendable {
         }
         if let dates = result.evidence.dates, dates.widened, !result.passages.isEmpty {
             result.datesNote = AskPrompt.otherDatesText(dates.label(calendar: calendar, locale: locale))
+        }
+        if let dates = result.evidence.dates, dates.weak {
+            result.datesNote = AskPrompt.weakDatesText(dates.label(calendar: calendar, locale: locale))
         }
         if result.evidence.dates?.newestOnly == true { result.datesNote = AskPrompt.newestOnlyText }
         result.evidence.passages = result.passages.count
@@ -283,6 +297,26 @@ nonisolated struct AskRetriever: Sendable {
             result.passages.append(entry.passage)
             result.sources.append(entry.source)
         }
+    }
+
+    /// Puts the passages from other dates after the ones from the asked dates, within the same limits. The closest of
+    /// them always has a place.
+    private func add(_ others: Result, to result: inout Result) {
+        guard let closest = others.passages.first else { return }
+        let asked = Array(zip(result.passages, result.sources))
+        var tokens = indexedTokens - Self.cost(closest)
+        (result.passages, result.sources) = ([], [])
+        func take(_ pair: (AskPrompt.Passage, AskSourceRecord), limit: Int) {
+            guard result.passages.count < limit, Self.cost(pair.0) <= tokens else { return }
+            tokens -= Self.cost(pair.0)
+            var source = pair.1
+            source.number = result.passages.count + 1
+            result.passages.append(pair.0)
+            result.sources.append(source)
+        }
+        for pair in asked { take(pair, limit: passageLimit - 1) }
+        tokens += Self.cost(closest)
+        for pair in zip(others.passages, others.sources) { take(pair, limit: passageLimit) }
     }
 
     private static func cost(_ passage: AskPrompt.Passage) -> Int {

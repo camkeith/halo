@@ -79,6 +79,13 @@ public enum AskPrompt {
             + "as \(dates)."
     }
 
+    /// Added to the system text when the passages from the question's dates are weak matches and closer ones from
+    /// other dates follow them.
+    public static func weakDatesText(_ dates: String) -> String {
+        "\nThe passages \(dates) match only weakly, so closer ones from other dates follow them. Go by the date of "
+            + "each passage, say when something is from another date, and never present it as \(dates)."
+    }
+
     /// Added to the system text when a question about a time found more there than the prompt holds.
     public static let newestOnlyText =
         "\nThe passages are only the newest from that time, and there is more. Say so first."

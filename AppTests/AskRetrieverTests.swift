@@ -470,7 +470,8 @@ import Testing
         #expect(cut.datesNote == AskPrompt.newestOnlyText)
     }
 
-    /// Something always lies a little near in meaning. It must not pass for the answer when another day has it.
+    /// Something always lies a little near in meaning. It must not pass for the answer when another day has it, and it
+    /// may be the answer, so the model gets both.
     @Test func aWeakMatchInsideTheDatesDoesNotHideTheAnswer() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -484,11 +485,32 @@ import Testing
         try await embedder.index(fixture.store)
         let retriever = AskRetriever(store: fixture.store, embedder: embedder)
         func ask(_ question: String) async throws -> AskRetriever.Result {
-            try await retriever.retrieve(question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
         }
-        let wrong = try await ask("internet last week")
-        #expect(wrong.passages.first?.text == "The splitter is old.")
-        #expect(wrong.evidence.dates?.widened == true && !wrong.datesNote.isEmpty)
+        let weak = try await ask("internet last week")
+        #expect(weak.passages.map(\.text) == ["Lunch with the neighbours.", "The splitter is old."])
+        #expect(weak.sources.map(\.number) == [1, 2])
+        #expect(weak.passages[0].source.contains("Dec 8") && weak.passages[1].source.contains("Nov 3"))
+        let dates = try #require(weak.evidence.dates)
+        #expect(!dates.widened && AskSearchedDates(stored: dates.stored) == dates)
+        let label = dates.label(calendar: calendar, locale: Locale(identifier: "en_US"))
+        #expect(
+            weak.evidenceLine
+                == "Only weak matches in your dictations \(label). Included other dates · 2 passages in 2 dictations")
+        #expect(weak.datesNote.contains("\(label) match only weakly"))
+        #expect(!weak.datesNote.contains("Nothing"))
+
+        // Many weak matches leave a place for the close one.
+        for number in 0..<14 {
+            try await fixture.store.insertDictation(
+                rawText: "Lunch number \(number).", cleanedText: nil, bundleID: nil, createdAt: try at(12, 9))
+        }
+        try await embedder.index(fixture.store)
+        let crowded = try await ask("internet last week")
+        #expect(crowded.passages.count == 12 && crowded.passages.last?.text == "The splitter is old.")
+        #expect(crowded.passages.dropLast().allSatisfy { $0.text.hasPrefix("Lunch") })
         let right = try await ask("internet on November 3, 2026")
         #expect(right.passages.map(\.text) == ["The splitter is old."])
         #expect(right.evidence.dates?.widened == false)
