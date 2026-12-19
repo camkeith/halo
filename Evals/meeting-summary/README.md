@@ -86,7 +86,7 @@ Both Qwen4 builds wrote every topic of `short` without "refs", and the checks dr
 - The topic that stays out says that seven of nine people could not say what the bigger plan was for. Seven of nine asked which plan to choose.
 - After these runs one rule was added: a number from the extra request must share two meaningful words with the line. All 17 numbers of these two runs do, so the result is the same. In another run the 4-bit build wrote that a fix was shipped "on Sunday", which is false (`aDayFromAnotherSubjectIsNoProof`).
 - In `vendor` the 4-bit build wrote the missing task ("Send the slides to Tom") into a topic, where tasks are refused. It had an action line of its own in an earlier run.
-- The 136 recorded Qwen3.5 replies give the same lines as before. Two of them (`move`, 4B) have six tasks each without numbers, so the request would be sent for those; no real run of that case was made.
+- The 136 recorded Qwen3.5 replies give the same lines as before, and none of them leads to the extra request. Two (`move`, 4B) have six tasks each without numbers, and English tasks are not asked about.
 - `recorded/short-qwen4-4bit.txt` and `recorded/short-qwen4-4bit-refs.txt` hold the 4-bit run, for `MeetingSummaryTranscriptTests.topicsWithoutLineNumbersAreShown`.
 
 ## Results, 19 December 2026
