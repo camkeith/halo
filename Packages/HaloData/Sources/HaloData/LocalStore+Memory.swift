@@ -1,0 +1,193 @@
+import Foundation
+import GRDB
+import HaloCore
+
+/// The owner's memories (add-agent-memory). Every write here is an action of the owner: no model and no background work
+/// calls it.
+extension LocalStore {
+    /// Every current memory, newest first. `includingPast` adds the versions that ended, which answer questions about
+    /// earlier days; corrected ones are only in `memoryHistory`.
+    public func memories(includingPast: Bool = false) async throws -> [MemoryVersion] {
+        try await exclusive {
+            try await self.read { db in
+                try MemoryStore.versions(
+                    db, where: includingPast ? "expired_at IS NULL" : "expired_at IS NULL AND valid_to IS NULL")
+            }
+        }
+    }
+
+    /// Every version of one memory, newest first.
+    public func memoryHistory(id: String) async throws -> [MemoryVersion] {
+        try await exclusive {
+            try await self.read { db in try MemoryStore.versions(db, where: "memory_id = ?", [id]) }
+        }
+    }
+
+    /// Saves one sentence as it was said. `confirmed` is the owner's Save on a card that showed it; without it only a
+    /// fact in the owner's own unchanged words from an Ask message is saved. The store reads whose words they are from
+    /// the message's marks or the item (D2, D4).
+    @discardableResult
+    public func saveMemory(
+        _ words: String, kind: MemoryKind, from origin: MemoryOrigin, since: MemoryDate? = nil, confirmed: Bool,
+        timeZone: TimeZone = .current, at time: Date
+    ) async throws -> MemorySaveResult {
+        let words = try MemoryStore.checked(words)
+        let stamp = StoreTime.retrievalStamp(from: time)
+        return try await exclusive {
+            var journaled = false
+            if case .taken(let item) = origin, item.kind == .dictation {
+                journaled = try await self.isJournaled(item.id)
+            }
+            let isJournaled = journaled
+            return try await self.write { db in
+                let found = try MemoryStore.provenance(db, of: origin, words: words, isJournaled: isJournaled)
+                guard confirmed || (kind == .fact && found.made == .told) else { throw MemoryError.needsSave }
+                guard kind == .fact || found.made != .taken else { throw MemoryError.notOwnWords }
+                let key = MemoryStore.key(words)
+                let current = try MemoryStore.versions(
+                    db, where: "expired_at IS NULL AND valid_to IS NULL AND memory.kind = ?", [kind.rawValue])
+                if let same = current.first(where: { MemoryStore.key($0.words) == key }) {
+                    if same.made == .taken || found.made != .taken {
+                        try MemoryStore.addNew(db, found.sources, to: same, at: stamp)
+                    }
+                    return .alreadySaved(memoryID: same.memoryID)
+                }
+                let draft = MemoryStore.Draft(
+                    memoryID: Self.newID(), kind: kind, words: words, made: found.made, taint: found.taint,
+                    from: since ?? MemoryDate(time, .by, in: timeZone), sources: found.sources)
+                try MemoryStore.requireRoom(db, for: draft)
+                let version = try MemoryStore.insert(db, draft, at: stamp)
+                return .saved(
+                    memoryID: draft.memoryID,
+                    changeSetID: try MemoryJournal.record(
+                        db, memoryID: draft.memoryID, key: "saved-memory", added: [version],
+                        createdAt: StoreTime.string(from: time)))
+            }
+        }
+    }
+
+    /// It changed: the old words end on `day`, and the new ones start there. Nil is "I don't know when". Returns the
+    /// change set. `marks` says where the new words came from, and a part from outside makes them a fact from outside.
+    @discardableResult
+    public func changeMemory(
+        id: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], on day: MemoryDate?,
+        timeZone: TimeZone = .current, at time: Date
+    ) async throws -> String {
+        let end = day ?? MemoryDate(time, .by, in: timeZone)
+        return try await revise(id: id, key: "changed-memory", at: time) { db, old, stamp in
+            let next = try MemoryStore.edited(
+                old, words: try MemoryStore.checked(words), kind: kind, marks: marks, from: end)
+            try MemoryStore.requireRoom(db, for: next, replacing: id)
+            try MemoryStore.expire(db, old.id, at: stamp)
+            let closed = try MemoryStore.close(db, old, on: end, at: stamp)
+            let added = try MemoryStore.insert(db, next, at: stamp)
+            if old.made == .taken { try MemoryStore.copySources(db, from: old.id, to: added) }
+            return [closed, added]
+        }
+    }
+
+    /// It was wrong: the new words take over the old dates, and the old ones stay in the history as corrected.
+    @discardableResult
+    public func correctMemory(
+        id: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], at time: Date
+    ) async throws -> String {
+        try await revise(id: id, key: "corrected-memory", at: time) { db, old, stamp in
+            let next = try MemoryStore.edited(
+                old, words: try MemoryStore.checked(words), kind: kind, marks: marks, from: old.from)
+            try MemoryStore.requireRoom(db, for: next, replacing: id)
+            try MemoryStore.expire(db, old.id, at: stamp)
+            let added = try MemoryStore.insert(db, next, at: stamp)
+            if old.made == .taken { try MemoryStore.copySources(db, from: old.id, to: added) }
+            return [added]
+        }
+    }
+
+    /// Fact or How Halo answers, with the same words, dates and sources.
+    @discardableResult
+    public func setMemoryKind(id: String, _ kind: MemoryKind, at time: Date) async throws -> String {
+        try await revise(id: id, key: "switched-memory", at: time) { db, old, stamp in
+            guard kind == .fact || old.made != .taken else { throw MemoryError.notOwnWords }
+            let next = MemoryStore.Draft(
+                memoryID: id, kind: kind, words: old.words, made: old.made, taint: old.taint, from: old.from,
+                sources: [])
+            try MemoryStore.requireRoom(db, for: next, replacing: id)
+            try MemoryStore.expire(db, old.id, at: stamp)
+            let added = try MemoryStore.insert(db, next, at: stamp)
+            try MemoryStore.copySources(db, from: old.id, to: added)
+            return [added]
+        }
+    }
+
+    /// No longer true from `day` on. The words still answer questions about earlier days.
+    @discardableResult
+    public func endMemory(id: String, on day: MemoryDate, at time: Date) async throws -> String {
+        try await revise(id: id, key: "ended-memory", at: time) { db, old, stamp in
+            try MemoryStore.expire(db, old.id, at: stamp)
+            return [try MemoryStore.close(db, old, on: day, at: stamp)]
+        }
+    }
+
+    /// Runs one change of a memory's open version, which `change` expires, and journals the versions it added.
+    private func revise(
+        id: String, key: String, at time: Date,
+        _ change: @escaping @Sendable (Database, MemoryVersion, String) throws -> [String]
+    ) async throws -> String {
+        let stamp = StoreTime.retrievalStamp(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                let old = try MemoryStore.open(db, memoryID: id)
+                let added = try change(db, old, stamp)
+                return try MemoryJournal.record(
+                    db, memoryID: id, key: key, expired: [old.id], added: added,
+                    createdAt: StoreTime.string(from: time))
+            }
+        }
+    }
+}
+
+extension MemoryStore {
+    /// The next version after an edit, with the lowest trust of the old words and everything put into them. A taken fact
+    /// stays taken and gets no source of its own here: the caller copies the old ones, so it still goes with its item.
+    fileprivate static func edited(
+        _ old: MemoryVersion, words: String, kind: MemoryKind?, marks: [AskInputSpan], from: MemoryDate
+    ) throws -> Draft {
+        let typed = try typedSource(marks, words: words)
+        let own = old.made != .taken && typed.taint == .firstParty
+        let kind = kind ?? old.kind
+        guard kind == .fact || own else { throw MemoryError.notOwnWords }
+        return Draft(
+            memoryID: old.memoryID, kind: kind, words: words, made: own ? .typed : .taken,
+            taint: TaintRuns.maximum(old.taint, typed.taint), from: from,
+            sources: old.made == .taken ? [] : [typed] + dictations(marks))
+    }
+
+    /// Writes the old words again with an end. An unknown start moves back to an earlier end (D3).
+    fileprivate static func close(_ db: Database, _ old: MemoryVersion, on end: MemoryDate, at stamp: String) throws
+        -> String
+    {
+        var from = old.from
+        if end.unit(of: end.day) < end.unit(of: from.day) {
+            guard from.precision == .by else { throw MemoryError.endsBeforeStart }
+            from = MemoryDate(day: end.day, precision: .by, zone: end.zone)
+        }
+        let id = try insert(
+            db,
+            Draft(
+                memoryID: old.memoryID, kind: old.kind, words: old.words, made: old.made, taint: old.taint, from: from,
+                until: end, sources: []), at: stamp)
+        try copySources(db, from: old.id, to: id)
+        return id
+    }
+
+    /// Adds the sources a version does not have yet and may have: one less trusted than its memory is left out.
+    fileprivate static func addNew(
+        _ db: Database, _ sources: [SourceDraft], to version: MemoryVersion, at stamp: String
+    ) throws {
+        for source in sources
+        where source.id != nil && TaintRuns.maximum(source.taint, version.taint) == version.taint
+            && !version.sources.contains(where: { $0.kind == source.kind && $0.id == source.id })
+        {
+            try add(db, source, to: version.id, at: stamp)
+        }
+    }
+}

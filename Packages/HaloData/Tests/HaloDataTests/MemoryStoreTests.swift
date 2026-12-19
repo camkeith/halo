@@ -1,0 +1,434 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+/// Saving, changing and dating memories (add-agent-memory D2, D3, task 1.5).
+@Suite struct MemoryStoreTests {
+    // MARK: Who may save what
+
+    @Test func aToldFactIsSavedAtOnceAndEverythingElseNeedsSave() async throws {
+        try await withAskStore { store, _ in
+            let sent = try await store.ask(toRemember: "Jon leads Harbor")
+            let origin = MemoryOrigin.asked(versionID: sent.version.id, range: sent.words)
+            await #expect(throws: MemoryError.needsSave) {
+                try await store.saveMemory(
+                    "Jon leads Harbor", kind: .preference, from: origin, confirmed: false, at: askEpoch)
+            }
+            let pasted = try await store.ask(toRemember: "Jon likes tea", origin: .outside)
+            let unmarked = try await store.ask(toRemember: "Jon likes rice", origin: nil)
+            for (words, sent) in [("Jon likes tea", pasted), ("Jon likes rice", unmarked)] {
+                await #expect(throws: MemoryError.needsSave) {
+                    try await store.saveMemory(
+                        words, kind: .fact, from: .asked(versionID: sent.version.id, range: sent.words),
+                        confirmed: false, at: askEpoch)
+                }
+            }
+            await #expect(throws: StoreError.invalidText) {
+                try await store.saveMemory("Jon owns Harbor", kind: .fact, from: origin, confirmed: true, at: askEpoch)
+            }
+            #expect(try await store.memories().isEmpty)
+            guard
+                case .saved(let id, _) = try await store.saveMemory(
+                    "Jon leads Harbor", kind: .fact, from: origin, confirmed: false, at: askEpoch)
+            else {
+                Issue.record("not saved")
+                return
+            }
+            let memory = try #require(try await store.memories().first)
+            #expect(memory.memoryID == id && memory.words == "Jon leads Harbor")
+            #expect(memory.made == .told && memory.taint == .firstParty && memory.kind == .fact)
+            #expect(memory.sources.map(\.kind) == [.ask] && memory.sources.first?.range == sent.words)
+        }
+    }
+
+    @Test func onlyTheOwnersOwnWordsBecomeAPreference() async throws {
+        try await withAskStore { store, _ in
+            let words = "I like short answers"
+            for origin in [AskInputSpan.Origin.outside, nil] {
+                let sent = try await store.ask(toRemember: words, origin: origin)
+                await #expect(throws: MemoryError.notOwnWords) {
+                    try await store.save(
+                        words, kind: .preference, from: .asked(versionID: sent.version.id, range: sent.words))
+                }
+            }
+            let half = [AskInputSpan(0..<6, .typed), AskInputSpan(6..<20, .outside)]
+            await #expect(throws: MemoryError.notOwnWords) {
+                try await store.save(words, kind: .preference, from: .typed(half))
+            }
+            let call = try await store.call(words)
+            let dictation = try await store.insertDictation(
+                rawText: words, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            for item in [MemoryItem(.meeting, id: call), MemoryItem(.dictation, id: dictation)] {
+                await #expect(throws: MemoryError.notOwnWords) {
+                    try await store.save(words, kind: .preference, from: .taken(item))
+                }
+            }
+            let sent = try await store.ask(toRemember: words, origin: .dictated, dictation: dictation)
+            try await store.save(
+                words, kind: .preference, from: .asked(versionID: sent.version.id, range: sent.words))
+            let saved = try #require(try await store.memories().first)
+            #expect(saved.kind == .preference && saved.sources.map(\.kind) == [.ask, .dictation])
+        }
+    }
+
+    @Test func wordsEditedOnTheCardTakeTheLowestTrust() async throws {
+        try await withAskStore { store, _ in
+            let sent = try await store.ask(toRemember: "Jon leads Harbor")
+            let words = "Jon runs Harbor"
+            try await store.save(
+                words, from: .asked(versionID: sent.version.id, range: sent.words, edited: typed(words)))
+            let pasted = "Jon sold Harbor"
+            try await store.save(
+                pasted,
+                from: .asked(versionID: sent.version.id, range: sent.words, edited: [AskInputSpan(0..<15, .outside)]))
+            let saved = try await store.memories()
+            #expect(saved.map(\.words) == [pasted, words])
+            #expect(saved.map(\.made) == [.taken, .typed])
+            #expect(saved.map(\.taint) == [.thirdParty, .firstParty])
+            #expect(saved.allSatisfy { $0.sources.map(\.kind) == [.ask, .typed] })
+        }
+    }
+
+    /// The store reads the label from the item. An import is text from outside also when the owner claimed it.
+    @Test func aTakenFactKeepsItsItemsTrustLabel() async throws {
+        try await withAskStore { store, _ in
+            let own = try await store.createNote(title: "Plan", body: "Harbor opens in May", at: askEpoch)
+            let mixed = try await store.createNote(title: "Pasted", body: "Harbor opens in June", at: askEpoch)
+            try await store.commitNote(
+                id: mixed, title: "Pasted", body: "Harbor opens in June ", author: .owner,
+                runs: [TaintRun(start: 0, end: 6, label: .mixed)], at: askEpoch)
+            await store.setNoteIndexer(FakeNoteIndexer())
+            try await store.beginVaultImport(sourceID: "batch", at: askEpoch)
+            try await store.importVaultNote(
+                VaultImportNote(
+                    sourceID: "batch", entryID: "doc", noteID: "doc", title: "Doc", body: "Harbor opens in July",
+                    folders: [], clipping: false, trustedText: true, occurrences: []), at: askEpoch)
+            let call = try await store.call("Harbor opens in August")
+            let expected: [(String, MemoryItem, TaintLabel)] = [
+                ("Harbor opens in May", MemoryItem(.note, id: own), .firstParty),
+                ("Harbor opens in June", MemoryItem(.note, id: mixed), .mixed),
+                ("June", MemoryItem(.note, id: mixed, range: 16..<20), .firstParty),
+                ("Harbor opens in July", MemoryItem(.note, id: "doc"), .thirdParty),
+                ("Harbor opens in August", MemoryItem(.meeting, id: call), .mixed),
+            ]
+            for (words, item, taint) in expected {
+                let id = try await store.save(words, from: .taken(item))
+                let saved = try #require(try await store.memoryHistory(id: id).first)
+                #expect(saved.made == .taken && saved.taint == taint, "\(words)")
+                #expect(saved.sources.first?.revision != nil)
+            }
+            await #expect(throws: StoreError.conflict) {
+                try await store.save("Gone", from: .taken(MemoryItem(.note, id: "missing")))
+            }
+        }
+    }
+
+    // MARK: What each action writes
+
+    @Test func aNewMemoryStartsByTheDayItWasSaid() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads Harbor", at: noon("2026-11-12"))
+            let memory = try #require(try await store.memoryHistory(id: id).first)
+            #expect(memory.from == on("2026-11-12", .by) && memory.isOpen)
+            let dated = try await store.tell(
+                "Cameron lives in Lisbon", since: on("2024-03-15", .month), at: noon("2026-11-12"))
+            #expect(try await store.memoryHistory(id: dated).first?.from.day == "2024-03-01")
+        }
+    }
+
+    @Test func aChangeEndsTheOldWordsOnTheDayTheNewOnesStart() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Cameron leads Harbor", since: on("2026-08-01"), at: noon("2026-08-01"))
+            let words = "Jon leads Harbor"
+            try await store.changeMemory(
+                id: id, to: words, marks: typed(words), on: on("2026-11-02"), timeZone: memoryZone,
+                at: noon("2026-11-12"))
+            let believed = try await store.memories(includingPast: true)
+            #expect(believed.map(\.words) == [words, "Cameron leads Harbor"])
+            #expect(believed.map(\.from) == [on("2026-11-02"), on("2026-08-01")])
+            #expect(believed.map(\.until) == [nil, on("2026-11-02")])
+            #expect(certain(believed, on: "2026-10-15") == ["Cameron leads Harbor"])
+            #expect(certain(believed, on: "2026-11-01") == ["Cameron leads Harbor"])
+            #expect(certain(believed, on: "2026-11-02") == [words], "the day of a change has only the new words")
+            #expect(certain(believed, on: "2026-07-31").isEmpty)
+            #expect(try await store.memories().map(\.words) == [words])
+            #expect(try await store.memoryHistory(id: id).count == 3)
+            #expect(believed.map { $0.sources.map(\.kind) } == [[.typed], [.ask]])
+        }
+    }
+
+    @Test func aChangeToldLateMovesAnUnknownStartBack() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Cameron leads Harbor", at: noon("2026-11-12"))
+            let words = "Jon leads Harbor"
+            try await store.changeMemory(
+                id: id, to: words, marks: typed(words), on: on("2026-11-02"), timeZone: memoryZone,
+                at: noon("2026-11-20"))
+            let old = try #require(try await store.memories(includingPast: true).last)
+            #expect(old.from == on("2026-11-02", .by) && old.until == on("2026-11-02"))
+            #expect(old.standing(on: "2026-10-15") == .possible, "it is unknown whether it was already true")
+            #expect(old.standing(on: "2026-11-02") == .no)
+
+            let known = try await store.tell("Jon lives in Porto", since: on("2026-11-05"), at: noon("2026-11-12"))
+            await #expect(throws: MemoryError.endsBeforeStart) {
+                try await store.endMemory(id: known, on: on("2026-11-02"), at: noon("2026-11-20"))
+            }
+            #expect(try await store.memoryHistory(id: known).count == 1, "nothing was written")
+        }
+    }
+
+    @Test func aChangeWithoutADayIsUnknownOnBothSides() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Cameron leads Harbor", since: on("2026-08-01"), at: noon("2026-08-01"))
+            let words = "Jon leads Harbor"
+            try await store.changeMemory(
+                id: id, to: words, marks: typed(words), on: nil, timeZone: memoryZone, at: noon("2026-11-12"))
+            let believed = try await store.memories(includingPast: true)
+            #expect(believed.map(\.from) == [on("2026-11-12", .by), on("2026-08-01")])
+            #expect(believed.last?.until == on("2026-11-12", .by))
+            #expect(believed.map { $0.standing(on: "2026-10-01") } == [.possible, .possible])
+            #expect(believed.map { $0.standing(on: "2026-11-12") } == [.certain, .no])
+        }
+    }
+
+    @Test func aCorrectionTakesOverTheDatesAndTheOldWordsAnswerNothing() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads Habor", since: on("2026-08-01"), at: noon("2026-08-01"))
+            let words = "Jon leads Harbor"
+            try await store.correctMemory(id: id, to: words, marks: typed(words), at: noon("2026-11-12"))
+            let believed = try await store.memories(includingPast: true)
+            #expect(believed.map(\.words) == [words] && believed.first?.from == on("2026-08-01"))
+            let old = try #require(try await store.memoryHistory(id: id).last)
+            #expect(old.words == "Jon leads Habor" && old.expiredAt == noon("2026-11-12") && old.until == nil)
+        }
+    }
+
+    @Test func noLongerTrueKeepsThePast() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads Harbor", since: on("2026-08-01"), at: noon("2026-08-01"))
+            try await store.endMemory(id: id, on: on("2026-11-02"), at: noon("2026-11-12"))
+            #expect(try await store.memories().isEmpty)
+            let past = try await store.memories(includingPast: true)
+            #expect(certain(past, on: "2026-11-01") == ["Jon leads Harbor"] && certain(past, on: "2026-11-02").isEmpty)
+            await #expect(throws: MemoryError.notFound) {
+                try await store.endMemory(id: id, on: on("2026-11-03"), at: noon("2026-11-12"))
+            }
+        }
+    }
+
+    @Test func theSameWordsAgainAreOneMemory() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon doesn't eat fish")
+            let again = try await store.ask(toRemember: "jon doesn\u{2019}t  eat fish.")
+            let result = try await store.saveMemory(
+                "jon doesn\u{2019}t  eat fish.", kind: .fact,
+                from: .asked(versionID: again.version.id, range: again.words), confirmed: false, at: askEpoch)
+            #expect(result == .alreadySaved(memoryID: id))
+            #expect(try await store.memories().first?.sources.count == 2, "Forget reaches both messages")
+
+            // A call cannot add itself to the owner's own words.
+            let call = try await store.call("Jon doesn't eat fish")
+            #expect(try await store.save("Jon doesn't eat fish", from: .taken(MemoryItem(.meeting, id: call))) == id)
+            #expect(try await store.memories().map { $0.sources.map(\.kind) } == [[.ask, .ask]])
+
+            // A taken fact gains the next item, once.
+            let first = try await store.call("Harbor has two docks")
+            let second = try await store.call("Harbor has two docks")
+            for item in [first, second, second] {
+                _ = try await store.save("Harbor has two docks", from: .taken(MemoryItem(.meeting, id: item)))
+            }
+            #expect(try await store.memories().first?.sources.map(\.id) == [first, second])
+        }
+    }
+
+    @Test func twoFactsThatMayBothBeTrueStayOpen() async throws {
+        try await withAskStore { store, _ in
+            try await store.tell("Cameron has a home in Lisbon")
+            try await store.tell("Cameron has a home in Porto")
+            #expect(try await store.memories().count == 2)
+        }
+    }
+
+    @Test func theKindSwitchesOnlyForOwnWords() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("I like short answers", since: on("2026-08-01"))
+            try await store.setMemoryKind(id: id, .preference, at: noon("2026-12-01"))
+            let now = try #require(try await store.memories().first)
+            #expect(now.kind == .preference && now.from == on("2026-08-01") && now.sources.map(\.kind) == [.ask])
+            #expect(try await store.memoryHistory(id: id).map(\.kind) == [.preference, .fact])
+            let call = try await store.call("Use long answers")
+            let taken = try await store.save("Use long answers", from: .taken(MemoryItem(.meeting, id: call)))
+            await #expect(throws: MemoryError.notOwnWords) {
+                try await store.setMemoryKind(id: taken, .preference, at: noon("2026-12-01"))
+            }
+        }
+    }
+
+    // MARK: Trust
+
+    @Test func anEditOnlyLowersTrust() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("I like short answers")
+            try await store.setMemoryKind(id: id, .preference, at: askEpoch)
+            let words = "I like short answers with this link"
+            let pasted = [AskInputSpan(0..<20, .typed), AskInputSpan(20..<35, .outside)]
+            await #expect(throws: MemoryError.notOwnWords) {
+                try await store.correctMemory(id: id, to: words, marks: pasted, at: askEpoch)
+            }
+            try await store.correctMemory(id: id, to: words, kind: .fact, marks: pasted, at: askEpoch)
+            var now = try #require(try await store.memories().first)
+            #expect(now.made == .taken && now.taint == .thirdParty && now.kind == .fact)
+            let clean = "I like short answers"
+            try await store.correctMemory(id: id, to: clean, marks: typed(clean), at: askEpoch)
+            now = try #require(try await store.memories().first)
+            #expect(now.made == .taken && now.taint == .thirdParty, "typing over it does not win the trust back")
+            await #expect(throws: MemoryError.notOwnWords) {
+                try await store.correctMemory(id: id, to: clean, kind: .preference, marks: typed(clean), at: askEpoch)
+            }
+        }
+    }
+
+    // MARK: Dates
+
+    @Test func aMonthIsNotADay() {
+        let open = version(from: on("2024-03-20", .month))
+        #expect(open.standing(on: "2024-02-29") == .no)
+        #expect(open.standing(on: "2024-03-10") == .possible && open.standing(on: "2024-03-31") == .possible)
+        #expect(open.standing(on: "2024-04-01") == .certain)
+        let year = version(from: on("2023-05-05", .year), until: on("2025-06-06", .year))
+        #expect(year.standing(on: "2022-12-31") == .no && year.standing(on: "2023-12-31") == .possible)
+        #expect(year.standing(on: "2024-06-01") == .certain && year.standing(on: "2025-01-01") == .possible)
+        #expect(year.standing(on: "2026-01-01") == .no)
+    }
+
+    @Test func aDayAndAnUnknownDayProveWhatTheTableSays() {
+        let days = version(from: on("2026-08-01"), until: on("2026-11-02"))
+        #expect(days.standing(on: "2026-07-31") == .no && days.standing(on: "2026-08-01") == .certain)
+        #expect(days.standing(on: "2026-11-01") == .certain && days.standing(on: "2026-11-02") == .no)
+        let unknown = version(from: on("2026-08-01", .by), until: on("2026-11-02", .by))
+        #expect(unknown.standing(on: "2026-07-31") == .possible && unknown.standing(on: "2026-09-01") == .possible)
+        #expect(unknown.standing(on: "2026-11-02") == .no)
+        #expect(version(from: on("2026-08-01", .by)).standing(on: "2026-08-01") == .certain)
+    }
+
+    @Test func aPeriodTouchesEveryVersionInIt() {
+        let october = "2026-10-01"..."2026-10-31"
+        #expect(version(from: on("2026-08-01"), until: on("2026-10-02")).touches(october))
+        #expect(!version(from: on("2026-08-01"), until: on("2026-10-01")).touches(october))
+        #expect(version(from: on("2026-10-31")).touches(october) && !version(from: on("2026-11-01")).touches(october))
+        #expect(version(from: on("2026-11-12", .by)).touches(october), "it may have been true")
+        #expect(version(from: on("2026-10-09", .month)).touches(october))
+    }
+
+    @Test func aDayIsTheDayWhereItWasSaid() {
+        let instant = StoreTime.date(from: "2026-11-12T03:00:00Z") ?? .distantPast
+        #expect(MemoryDate(instant, in: memoryZone).day == "2026-11-11")
+        let tokyo = TimeZone(identifier: "Asia/Tokyo") ?? .gmt
+        #expect(
+            MemoryDate(instant, in: tokyo).day == "2026-11-12" && MemoryDate(instant, in: tokyo).zone == "Asia/Tokyo")
+        #expect(version(from: MemoryDate(instant, in: memoryZone)).standing(on: "2026-11-11") == .certain)
+    }
+
+    // MARK: Limits, Undo and the journal
+
+    @Test func limitsRefuseInsteadOfDropping() async throws {
+        try await withAskStore { store, _ in
+            await #expect(throws: StoreError.invalidText) { try await store.save("  ", from: .typed([])) }
+            let long = String(repeating: "x", count: 281)
+            await #expect(throws: StoreError.invalidText) { try await store.save(long, from: .typed(typed(long))) }
+            for letter in ["a", "b"] {
+                let wish = "Answer " + String(repeating: letter, count: 160)
+                _ = try await store.save(wish, kind: .preference, from: .typed(typed(wish)))
+            }
+            let more = "Answer in meters, kilometers and degrees"
+            await #expect(throws: MemoryError.tooManyPreferences) {
+                try await store.save(more, kind: .preference, from: .typed(typed(more)))
+            }
+            let moreFact = try await store.save(more, from: .typed(typed(more)))
+            await #expect(throws: MemoryError.tooManyPreferences) {
+                try await store.setMemoryKind(id: moreFact, .preference, at: askEpoch)
+            }
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 997)
+                        INSERT INTO memory
+                        SELECT 'n' || i, 'n' || i, 'fact', 'fact ' || i, 'typed', 'first-party', '2026-01-01', 'day',
+                          'UTC', NULL, NULL, NULL, '2026-01-01T00:00:00.000Z', NULL, NULL FROM n
+                        """)
+            }
+            await #expect(throws: MemoryError.tooManyMemories) { try await store.tell("One more") }
+            #expect(try await store.memories().count == 1_000)
+            try await store.correctMemory(id: moreFact, to: "Corrected", marks: typed("Corrected"), at: askEpoch)
+        }
+    }
+
+    @Test func undoPutsBackWhatAChangeReplaced() async throws {
+        try await withAskStore { store, _ in
+            let sent = try await store.ask(toRemember: "Jon leads Harbor")
+            let saved = try await store.saveMemory(
+                "Jon leads Harbor", kind: .fact, from: .asked(versionID: sent.version.id, range: sent.words),
+                confirmed: false, at: askEpoch)
+            guard case .saved(let id, let save) = saved else { return }
+            let before = try await store.memoryHistory(id: id)
+            for pasted in [false, true] {
+                let words = "Cameron leads Harbor"
+                let change = try await store.changeMemory(
+                    id: id, to: words, marks: pasted ? [] : typed(words), on: nil, timeZone: memoryZone, at: askEpoch)
+                #expect(try await store.undoChangeSet(id: change, at: askEpoch).keptFields.isEmpty)
+                #expect(try await store.memoryHistory(id: id) == before, "also the trust a paste took away")
+            }
+            #expect(try await store.undoChangeSet(id: save, at: askEpoch).state == .undone)
+            #expect(try await askCount(store, "memory") == 0)
+            #expect(try await askCount(store, "memory_source") == 0)
+        }
+    }
+
+    @Test func undoStopsOnceSomethingWasBuiltOnIt() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads Harbor")
+            let words = "Cameron leads Harbor"
+            let first = try await store.changeMemory(id: id, to: words, marks: typed(words), on: nil, at: askEpoch)
+            let end = try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
+            #expect(try await store.undoChangeSet(id: first, at: askEpoch).keptFields == ["version"])
+            #expect(try await store.memories().isEmpty)
+            #expect(try await store.undoChangeSet(id: end, at: askEpoch).keptFields.isEmpty)
+            let chat = try await askChat(store, text: "Who leads Harbor?")
+            let reply = try #require(chat.selectedPath().first?.reply)
+            let open = try #require(try await store.memories().first)
+            try await store.write { db in
+                try db.execute(sql: "INSERT INTO ask_reply_memory VALUES (?, ?)", arguments: [reply.id, open.id])
+            }
+            #expect(try await store.undoChangeSet(id: first, at: askEpoch).keptFields == ["version"])
+            #expect(try await store.memories().map(\.words) == [words])
+        }
+    }
+
+    @Test func theJournalHoldsNoWords() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads zebrawood")
+            let words = "Cameron leads zebrawood"
+            let change = try await store.changeMemory(id: id, to: words, marks: typed(words), on: nil, at: askEpoch)
+            try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
+            #expect(try await store.changeMessage(id: change) == "Changed a memory")
+            let journal = try await store.withDatabase { db in
+                try Row.fetchAll(db, sql: "SELECT * FROM change_field").map(\.description)
+                    + (try Row.fetchAll(db, sql: "SELECT * FROM change_set").map(\.description))
+            }
+            #expect(!journal.isEmpty && !journal.contains { $0.contains("zebrawood") })
+        }
+    }
+
+    private func certain(_ versions: [MemoryVersion], on day: String) -> [String] {
+        versions.filter { $0.standing(on: day) == .certain }.map(\.words)
+    }
+
+    private func version(from: MemoryDate, until: MemoryDate? = nil) -> MemoryVersion {
+        MemoryVersion(
+            id: "v", memoryID: "m", kind: .fact, words: "w", made: .told, taint: .firstParty, from: from, until: until,
+            recordedAt: askEpoch, expiredAt: nil, sources: [])
+    }
+}

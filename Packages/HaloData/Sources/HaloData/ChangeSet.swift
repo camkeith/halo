@@ -521,6 +521,9 @@ enum ChangeJournal {
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
                 isChatTombstone: state == .tombstone && isChatSet)
         }
+        if objects?.contains(where: { $0.kind == MemoryJournal.objectKind }) == true {
+            return try MemoryJournal.undo(db, changeSetID: changeSetID)
+        }
         if objects?.contains(where: { $0.kind == GraphPinJournal.objectKind }) == true {
             return try GraphPinJournal.undo(db, set: changeSetID, stamp: createdAt)
         }
@@ -1494,6 +1497,11 @@ public enum ChangeMessage {
         case "restored-chat": "Put Back Chat"
         case "renamed-chat": "Rename Chat"
         case "branched-chat": "Branch into New Chat"
+        case "saved-memory": "Save Memory"
+        case "changed-memory": "Change Memory"
+        case "corrected-memory": "Correct Memory"
+        case "switched-memory": "Switch Memory"
+        case "ended-memory": "No Longer True"
         case "graph.pin": "Pin Node"
         case "graph.unpin": "Unpin Node"
         case "graph.alias.edit": "Edit Alias"
@@ -1605,6 +1613,11 @@ public enum ChangeMessage {
         case "renamed-chat": "Renamed a chat"
         case "branched-chat": "Branched a chat into a new chat"
         case "undone-chat": "Undid a chat change"
+        case "saved-memory": "Saved a memory"
+        case "changed-memory": "Changed a memory"
+        case "corrected-memory": "Corrected a memory"
+        case "switched-memory": "Switched a memory between fact and how Halo answers"
+        case "ended-memory": "Marked a memory as no longer true"
         case "graph.pin": "Pinned a graph node"
         case "graph.unpin": "Unpinned a graph node"
         case "graph.alias.edit": "Edited an alias"

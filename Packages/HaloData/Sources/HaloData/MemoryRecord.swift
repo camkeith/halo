@@ -1,0 +1,198 @@
+import Foundation
+
+public enum MemoryKind: String, Sendable {
+    case fact
+    /// A wish about how Halo should answer. Only the owner's own words, and only after Save.
+    case preference
+}
+
+/// How a memory's words were made (add-agent-memory D2). `told` and `typed` are the owner's own words.
+public enum MemoryMade: String, Sendable {
+    case told, typed, taken
+}
+
+/// A calendar day in the time zone it was said in, and how exactly it was said. A month or a year is its first day.
+public struct MemoryDate: Equatable, Sendable {
+    public enum Precision: String, Sendable {
+        case day, month, year
+        /// The owner did not say when: at the latest on this day.
+        case by
+    }
+
+    /// `YYYY-MM-DD`.
+    public let day: String
+    public let precision: Precision
+    public let zone: String
+
+    init(day: String, precision: Precision, zone: String) {
+        self.day = day
+        self.precision = precision
+        self.zone = zone
+    }
+
+    public init(_ date: Date, _ precision: Precision = .day, in zone: TimeZone = .current) {
+        let day = Self.day(of: date, in: zone)
+        let first =
+            switch precision {
+            case .day, .by: day
+            case .month: "\(day.prefix(7))-01"
+            case .year: "\(day.prefix(4))-01-01"
+            }
+        self.init(day: first, precision: precision, zone: zone.identifier)
+    }
+
+    /// The calendar day of an instant as memories compare them.
+    public static func day(of date: Date, in zone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// The part of a day that this date says something about.
+    func unit(of day: String) -> Substring {
+        switch precision {
+        case .day, .by: day[...]
+        case .month: day.prefix(7)
+        case .year: day.prefix(4)
+        }
+    }
+
+    /// Whether `day` is before, in or after the day, month or year this date names.
+    fileprivate func order(_ day: String) -> ComparisonResult {
+        let (asked, named) = (unit(of: day), unit(of: self.day))
+        return asked == named ? .orderedSame : asked < named ? .orderedAscending : .orderedDescending
+    }
+}
+
+/// Where a version's words came from.
+public struct MemorySource: Equatable, Sendable {
+    public enum Kind: String, Sendable {
+        case note, meeting, dictation, ask
+        /// Typed or dictated in Memory.
+        case typed
+        /// The owner kept the fact when its item was deleted.
+        case kept
+    }
+
+    public let kind: Kind
+    /// The item's id, or the message version's for `ask`. Nil for `typed` and `kept`.
+    public let id: String?
+    public let revision: String?
+    public let blockID: String?
+    /// The exact place in UTF-16 units, while it is known.
+    public let range: Range<Int>?
+    public let observedAt: Date
+    public let taint: TaintLabel
+    /// Read from the item, never stored.
+    public let isInTrash: Bool
+}
+
+/// One stored version of a memory. It is never edited: a change adds versions (add-agent-memory D1).
+public struct MemoryVersion: Equatable, Sendable, Identifiable {
+    /// What is certain about one day (D3).
+    public enum Standing: Int, Sendable {
+        case no, possible, certain
+    }
+
+    public let id: String
+    /// The same for every version of one memory.
+    public let memoryID: String
+    public let kind: MemoryKind
+    public let words: String
+    public let made: MemoryMade
+    public let taint: TaintLabel
+    public let from: MemoryDate
+    /// The first day it was no longer true.
+    public let until: MemoryDate?
+    public let recordedAt: Date
+    /// When Halo stopped believing this version. It answers nothing from then on.
+    public let expiredAt: Date?
+    public let sources: [MemorySource]
+
+    /// The current version: believed, and true until further notice.
+    public var isOpen: Bool { expiredAt == nil && until == nil }
+
+    /// False while every source of a taken fact is in Trash. The owner's own words do not depend on their source.
+    public var isUsable: Bool { made != .taken || sources.isEmpty || !sources.allSatisfy(\.isInTrash) }
+
+    /// Whether the words were true on a calendar day, as far as the dates prove it.
+    public func standing(on day: String) -> Standing {
+        Standing(rawValue: min(started(by: day).rawValue, stillTrue(on: day).rawValue)) ?? .no
+    }
+
+    /// Whether the words may have been true on some day of a period, both days included.
+    public func touches(_ days: ClosedRange<String>) -> Bool {
+        started(by: days.upperBound) != .no && stillTrue(on: days.lowerBound) != .no
+    }
+
+    private func started(by day: String) -> Standing {
+        switch (from.precision, from.order(day)) {
+        case (.by, .orderedAscending): .possible
+        case (_, .orderedAscending): .no
+        case (.month, .orderedSame), (.year, .orderedSame): .possible
+        default: .certain
+        }
+    }
+
+    private func stillTrue(on day: String) -> Standing {
+        guard let until else { return .certain }
+        return switch (until.precision, until.order(day)) {
+        case (.by, .orderedAscending): .possible
+        case (_, .orderedAscending): .certain
+        case (.month, .orderedSame), (.year, .orderedSame): .possible
+        default: .no
+        }
+    }
+}
+
+/// Where the words of a new memory stand. The store reads the trust label itself and takes no caller's word for it.
+public enum MemoryOrigin: Sendable {
+    /// In a sent Ask message. `edited` holds the marks of the words when the owner changed them on the Save card.
+    case asked(versionID: String, range: Range<Int>, edited: [AskInputSpan]? = nil)
+    /// Typed, dictated or pasted in Memory's editor.
+    case typed([AskInputSpan])
+    /// Chosen in an item. It can only become a fact, and goes when its last item is deleted.
+    case taken(MemoryItem)
+}
+
+/// A place in the library that a fact was taken from.
+public struct MemoryItem: Hashable, Sendable {
+    public enum Kind: String, Sendable {
+        case note, meeting, dictation
+    }
+
+    public var kind: Kind
+    public var id: String
+    public var blockID: String?
+    public var range: Range<Int>?
+
+    public init(_ kind: Kind, id: String, blockID: String? = nil, range: Range<Int>? = nil) {
+        self.kind = kind
+        self.id = id
+        self.blockID = blockID
+        self.range = range
+    }
+}
+
+public enum MemorySaveResult: Equatable, Sendable {
+    case saved(memoryID: String, changeSetID: String)
+    /// The same words are an open memory of this kind. The owner's own words gained the new message as a source.
+    case alreadySaved(memoryID: String)
+}
+
+/// Why a memory was not saved, changed or forgotten. Nothing was written.
+public enum MemoryError: Error, Equatable {
+    /// Only a fact in the owner's own unchanged words is saved without Save on a card.
+    case needsSave
+    /// A preference with a part that the owner did not type or dictate.
+    case notOwnWords
+    case tooManyMemories
+    case tooManyPreferences
+    /// The memory has a known start after the given end.
+    case endsBeforeStart
+    /// No current memory with that id.
+    case notFound
+    /// The number of answers Forget would clear is now this one, so the owner is asked again.
+    case answersChanged(Int)
+}
