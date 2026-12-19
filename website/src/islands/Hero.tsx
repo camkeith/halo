@@ -144,7 +144,9 @@ export default function Hero() {
 
     // The talk key works anywhere on the page while the hourglass is in view. Nothing is ever prevented:
     // another key with it is a shortcut or a special character, so the demo lets go.
-    let seen = false;
+    // It is measured once here, so a key pressed before the observer's first answer counts.
+    const at = box.getBoundingClientRect();
+    let seen = Math.min(at.bottom, window.innerHeight) - Math.max(at.top, 0) >= at.height * 0.6;
     const onKeyDown = (e: KeyboardEvent) => {
       if (talkKey && e.code !== talkKey) return finish();
       if (!isTalkKey(e) || e.repeat || !seen || e.metaKey || e.ctrlKey || e.shiftKey || isTyping(e.target)) return;
@@ -198,7 +200,7 @@ export default function Hero() {
     watch.observe(box);
     watch.observe(typed.current);
     return () => {
-      calm();
+      finish(); // not only the timers: a hot update keeps the state, and a hold would stay open for good
       unmount();
       watch.disconnect();
       window.removeEventListener('keydown', onKeyDown);

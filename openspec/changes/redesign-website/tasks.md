@@ -51,6 +51,7 @@
 - [x] 7.4 What learning reads, and Teach Halo Your Words (D31). Verify against Learning in the Privacy Policy.
 - [x] 7.5 No `flushSync` inside an effect (D30). Verify: no error in the development console, and no frame before the start frame.
 - [x] 7.6 Shorter footer; the Ask model is one constant.
+- [x] 7.7 An early press in the hero never stalls, and a hold ends when the island is replaced. Verify: press right Option, and the mouse, 0, 200, 500, 800 and 1500 ms after hydration in three engines and hold for 1.5 s; the timer, the words and the gold all follow. Then save `Hero.tsx` under `astro dev` while the key is down; the hero returns to a whole state.
 
 ## 4. Release (owner and lead)
 
