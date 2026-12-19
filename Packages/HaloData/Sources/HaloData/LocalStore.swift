@@ -2217,7 +2217,7 @@ public actor LocalStore {
         }
         let journal: DictationJournalDatabase?
         if let existingJournal {
-            try await replayDictationJournal(existingJournal)
+            try await replayDictationJournal(existingJournal, requiresAudio: restoredJournal != nil)
             journal = existingJournal
         } else {
             if includesAsk {

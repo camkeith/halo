@@ -379,6 +379,70 @@
             await restored.close()
         }
 
+        enum AudioFault: CaseIterable, Sendable { case missing, damaged }
+
+        @Test(arguments: AudioFault.allCases)
+        func oneBrokenAudioFileNeverKeepsTheLibraryClosed(fault: AudioFault) async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            let other = UUID()
+            try await beginJournal(store, id: other)
+            try await appendInChunks(store, id: other, samples: sineSamples(16_000))
+            try await store.finishDictationJournal(id: other, text: textFields("Harbor"))
+            try await store.setDictationOutcome(id: other, .inserted, fieldGroupID: group)
+            await store.close()
+            let files = FileManager.default
+            let file = fixture.root.appending(path: "PendingDictationAudio/\(recording).haloaudio")
+            let saved = fixture.support.appending(path: "saved")
+            try files.moveItem(at: file, to: saved)
+            if fault == .damaged {
+                #expect(files.createFile(atPath: file.path, contents: Data(), attributes: [.posixPermissions: 0o600]))
+            }
+
+            for _ in 0..<2 {
+                try await store.openJournalFixture()
+                let row = try #require(try await store.dictation(id: id))
+                #expect(row.state == .done && row.cleanedText == "Siobhan peregrine")
+                #expect(try await store.search(.dictation, query: "peregrine") == [id])
+                let kept = try #require(try await store.dictation(id: LocalStore.key(other))?.recordingID)
+                #expect(try await store.readSamples(recordingID: kept) == sineSamples(16_000))
+                await #expect(throws: (any Error).self) { try await store.readSamples(recordingID: recording) }
+                try await store.runRetention(at: at)
+                await store.close()
+            }
+
+            // The file came back: the next open finishes the move.
+            try? files.removeItem(at: file)
+            try files.moveItem(at: saved, to: file)
+            try await store.openJournalFixture()
+            #expect(try await store.readSamples(recordingID: recording) == sineSamples(32_000))
+            try await store.withDatabase { db throws -> Void in
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation_publication") == 0)
+            }
+            await store.close()
+        }
+
+        @Test func aDictationWithMissingAudioCanStillBeDeleted() async throws {
+            let fixture = StoreFixture()
+            defer { fixture.remove() }
+            let store = fixture.store()
+            let recording = try await stage(store)
+            try FileManager.default.removeItem(
+                at: fixture.root.appending(path: "PendingDictationAudio/\(recording).haloaudio"))
+            try await store.deleteDictation(id: id)
+            #expect(try await store.dictation(id: id) == nil)
+            await store.close()
+            try await store.openJournalFixture()
+            #expect(try await store.dictation(id: id) == nil)
+            try await store.withDatabase { db throws -> Void in
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM dictation_publication") == 0)
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM recording") == 0)
+            }
+            await store.close()
+        }
+
         enum RecoveryFault: CaseIterable, Sendable {
             case wrongSecret, wrongAudioKey, wrongJournalKey, plaintext, missing
         }
