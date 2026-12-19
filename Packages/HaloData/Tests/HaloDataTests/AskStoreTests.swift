@@ -291,6 +291,26 @@ import Testing
         await store.close()
     }
 
+    /// A child process that is starting holds a copy of every open descriptor until its exec. A lease that was only
+    /// closed stayed locked through that copy, and the next sweep was refused and left the files behind.
+    @Test func aDescriptorCopyDoesNotKeepTheAttachmentLease() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let copies = Mutex<[Int32]>([])
+        defer { copies.withLock { for fd in $0 { _ = close(fd) } } }
+        let store = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: true,
+            beforeAskAttachmentDirectorySync: { fd in copies.withLock { $0.append(dup(fd)) } })
+        try await store.open()
+        try await askChat(store, text: "send", drafts: [(askDraft("sent"), "sent.txt")])
+        #expect(copies.withLock { $0.count } == 2)
+        let orphan = try writeOrphan(in: fixture.root.appending(path: "Attachments"))
+        try await store.sweepAttachments()
+        #expect(!(await store.askDeleteCleanupPending))
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        await store.close()
+    }
+
     @Test func peerReadBlockingTheSweepCheckpointKeepsOrphanBytesForRetry() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
