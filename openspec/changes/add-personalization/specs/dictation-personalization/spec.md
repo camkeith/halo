@@ -72,6 +72,21 @@ Halo SHALL run the snap pass on the transcript before cleanup, whether cleanup i
 - **WHEN** the user added "SQL" with the sounds-like "sequel" and the transcript says "write the sequel query"
 - **THEN** the inserted text says "write the SQL query"
 
+### Requirement: Weekdays, months and German nouns stay as heard
+Snap SHALL NOT fuzzy-match a full weekday or month name of the dictation's language or, in German, a word the spell checker knows with a capital. An exact spelling or a saved alias SHALL still apply to those words.
+
+#### Scenario: A weekday
+- **WHEN** the dictionary holds "Mundey" and the transcript says "See you on Monday"
+- **THEN** the inserted text keeps "Monday"
+
+#### Scenario: A weekday saved as an alias
+- **WHEN** the person saved "Monday" as a Sounds like spelling of "Mundey" and the transcript says "ask Monday"
+- **THEN** the inserted text says "ask Mundey"
+
+#### Scenario: A German noun
+- **WHEN** the dictation language is German, the dictionary holds "Kunda" and the transcript says "Der Kunde ruft an"
+- **THEN** the inserted text keeps "Kunde"
+
 ### Requirement: The snap pass refuses unsafe matches
 Snap SHALL NOT fuzzy-match a common word, re-case a lowercase common word into a term, apply a learned alias to a lowercase common word, absorb a neighbouring common word into a span, turn a one-word span into a multi-word term, or replace a span with a term when that pair is tombstoned. A word whose common-word answer is unknown SHALL count as common.
 

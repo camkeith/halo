@@ -37,6 +37,7 @@ public struct SpellLookup: Sendable {
     /// A form as it was asked to "is correctly spelled", per spell checker language.
     private var memo: [String: [String: Bool]] = [:]
     private var checkerLanguages: [DictationLanguage: String] = [:]
+    private var calendarNames: [DictationLanguage: Set<String>] = [:]
 
     public init(lookup: SpellLookup = .live) {
         self.lookup = lookup
@@ -68,7 +69,23 @@ public struct SpellLookup: Sendable {
             if forms.dropFirst().contains(where: isCorrect) { capitalized.insert(lower) }
         }
         memo[checker] = known
-        return CommonWords(notCommon: notCommon, capitalized: capitalized)
+        // German writes every noun with a capital, so there a known capitalized word is an ordinary word.
+        let kept = notCommon.intersection(calendarNames(for: language))
+            .union(language == .de && hasChecker(for: .de) ? capitalized : [])
+        return CommonWords(notCommon: notCommon, capitalized: capitalized, kept: kept)
+    }
+
+    /// The system's full weekday and month names in the language, lowercased, also as they are written in a date
+    /// ("stycznia").
+    private func calendarNames(for language: DictationLanguage) -> Set<String> {
+        if let names = calendarNames[language] { return names }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: language.rawValue)
+        let names = Set(
+            (calendar.weekdaySymbols + calendar.standaloneWeekdaySymbols + calendar.monthSymbols
+                + calendar.standaloneMonthSymbols).map { $0.lowercased() })
+        calendarNames[language] = names
+        return names
     }
 
     /// Whether the language has a spell checker of its own, so that its answers are about the language.

@@ -54,7 +54,7 @@ pass the same variable to both stages below (`TEST_RUNNER_HALO_EARNINGS_SPLIT=te
    `build/eval/personalization-report.json` with snap's p50 per clip (call lists, and a 1,000-term dictionary) and
    the spell checker's first-lookup and per-clip cost. `everydayOverwritten` counts everyday words, capitalized ones
    included, that were heard right and that snap then replaced: 0 on both splits with the call lists, and with the
-   1,000-term dictionary 0 of 3,387 on dev and 11 of 26,243 on test. Gates: Ultra plus snap recall at least 64.0%, its distractor
+   1,000-term dictionary 0 of 3,387 on dev and 7 of 26,243 on test. Gates: Ultra plus snap recall at least 64.0%, its distractor
    false alarms at most Ultra's plus 2, and CTC `cbw 1` plus snap recall at least Ultra plus snap's.
 
 Both stages skip with a message when their input files are missing, and neither touches the network. The gates were set on
