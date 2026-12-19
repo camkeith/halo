@@ -1,0 +1,141 @@
+{
+  "title": "Parents committee",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Good morning. Let's do the spring fair, the reading program and the bus.",
+    "Ruth: Morning. The fair first, please, I have to leave early.",
+    "Cameron: Sure. Where are we?",
+    "Ruth: The gym is reserved for April eighteenth. Nadia was going to design the poster, but she's moving to Boston, so that's open again.",
+    "Cameron: Oh no. Who could take over the poster?",
+    "Samir: My daughter draws. I'd have to ask her though.",
+    "Cameron: Would you ask her and let us know?",
+    "Samir: Yes, I'll ask her this weekend.",
+    "Ruth: I can write the text for the poster, that part is easy.",
+    "Cameron: Thank you. And the food?",
+    "Ruth: Last year Peter ran the grill. He told me he won't do it again.",
+    "Cameron: Understandable, it rained the whole day.",
+    "Samir: We could rent a food truck.",
+    "Ruth: They want a guarantee of eight hundred dollars. I wouldn't.",
+    "Cameron: Let's drop the food truck. We'll ask each class to bring something, like we did before Peter.",
+    "Ruth: Agreed. I'll write to the class parents after the holidays.",
+    "Cameron: Great. The reading program then. Samir, did the library answer?",
+    "Samir: They did. They can lend us forty books at a time, but they need a signed form from the school.",
+    "Cameron: I'll get the form signed, I see the principal on Thursday anyway.",
+    "Samir: Nice. Then I'd pick up the first box in January.",
+    "Cameron: If you send me the form today, it works out.",
+    "Samir: I emailed it to you an hour ago.",
+    "Cameron: Ah, there it is. Thanks.",
+    "Ruth: Sorry, I need to run. Cameron, could you send me the notes?",
+    "Cameron: Of course.",
+    "Ruth: Bye, all.",
+    "Samir: And the bus. The company wants to raise the price by twelve percent.",
+    "Cameron: Twelve? That's a lot. Can you push back on that?",
+    "Samir: I tried. They said take it or leave it. I think we should wait until the board meets.",
+    "Cameron: Fine, we wait for the board. They meet on January twelfth.",
+    "Samir: Should I cancel the contract in the meantime?",
+    "Cameron: No, please don't, we'd have no bus at all.",
+    "Samir: Okay, then I leave it alone.",
+    "Cameron: Thanks, Samir. Enjoy the holidays."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Samir",
+      "match": [
+        "daughter"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Ruth",
+      "match": [
+        "text for the poster",
+        "poster text",
+        "text of the poster"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Ruth",
+      "match": [
+        "class parents",
+        "each class",
+        "classes"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Cameron",
+      "due": "2026-12-17",
+      "match": [
+        "form"
+      ]
+    },
+    {
+      "id": "A5",
+      "owner": "Samir",
+      "match": [
+        "box",
+        "books"
+      ]
+    },
+    {
+      "id": "A6",
+      "owner": "Cameron",
+      "match": [
+        "notes"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "food truck"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "grill"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "cancel"
+      ]
+    },
+    {
+      "id": "X4",
+      "match": [
+        "design the poster",
+        "Nadia"
+      ]
+    },
+    {
+      "id": "X5",
+      "match": [
+        "push back",
+        "price"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "class to bring",
+        "food truck",
+        "each class"
+      ]
+    },
+    {
+      "id": "D2",
+      "match": [
+        "board"
+      ]
+    }
+  ]
+}

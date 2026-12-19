@@ -205,6 +205,17 @@ import Testing
                     ),
                     (.others, "Good point."),
                 ], "Check whether the charger covers Japan"))
+        let deck = "I'll also send the pitch deck and book the venue for March."
+        #expect(
+            try await stays([(.me, deck), (.others, "Great, the deck looks much better now.")], "Send the pitch deck"))
+        #expect(
+            try await !stays([(.me, deck), (.others, "Great, Priya sent the deck already.")], "Send the pitch deck"))
+        #expect(
+            try await stays(
+                [
+                    (.others, "Somebody should ask the hosting company about the spike."),
+                    (.me, "Good point. Let's not forget that."),
+                ], "Ask the hosting company about the spike"))
         // A word that sentence does not hold, a condition, or an answer that comes back to it.
         #expect(try await !stays([(.me, "I'll send the draft to legal.")], "Send the new draft to legal"))
         #expect(try await !stays([(.me, "I'll send the draft if legal asks.")], "Send the draft"))

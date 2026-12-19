@@ -415,7 +415,7 @@ struct MeetingCommitments: Sendable {
                 }), !talk[index][(place + 1)...].contains(where: { !$0.isConditional && returns(to: work, $0.text) })
             else { return false }
             let next = index + 1 < turns.count ? turns[index + 1].text : ""
-            let isAccepted = MeetingAnswer(next) == .accepts
+            let isAccepted = MeetingAnswer(next) == .accepts || isGlad(next)
             // "I was thinking I'll do it, but", "I told them I'll do it and I did": a plain promise opens its sentence.
             let lead = sentence.words[..<max(0, act.body.lowerBound - 1)].map(\.plain)
             let isDirect =
@@ -424,11 +424,24 @@ struct MeetingCommitments: Sendable {
             case .promise:
                 isDirect && (isAccepted || !returns(to: work, next))
                     && !(index + 2 < turns.count && undoes(work, turns[index + 2].text))
-            case .request: isAccepted
+            case .request: MeetingAnswer(next) == .accepts
             case .need: !sentence.isQuestion && (isAccepted || !returns(to: work, next))
             case .assignment, .plan: false
             }
         }
+    }
+
+    /// "Great, the deck looks much better now" welcomes the promise. "Great, Jon sent it already" does not.
+    private func isGlad(_ text: String) -> Bool {
+        let plain = MeetingSummaryWords.plain(text)
+        return plain.contains(
+            /^((oh|ah|okay|ok|yes) )?(good|great|perfect|thanks|thank|nice|cool|awesome|wonderful|lovely|excellent|brilliant)\b/
+        )
+            && !plain.contains(/\b(already|instead|did|done|finished|took|sent|but|though|before|except)\b/)
+            && !MeetingSummaryWords.isOpposed(plain) && !MeetingAnswer.withdraws(plain)
+            && !text.split(whereSeparator: \.isWhitespace).contains {
+                isPerson($0.trimmingCharacters(in: .punctuationCharacters))
+            }
     }
 
     private func undoes(_ work: Work, _ text: String) -> Bool {

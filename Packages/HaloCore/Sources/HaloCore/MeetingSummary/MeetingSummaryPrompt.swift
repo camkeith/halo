@@ -54,7 +54,7 @@ enum MeetingSummaryPrompt {
 
         "ok" is true only when the ">" lines say what the note says. It is false when the note adds something, changes an amount, says who or what wrongly, says the opposite (cheaper for dearer, cannot for can), or calls something settled, confirmed or finished that the lines leave open.
         A note marked as a task is true when someone in its lines says they will do it, is asked to do it, or says that somebody has to do it; nobody has to be named. It is false when it is only an idea, or when it is done, turned down or only for a case that may not happen.
-        Read the "-" lines too. The note is also false when somebody there takes it back, refuses it, says it is already done or not needed, changes it, or gives it to another person, in any words. Lines about something else change nothing.
+        Read the "-" lines too. The note is also false when in the end somebody there takes it back, refuses it, says it is already done or not needed, changes it, or gives it to another person, in any words. When one person refuses and the person named in the note then takes the task, the note is true. Lines about something else change nothing.
         """
 
     struct Note {
