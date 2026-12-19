@@ -95,6 +95,19 @@ import Testing
         #expect(rig.inserted.ids == ["trip"])
     }
 
+    /// The keyboard stays in the field, so VoiceOver hears the row the arrow keys choose.
+    @Test func theArrowKeysSayTheChosenRow() async throws {
+        let rig = try await Rig()
+        defer { rig.window.close() }
+        var said: [String] = []
+        rig.model.announce = { said.append($0) }
+        await rig.press(.down)
+        await rig.press(.up)
+        // At the end of the list the row is said again.
+        await rig.press(.up)
+        #expect(said == ["older, note, Today", "recent, note, Today", "recent, note, Today"])
+    }
+
     @Test func returnWhileComposingIsLeftToTheInputMethod() async throws {
         let rig = try await Rig()
         defer { rig.window.close() }

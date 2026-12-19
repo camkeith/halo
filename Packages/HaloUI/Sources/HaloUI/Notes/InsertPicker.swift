@@ -34,6 +34,8 @@ public struct InsertItem: Identifiable, Equatable, Sendable {
     public var detail: String
 
     public var id: String { "\(kind.rawValue):\(itemID)" }
+    /// What VoiceOver says for the row.
+    var spoken: String { "\(title), \(kind.rawValue), \(detail)" }
 
     public init(kind: Kind, itemID: String, title: String, detail: String) {
         self.kind = kind
@@ -115,6 +117,10 @@ public enum InsertFilter: String, CaseIterable, Sendable {
     public private(set) var sections: [InsertSection] = []
     public private(set) var selectedID: String?
     public private(set) var hasLoaded = false
+    /// Tells VoiceOver what the arrow keys chose; tests record it.
+    @ObservationIgnored public var announce: @MainActor (String) -> Void = {
+        AccessibilityNotification.Announcement($0).post()
+    }
     @ObservationIgnored private var shown: Read?
     /// The arrow keys moved since this search was typed.
     @ObservationIgnored private var moved = false
@@ -166,7 +172,9 @@ public enum InsertFilter: String, CaseIterable, Sendable {
         guard !rows.isEmpty else { return }
         moved = true
         let index = rows.firstIndex { $0.id == selectedID } ?? (delta > 0 ? -1 : rows.count)
-        selectedID = rows[min(max(index + delta, 0), rows.count - 1)].id
+        let row = rows[min(max(index + delta, 0), rows.count - 1)]
+        selectedID = row.id
+        announce(row.spoken)
     }
 
     var emptyMessage: String {
@@ -325,7 +333,7 @@ private struct InsertRow: View {
         .padding(.horizontal, HaloTokens.Spacing.xs)
         .onHover { hovering = $0 }
         .help(item.title)
-        .accessibilityLabel("\(item.title), \(item.kind.rawValue), \(item.detail)")
+        .accessibilityLabel(item.spoken)
         .accessibilityHint(item.kind.hint)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

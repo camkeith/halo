@@ -48,7 +48,7 @@ A note's toolbar SHALL have a plus button that opens a picker of notes, meetings
 - **THEN** the note holds a link with the meeting's title, and following it opens the meeting
 
 ### Requirement: Return inserts a row for what is typed
-In the insert picker, Return SHALL insert only a row that answers the typed words and the chosen kind. Before those rows arrive it SHALL wait for them, and more typing SHALL cancel it. It SHALL do nothing while an input method is composing.
+In the insert picker, Return SHALL insert only a row that answers the typed words and the chosen kind. Before those rows arrive it SHALL wait for them, and more typing SHALL cancel it. It SHALL do nothing while an input method is composing. VoiceOver SHALL hear the row each arrow key chooses.
 
 #### Scenario: A fast Return
 - **WHEN** the owner types a title and presses Return before the new results are in

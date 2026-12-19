@@ -52,3 +52,4 @@
 - [x] 7.5 Undo of a removal keeps the word for good, and a suggestion it returns follows its dictations (`DictionaryPaneTests`, `LearnedSourcesTests`).
 - [x] 7.6 Keep an inserted link a link beside `!`, a backslash, `[` or `(` (`NoteInsertTests`).
 - [x] 7.7 Ask only for a place when the copy is a folder, number a taken name, and select the folder in Finder (`NoteExportTests`, `make store-probe`).
+- [x] 7.8 Say the row the arrow keys choose in the insert picker (`InsertPickerKeyTests`).
