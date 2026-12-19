@@ -384,6 +384,34 @@ public enum ModelRegistry {
             "Parakeet CTC 110M by NVIDIA (nvidia/parakeet-tdt_ctc-110m), Core ML conversion by FluidInference. CC BY 4.0."
     )
 
+    /// Qwen3-Embedding 0.6B, 4-bit MLX: finds notes, meetings and dictations by meaning (add-context-retrieval D8).
+    /// Optional, downloaded from Settings › Models; without it, search matches words.
+    public static let qwen3Embedding = ModelSpec(
+        id: "qwen3-embedding-0.6b-4bit-dwq",
+        repo: "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ",
+        revision: "6c3ae70858513f1a78e9cdca3cae330d9075cd2a",
+        files: [
+            ModelFile(
+                path: "config.json", size: 937,
+                sha256: "e7dfa5b73fb2a03cbc8fb40c394e95b99f03348e237f7f28e7a1daf56a2169bb"),
+            ModelFile(
+                path: "model.safetensors", size: 335_296_756,
+                sha256: "3d773d5ee582eda445daeee23f7a2b76124011796df244ddb45e22638fdb7cde"),
+            ModelFile(
+                path: "tokenizer.json", size: 11_423_705,
+                sha256: "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"),
+            ModelFile(
+                path: "tokenizer_config.json", size: 5_404,
+                sha256: "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "Qwen3-Embedding-0.6B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community."
+    )
+
+    /// The model that finds text by meaning; never part of onboarding.
+    public static let retrieval = [qwen3Embedding]
+
     /// The models onboarding installs, in order.
     public static let onboarding = [parakeetUltra, s1MiniQ4KM]
 

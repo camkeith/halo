@@ -83,6 +83,8 @@ public actor ModelManager {
     /// The longest reply a request may ask for: the catalog models' 262,144-token context.
     static let maxReplyTokens = 262_144
     public static let lastExitKey = "llm.lastExit"
+    /// The embedding model unloads after this long without a request.
+    public static let embedderIdle: Duration = .seconds(120)
 
     private enum Priority: Int, Comparable {
         case background, interactive, control
@@ -145,6 +147,10 @@ public actor ModelManager {
     /// A model loaded only for a background check.
     private var checking: Loaded?
     private var loadingID: (id: String, slot: ModelSlot)?
+    /// The embedding model, beside the language models and gone soon after its last use (add-context-retrieval D8).
+    private var embedder: (spec: ModelSpec, model: any ResidentEmbedder, epoch: Int)?
+    private var embedderTimer: Task<Void, Never>?
+    private var embeddingMsPerToken = StepSizer.targetMilliseconds / Double(StepSizer.maximumTokens)
     private var epochs = 0
     private var lastMainActivity: ContinuousClock.Instant
     private var lastSecondRequest: ContinuousClock.Instant
@@ -307,12 +313,12 @@ public actor ModelManager {
     }
 
     private func isResident(_ epoch: Int) -> Bool {
-        [main, second, checking].contains { $0?.epoch == epoch }
+        embedder?.epoch == epoch || [main, second, checking].contains { $0?.epoch == epoch }
     }
 
     /// Begins the XPC transaction when a model is resident or a job is queued; ends it when neither remains.
     private func updateTransaction() {
-        let active = main != nil || second != nil || checking != nil || !jobs.isEmpty
+        let active = main != nil || second != nil || checking != nil || embedder != nil || !jobs.isEmpty
         guard active != transactionOpen else { return }
         transactionOpen = active
         if active { env.transaction.begin() } else { env.transaction.end() }
@@ -581,6 +587,112 @@ public actor ModelManager {
         }
     }
 
+    // MARK: Embedding
+
+    /// Turns texts into vectors. A query goes ahead of background work; passages yield the token between steps of
+    /// about 80 ms, and no step starts while dictation holds the gate.
+    public func embed(_ request: EmbeddingRequest) async throws -> EmbeddingReply {
+        guard Self.isWellFormed(request.spec), request.dimensions > 0,
+            (1...EmbeddingRequest.maximumTexts).contains(request.texts.count)
+        else { throw LLMServiceError.malformedSpec }
+        do {
+            return try await runJob(id: request.id) { [self] in try await embedHoldingToken(request) }
+        } catch is CancellationError {
+            throw LLMServiceError.cancelled
+        }
+    }
+
+    private func embedHoldingToken(_ request: EmbeddingRequest) async throws -> EmbeddingReply {
+        let interactive = request.purpose == .query
+        try await acquire(request.id, interactive ? .interactive : .background)
+        defer { release(request.id) }
+        let target = try await embeddingModel(request.spec, interactive: interactive, id: request.id)
+        defer { scheduleEmbedderUnload() }
+        jobs[request.id]?.epoch = target.epoch
+        let inputs = request.texts.map { target.model.tokens($0, purpose: request.purpose) }
+        var sizer = StepSizer(seedMsPerToken: embeddingMsPerToken)
+        var vectors: [[Float]] = []
+        var progress = GenerationProgress()
+        while vectors.count < inputs.count {
+            await env.gate.waitUntilOpen()
+            try Task.checkCancellation()
+            let budget = interactive ? Generator.interactiveStepTokens : sizer.nextTokens()
+            var step: [[Int]] = []
+            var width = 0
+            for input in inputs[vectors.count...] {
+                let wider = max(width, input.count)
+                guard step.isEmpty || wider * (step.count + 1) <= budget else { break }
+                step.append(input)
+                width = wider
+            }
+            let thermal = env.thermalState()
+            let start = env.now()
+            vectors += try target.model.embed(step, dimensions: request.dimensions)
+            let tokens = width * step.count
+            sizer.record(
+                tokens: tokens, milliseconds: (env.now() - start).seconds * 1_000,
+                thermalRose: env.thermalState().rawValue > thermal.rawValue)
+            progress.prefillSteps += 1
+            progress.prefilledTokens += tokens
+            if vectors.count < inputs.count {
+                _ = try await yieldIfPreempted(jobID: request.id, background: !interactive, progress: progress)
+            }
+        }
+        embeddingMsPerToken = sizer.millisecondsPerToken
+        return EmbeddingReply(vectors: vectors, dimensions: request.dimensions)
+    }
+
+    private func embeddingModel(
+        _ spec: ModelSpec, interactive: Bool, id: UUID
+    ) async throws -> (spec: ModelSpec, model: any ResidentEmbedder, epoch: Int) {
+        embedderTimer?.cancel()
+        if let embedder, embedder.spec == spec { return embedder }
+        embedder = nil
+        try await admit(peak: predictedBytes(spec, context: 0), interactive: interactive, id: id)
+        // Waiting for memory gives up the token, so another request may have loaded it meanwhile.
+        if let embedder, embedder.spec == spec { return embedder }
+        await env.gate.waitUntilOpen()
+        try Task.checkCancellation()
+        let directory = try await env.verifier.verifiedDirectory(for: spec)
+        let start = env.now()
+        let model: any ResidentEmbedder
+        do {
+            model = try await env.loader.loadEmbedder(
+                spec: spec, directory: directory, initiator: interactive ? .owner : .background, isolation: self)
+        } catch let error as LLMServiceError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw LLMServiceError.loadFailed(spec.id)
+        }
+        epochs += 1
+        let loaded = (spec: spec, model: model, epoch: epochs)
+        embedder = loaded
+        updateTransaction()
+        HaloLog.llm.notice(
+            "llm load model=\(spec.id, privacy: .public) slot=embedding ms=\((self.env.now() - start).milliseconds)")
+        return loaded
+    }
+
+    private func scheduleEmbedderUnload() {
+        embedderTimer?.cancel()
+        guard let epoch = embedder?.epoch else { return }
+        let sleep = env.sleep
+        embedderTimer = Task { [weak self] in
+            do { try await sleep(Self.embedderIdle) } catch { return }
+            await self?.unloadEmbedder(epoch)
+        }
+    }
+
+    private func unloadEmbedder(_ epoch: Int) {
+        guard embedder?.epoch == epoch, !jobs.values.contains(where: { $0.epoch == epoch }) else { return }
+        embedder = nil
+        env.mlx.clearCache()
+        updateTransaction()
+        HaloLog.llm.notice("llm unloaded slot=embedding")
+    }
+
     // MARK: The switch transaction
 
     /// Chooses the main model or a second model (D6).
@@ -754,6 +866,7 @@ public actor ModelManager {
         main = nil
         second = nil
         checking = nil
+        embedder = nil
         borrowing = false
         borrowTimer?.cancel()
         borrowTimer = nil
@@ -990,6 +1103,9 @@ public actor ModelManager {
         HaloLog.llm.notice("llm pressure level=\(level.rawValue, privacy: .public)")
         switch level {
         case .warning:
+            // A running step keeps its own reference; its job ends at the next boundary and is sent again later.
+            embedder = nil
+            updateTransaction()
             env.mlx.clearCache()
             backgroundPaused = true
             normalTimer?.cancel()

@@ -8,6 +8,7 @@ import os
 private enum LLMEvent: Equatable, Sendable {
     case guardState(held: Bool, sequence: UInt64)
     case status, activate, generate, generateStreaming, quickCheck, speedCheck, unload
+    case embed
     case cancel(String)
     case pressure(String)
 }
@@ -138,6 +139,16 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
 
     func cancel(requestID: String) {
         record(.cancel(requestID))
+    }
+
+    /// One vector per text: its UTF-8 length, then zeros. A text of `hang` gets no reply.
+    func embed(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record(.embed)
+        guard let request = try? EmbeddingRequest(jsonData: request), !request.texts.contains(Self.hang) else { return }
+        let vectors = request.texts.map { text in
+            [Float(text.utf8.count)] + [Float](repeating: 0, count: request.dimensions - 1)
+        }
+        Self.send(LLMReply.value(EmbeddingReply(vectors: vectors, dimensions: request.dimensions)), to: reply)
     }
 
     func setDictationGuard(held: Bool, sequence: UInt64) {
@@ -412,6 +423,35 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
                 .guardState(held: false, sequence: 0), .generate, .status, .activate, .quickCheck, .speedCheck,
                 .cancel(id.uuidString), .unload,
             ])
+    }
+
+    private static func embedding(_ texts: [String]) -> EmbeddingRequest {
+        EmbeddingRequest(spec: ModelRegistry.qwen3Embedding, texts: texts, purpose: .query, dimensions: 3)
+    }
+
+    @Test func embedRoundTrip() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        #expect(try await client.embed(Self.embedding(["ab", "c"])) == [[2, 0, 0], [1, 0, 0]])
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func cancellingTheCallerCancelsTheEmbedding() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let request = Self.embedding([RecordingLLMResponder.hang])
+        let task = Task { try await client.embed(request) }
+        #expect(await eventually { delegate.accepted == 1 && delegate.events(0).contains(.embed) })
+        task.cancel()
+        #expect(await eventually { delegate.events(0).contains(.cancel(request.id.uuidString)) })
+    }
+
+    @Test func aReplyOfTheWrongSizeIsNotVectors() {
+        let reply = EmbeddingReply(vectors: [[1, 2]], dimensions: 2)
+        #expect(reply.vectors(count: 1) == [[1, 2]])
+        #expect(reply.vectors(count: 2) == nil)
     }
 
     @Test func serviceErrorsAreThrownAsIs() async throws {
