@@ -1,5 +1,7 @@
-# Early warning for the next Xcode (design.md D13). Never runs on pull requests; not a required check.
-name: Xcode 27 canary
+# Halo supports macOS 26, and ci.yml builds on macOS 27: this builds and tests on macOS 26 with its newest Xcode
+# (support-macos-27-3). Never runs on pull requests; not a required check. The file keeps its first name because GitHub
+# starts a workflow by hand only when its file is already on the default branch.
+name: macOS 26
 
 on:
   push:
@@ -13,10 +15,10 @@ permissions:
 
 jobs:
   build-test:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,8 +29,8 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .spm
-          key: spm-${{ runner.os }}-xcode27.3-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - run: make bootstrap XCODE_VERSION=27.3
+          key: spm-${{ runner.os }}-xcode26.6-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - run: make bootstrap XCODE_VERSION=26.6
       - run: make build
       - run: make smoke
       - run: make test
