@@ -137,6 +137,28 @@ import Testing
         #expect(reader.reads.count > 1)
     }
 
+    /// Every tensor is used once after its reads, and dictation can stop that too.
+    @Test func checksTheGateBeforeItMapsATensor() async throws {
+        final class CountingGate: ChunkGate {
+            let count = Atomic<Int>(0)
+            func waitWhileHeld() { count.add(1, ordering: .relaxed) }
+        }
+        try await writeTinyModel()
+        let reader = RecordingReader()
+        let gate = CountingGate()
+        var options = LoaderOptions.background
+        options.mapDevice = .cpu
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                _ = try await HaloLoader(options: options, gate: gate, reader: reader)
+                    .load(spec: Self.tinySpec, from: directory)
+            }
+        }
+        // The tiny model's tensors are smaller than a chunk, so each has one read.
+        #expect(!reader.reads.isEmpty)
+        #expect(gate.count.load(ordering: .relaxed) == 2 * reader.reads.count)
+    }
+
     @Test func refusesASanitizeThatComputesATensor() async throws {
         try Data(#"{"model_type": "halo_stacking"}"#.utf8).write(to: directory.appending(path: "config.json"))
         try withError {

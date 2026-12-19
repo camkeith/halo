@@ -41,7 +41,8 @@ public struct MLXModelLoader: ModelLoading {
     public func load(
         spec: ModelSpec, directory: URL, initiator: LoadInitiator, isolation: isolated (any Actor)?
     ) async throws -> any ResidentModel {
-        let options: LoaderOptions = initiator == .owner ? .ownerInitiated : .background
+        var options: LoaderOptions = initiator == .owner ? .ownerInitiated : .background
+        options.mapDevice = .gpu
         let loaded = try await HaloLoader(options: options, gate: gate).load(spec: spec, from: directory)
         let tokenizer: TokenizerBridge
         do { tokenizer = try await TokenizerBridge.load(from: directory) } catch {
