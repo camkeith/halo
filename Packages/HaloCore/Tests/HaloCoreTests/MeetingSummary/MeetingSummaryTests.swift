@@ -473,7 +473,8 @@ import Testing
         #expect(full.lines.count == 2 && full.prompts.count == 1)
     }
 
-    /// Asked for the tasks and for the numbers: one request each, and the tasks are asked for their numbers too.
+    /// Asked for the tasks and for the numbers: one request each. An English task without a number stays out of the
+    /// second, because the checks find its lines themselves.
     @Test func theNumbersAreAskedForAfterTheTasks() async throws {
         let turns = long(20)
         let hidden = #"{"kind":"topic","heading":"Crates","text":"Crates to station 7 will be sent"}"#
@@ -483,7 +484,7 @@ import Testing
             .write(source(turns), template: .general)
         #expect(
             await Array(replies.prompts.dropFirst())
-                == [MeetingSummaryPrompt.tasksOnly, MeetingSummaryPrompt.refsOnly + "\n" + hidden + "\n" + task])
+                == [MeetingSummaryPrompt.tasksOnly, MeetingSummaryPrompt.refsOnly + "\n" + hidden])
     }
 
     /// A part that was too long is read again in halves. That is its second request already, so no third kind follows.

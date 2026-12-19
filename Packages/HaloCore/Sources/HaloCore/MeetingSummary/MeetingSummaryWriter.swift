@@ -163,7 +163,8 @@ public struct MeetingSummaryWriter: Sendable {
         // Or it leaves out the line numbers, and then nothing can show that a line is true. Half a part was asked about
         // twice already.
         if mayRetry {
-            reply.lines = try await withRefs(reply.lines, written: written, after: messages, turns: turns.count)
+            reply.lines = try await withRefs(
+                reply.lines, written: written, after: messages, turns: turns.count, isEnglish: Self.isEnglish(source))
         }
         let check = MeetingSummaryCheck(
             turns: turns, othersName: source.othersName, startedAt: source.startedAt,
@@ -175,13 +176,15 @@ public struct MeetingSummaryWriter: Sendable {
     }
 
     /// Asks once for the numbers of the lines that came without any. Only numbers are taken from the answer, and only
-    /// for a line it repeats word for word; the others stay as they are, for the checks to refuse.
+    /// for a line it repeats word for word; the others stay as they are, for the checks to refuse. An English task is
+    /// not asked about: the checks find its lines themselves, and a wrong number would only mislead them.
     private func withRefs(
-        _ lines: [MeetingSummaryReply.Line], written: String, after messages: [LLMMessage], turns: Int
+        _ lines: [MeetingSummaryReply.Line], written: String, after messages: [LLMMessage], turns: Int,
+        isEnglish: Bool
     ) async throws -> [MeetingSummaryReply.Line] {
         func isCited(_ line: MeetingSummaryReply.Line) -> Bool { line.refs.contains { (1...turns).contains($0) } }
         let raw = written.split(whereSeparator: \.isNewline)
-        let open = lines.filter { !isCited($0) }.compactMap { line in
+        let open = lines.filter { !isCited($0) && !($0.kind == .action && isEnglish) }.compactMap { line in
             raw.first { MeetingSummaryReply(String($0))?.lines == [line] }
         }
         guard !open.isEmpty else { return lines }
