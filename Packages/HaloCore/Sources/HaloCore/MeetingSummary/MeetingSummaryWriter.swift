@@ -128,10 +128,9 @@ public struct MeetingSummaryWriter: Sendable {
             turns: turns, title: source.title, othersName: source.othersName, template: template, part: position)
         let result = try await generate(messages, Self.maxTokens)
         if result.finish == .cancelled { throw CancellationError() }
-        let reply = MeetingSummaryReply(result.text)
         // Topics come last, so a reply cut off there has everything that matters. Cut off earlier it had too much to
         // say: ask again for each half, then take what is there.
-        guard let reply,
+        guard var reply = MeetingSummaryReply(result.text),
             result.finish == .stop || !mayRetry || turns.count < 8 || reply.lines.contains(where: { $0.kind == .topic })
         else {
             guard mayRetry, turns.count >= 8 else { throw MeetingSummaryFailure.unreadableReply }
@@ -144,6 +143,20 @@ public struct MeetingSummaryWriter: Sendable {
                 output.droppedLines += next.droppedLines
             }
             return output
+        }
+        // Now and then a model files every task under decisions and topics, where the checks refuse them all.
+        if !reply.lines.contains(where: { $0.kind == .action }),
+            reply.lines.contains(where: { $0.text.contains(/\b(will|needs? to|ha(s|ve) to)\b/) })
+        {
+            try Task.checkCancellation()
+            let again = try await generate(
+                messages + [
+                    .init(role: .assistant, content: result.text),
+                    .init(role: .user, content: MeetingSummaryPrompt.tasksOnly),
+                ],
+                Self.maxTokens)
+            if again.finish == .cancelled { throw CancellationError() }
+            reply.lines += MeetingSummaryReply(again.text)?.lines.filter { $0.kind == .action } ?? []
         }
         let check = MeetingSummaryCheck(
             turns: turns, othersName: source.othersName, startedAt: source.startedAt,

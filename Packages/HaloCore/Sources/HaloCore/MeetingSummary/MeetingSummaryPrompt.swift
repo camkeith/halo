@@ -41,6 +41,10 @@ enum MeetingSummaryPrompt {
         ]
     }
 
+    static let tasksOnly = """
+        You wrote no action line, but your lines say that something will be done. Now reply with the action lines only, in the same form, with "owner", "due" and "refs".
+        """
+
     static func transcript(_ turns: [MeetingSummaryTurn], othersName: String?) -> String {
         let others = othersName.map(singleLine) ?? "Others"
         return turns.enumerated().map { index, turn in

@@ -408,6 +408,23 @@ import Testing
         await #expect(throws: MeetingSummaryFailure.nothingSupported) { _ = try await output("All good.") }
     }
 
+    /// A model may file every task under decisions, where the checks refuse it. Then it is asked once for the tasks.
+    @Test func aReplyThatHidesItsTasksIsAskedForThem() async throws {
+        let turns = long(20)
+        let hidden = #"{"kind":"decision","text":"Crates to station 7 will be sent","refs":[8]}"#
+        let task = #"{"kind":"action","text":"\#(turns[7].text)","refs":[8]}"#
+        let replies = Replies([hidden, task + "\n" + hidden])
+        _ = try? await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+            .write(source(turns), template: .general)
+        #expect(await replies.prompts.count == 2)
+        #expect(await replies.prompts.last == MeetingSummaryPrompt.tasksOnly)
+        // A meeting without plans is not asked again.
+        let plain = Replies([#"{"kind":"overview","text":"Shipping crates to harbor station","refs":[1]}"#])
+        _ = try await MeetingSummaryWriter { messages, _ in await plain.next(messages) }
+            .write(source(turns), template: .general)
+        #expect(await plain.prompts.count == 1)
+    }
+
     @Test func aLongTranscriptIsReadInPartsThatCoverEveryLine() async throws {
         let turns = long(700)
         let parts = MeetingSummaryWriter.parts(turns)
