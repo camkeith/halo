@@ -49,14 +49,36 @@ Decisions 6 to 12 record what was built for search by meaning in December 2026. 
 
    | Set | Word search | Words and meaning | Mean reciprocal rank |
    |---|---|---|---|
-   | Development, 75 answerable | 21 | 73 | 0.266 to 0.836 |
-   | Held out, 35 answerable | 14 | 31 | 0.408 to 0.771 |
-   | Held out, no shared words, 18 | 0 | 14 | 0 to 0.582 |
+   | Development, 75 answerable | 21 | 73 | 0.266 to 0.856 |
+   | Held out, 35 answerable | 14 | 31 | 0.408 to 0.785 |
+   | Held out, no shared words, 18 | 0 | 14 | 0 to 0.610 |
    | Held out, paraphrase, 8 | 7 | 8 | 0.886 to 1.000 |
    | Held out, exact, 5 | 5 | 5 | 1.000 to 0.900 |
    | Held out, latest of two, 4 | 2 | 4 | 0.546 to 1.000 |
 
-   Two costs show. Find@5 on the held-out set is 0.886, under the 0.90 that G3 asks of the owner's own questions, so G3 stays open. For the 5 held-out questions the library cannot answer, Ask receives 36 passages instead of 4, so its answer depends more on the language model saying that it does not know. Raising the floor enough to stop that loses real answers: unanswerable questions reach 0.635 and real answers start at 0.410.
+   Two costs show. Find@5 on the held-out set is 0.886, under the 0.90 that G3 asks of the owner's own questions, so G3 stays open. For the 5 held-out questions the library cannot answer, Ask receives 26 passages instead of 4, so its answer depends more on the language model saying that it does not know. Raising the floor enough to stop that loses real answers: unanswerable questions reach 0.635 and real answers start at 0.410.
+
+   **Answers.** `Evals/retrieval/answers/` holds a key for each answerable question, more questions the library cannot answer and 16 about dates. `AskAnswerEvalTests` asks them of the real language models, `score.py` counts the replies, and the replies to unanswerable questions were also read without knowing which search had run.
+
+   | File in `answers/` | SHA-256 |
+   |---|---|
+   | `keys.jsonl` | `577c911c6d806488b10223da4208a4333a0a87be82ad28429bbf7a68ff2ac87e` |
+   | `unanswerable-dev.jsonl` | `f72ec0b13a702169d24d19c952d6967f0209992a6af9411fe292502c77dfa328` |
+   | `unanswerable-heldout.jsonl` | `f6bd0fa08e6cf6dc890f62cff66780f7287b5aa012b0067a21c24d1e0de07802` |
+   | `dates.jsonl` | `83bfeba055f39106ce900d151adf84bcd1be54cbdb5b5af5fdcd9195cb44b809` |
+
+   Word search, then words and meaning:
+
+   | Questions | Qwen3.5-4B | Qwen3.5-9B |
+   |---|---|---|
+   | Right, development, 75 | 24, 65 | 18, 54 |
+   | Right, held out, 35 | 17, 28 | 11, 22 |
+   | Right, about dates, 12 | 6, 4 | 6, 6 |
+   | Said it did not know, unanswerable, 65 | 59, 60 | 63, 64 |
+   | First word, development, p50 | 246, 473 ms | 436, 839 ms |
+   | First word, development, p95 | 1.3, 1.0 s | 2.3, 2.1 s |
+
+   More passages did not make either model invent more. The 9B invented nothing. The 4B made one false claim in each search: a note's date given as the recital's, and a liability cap given as a solicitor's fee. Its other misses repeat something true that does not answer. 65 unanswerable questions show a change of about 9 points and no smaller one, and none wrong in 65 still allows a true rate of about 5%. Most of the 12 date questions name a wrong or unusual date on purpose. When the wrong days hold a word that matches, Ask stays with them and says that it found nothing.
 
    Speed on the M4 Max development Mac, with other builds running, so these are not certification numbers:
 
@@ -94,6 +116,8 @@ Decisions 6 to 12 record what was built for search by meaning in December 2026. 
    | A date that finds nothing | Halo may misread a date, and one weak match is enough to look like an answer. A question narrowed by a date Halo read runs again without it when nothing matched. When no word matched in those dates and a passage from another date is more than the Ask margin (0.15) closer in meaning than any of theirs, the model gets both: first the passages from the asked dates, then the closer ones, which always keep at least one place. The line then says "Only weak matches in" those dates, because something always lies a little near and may still be the answer. The evidence line names the days searched and says when the passages are from other dates, and the model is told the same. `ask_reply.evidence_dates` (in v41) keeps this for a reopened chat. As of and dates without words do not widen. |
    | A wrong date that holds a matching word | Follow-up: Ask stays with the dates of the question, and the line names them. "For the week from March 8" reads only that day. |
    | Real ranges | Follow-up: "since Monday" should mean Monday until today. Today a question with other words searches every date and says so. |
+
+   Known limits of indexing: while it runs, a waiting summary can start up to 120 s late, and admission does not count the memory that MLX keeps in its cache (older than this change).
    | Skipped midnight (`0e68b91e7`) | The Lens code it fixed is gone. Ask's relative days had the same fault and are fixed. |
    | French As of (`d7be3591c`, `1c1e7a8be`) | Not brought. As of is read in English only. |
    | Retained passages and lexical evidence (`9e11cbd66`, `2e3da7c4d`, `26a5fdec2`, `0356d311f`, `e9ccad248`) | Replaced by the stored index, which reads the real library; the prototype read a list of fixture notes. Its history cases now run against the index in `RetrievalHistoryTests`. |
