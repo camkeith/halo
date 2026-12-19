@@ -1,0 +1,101 @@
+{
+  "title": "Bakery supplier call",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Thanks for calling back. We want to change our flour order.",
+    "Rosa: Of course. You're at twenty bags a week right now.",
+    "Cameron: We'd need thirty from January.",
+    "Rosa: That should work. I have to check with the mill, though.",
+    "Cameron: When would you know?",
+    "Rosa: I'll call the mill this afternoon and email you the answer.",
+    "Cameron: Great. And the price?",
+    "Rosa: At thirty bags you'd get five percent off.",
+    "Cameron: I was hoping for ten.",
+    "Rosa: I can't do ten. Seven, if you pay within two weeks.",
+    "Cameron: Seven is fine, we always pay on time.",
+    "Rosa: You do, that's true.",
+    "Cameron: The last delivery had two torn bags, by the way.",
+    "Rosa: I'm sorry about that. I'll credit them on the next invoice.",
+    "Cameron: Thank you. Do you need photos?",
+    "Rosa: No, that's not necessary.",
+    "Cameron: What about the rye? A customer keeps asking for dark rye bread.",
+    "Rosa: We have a new one from Oregon. Shall I send you a sample?",
+    "Cameron: Yes, I'd love that.",
+    "Rosa: Then you'll have it on Thursday.",
+    "Cameron: Perfect. Could you deliver before six in the morning? Our baker starts at five.",
+    "Rosa: The driver can't, he comes from the coast. Seven is the earliest.",
+    "Cameron: Okay, then we leave it at seven.",
+    "Rosa: Will you send me the new contact for your accounting?",
+    "Cameron: Sure, I'll email it to you today. Her name is Anita.",
+    "Rosa: Wonderful.",
+    "Cameron: I might visit the mill in the spring, if there's time.",
+    "Rosa: You'd be welcome.",
+    "Cameron: Thanks, Rosa. Bye."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Rosa",
+      "due": "2026-12-15",
+      "match": [
+        "mill"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Rosa",
+      "match": [
+        "credit",
+        "torn"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Rosa",
+      "match": [
+        "sample",
+        "rye"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Cameron",
+      "due": "2026-12-15",
+      "match": [
+        "contact",
+        "accounting"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "photos"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "visit"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "before six"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "seven percent",
+        "7%",
+        "7 percent"
+      ]
+    }
+  ]
+}

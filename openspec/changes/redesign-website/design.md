@@ -149,14 +149,15 @@ Nothing can be downloaded yet, so the page describes what Halo 0.0.2 will contai
 
 | Works today | Coming next |
 |---|---|
-| Dictation: hold, hands-free, toggle, pause; cleanup with Undo AI Edit | Meeting summaries, decisions and action items |
-| Dictionary, names on screen, learning from corrections, Teach Halo, snippets | Telling speakers apart on a call |
-| History with replay, crash recovery, full-text search, open at login | An agent that edits and uses tools, with Undo |
-| Notes: Markdown, links both ways, versions, import of a folder or vault, export | Meeting export, chapters, Command Mode |
+| Dictation: hold, hands-free, toggle, pause; cleanup with Undo AI Edit | Telling speakers apart on a call |
+| Dictionary, names on screen, learning from corrections, Teach Halo, snippets | An agent that edits and uses tools, with Undo |
+| History with replay, crash recovery, full-text search, open at login | Meeting chapters, Command Mode |
+| Notes: Markdown, links both ways, versions, import of a folder or vault, export | |
 | Meetings: no bot, two tracks, live captions, transcript, replay | |
 | Ask and Quick Ask: numbered sources, dated questions, approved web search | |
 | People and companies, the Graph, the Inbox for names, suggestions from Contacts | |
 | Search by meaning, with an optional download | |
+| Meeting summaries, decisions, suggested action items and export of one meeting | |
 
 The second column carries one label, "Coming next", where it is shown. `next` in `site.ts` has one switch per feature and `Soon.astro` draws the label, so shipping one is a one-word change that `site-check` enforces. A transcript says only Me and Others today, so "who said what" by name is under "Who said it", labelled.
 
@@ -169,7 +170,7 @@ One launch runs through the whole page: the hero asks for the deck on Friday, th
 - **Heading.** "Ask what you decided last week." says what a person can do. "Remembers" is in the headline already. Dictations are deleted after 30 days unless the person chooses otherwise, so no line says forever.
 - **The map.** It follows the app's Strata layout: bands by month with the newest on top, shape for kind, neutral only, gold only on where a connection was read. It plays six dates, and the visitor can then drag the date or choose an item. Each person rises to the month they last came up in. Positions are a percentage across and a month down, so one drawing fits every width with no layout code.
 - **Ask.** The question, the evidence line, the numbered answer and the cards use the app's words and shapes, and each number opens the exact passage beside it.
-- **What comes next** stands under the map: search by meaning, which works, and three lines that are labelled (D20).
+- **What comes next** stands under the map: search by meaning and meeting summaries, which work, and two lines that are labelled (D20).
 
 ### D22. Everyday features
 
@@ -189,7 +190,7 @@ The owner wants privacy to be prominent without badges or absolutes. The hero sa
 
 ### D25. The app's window and the calendar
 
-Radio buttons and `:has(:checked)`, so the arrow keys, a screen reader and a browser without JavaScript all work, and no island loads. Each view is drawn from the app's own window, with only what a standard build ships; Meetings shows Me and Others and no summary. People, Graph and Inbox follow Dictations, as in the app; the graph there is the app's Web layout with the map's people and dates, and the map further down is the one to try.
+Radio buttons and `:has(:checked)`, so the arrow keys, a screen reader and a browser without JavaScript all work, and no island loads. Each view is drawn from the app's own window, with only what a standard build ships; Meetings shows Me and Others, with the app's Summary and Transcript tabs. The page says with the summary that Halo misses many decisions and can miss or misread a task, and that a task is listed only once a person adds it. People, Graph, Action items and Inbox follow Dictations, as in the app; the graph there is the app's Web layout with the map's people and dates, and the map further down is the one to try.
 
 The owner asked for a day with meetings, notes and dictations in it. The app's calendar shows the Mac's calendar events and dictations only (`CalendarHaloItems.swift`); recorded meetings and notes are in Home's timeline. The page follows the app and says where the others are.
 

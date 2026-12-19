@@ -36,12 +36,6 @@ gh repo edit camkeith/halo --add-topic macos,swift,apple-silicon,dictation,speec
 gh repo edit camkeith/halo --homepage "<the site's address>"     # once the site is live
 ```
 
-## Sentences to add as features merge
-
-The README says only what this branch's build does. Add this when its branch is in:
-
-- Meeting summaries, after the transcript sentence under Meetings: "Then Halo writes a summary and suggests action items. You add the ones you want, and every line links to the moment it came from."
-
 ## Shot list (plan only)
 
 Record from the signed release build, on a clean macOS user account whose library holds only the sample content below. Never use a real library, and never a Debug build.

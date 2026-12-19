@@ -135,21 +135,28 @@ import Testing
 
     @Test func languageModelTotalsAndPins() {
         let models = ModelRegistry.languageModels
-        #expect(models.map(\.files.count) == [6, 7, 10])
-        #expect(models.map(\.totalBytes) == [3_054_404_243, 5_970_346_233, 20_422_442_065])
+        #expect(models.map(\.files.count) == [6, 7, 10, 13, 13])
         #expect(
-            models.map(\.id) == [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen9B, HardwareModelTiers.qwen35B])
+            models.map(\.totalBytes) == [
+                3_054_404_243, 5_970_346_233, 20_422_442_065, 28_842_837_473, 31_275_327_258,
+            ])
+        #expect(
+            models.map(\.id) == [
+                HardwareModelTiers.qwen4B, HardwareModelTiers.qwen9B, HardwareModelTiers.qwen35B,
+                HardwareModelTiers.qwen4Compact, HardwareModelTiers.qwen4,
+            ])
         #expect(models.map(\.id) == models.map(\.repo))
         #expect(
             models.map(\.revision) == [
                 "32f3e8ecf65426fc3306969496342d504bfa13f3", "8b2b98c00a6b4d291155e4890773ca8f769aee53",
-                "38740b847e4cb78f352aba30aa41c76e08e6eb46",
+                "38740b847e4cb78f352aba30aa41c76e08e6eb46", "1340543274dcdf88e1f43613c3b801619e3585b1",
+                "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
             ])
         for spec in models {
             #expect(Self.matches(spec.revision, hexLength: 40))
             #expect(spec.license == "Apache-2.0")
             #expect(spec.attribution.contains("Qwen team, Alibaba Cloud"))
-            #expect(spec.attribution.contains("mlx-community"))
+            #expect(spec.attribution.contains(spec.org))
         }
         let weights = ModelRegistry.qwen36_35BA3B.files.first { $0.path == "model-00004-of-00004.safetensors" }
         #expect(weights?.sha256 == "a5d0cf03519c26f8b506df6b0ba60526e5c08c8cea22d0c21ce92950e58a5422")

@@ -1,4 +1,4 @@
-"""Build with Halo's pinned MLX source plus the reviewed scheduler and Metal allocator fixes."""
+"""Build with Halo's pinned MLX source, checked before and after the compiler reads it."""
 import contextlib
 import fcntl
 import json
@@ -14,8 +14,8 @@ import sys
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mlx_backport import (CORE, FROZEN, LOCKFILE, apply_backport, atomic_write, backport_inputs, build_receipt,
-                          check_committed_inputs, check_sources, checkout_inventory, digest, git, require, statuses)
+from mlx_sources import (CORE, FROZEN, LOCKFILE, atomic_write, build_receipt, check_committed_inputs, check_sources,
+                         checkout_inventory, digest, git, require, source_inputs, statuses)
 
 
 TEST_RESULTS = {"test": "Test.xcresult", "test-tsan": "TestTSan.xcresult", "bench": "Bench.xcresult"}
@@ -43,16 +43,14 @@ def needs_core_checkout(wrapper):
     return True
 
 
-def prepare(directory, resolver, pins, manifest, patch, descriptors):
+def prepare(directory, resolver, pins, manifest, descriptors):
     # SwiftPM writes absolute alternates. Keep the checkout at this path for its entire lifetime.
     packages = directory / "SourcePackages"
     require(packages.resolve() == packages, "prepared packages must have their own directory")
     require(packages != Path(".spm").resolve(), "cannot prepare the ordinary package cache")
     marker = directory / "prepared"
     resolving = directory / "resolving"
-    patching = directory / "patching"
-    resolving_phase = not marker.exists() and not patching.exists()
-    if resolving_phase:
+    if not marker.exists():
         require(not packages.exists() or resolving.exists(), f"unrecognized preparation at {directory}")
         checkouts = checkout_inventory(packages)
         wrapper = checkouts.get("mlx-swift")
@@ -78,16 +76,11 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
                 subprocess.run(["git", "-C", wrapper, "submodule", "update", "--init", "--checkout", "--", CORE],
                                check=True, pass_fds=descriptors)
     require((packages / "workspace-state.json").is_file(), "missing SwiftPM workspace state")
-    patched = check_sources(packages, pins, manifest, must_be_patched=marker.exists())
-    if resolving_phase:
-        # Re-resolution must stop before the first possible mutation to the MLX sources.
-        resolving.replace(patching)
-    if not patched:
-        apply_backport(packages, pins, manifest, patch)
+    check_sources(packages, pins, manifest)
     if not marker.exists():
-        atomic_write(marker, manifest["patch"] + "\n")
-        patching.unlink(missing_ok=True)
-    require(marker.read_text().strip() == manifest["patch"], "unexpected MLX preparation marker")
+        atomic_write(marker, manifest["core"] + "\n")
+        resolving.unlink(missing_ok=True)
+    require(marker.read_text().strip() == manifest["core"], "unexpected MLX preparation marker")
 
 
 @contextlib.contextmanager
@@ -291,9 +284,9 @@ def invoke(action, configuration, derived, flags):
             require(Path(flags[flags.index("-archivePath") + 1]).resolve() == archive_path,
                     "archive path changed while waiting for the build lock; retry")
         lock_bytes = LOCKFILE.read_bytes()
-        pins, manifest, patch = backport_inputs(lock_bytes)
+        pins, manifest = source_inputs(lock_bytes)
         toolchain = subprocess.check_output(["xcodebuild", "-version"]).decode().strip()
-        key = digest(lock_bytes + patch.read_bytes() + toolchain.encode())
+        key = digest(lock_bytes + toolchain.encode())
         staging = derived.parent / ".halo-mlx" / key
         packages = staging / "SourcePackages"
         frozen = ["-clonedSourcePackagesDirPath", str(packages), *FROZEN]
@@ -304,9 +297,9 @@ def invoke(action, configuration, derived, flags):
             require((staging / "prepared").is_file(),
                     "offline bench needs prepared packages; run make build with the same DERIVED and Xcode")
         staging.mkdir(parents=True, exist_ok=True)
-        prepare(staging, resolver, pins, manifest, patch, descriptors)
+        prepare(staging, resolver, pins, manifest, descriptors)
         require(LOCKFILE.read_bytes() == lock_bytes, "resolver replaced the committed dependency lock")
-        print(f"MLX preparation: {packages} ({toolchain!r}, patch {manifest['patch']})", flush=True)
+        print(f"MLX preparation: {packages} ({toolchain!r}, core {manifest['core']})", flush=True)
         if action == "bench":
             check_bench_artifacts(packages, pins)
             run_directory = write_bench_plan(build, bench_values)
@@ -347,7 +340,7 @@ def invoke(action, configuration, derived, flags):
         print(shlex.join(cmd), flush=True)
         run = subprocess.run(cmd, pass_fds=descriptors)
         if run.returncode:
-            check_sources(packages, pins, manifest, must_be_patched=True)
+            check_sources(packages, pins, manifest)
         require(LOCKFILE.read_bytes() == lock_bytes, "build replaced the committed dependency lock")
         run.check_returncode()
         receipt = build_receipt(derived, configuration, packages, pins, manifest, lock_bytes, toolchain, action)

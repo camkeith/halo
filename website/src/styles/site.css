@@ -1140,8 +1140,8 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .side-more span { display: flex; align-items: center; gap: 10px; font: 400 15px / 20px var(--font-ui); }
 .panes, .win-lines, .cal-faces { display: grid; }
 .pane, .win-lines > *, .cal-face { grid-area: 1 / 1; min-width: 0; opacity: 0; visibility: hidden; transition: opacity var(--t-view), visibility var(--t-view); }
-.win:has(#t-home:checked) #p-home, .win:has(#t-calendar:checked) #p-calendar, .win:has(#t-ask:checked) #p-ask, .win:has(#t-notes:checked) #p-notes, .win:has(#t-meetings:checked) #p-meetings, .win:has(#t-dictations:checked) #p-dictations, .win:has(#t-people:checked) #p-people, .win:has(#t-graph:checked) #p-graph, .win:has(#t-inbox:checked) #p-inbox,
-.app:has(#t-home:checked) #l-home, .app:has(#t-calendar:checked) #l-calendar, .app:has(#t-ask:checked) #l-ask, .app:has(#t-notes:checked) #l-notes, .app:has(#t-meetings:checked) #l-meetings, .app:has(#t-dictations:checked) #l-dictations, .app:has(#t-people:checked) #l-people, .app:has(#t-graph:checked) #l-graph, .app:has(#t-inbox:checked) #l-inbox,
+.win:has(#t-home:checked) #p-home, .win:has(#t-calendar:checked) #p-calendar, .win:has(#t-ask:checked) #p-ask, .win:has(#t-notes:checked) #p-notes, .win:has(#t-meetings:checked) #p-meetings, .win:has(#t-dictations:checked) #p-dictations, .win:has(#t-people:checked) #p-people, .win:has(#t-graph:checked) #p-graph, .win:has(#t-actions:checked) #p-actions, .win:has(#t-inbox:checked) #p-inbox,
+.app:has(#t-home:checked) #l-home, .app:has(#t-calendar:checked) #l-calendar, .app:has(#t-ask:checked) #l-ask, .app:has(#t-notes:checked) #l-notes, .app:has(#t-meetings:checked) #l-meetings, .app:has(#t-dictations:checked) #l-dictations, .app:has(#t-people:checked) #l-people, .app:has(#t-graph:checked) #l-graph, .app:has(#t-actions:checked) #l-actions, .app:has(#t-inbox:checked) #l-inbox,
 .cal-demo:has(#d-7:checked) #f-7, .cal-demo:has(#d-8:checked) #f-8, .cal-demo:has(#d-9:checked) #f-9, .cal-demo:has(#d-10:checked) #f-10, .cal-demo:has(#d-11:checked) #f-11 { opacity: 1; visibility: visible; }
 .pane { display: grid; align-content: start; gap: var(--space-lg); padding: var(--space-xl); font: 400 15px / 22px var(--font-ui); }
 .pane-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-lg); padding-bottom: var(--space-md); border-bottom: 1px solid var(--rule); font-family: var(--font-display); font-stretch: 112%; font-weight: 560; font-size: 24px; line-height: 30px; }
@@ -1174,6 +1174,21 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .turns li { display: grid; grid-template-columns: 36px 52px minmax(0, 1fr); gap: var(--space-md); align-items: baseline; padding-block: 6px; }
 .turns b { font-size: 13px; color: var(--ink-2); }
 .turns li:nth-child(2) { margin-inline: -8px; padding-inline: 8px; border-radius: var(--radius-md); background: var(--selection); }
+/* A meeting's two pages: Summary and Transcript, as the app's own tabs. */
+.pages { display: flex; justify-self: start; gap: 2px; padding: 2px; border-radius: var(--radius-lg); background: var(--sunken); }
+.pages label { position: relative; display: grid; place-items: center; min-height: 40px; padding: 0 var(--space-lg); border-radius: var(--radius-md); font: 500 14px / 20px var(--font-ui); cursor: pointer; transition: background-color var(--t-press); }
+.pages label:has(:checked) { background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.pages label:has(:focus-visible) { outline: 2px solid var(--graphite); outline-offset: -2px; }
+/* The times are drawn as the app draws them. They open nothing in this picture, so they do not look like links. */
+.pane .anchor:not(.cite) { margin: 0; padding: 0; text-decoration: none; }
+.faces { display: grid; }
+.face { display: grid; align-content: start; gap: var(--space-lg); grid-area: 1 / 1; min-width: 0; opacity: 0; visibility: hidden; transition: opacity var(--t-view), visibility var(--t-view); }
+.win:has(#t-meetings:checked):has(#m-summary:checked) .face-summary,
+.win:has(#t-meetings:checked):has(#m-transcript:checked) .face-transcript { opacity: 1; visibility: visible; }
+.face-summary > div, .tasks { display: grid; align-content: start; gap: var(--space-sm); }
+.face-summary p:not(:first-child):has(> b), .tasks p:not(:first-child):has(> b) { margin-top: var(--space-md); }
+.task { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; }
+.task i { width: 14px; height: 14px; margin-top: 4px; border: 1px solid var(--ink-2); border-radius: 4px; }
 .playbar { display: flex; align-items: center; gap: var(--space-md); }
 .playbar i { flex: 1; height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) 20%, var(--border) 0); }
 #p-dictations .playbar i { background: var(--border); }
@@ -1190,14 +1205,15 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .win-lines { margin-top: var(--space-lg); }
 .win-lines p { max-width: 72ch; }
 .win-lines b { font-weight: 600; color: var(--ink); }
-@media (min-width: 800px) and (hover: hover) and (pointer: fine) { .side label { min-height: 36px; } }
-@media (min-width: 800px) { .win { grid-template-columns: 208px minmax(0, 1fr); } .pane { padding: var(--space-xl) var(--space-3xl) var(--space-3xl); } }
+@media (min-width: 800px) and (hover: hover) and (pointer: fine) { .side label { min-height: 36px; } .pages label { min-height: 28px; } }
+@media (min-width: 800px) { .win { grid-template-columns: 208px minmax(0, 1fr); } .pane { padding: var(--space-xl) var(--space-3xl) var(--space-3xl); } .face-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3xl); } .face-summary > .hallmark-slot { grid-column: 1 / -1; } }
 @media (max-width: 799px) {
-  .side { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: var(--space-sm); }
+  .side { grid-template-columns: repeat(5, minmax(0, 1fr)); padding: var(--space-sm); }
   .side label { gap: 6px; padding: 0 8px; font-size: 14px; }
   .side-more { display: none; }
 }
 @media (max-width: 599px) {
+  .side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pane { padding: var(--space-lg); }
   .month li { min-height: 48px; padding: 2px; text-align: center; }
   /* A dot for each event: a name does not fit in a day this narrow. */

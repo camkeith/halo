@@ -1,0 +1,23 @@
+{"kind":"overview","text":"The vendor check-in covered the contract, budget, press release, beta list, and beta shipping date.","refs":[1,2,3,5,7,10,17]}
+{"kind":"decision","text":"The signed contract will be sent to Me by Friday.","refs":[3,4]}
+{"kind":"decision","text":"The budget should not be sent to finance until the audit is done.","refs":[5,6]}
+{"kind":"decision","text":"The press release has been handled by Priya.","refs":[7,8]}
+{"kind":"decision","text":"The weekly email to the beta list will be stopped.","refs":[10,11]}
+{"kind":"decision","text":"The roadmap presentation at the offsite will be handled by Marcus.","refs":[12,13]}
+{"kind":"decision","text":"The slides for the offsite will be sent to Tom by Wednesday.","refs":[14]}
+{"kind":"decision","text":"The beta will be shipped on January ninth instead of Friday due to the login crash.","refs":[18,19,20,21]}
+{"kind":"action","text":"Send the signed contract to Me","owner":"Others","due":"by Friday","refs":[3,4]}
+{"kind":"action","text":"Hold off on sending the budget to finance until the audit is done","owner":"Others","due":null,"refs":[5,6]}
+{"kind":"action","text":"Send the press release to the agency","owner":"Priya","due":null,"refs":[7,8]}
+{"kind":"action","text":"Stop the weekly email to the beta list","owner":"Me","due":null,"refs":[10,11]}
+{"kind":"action","text":"Present the roadmap at the offsite","owner":"Marcus","due":null,"refs":[12,13]}
+{"kind":"action","text":"Send the slides to Tom","owner":"Others","due":"by Wednesday","refs":[14]}
+{"kind":"action","text":"Review the crash reports and test plan","owner":"Me","due":"next Friday","refs":[23]}
+{"kind":"topic","heading":"Contract and Budget","text":"The signed contract is ready and will be sent by Friday.","refs":[3,4]}
+{"kind":"topic","heading":"Budget and Audit","text":"Finance should not receive the budget until the audit is complete.","refs":[5,6]}
+{"kind":"topic","heading":"Press Release","text":"Priya has already handled the press release for the agency.","refs":[7,8]}
+{"kind":"topic","heading":"Beta List and Email","text":"The weekly email to the beta list will be stopped due to poor open rates.","refs":[10,11]}
+{"kind":"topic","heading":"Offsite Preparation","text":"Marcus will present the roadmap while Others sends the slides to Tom by Wednesday.","refs":[12,13,14]}
+{"kind":"topic","heading":"Beta Shipping Date","text":"The beta shipping date was moved from Friday to January ninth due to a login crash.","refs":[18,19,20,21]}
+{"kind":"topic","heading":"Login Crash","text":"The login page crash hit forty people and has been a mess since the migration.","refs":[19,20,22]}
+{"kind":"topic","heading":"Next Steps","text":"Me will review the crash reports and test plan next Friday.","refs":[23]}

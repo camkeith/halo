@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import HaloCore
 import HaloModels
+import HaloUI
 import Observation
 import Synchronization
 import Testing
@@ -94,6 +95,7 @@ private final class FakeLanguageModelService: LanguageModelService {
 @Suite @MainActor struct LanguageModelCoordinatorTests {
     static let model4B = ModelRegistry.qwen35_4B.id
     static let model9B = ModelRegistry.qwen35_9B.id
+    static let model36 = ModelRegistry.qwen36_35BA3B.id
 
     fileprivate let service = FakeLanguageModelService()
     fileprivate let installs = FakeInstalls()
@@ -107,17 +109,22 @@ private final class FakeLanguageModelService: LanguageModelService {
         defaults.removePersistentDomain(forName: suite)
     }
 
-    func probes(memory: UInt64 = 16 * HardwareModelTiers.gibibyte, free: Int64 = 8_000_000_000) -> LanguageModelProbes {
+    func probes(
+        memory: UInt64 = 16 * HardwareModelTiers.gibibyte, free: Int64 = 8_000_000_000, lowPower: Bool = false,
+        workingSet: UInt64 = 12_884_901_888
+    ) -> LanguageModelProbes {
         let stream = pressure.stream
         return LanguageModelProbes(
-            memoryBytes: memory, workingSetBytes: { 12_884_901_888 }, freeBytes: { free }, lowPowerMode: { false },
+            memoryBytes: memory, workingSetBytes: { workingSet }, freeBytes: { free }, lowPowerMode: { lowPower },
             thermalSerious: { false }, pressure: { stream })
     }
 
-    func makeCoordinator(memory: UInt64 = 16 * HardwareModelTiers.gibibyte) -> LanguageModelCoordinator {
+    func makeCoordinator(
+        memory: UInt64 = 16 * HardwareModelTiers.gibibyte, lowPower: Bool = false
+    ) -> LanguageModelCoordinator {
         let clock = clock
         return LanguageModelCoordinator(
-            client: service, installs: installs, probes: probes(memory: memory), defaults: defaults,
+            client: service, installs: installs, probes: probes(memory: memory, lowPower: lowPower), defaults: defaults,
             sleep: { try await clock.sleep(for: $0) })
     }
 
@@ -394,13 +401,95 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(second.selectedModelID == Self.model4B)
     }
 
+    /// The settings of a Mac that ran the earlier engine: three models, Qwen3.6 in use, every check passed.
+    private func settingsOfTheEarlierEngine() throws {
+        for id in [Self.model4B, Self.model9B, Self.model36] { installs.install(id) }
+        defaults.set(Self.model36, forKey: LanguageModelCoordinator.mainModelKey)
+        let passed = QuickCheckResult(passed: true, stages: ["B": 1, "B0": 1, "C": 1])
+        let records = Dictionary(
+            uniqueKeysWithValues: ModelRegistry.languageModels.map {
+                ("\($0.id)@\($0.revision)|0.31.4+3.31.4+1.4.0+3.2.1", passed)
+            })
+        defaults.set(try JSONEncoder().encode(records), forKey: LanguageModelCoordinator.quickChecksKey)
+    }
+
+    @Test func anEngineUpdateKeepsTheChosenModelAndChecksItFirst() async throws {
+        try settingsOfTheEarlierEngine()
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        #expect(coordinator.quickChecks.isEmpty)
+        #expect(coordinator.mainModelID == Self.model36)
+        // Ask waits for the chosen model's check; another installed model does not answer in its place.
+        let waiting = try #require(coordinator.askModel())
+        #expect(waiting.id == Self.model36)
+        #expect(waiting.waitUntilReady != nil)
+        coordinator.start()
+        #expect(await eventually { service.calls.count == 6 && coordinator.runningCheck == nil })
+        #expect(service.calls.first == .quickCheck(Self.model36))
+        #expect(coordinator.askModel()?.id == Self.model36)
+        #expect(coordinator.askModel()?.waitUntilReady == nil)
+        // The recommendation is new, the choice and the files are not.
+        #expect(coordinator.tierDefaultID == ModelRegistry.qwen4_35BA3B.id)
+        #expect(coordinator.mainModelID == Self.model36)
+        #expect(defaults.string(forKey: LanguageModelCoordinator.mainModelKey) == Self.model36)
+        #expect(coordinator.installedIDs.count == 3)
+        #expect(!service.calls.contains { if case .activate = $0 { true } else { false } })
+        // Downloading the new model changes nothing until the owner chooses it.
+        installs.install(ModelRegistry.qwen4_35BA3B.id)
+        #expect(await eventually { coordinator.quickChecks[ModelRegistry.qwen4_35BA3B.id]?.passed == true })
+        #expect(coordinator.mainModelID == Self.model36)
+        #expect(coordinator.askModel()?.id == Self.model36)
+        #expect(await coordinator.useAsMainModel(ModelRegistry.qwen4_35BA3B.id) == .switched)
+        #expect(coordinator.askModel()?.id == ModelRegistry.qwen4_35BA3B.id)
+    }
+
+    /// Settings › Models after the update on that Mac: Qwen3.6 stays in use, and the new model is the recommendation
+    /// with its full download size.
+    @Test func settingsRecommendTheNewModelAfterAnEngineUpdate() throws {
+        try settingsOfTheEarlierEngine()
+        let catalog = try #require(LanguageModelCoordinator.bundledCatalog())
+        let coordinator = LanguageModelCoordinator(
+            client: service, installs: installs, catalog: catalog,
+            probes: probes(memory: 48 * HardwareModelTiers.gibibyte, workingSet: 40_200_896_512), defaults: defaults)
+        var facts = LanguageModelFacts()
+        facts.readiness = installs.readiness
+        facts.selectedID = coordinator.selectedModelID
+        facts.mainID = coordinator.mainModelID
+        facts.memoryBytes = 48 * HardwareModelTiers.gibibyte
+        facts.budgetBytes = coordinator.budgetBytes
+        facts.catalog = catalog
+        facts.pick = coordinator.pick
+        facts.tierDefaultID = coordinator.tierDefaultID
+        let state = LanguageModelsViewState.make(facts.input)
+        let current = try #require(state.rows.first { $0.id == Self.model36 })
+        #expect(current.state.words == "Main model · on disk")
+        #expect(state.rows.map(\.id) == [Self.model4B, Self.model9B, Self.model36])
+        let best = try #require(state.best?.rows.first)
+        #expect(best.id == ModelRegistry.qwen4_35BA3B.id)
+        #expect(best.canDownload)
+        #expect(best.evidence.hasPrefix("31.3 GB"))
+        #expect(ModelRegistry.qwen4_35BA3B.totalBytes == 31_275_327_258)
+    }
+
+    @Test func aWaitingQuestionRunsItsCheckInLowPowerMode() async throws {
+        try settingsOfTheEarlierEngine()
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte, lowPower: true)
+        coordinator.start()
+        await settle()
+        #expect(service.connectingCalls.isEmpty)
+        let wait = try #require(coordinator.askModel()?.waitUntilReady)
+        #expect(try await wait())
+        await settle()
+        // Only the check the question needs; the others still wait for power.
+        #expect(service.connectingCalls == [.quickCheck(Self.model36)])
+    }
+
     @Test func theBudgetNeverAsksTheService() {
         let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
         #expect(
             coordinator.budgetBytes
                 == LLMBudget.bytes(
                     memoryBytes: 48 * HardwareModelTiers.gibibyte, workingSetBytes: 12_884_901_888))
-        #expect(coordinator.tierDefaultID == ModelRegistry.qwen36_35BA3B.id)
+        #expect(coordinator.tierDefaultID == ModelRegistry.qwen4_35BA3B.id)
         #expect(service.calls.isEmpty)
     }
 

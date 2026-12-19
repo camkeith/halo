@@ -275,7 +275,7 @@ def compiler_inputs(commit):
     if output("/usr/bin/git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", *inputs):
         raise ValueError("Xcode inputs differ from the requested commit")
     # Check the bytes used by this process, even when the index hides working tree changes.
-    from mlx_backport import check_committed_inputs
+    from mlx_sources import check_committed_inputs
     check_committed_inputs(ROOT, commit)
     return lock_bytes
 
@@ -336,14 +336,12 @@ def build_fixture(action, inputs, lock_bytes, receipt, stage, cache, *, version_
                     settings.get("CURRENT_PROJECT_VERSION"))
         if action == "release-offline":
             archive = stage / "OfflineFixture.xcarchive"
-            from mlx_backport import apply_backport, backport_inputs, build_receipt, check_sources
+            from mlx_sources import build_receipt, check_sources, source_inputs
 
-            pins, manifest, patch = backport_inputs(lock_bytes)
+            pins, manifest = source_inputs(lock_bytes)
             if cache != stage / "SourcePackages" or cache.resolve() != cache:
-                raise ValueError("MLX overlay requires the private staged cache")
-            if check_sources(cache, pins, manifest, must_be_patched=False):
-                raise ValueError("offline package cache must be pristine before preparation")
-            apply_backport(cache, pins, manifest, patch)
+                raise ValueError("the offline archive requires the private staged cache")
+            check_sources(cache, pins, manifest)
             subprocess.run([*command, "-jobs", "2", "archive", "-archivePath", archive], cwd=source, check=True)
             receipt["mlx"] = build_receipt(stage / "DerivedData", "Distribution", cache, pins, manifest,
                                            lock_bytes, receipt["xcode"], "release-lane-archive")

@@ -1,4 +1,6 @@
 ---
+import { askModel } from '../site';
+
 // The app (redesign-website D25): one window with the app's own sidebar. Choosing a section crossfades its
 // view and the line under the window. Radio buttons and CSS, so the arrow keys move between sections and
 // it works without JavaScript. Every section here is on in a standard build (LibrarySectionRegistry.shipping),
@@ -8,16 +10,17 @@ const tabs = [
   ['calendar', 'Calendar', 'Your days, weeks and months, read from the calendars already on your Mac.'],
   ['ask', 'Ask', 'Keep a conversation going with your own library. It can search the web too, once you set that up, and it asks before each search.'],
   ['notes', 'Notes', 'Plain Markdown with links that work both ways. Earlier versions are kept, so you can go back to what a note said last week.'],
-  ['meetings', 'Meetings', 'Record a call without a bot in it. Your side and theirs are separate tracks, and the audio stays on your Mac. Tell people first; Halo reminds you.'],
+  ['meetings', 'Meetings', 'Record a call without a bot in it; the audio stays on your Mac. Then read a summary where each time opens the words behind it. Halo misses many decisions and can miss or misread a task, so you add the tasks. Tell people first; Halo reminds you.'],
   ['dictations', 'Dictations', 'Find what you said, play it back, fix it, or bring back your exact words. Kept for 30 days unless you choose otherwise.'],
   ['people', 'People', 'Everyone you add gets a page: where they work, and every note and meeting that names them.'],
   ['graph', 'Graph', 'What connects your notes, meetings, people and companies, now or on an earlier date. You can try it further down.'],
+  ['actions', 'Action items', 'The tasks you added, from every meeting. Halo only suggests them: nothing is listed here until you add it.'],
   ['inbox', 'Inbox', 'New names from your notes and meetings wait here, and nothing is linked until you add it. When a name could mean two people, Halo asks which.'],
 ] as const;
 const day = [
   ['9:12 AM', 'dictation', 'Can you send Jon the deck on Friday?', 'Dictation · Mail'],
   ['10:51 AM', 'note', 'Launch plan', 'Note · Work'],
-  ['2:02 PM', 'meeting', 'Launch review', 'Meeting · with captions and a transcript'],
+  ['2:02 PM', 'meeting', 'Launch review', 'Meeting · with a summary and a transcript'],
   ['2:31 PM', 'dictation', 'Let’s move the launch to Tuesday and tell the team.', 'Dictation · Mail'],
 ] as const;
 // December 2026, from Sunday the 29th of November; the 7th is today.
@@ -50,8 +53,10 @@ const edges = [['jon', 'northwind'], ['jon', 'plan'], ['jon', 'review'], ['jon',
 const turns = [
   ['0:12', 'Me', 'Are we still on for Monday?'],
   ['0:19', 'Others', 'Support needs one more day. Let’s launch on Tuesday.'],
-  ['0:26', 'Me', 'Tuesday works. Pricing goes first in the deck.'],
+  ['0:26', 'Me', 'Tuesday works.'],
   ['1:10', 'Others', 'Agreed. Ten percent on the first day, then everyone.'],
+  ['1:24', 'Me', 'I’ll send Jon the deck on Friday.'],
+  ['1:31', 'Others', 'I’ll finish the help page tomorrow.'],
 ];
 ---
 <section id="app" tabindex="-1" class="band band-ground app" aria-labelledby="app-title">
@@ -107,11 +112,36 @@ const turns = [
         </div>
         <div class="pane" id="p-meetings">
           <p class="pane-head">Launch review <span>Today 2:02 PM</span></p>
-          <ol class="turns">
-            {turns.map(([at, who, text]) => <li><span class="when">{at}</span><b>{who}</b><span>{text}</span></li>)}
-          </ol>
-          <p class="playbar" aria-hidden="true"><svg class="glyph" viewBox="0 0 16 16"><path d="M5.5 3.5l6 4.5-6 4.5z" /></svg><i></i><span class="when">0:19 / 1:36</span></p>
-          <p class="hallmark-slot"><span class="hallmark"><i class="mk" aria-hidden="true"></i>on this Mac · Parakeet Ultra</span></p>
+          <fieldset class="pages">
+            <legend class="vh">This meeting</legend>
+            <label><input class="vh" type="radio" name="meeting" id="m-summary" checked />Summary</label>
+            <label><input class="vh" type="radio" name="meeting" id="m-transcript" />Transcript</label>
+          </fieldset>
+          <div class="faces">
+            <div class="face face-summary">
+              <div>
+                <p><b>Summary</b></p>
+                <p class="machine">The launch moves from Monday to Tuesday, because support needs one more day. <span class="anchor">0:12</span> <span class="anchor">0:19</span></p>
+                <p><b>Decisions</b></p>
+                <p class="machine">Launch on Tuesday, with ten percent on the first day. <span class="anchor">0:26</span> <span class="anchor">1:10</span></p>
+              </div>
+              <div>
+                <p><b>Action items</b></p>
+                <p class="task"><i aria-hidden="true"></i><span class="machine">Send Jon the deck <span class="anchor">1:24</span><small>Me · Fri, Dec 11</small></span></p>
+                <p><b>Suggested action items</b></p>
+                <p class="machine">Finish the help page<small><span class="anchor">1:31</span> Others: I’ll finish the help page tomorrow.</small></p>
+                <p class="found-acts" aria-hidden="true"><span>Add</span><span>Dismiss</span></p>
+              </div>
+              <p class="hallmark-slot"><span class="hallmark"><i class="mk" aria-hidden="true"></i>on this Mac · {askModel}</span></p>
+            </div>
+            <div class="face face-transcript">
+              <ol class="turns">
+                {turns.map(([at, who, text]) => <li><span class="when">{at}</span><b>{who}</b><span>{text}</span></li>)}
+              </ol>
+              <p class="playbar" aria-hidden="true"><svg class="glyph" viewBox="0 0 16 16"><path d="M5.5 3.5l6 4.5-6 4.5z" /></svg><i></i><span class="when">0:19 / 1:36</span></p>
+              <p class="hallmark-slot"><span class="hallmark"><i class="mk" aria-hidden="true"></i>on this Mac · Parakeet Ultra</span></p>
+            </div>
+          </div>
         </div>
         <div class="pane" id="p-dictations">
           <p class="pane-head">Monday, December 7 <span>9:12 AM · Mail</span></p>
@@ -137,6 +167,16 @@ const turns = [
               <svg x={`${x}%`} y={y} overflow="visible"><path class:list={[id === 'jon' && 'is-chosen']} d={shapes[kind]} /><text y={id === 'review' ? -15 : 27}>{title}</text></svg>
             ))}
           </svg>
+        </div>
+        <div class="pane" id="p-actions">
+          <p class="pane-head">Action items <span>2 to do</span></p>
+          <div class="tasks">
+            <p><b>To do</b></p>
+            <p class="task"><i aria-hidden="true"></i><span class="machine">Send Jon the deck <span class="anchor">1:24</span><small>Me · Fri, Dec 11</small><small>Launch review · Dec 7</small></span></p>
+            <p class="task"><i aria-hidden="true"></i><span class="machine">Compare the two price lists <span class="anchor">4:08</span><small>Me · No date</small><small>Pricing review · Nov 16</small></span></p>
+            <p><b>Waiting</b></p>
+            <p class="task"><i aria-hidden="true"></i><span class="machine">Get the printing costs <span class="anchor">9:40</span><small>Jon · No date</small><small>Pricing review · Nov 16</small></span></p>
+          </div>
         </div>
         <div class="pane" id="p-inbox">
           <p class="pane-head">Inbox <span>1 name</span></p>

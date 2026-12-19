@@ -21,14 +21,26 @@ private struct RedactionReplacement: Sendable {
     var filename: String { "\(id).haloaudio" }
 }
 
+/// Why a redaction threw and what it left behind. After any other error nothing was erased; `StoreError.conflict` then means
+/// that the transcript no longer holds the segment as it was shown.
+public enum MeetingRedactionFailure: Error, Equatable, Sendable {
+    /// The write committed: the words are gone. An encrypted copy of the old audio waits for the next open.
+    case cleanupLeft
+    /// The write reported an error and the store could not be read afterwards.
+    case unknown
+    /// Nothing was erased: the meeting is in Trash.
+    case inTrash
+}
+
 extension LocalStore {
-    /// Internal until derived data and playback honor redaction. The selected segment supplies the
+    /// Erases one transcript segment for good. The selected segment supplies the
     /// time interval to clear on both tracks. This also clears audio that bled into the other channel.
-    func redactMeetingSegment(meetingID: String, segmentID: String) async throws {
+    public func redactMeetingSegment(meetingID: String, segmentID: String) async throws {
         try await exclusiveWithGraphWithdrawal {
             guard let audioKey else { throw StoreError.notOpen }
-            let (span, recordings) = try await read { db in
-                try Self.redactionInputs(db, meeting: meetingID, segment: segmentID)
+            let (span, recordings, generation) = try await read { db in
+                let (span, recordings) = try Self.redactionInputs(db, meeting: meetingID, segment: segmentID)
+                return (span, recordings, try Self.meetingRedactionGeneration(db, meeting: meetingID))
             }
             let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
             let library = Darwin.open(root.path, flags)
@@ -42,6 +54,7 @@ extension LocalStore {
             defer { _ = Darwin.close(staging) }
 
             var staged: [RedactionReplacement] = []
+            var isWriting = false
             do {
                 for recording in recordings {
                     try Task.checkCancellation()
@@ -54,6 +67,7 @@ extension LocalStore {
                 try Task.checkCancellation()
                 await invalidateMeetingPlayback(meetingID)
                 let replacements = staged
+                isWriting = true
                 try await durableWrite { db in
                     let (currentSpan, currentRecordings) = try Self.redactionInputs(
                         db, meeting: meetingID, segment: segmentID)
@@ -70,18 +84,20 @@ extension LocalStore {
                     // A writer can report an error after committing. Keep any replacement whose commit is uncertain.
                     if referenced == false { _ = unlinkat(audio, replacement.filename, 0) }
                 }
-                let originalStillPresent = try? await read { db in
-                    try Bool.fetchOne(
-                        db, sql: "SELECT EXISTS(SELECT 1 FROM transcript_segment WHERE id = ?)", arguments: [segmentID])
-                }
-                if originalStillPresent == false, (try? await requireFullTruncate()) != nil {
-                    // A failed retry keeps the receipt for reopen.
-                    try? await finishMeetingPurgesAfterTruncate()
-                }
-                throw error
+                guard isWriting else { throw error }
+                // Only this write raises the generation. A segment that is gone proves nothing: a new final transcript
+                // replaces every segment and keeps the words.
+                let stored = try? await read { db in try Self.meetingRedactionGeneration(db, meeting: meetingID) }
+                guard let stored else { throw MeetingRedactionFailure.unknown }
+                guard stored != generation else { throw error }
             }
-            try await requireFullTruncate()
-            try await finishMeetingPurgesAfterTruncate()
+            do {
+                try await requireFullTruncate()
+                try await finishMeetingPurgesAfterTruncate()
+            } catch {
+                // The receipt stays for the next open.
+                throw MeetingRedactionFailure.cleanupLeft
+            }
         }
     }
 
@@ -96,7 +112,12 @@ extension LocalStore {
                     JOIN meeting m ON m.id = s.meeting_id
                     WHERE m.id = ? AND s.id = ? AND m.trashed_at IS NULL AND m.state NOT IN ('recording', 'paused')
                     """, arguments: [meeting, segment])
-        else { throw StoreError.invalidJournal }
+        else {
+            let isInTrash = try Bool.fetchOne(
+                db, sql: "SELECT trashed_at IS NOT NULL FROM meeting WHERE id = ?", arguments: [meeting])
+            if isInTrash == true { throw MeetingRedactionFailure.inTrash }
+            throw StoreError.conflict
+        }
         let start: Int = row["start_ms"]
         let endMs: Int = row["end_ms"]
         let limit = Int.max / (SpeechAudioFormat.sampleRate / 1_000)

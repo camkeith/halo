@@ -772,3 +772,102 @@ extension PurgeScanTests {
         }
     }
 }
+
+extension PurgeScanTests {
+    enum TaskDecision: CaseIterable, Sendable { case suggested, added, dismissed, addedThenUndone, changedThenUndone }
+
+    /// A task, its owner, what the person decided about it and the copies kept for Undo go with the meeting, whichever
+    /// way it is erased (add-meeting-notes D7).
+    @Test(arguments: TaskDecision.allCases, SourceErasing.allCases)
+    func anErasedMeetingLeavesNoTask(_ decision: TaskDecision, _ erasing: SourceErasing) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = try at("2026-11-01T00:00:00Z")
+        let (task, owner, changed, said) = (purgeToken(), purgeToken(), purgeToken(), purgeToken())
+        let meeting = try await summarized(store, at: start, saying: said, task: task, owner: owner)
+        let line = try #require(try await store.meetingSummary(meetingID: meeting)?.lines.first).id
+        func edit(_ edit: MeetingSummaryEdit) async throws -> String {
+            try #require(try await store.editMeetingSummaryLine(id: line, edit, at: start))
+        }
+        switch decision {
+        case .suggested: break
+        case .added: _ = try await edit(.status(.open))
+        case .dismissed: _ = try await edit(.status(.dismissed))
+        case .addedThenUndone: _ = try await store.undoChangeSet(id: try await edit(.status(.open)), at: start)
+        case .changedThenUndone:
+            _ = try await store.undoChangeSet(id: try await edit(.text(changed)), at: start)
+            _ = try await store.undoChangeSet(id: try await edit(.owner(changed)), at: start)
+            #expect(try await textHit(store, token: changed)?.hasPrefix("change_field.") == true)
+        }
+        // A second version keeps copies of its own.
+        try await summarize(store, meeting, task: task, owner: owner, at: start)
+        for token in [task, owner] { #expect(try await textHit(store, token: token) != nil) }
+
+        if erasing != .deleteNow { try await store.trashMeeting(id: meeting, at: start) }
+        switch erasing {
+        case .deleteNow: try await store.deleteMeetingNow(id: meeting)
+        case .deleteFromTrash: #expect(try await store.deleteTrashedItem(id: meeting, kind: .meeting))
+        case .emptyTrash: try await store.emptyTrash()
+        case .thirtyDays: try await store.runRetention(at: start.addingTimeInterval(31 * 86_400))
+        }
+        _ = try await store.walTruncateCounts()
+        #expect(try await tokensRemain(store, [task, owner, changed, said]) == false)
+        await store.close()
+    }
+
+    /// Delete Immediately reports an erase once the tasks are gone, also when only the old audio could not be removed,
+    /// and reports none when the tasks could not be erased: then everything is still there.
+    @Test(arguments: [true, false])
+    func anEraseThatStopsAtTheTasksIsReportedTruthfully(refused: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = try at("2026-11-01T00:00:00Z")
+        let task = purgeToken()
+        let meeting = try await summarized(store, at: start, saying: "We plan the fair", task: task, owner: "Jon")
+        let recording = try #require(try await store.meeting(id: meeting)?.recordings.first)
+        try await store.trashMeeting(id: meeting, at: start)
+        if refused {
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: """
+                        CREATE TEMP TRIGGER refuse_tasks BEFORE DELETE ON meeting_summary_line
+                        BEGIN SELECT RAISE(ABORT, 'refused'); END
+                        """)
+            }
+        } else {
+            try FileManager.default.createDirectory(
+                at: fixture.root.appending(path: "Staging/\(recording.id).haloaudio"),
+                withIntermediateDirectories: false)
+        }
+        let reported = EraseReport()
+        await #expect(throws: (any Error).self) {
+            try await store.deleteTrashedItem(id: meeting, kind: .meeting, onErase: { reported.count += 1 })
+        }
+        #expect(await reported.count == (refused ? 0 : 1))
+        #expect(try await tokensRemain(store, [task]) == refused)
+        await store.close()
+    }
+
+    private func summarized(_ store: LocalStore, at start: Date, saying: String, task: String, owner: String)
+        async throws -> String
+    {
+        let id = try await finishedMeeting(store, at: start, seconds: 2)
+        try await store.replaceSegments(
+            meetingID: id, track: .me, with: [.init(startMs: 100, endMs: 600, text: saying)], engine: "ultra", ms: 1)
+        try await summarize(store, id, task: task, owner: owner, at: start)
+        return id
+    }
+
+    private func summarize(_ store: LocalStore, _ id: String, task: String, owner: String, at time: Date) async throws {
+        let input = try #require(try await store.meetingSummaryInput(id: id))
+        let cited = try #require(input.segments.first).id
+        try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: [.init(kind: .action, text: task, owner: owner, segmentIDs: [cited])]), for: input, at: time)
+    }
+}

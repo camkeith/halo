@@ -119,7 +119,7 @@ import Testing
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 6) == .dictations)
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 7) == .people)
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 8) == .graph)
-        #expect(LibrarySectionRegistry.shipping.section(forDigit: 9) == .inbox)
+        #expect(LibrarySectionRegistry.shipping.section(forDigit: 9) == .actionItems)
         #expect(LibrarySectionRegistry.shipping.primaryShortcutDigit(for: .sources) == nil)
         #expect(LibraryFixtures.registry.section(forDigit: 2) == .notes)
         #expect(LibraryFixtures.registry.section(forDigit: 4) == .dictations)

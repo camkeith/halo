@@ -26,7 +26,7 @@ Hold Fn, speak, and let go. Halo types the words where your cursor is. It leaves
 
 ## Meetings, without a bot in the call
 
-Press Option-Command-R to record a call or a conversation. Halo records your microphone and the call’s sound as two separate tracks, shows captions while people talk, and writes a more accurate transcript when you stop. You can play a meeting back while its audio is kept: 30 days for your side and 7 for the call, unless you change it.
+Press Option-Command-R to record a call or a conversation. Halo records your microphone and the call’s sound as two separate tracks, shows captions while people talk, and writes a more accurate transcript when you stop. With a language model installed, it then writes a summary with decisions and suggested action items. Every line links to the words it came from. Halo misses many decisions and can miss or misread a task, so you add the tasks you want. You can play a meeting back while its audio is kept: 30 days for your side and 7 for the call, unless you change it.
 
 <!-- Task 8.3: screenshot, shot 3. -->
 
@@ -53,7 +53,7 @@ A Mac with Apple silicon and macOS 26 or later.
 | For | Memory | Download |
 |---|---|---|
 | Dictation and meetings | 8 GB | about 1.1 GB during setup |
-| Answers in Ask | 16 GB or more recommended | 3 to 21 GB more, by your Mac’s memory |
+| Answers in Ask, meeting summaries | 16 GB or more recommended | 3 to 31 GB more, by your Mac’s memory |
 
 ## More
 

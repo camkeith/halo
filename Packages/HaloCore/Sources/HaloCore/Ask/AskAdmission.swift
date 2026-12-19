@@ -7,7 +7,7 @@ public struct AskAdmission<ID: Hashable & Sendable>: Sendable {
         switch tier {
         case .essentials: 1
         case .gigabytes16: 2
-        case .gigabytes32: 3
+        case .gigabytes24, .gigabytes32: 3
         case .gigabytes48: 4
         }
     }
