@@ -46,10 +46,14 @@ CHANNELS = {
 }
 BADGE = "/badge/mac-app-store.svg"
 BADGE_MIN_HEIGHT = 40  # px on screen, Apple's App Store marketing guidelines
-# The features page's frame loop lives in one file (redesign-website D4).
-FRAME_LOOP_FILE = SRC / "islands" / "lib" / "hourglass.ts"
+# Two files may run a frame loop: the hero's mark (redesign-website D4) and a link's way to its target (D27).
+PAGE_SCRIPT = SRC / "lib" / "page.ts"
+FRAME_LOOP_FILES = (SRC / "islands" / "lib" / "hourglass.ts", PAGE_SCRIPT)
 FRAME_LOOP = re.compile(r"requestAnimationFrame")
-# Nothing listens to scrolling, the hero included: an observer or a CSS timeline does that work.
+# Nothing listens to scrolling, the hero included: an observer or a CSS timeline does that work. The one
+# exception is the page script, which lets a visitor's wheel stop a scroll that a link started (D27): it may
+# name "wheel" once, for a passive listener, and never prevents a scroll.
+SCROLL_NAME = re.compile(r"['\"`](?:scroll|wheel)['\"`]")
 SCROLL_LISTENER = re.compile(r"addEventListener\(\s*['\"`](?:scroll|wheel)|\bon(?:scroll|wheel)\w*\s*=", re.IGNORECASE)
 # A duration a visitor could read as a speed claim (rule 9, redesign-website D4).
 DURATION = re.compile(r"(?<![\w.:])\d+(?:\.\d+)?\s?(?:ms|s|milliseconds?)\b|(?<![\w.:])\d+\.\d+\s?seconds?\b")
@@ -87,6 +91,18 @@ FOOTER_LINE = (
     "figures under Benchmarks are measurements, explained in How Halo is measured."
 )
 BENCH_PAGE = "benchmarks/index.html"
+# The same, in view on the page itself and not only in the sheet that a button opens (D26).
+BENCH_IN_VIEW = ("lower is better", "before cleanup", "Your voice, room and microphone will differ")
+# What the features page may not promise (D24): dictations are deleted after 30 days unless the person
+# chooses otherwise, and three features use the network.
+ABSOLUTES = re.compile(
+    r"nothing (?:ever )?leaves your Mac|never (?:sends|uses the (?:internet|network))|100\s?% private"
+    r"|completely private|unhackable|hack-?proof|military[- ]grade|\bforever\b|never forgets?\b|remembers everything",
+    re.IGNORECASE,
+)
+# "In any app" stands only on a page that also says where Halo does not type (D23).
+ANY_APP = re.compile(r"\b(?:any|whatever|every) app\b", re.IGNORECASE)
+ANY_APP_LIMITS = ("no text field", "never types into a password field")
 BENCH_PHRASES = ("lower is better", "before cleanup", "no network use")
 SIGNED = re.compile(r"(?<![\w.])[+\-" + chr(0x2212) + r"]\d+\.\d+")
 
@@ -317,6 +333,10 @@ def check_own_rules() -> None:
         bool(SCROLL_LISTENER.search("window.addEventListener('scroll', f)")),
         bool(SCROLL_LISTENER.search("window.onscroll = f")),
         bool(SCROLL_LISTENER.search("<div onWheel={f}>")),
+        bool(SCROLL_NAME.search("for (const n of ['wheel', 'keydown'])")),
+        bool(ABSOLUTES.search("Nothing ever leaves your Mac")),
+        bool(ABSOLUTES.search("It remembers forever.")),
+        not ABSOLUTES.search("Your voice never leaves your Mac."),
         bool(DURATION.search("on this Mac \u00b7 Parakeet \u00b7 0.38 s \u00b7 09:02")),
         bool(DURATION.search("typed in 380 ms")),
         not DURATION.search("Today 09:02, 30 days, 00:02.3, 12 seconds sealed"),
@@ -475,10 +495,13 @@ def check_sources(identical: set[Path]) -> None:
             for m in NETWORK_APIS.finditer(text):
                 fail(path, line_of(text, m.start()), f"network, cookie or storage API {m.group(0)}")
             for m in FRAME_LOOP.finditer(text):
-                if path != FRAME_LOOP_FILE:
-                    fail(path, line_of(text, m.start()), f"{m.group(0)} outside islands/lib/hourglass.ts")
+                if path not in FRAME_LOOP_FILES:
+                    fail(path, line_of(text, m.start()), f"{m.group(0)} outside islands/lib/hourglass.ts and lib/page.ts")
             for m in SCROLL_LISTENER.finditer(text):
                 fail(path, line_of(text, m.start()), f"scroll listener {m.group(0)}")
+            names = [m.group(0)[1:-1] for m in SCROLL_NAME.finditer(text)]
+            if names and (path != PAGE_SCRIPT or names != ["wheel"] or "passive: true" not in text):
+                fail(path, 1, f"names the scroll events {names}; only lib/page.ts may, once, for a passive wheel listener")
             if path.suffix == ".tsx":
                 for m in DURATION.finditer(re.sub(r"//[^\n]*|/\*.*?\*/", blank_line, text, flags=re.S)):
                     fail(path, line_of(text, m.start()), f'demonstration states a duration "{m.group(0)}" (only Benchmarks does)')
@@ -511,6 +534,7 @@ class Page(HTMLParser):
         self.inline: list[tuple[str, str, int]] = []  # (script or style, content, line)
         self.texts: list[tuple[str, int, bool]] = []  # (text, line, inside data-availability)
         self.bench_texts: list[str] = []  # visible text inside the element with id="benchmarks"
+        self.bench_in_view: list[str] = []  # the same without the text of a closed dialog
         self.other_texts: list[tuple[str, int]] = []  # visible text outside it and outside data-measured
         self.measured: list[tuple[str, str, int]] = []  # (data-measured pointer, text, line)
         text = path.read_text(encoding="utf-8")
@@ -537,6 +561,7 @@ class Page(HTMLParser):
             "hidden": bool(parent and parent["hidden"]) or a.get("aria-hidden") == "true",
             "availability": bool(parent and parent["availability"]) or "data-availability" in a,
             "bench": bool(parent and parent["bench"]) or a.get("id") == "benchmarks",
+            "dialog": bool(parent and parent["dialog"]) or tag == "dialog",
             "text": [],
             "named": False,
         }
@@ -570,6 +595,8 @@ class Page(HTMLParser):
             self.texts.append((data, self.getpos()[0], top["availability"]))
             if top["bench"]:
                 self.bench_texts.append(data)
+                if not top["dialog"]:
+                    self.bench_in_view.append(data)
             elif not any("data-measured" in n["attrs"] for n in self.stack):
                 self.other_texts.append((data, self.getpos()[0]))
 
@@ -988,6 +1015,22 @@ def check_tables(p: Page, scope, regions: bool, where: str) -> None:
                 fail(p.path, table["line"], "table region's aria-labelledby must name its caption")
 
 
+def check_promises(p: Page) -> None:
+    """What the features page may say about privacy and reach, and that a sheet is also a link (D23 to D26)."""
+    whole = visible_text(p.texts)
+    for m in ABSOLUTES.finditer(whole):
+        fail(p.path, 1, f'promises more than Halo does: "{m.group(0)}"')
+    if ANY_APP.search(whole):
+        for limit in ANY_APP_LIMITS:
+            if limit not in whole:
+                fail(p.path, 1, f'says "any app" without its limit "{limit}"')
+    dialogs = {n["attrs"].get("id") for n in p.elements if n["tag"] == "dialog"}
+    for n in p.elements:
+        sheet = n["attrs"].get("data-sheet")
+        if sheet is not None and (sheet not in dialogs or not n["attrs"].get("href", "").startswith("/")):
+            fail(p.path, n["line"], "a sheet's button must name a dialog on the page and link to the full page")
+
+
 NEXT_LABEL = "Coming next"
 
 
@@ -1056,8 +1099,14 @@ def check_benchmarks() -> None:
     for phrase in BENCH_PHRASES:
         if phrase not in section:
             fail(index, 1, f'the Benchmarks section does not say "{phrase}"')
-    # (f) table semantics. The tables, and the score after cleanup with the reason it is higher, are on
-    # How Halo is measured only (redesign-website D14).
+    in_view = visible_text(features.bench_in_view)
+    for phrase in BENCH_IN_VIEW:
+        if phrase not in in_view:
+            fail(index, 1, f'"{phrase}" must be in the Benchmarks section itself, not only in its sheet')
+    check_tables(features, lambda n: n["bench"], regions=False, where="the Benchmarks sheet")
+    check_promises(features)
+    # (f) table semantics. The score after cleanup, with the reason it is higher, is on How Halo is measured
+    # only (redesign-website D14); the sheet says where it is (D26).
     if any("werCleaned" in pointer for pointer, _, _ in features.measured):
         fail(index, 1, "the score after cleanup belongs on How Halo is measured, beside its explanation")
     check_tables(method, lambda n: True, regions=True, where="How Halo is measured")
