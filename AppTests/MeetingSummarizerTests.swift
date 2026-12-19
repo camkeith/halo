@@ -530,6 +530,13 @@ import Testing
             text: "Qwen3.5-4B isn't accurate enough for meeting summaries.",
             detail: "Choose \(models) in Settings › Models.", button: .openModels)
         #expect(failed.notice == why && !failed.canSummarize)
+        let compact = state(
+            model: .unsuitable(ModelRegistry.qwen4_35BA3B3bit), gigabytes: 32, choices: [ModelRegistry.qwen35_9B])
+        #expect(
+            compact.notice
+                == .init(
+                    text: "Qwen4-35B-A3B (3-bit) isn't accurate enough for meeting summaries.",
+                    detail: "Choose Qwen3.5-9B in Settings › Models.", button: .openModels))
         // Nobody has judged this one.
         #expect(
             state(model: .unsuitable(ModelRegistry.qwen36_35BA3B), choices: nil).notice
