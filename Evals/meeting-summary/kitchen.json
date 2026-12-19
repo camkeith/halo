@@ -43,7 +43,9 @@
       "id": "A1",
       "owner": "Elena",
       "match": [
-        "quote"
+        "updated quote",
+        "send the quote",
+        "new quote"
       ]
     },
     {
