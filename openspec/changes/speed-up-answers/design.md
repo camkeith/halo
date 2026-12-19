@@ -29,13 +29,15 @@ The perf branches start from older copies of the base's two commits. `HaloLoader
 Early load first: it is small, it needs nothing else, and it helps plain Ask today. Prompt reuse second: it should be in before `agent-tools` ships its loop. Cheaper steps third. The gate last: it changes evidence, not speed, and its catalog run should measure the faster engine once.
 
 ### D2. Load while typing uses an ordinary request with `maxTokens: 0`
-`Generator.run` already returns at once when `maxTokens` is 0, after `ModelManager` picked and loaded the model. So an `.agent` request with `expectedModelID`, one short user message and `maxTokens: 0` loads exactly the model the reply would use, through the same admission, borrowing and dictation guard, and runs no GPU step of a prompt. No new XPC call. `activate(loadNow: true)` was rejected: it can change the selected main model.
+`Generator.run` already returns at once when `maxTokens` is 0, after `ModelManager` picked and loaded the model. So an `.agent` request with `expectedModelID`, one short user message and `maxTokens: 0` loads exactly the model the reply would use, behind the same dictation guard, and reads no prompt. No new XPC call. `activate(loadNow: true)` was rejected: it can change the selected main model.
 
 - It fires when `AskSession.draft` goes from empty to not empty. Both composers have their own `AskSession`, so Quick Ask is covered.
 - `AskSession` gets one closure, `loadModelEarly`, that does nothing by default. `AppDelegate` supplies the real one. About 95 places in the tests set a draft and count the requests of a fake service; with the closure off by default they keep passing unchanged.
-- **It never waits for memory.** `ModelManager` waits up to 30 seconds for free memory and holds the scheduler's turn while it waits. An early load that waited would block the real question behind it, which would then wait its own 30 seconds. So a request with `maxTokens: 0` is admitted with no wait: it loads now or fails at once.
+- **It never waits for memory.** `ModelManager` waits up to 30 seconds for free memory and holds the scheduler's turn while it waits. An early load that waited would block the real question behind it, which would then wait its own 30 seconds. So a request with `maxTokens: 0` loads now or fails at once.
+- **It never unloads anything** (added on 2026-12-19). The question may push out the search model, a second model or, on a small Mac, the main model. Typing may not: it would cost the owner something before they asked. `ModelManager.loadEarly` checks this before the normal path runs.
+- **It never loads while dictation holds the guard.** It waits for the guard and then loads. Giving up instead would lose the gain for every question dictated into Ask, because the words arrive while the guard is still held. The wait harms nobody: the question behind it has to wait for the same guard.
 - It does nothing when no model is ready, when the model is still downloading or being checked (`waitUntilReady` is set), or while a meeting records (the meeting needs the memory more).
-- When the model is resident, the request costs a template render. While a reply is being written it queues behind it and then does the same.
+- When the model is resident, the request returns at once. While a reply is being written it queues behind it first.
 - The first question's search model must then fit beside the language model, as it already must for every later question. If it does not fit, Ask uses word search, as today.
 - Every error is dropped. The real question reports its own.
 - It is not cancelled when the draft is cleared. A load cannot stop half way for free, and the model would be loaded by the next question anyway. Memory pressure still unloads it as today.
@@ -77,13 +79,31 @@ The embedding model needs this rule most. A question's search is admitted with n
 ### D6. Privacy of kept states
 They hold what the owner asked and the passages it was given (web excerpts included, when the owner approved a web search), as token ids and numbers, in the service's memory. Halo never writes them to disk, logs them or sends them. macOS itself may swap memory, so the policy says what Halo does, not "never on disk". They are dropped five minutes after the last Ask reply at the latest, then MLX's buffer cache is cleared. Typing a draft does not restart the five minutes: only an Ask request that produces text does.
 
-**Erased text goes at once** (changed on 2026-12-19; the plan relied on the five minutes alone). Text that was forgotten or erased must not stay usable in a cache. The app counts erasures: Forget, Delete Now, Empty Trash, Redact, Remove from History, Delete All and retention. Moving to Trash and editing do not count, because the text is still in the library. Three things carry the count, so no order of messages can bring old text back:
+**Removed text goes at once** (changed on 2026-12-19; the plan relied on the five minutes alone). Text that was forgotten, erased or hidden must not stay usable in a cache. One signal drops everything kept. It carries only a count, no id and no text, and nothing is matched by item: losing a warm start costs a second, a missed match would keep erased words.
 
-- The app sends the new count, and the service drops everything kept.
-- Each Ask request says how many erasures there had been when the app began to read the library for it. A request from before the last erasure, still queued or half read, runs whole and leaves nothing.
-- A request with a higher count than the service knows drops everything first. A lost message then only lasts until the next question, or the five minutes.
+*When the count goes up,* checked against the public functions of `LocalStore`:
 
-Dropping frees the memory and clears MLX's buffer cache. It does not overwrite the freed memory. `LLMServiceClient.unload()` was rejected for this: the next question would wait for the whole model again.
+| Source | Functions |
+|---|---|
+| Deleting | `deleteNoteNow`, `deleteTrashedItem`, `deleteTrashedNoteNow`, `emptyTrash`, `removeNoteHistory`, `deleteDictation`, `deleteAllDictations`, `discardDictation`, `deleteMeetingNow`, `deleteConversationNow`, `deleteAllConversationsNow`, `deleteGraphIdentityNow`, `discardUnreferencedAttachment` |
+| Moving to Trash | `trashNote`, `trashMeeting`, `trashDictations`, `trashAllDictations`, `trashConversation`, `trashAllConversations`, `trashGraphIdentity` |
+| Forget and redact | `redactMeetingSegment`, `forgetVaultSource`, `forgetGraphIdentity`; with `agent-memory`: `forgetMemory`, `eraseRefusedMessage` |
+| Retention that removed something | `runRetention`, `applyDictationRetention`, `applyMeetingRetention`, `applyAskRetention`, `expireChats` |
+| Undo that takes text away | Undo of a created, imported or restored item |
+| Outside the store | Memory turned off; approved web results withdrawn (`AskRunner.retireLiveWebResults`) |
+
+Not on the list, because Ask never reads them: recordings without their text (`deleteRecording`, `deleteAllMeetingAudio`), words and snippets, graph views. Nor `deleteFolder`, which moves its notes to the parent, and `discardUntouchedNote`, which only removes a note nobody wrote in.
+
+*An edit needs no signal.* A kept state is used only for exactly the same tokens, so a changed passage no longer matches, and the state that holds the old words can start no prompt that has the new ones. The old words can still lie in memory, but at most for the five minutes. The same is true of text the owner merely stops asking about.
+
+*Why the count travels twice.* The signal drops what is kept. The count in each request, taken before the app begins to read the library, covers the order of messages:
+
+- A request from before the last removal, queued or half read, runs whole and stores nothing when it ends.
+- A request with a higher count than the service knows drops everything first, so reuse never depends on the signal alone.
+
+*If the signal fails.* When the service is gone, so is its memory. When it is alive and does not confirm, the client logs a code, sends it again, and then unloads the models (`unload()`), which also drops everything. It is never ignored.
+
+Dropping releases the states and then clears MLX's buffer cache; releasing the reference alone would leave the buffers with MLX. It does not overwrite the freed memory. `unload()` as the normal way was rejected: the next question would wait for the whole model again.
 
 On-disk prompt caches were rejected for the same reason: private text in a new place, with its own deletion rules.
 

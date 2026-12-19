@@ -11,9 +11,9 @@ import Testing
     /// wherever the rules want one. Returns where it started and its steps. `during` runs after the first step.
     @discardableResult
     static func read(
-        _ prompt: [Int], _ reuse: Reuse, model: Int = 1, erasures: Int = 0, during: () -> Void = {}
+        _ prompt: [Int], _ reuse: Reuse, model: Int = 1, removals: Int = 0, during: () -> Void = {}
     ) -> (reused: Int, steps: [Int]) {
-        let run = reuse.start(prompt, model: model, erasures: erasures, step: 512)
+        let run = reuse.start(prompt, model: model, removals: removals, step: 512)
         let start = run.entry?.tokens.count ?? 0
         if let entry = run.entry {
             #expect(entry.state == Array(prompt.prefix(start)))
@@ -135,65 +135,65 @@ import Testing
         #expect(Self.read(Self.text(2_600, from: 9_000), reuse).reused == 2_599)
     }
 
-    @Test func erasedTextGoesAtOnce() {
+    @Test func removedTextGoesAtOnce() {
         let reuse = Reuse()
         Self.read(Self.text(1_200), reuse)
-        reuse.erased(1)
+        reuse.removed(1)
         #expect(reuse.isEmpty)
-        // Read before the erasure, sent or still queued: it runs whole and leaves nothing.
-        #expect(Self.read(Self.text(1_200), reuse, erasures: 0) == (0, [512, 512, 175]))
+        // Read before the removal, sent or still queued: it runs whole and leaves nothing.
+        #expect(Self.read(Self.text(1_200), reuse, removals: 0) == (0, [512, 512, 175]))
         #expect(reuse.isEmpty)
-        Self.read(Self.text(1_200), reuse, erasures: 1)
-        #expect(Self.read(Self.text(1_200), reuse, erasures: 1).reused == 1_199)
+        Self.read(Self.text(1_200), reuse, removals: 1)
+        #expect(Self.read(Self.text(1_200), reuse, removals: 1).reused == 1_199)
         // A late one neither uses nor replaces what newer prompts left.
-        #expect(Self.read(Self.text(1_300), reuse, erasures: 0).reused == 0)
+        #expect(Self.read(Self.text(1_300), reuse, removals: 0).reused == 0)
         #expect(reuse.last?.tokens.count == 1_199)
     }
 
-    @Test func textErasedWhileItIsReadIsNotKept() {
+    @Test func textRemovedWhileItIsReadIsNotKept() {
         let reuse = Reuse()
-        Self.read(Self.text(2_600), reuse, during: { reuse.erased(1) })
+        Self.read(Self.text(2_600), reuse, during: { reuse.removed(1) })
         #expect(reuse.isEmpty)
     }
 
-    /// The prompt itself says that something was erased, in case it arrives before the message or the message is lost.
-    @Test func aPromptFromAfterAnErasureDropsWhatCameBefore() {
+    /// The prompt itself says that something was removed, in case it arrives before the message or the message is lost.
+    @Test func aPromptFromAfterARemovalDropsWhatCameBefore() {
         let reuse = Reuse()
-        Self.read(Self.text(1_200), reuse, erasures: 1)
-        #expect(Self.read(Self.text(1_200), reuse, erasures: 2).reused == 0)
-        #expect(Self.read(Self.text(1_200), reuse, erasures: 1).reused == 0)
-        reuse.erased(1)
-        #expect(Self.read(Self.text(1_200), reuse, erasures: 1).reused == 0)
+        Self.read(Self.text(1_200), reuse, removals: 1)
+        #expect(Self.read(Self.text(1_200), reuse, removals: 2).reused == 0)
+        #expect(Self.read(Self.text(1_200), reuse, removals: 1).reused == 0)
+        reuse.removed(1)
+        #expect(Self.read(Self.text(1_200), reuse, removals: 1).reused == 0)
         #expect(reuse.isEmpty)
     }
 
-    /// Random chats on two models, with prompts of both running in turns, clears and erasures. Nothing kept is ever of
-    /// another model, from before an erasure or not the exact beginning of the prompt that uses it.
+    /// Random chats on two models, with prompts of both running in turns, clears and removals. Nothing kept is ever of
+    /// another model, from before a removal or not the exact beginning of the prompt that uses it.
     @Test func randomPromptsNeverStartFromTheWrongState() {
         struct State: Equatable {
             var tokens: [Int]
             var model: Int
-            var erasures: Int
+            var removals: Int
         }
         struct Reading {
             let prompt: [Int]
             let model: Int
-            let erasures: Int
+            let removals: Int
             let run: PromptReuse<State>.Run
             var position: Int
         }
         var random = SplitMix(state: 7)
         let reuse = PromptReuse<State>()
-        var erasures = 0
+        var removals = 0
         var readings: [Reading] = []
         var reused = 0
         for _ in 0..<20_000 {
             switch Int.random(in: 0..<100, using: &random) {
             case 0: reuse.clear()
             case 1:
-                erasures += 1
+                removals += 1
                 // Half of the messages are lost; the next prompt then tells.
-                if Bool.random(using: &random) { reuse.erased(erasures) }
+                if Bool.random(using: &random) { reuse.removed(removals) }
             case 2..<30 where readings.count < 3:
                 // The next step of an earlier reply, or a new question.
                 var prompt = Self.text(Int.random(in: 1...9, using: &random) * 40)
@@ -204,18 +204,18 @@ import Testing
                     prompt.append(Int.random(in: 0...1, using: &random))
                 }
                 let model = Int.random(in: 0...9, using: &random) == 0 ? 2 : 1
-                let read = max(0, erasures - (Int.random(in: 0...9, using: &random) == 0 ? 1 : 0))
-                let run = reuse.start(prompt, model: model, erasures: read, step: 64)
+                let read = max(0, removals - (Int.random(in: 0...9, using: &random) == 0 ? 1 : 0))
+                let run = reuse.start(prompt, model: model, removals: read, step: 64)
                 if let entry = run.entry {
                     reused += 1
                     #expect(
                         entry.state
                             == State(
-                                tokens: Array(prompt.prefix(entry.tokens.count)), model: model, erasures: read))
+                                tokens: Array(prompt.prefix(entry.tokens.count)), model: model, removals: read))
                 }
                 readings.append(
                     Reading(
-                        prompt: prompt, model: model, erasures: read, run: run,
+                        prompt: prompt, model: model, removals: read, run: run,
                         position: run.entry?.tokens.count ?? 0))
             default:
                 guard let index = readings.indices.randomElement(using: &random) else { continue }
@@ -231,7 +231,7 @@ import Testing
                     reuse.keep(
                         State(
                             tokens: Array(reading.prompt.prefix(reading.position)), model: reading.model,
-                            erasures: reading.erasures),
+                            removals: reading.removals),
                         of: reading.run, at: reading.position)
                 }
             }

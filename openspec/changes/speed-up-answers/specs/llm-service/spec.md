@@ -22,7 +22,7 @@ For Ask requests, the service SHALL start prefill after the longest kept prefix 
 - **THEN** that prefix is not used
 
 ### Requirement: Kept prompt state is short-lived and in memory only
-Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the last Ask reply, at a memory warning, before another language model loads, and with its model. It SHALL be dropped as soon as the owner erases text, and a prompt that was read from the library before an erasure SHALL neither use nor leave any. A draft SHALL not extend the five minutes. Halo SHALL never write it to disk or log it.
+Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the last Ask reply, at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes. Halo SHALL never write it to disk or log it.
 
 #### Scenario: Idle
 - **WHEN** five minutes pass after an Ask reply
@@ -36,13 +36,20 @@ Kept state SHALL exist only in the service's memory. It SHALL be dropped five mi
 - **WHEN** macOS reports a memory warning
 - **THEN** the kept state is dropped, and a prompt that is being read puts nothing back
 
-#### Scenario: Forgotten text
-- **WHEN** Cameron erases a note that the last reply had read
-- **THEN** no kept state remains, also when a reply that had read the note is still being prepared
-
 #### Scenario: Another model
 - **WHEN** Ask switches to another model, or the same model is loaded again
 - **THEN** the kept state of the model before it is not used
+
+### Requirement: Removed text leaves the kept prompt state at once
+All kept state SHALL be dropped as soon as text that Ask may have read is deleted, trashed, redacted, forgotten or hidden. A prompt read from the library before that SHALL neither use nor leave any. The signal SHALL carry no text and no id. A signal that a running service does not confirm SHALL not be ignored.
+
+#### Scenario: Forgotten text
+- **WHEN** Cameron erases a note that the last reply had read, or moves it to Trash
+- **THEN** no kept state remains, also when a reply that had read the note is still being prepared
+
+#### Scenario: The service does not confirm
+- **WHEN** the service is running and does not confirm the signal
+- **THEN** the app sends it again, and then unloads the models
 
 ### Requirement: Kept prompt state gives way to other work
 Admission SHALL reserve memory for kept state. When a request, a language model or the search model does not fit, the kept state SHALL be dropped first, before anything waits, is evicted or is refused. It SHALL not influence which model is chosen.

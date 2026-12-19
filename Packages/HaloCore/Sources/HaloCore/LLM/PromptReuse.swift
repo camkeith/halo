@@ -4,7 +4,7 @@
 /// cannot be rewound, so it is kept while a prompt is read.
 ///
 /// The rules only: the engine owns one of these, for all its models, and holds it on its own actor. A state is used only
-/// by a prompt that starts with exactly its tokens, on the same loaded model, with nothing erased in between. Both hold
+/// by a prompt that starts with exactly its tokens, on the same loaded model, with nothing removed in between. Both hold
 /// the owner's text as numbers, so nothing here may be logged or written to disk.
 public final class PromptReuse<State> {
     public struct Entry {
@@ -35,18 +35,18 @@ public final class PromptReuse<State> {
     private(set) var common: Entry?
     /// Changes with every clear, so a prompt that was already being read puts nothing back.
     private var ticket = 0
-    private var erasures = 0
+    private var removals = 0
 
     public init() {}
 
     public var isEmpty: Bool { last == nil && common == nil }
 
-    /// `model` is the loaded model's number, new with each load. `erasures` is how many times the app had erased text
-    /// when it began to read the library for this prompt. The prompt's last token is always left to decode. A last
-    /// prompt this one does not repeat is dropped now, so its memory is free while this one runs.
-    public func start(_ prompt: [Int], model: Int, erasures: Int, step: Int) -> Run {
-        if erasures > self.erasures { erased(erasures) }
-        guard erasures == self.erasures else {
+    /// `model` is the loaded model's number, new with each load. `removals` is how many times the app had removed
+    /// text from what Ask may read when it began to read the library for this prompt. The prompt's last token is always
+    /// left to decode. A last prompt this one does not repeat is dropped now, so its memory is free while this one runs.
+    public func start(_ prompt: [Int], model: Int, removals: Int, step: Int) -> Run {
+        if removals > self.removals { removed(removals) }
+        guard removals == self.removals else {
             return Run(entry: nil, commonEnd: 0, prompt: prompt, model: model, ticket: nil)
         }
         func starts(_ entry: Entry) -> Bool {
@@ -79,9 +79,10 @@ public final class PromptReuse<State> {
         if position == run.prompt.count - 1 { last = entry }
     }
 
-    /// Text was erased for the `count`th time. Whatever was read before goes, and prompts made before it leave nothing.
-    public func erased(_ count: Int) {
-        erasures = max(erasures, count)
+    /// The app deleted, trashed or hid text for the `count`th time. Which text does not matter: whatever was read before
+    /// goes, and prompts made before it leave nothing.
+    public func removed(_ count: Int) {
+        removals = max(removals, count)
         clear()
     }
 
