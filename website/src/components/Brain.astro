@@ -6,6 +6,7 @@ import Plate from './Plate.astro';
 import Soon from './Soon.astro';
 import Graph from '../islands/Graph';
 import Ask from '../islands/Ask';
+import { askModel } from '../site';
 
 const early = { rootMargin: '100% 0px' };
 const later = [
@@ -22,7 +23,7 @@ const later = [
       <p>One question looks through your calls, notes and dictations. The answer is written by a model running on your Mac, and each number opens the exact words it came from.</p>
     </div>
     <Plate class="ask-plate lydite" caption="A question is answered in three sentences with three numbered citations: a call, a note and a dictation. Choosing a number opens that source at the cited passage.">
-      <Ask client:visible={early} />
+      <Ask client:visible={early} model={askModel} />
     </Plate>
 
     <div class="people-head">

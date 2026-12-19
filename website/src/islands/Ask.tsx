@@ -49,23 +49,22 @@ const SOURCES: Source[] = [
     lines: [{ text: 'Can you send Jon the deck on Friday?', cited: true }],
   },
 ];
-const TOKEN = 45; // ms between answer words
+const TOKEN = 35; // ms between answer words
 
 function build(t: Timeline) {
-  reveal(t, '.ask-question .w', 100, 70);
-  rise(t, '.evidence', 1100);
-  let at = 1500;
-  for (const i of [0, 1, 2]) {
+  // It starts with the question, the first claim and its source, and the rest is there in about a second.
+  let at = 150;
+  for (const i of [1, 2]) {
     at = reveal(t, `.claim-${i} .w`, at, TOKEN) + TOKEN;
     stamp(t, `.cite-${i}`, at);
     rise(t, `.card-${i}`, at);
     at += 60;
   }
-  rise(t, '.passage', at + 120);
-  stamp(t, '.hallmark', at + 280);
+  stamp(t, '.hallmark', at + 100);
 }
 
-export default function Ask() {
+/** `model` is the hallmark's: askModel in site.ts. */
+export default function Ask({ model }: { model: string }) {
   const [source, setSource] = useState(0);
   const demo = useDemo({ name: 'Ask', build, onStep: () => setSource(0) });
   const choose = (i: number) => demo.act(() => setSource(i));
@@ -122,7 +121,7 @@ export default function Ask() {
           })}
         </ul>
         <p className="hallmark-slot">
-          <Hallmark text="on this Mac · Qwen3.5-9B" />
+          <Hallmark text={`on this Mac · ${model}`} />
         </p>
       </div>
       <div className="passage">

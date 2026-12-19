@@ -124,6 +124,7 @@ export default function Dictation() {
     name: 'dictation',
     loop: true,
     steps: 3,
+    first: 2, // the sentence is said, and the key is about to go up
     build: (t, step) => STEPS[step - 1](t),
   });
 

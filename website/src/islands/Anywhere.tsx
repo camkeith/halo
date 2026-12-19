@@ -7,8 +7,8 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useDemo } from './lib/useDemo';
 import { Glyph, Hallmark } from './lib/marks';
-import { LAP, LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
-import { level, levelPoints } from './lib/meter';
+import { LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
+import { STEP_LEVEL, level, levelPoints } from './lib/meter';
 import { Split } from './lib/Split';
 import { fadeIn, reveal, stamp, type Point, type Timeline } from './lib/timeline';
 
@@ -49,7 +49,16 @@ const VIEWS: ReadonlyArray<readonly [View, string, ReactNode]> = [
 
 const SAID = 'Let’s move the launch to Tuesday and tell the team.';
 const END: Omit<State, 'view'> = { shape: 'hub', panel: true, bar: 'paused', landed: true, clock: '0:02' };
-const START: Omit<State, 'view'> = { shape: 'rest', panel: false, bar: 'away', landed: false, clock: '0:00' };
+/** Where each view starts playing: Halo is already listening, or Quick Ask is open over a written draft. */
+const START: Record<View, Omit<State, 'view'>> = {
+  notch: { shape: 'wings', panel: false, bar: 'away', landed: false, clock: '0:02' },
+  ask: { shape: 'rest', panel: true, bar: 'away', landed: true, clock: '0:00' },
+  bar: { shape: 'rest', panel: false, bar: 'listening', landed: false, clock: '0:02' },
+};
+/** The notch's dial is open under the written sentence; its shelf is still to come. */
+const DIALED: Partial<State> = { shape: 'dial' };
+const HEARD = 500; // ms it still listens
+const WRITE = 600; // ms the streak runs
 
 /** The dial's row at rest, with the app's names and places (DialCatalog). */
 const DIAL = [
@@ -74,18 +83,18 @@ const Icon = ({ name }: { name: string }) => (
   </svg>
 );
 
-/** One dictation on one mark: the level follows the voice, the streak runs while Halo writes, and the
- * hourglass turns over when the words land. Returns the moment they land. `again` is a second dictation,
- * from and until. */
-function dictate(t: Timeline, scope: string, from: number, until: number, rest: number, again?: [number, number]): number {
+/** One dictation on one mark, already being heard: the level follows the voice, the streak runs while Halo
+ * writes, and the hourglass turns over when the words land. Returns the moment they land. `again` is a
+ * second dictation, from and until. */
+function dictate(t: Timeline, scope: string, rest: number, again?: [number, number]): number {
   const { quick: q, fade, inOut } = t.m;
+  const until = HEARD;
   const write = until + 150; // Writing shows only after 150 ms, as in the app
-  const land = write + LAP;
+  const land = write + WRITE;
   const gone = land + q + TURN + rest;
   t.track(`${scope} .lv-level`, 'clipPath', [
-    [0, level(0)],
-    [from, level(0)],
-    ...levelPoints(from + q, until - from - q),
+    [0, level(STEP_LEVEL)],
+    ...levelPoints(q, until - q),
     [until + q, level(0.5)],
     [land, level(0.5)],
     [land + 1, level(0)],
@@ -96,7 +105,7 @@ function dictate(t: Timeline, scope: string, from: number, until: number, rest: 
   t.track(`${scope} .lv-level`, 'opacity', steps([write, 1], [write + fade, 0, 'linear'], [land, 0], [land + 1, 1], [gone, 1], [gone + fade, 0], ...(again ? ([[again[0], 0], [again[0] + q, 1]] as Point[]) : [])));
   t.track(`${scope} .lv-night`, 'opacity', steps([write, 0], [write + fade, 1, 'linear'], [land, 1], [land + q, 0]));
   t.track(`${scope} .lv-streak`, 'opacity', steps([write, 0], [write + q, 1], [land, 1], [land + q, 0]));
-  for (const p of STREAK_PATHS) t.track(`${scope} ${p.selector}`, 'strokeDashoffset', streakPoints(p.strand, p.part, write, LAP));
+  for (const p of STREAK_PATHS) t.track(`${scope} ${p.selector}`, 'strokeDashoffset', streakPoints(p.strand, p.part, write, WRITE));
   t.track(scope, 'transform', [
     [0, 'none'],
     [land + q, 'none'],
@@ -115,53 +124,53 @@ export default function Anywhere() {
   const view = useRef<View>('notch');
   const set = (next: Partial<State>) => setState((s) => ({ ...s, ...next }));
 
-  const build = (t: Timeline) => {
-    const clock = (from: number, seconds: number) => {
-      for (let s = 1; s <= seconds; s++) t.at(from + s * 700, () => set({ clock: `0:0${s}` }));
-    };
+  // Two steps for the notch: the dictation, then its shelf. Coming into view, the scene starts with the
+  // second, so it is never an empty desktop; Replay and Start dictation play both.
+  const build = (t: Timeline, step: number) => {
+    if (step === 2) {
+      if (view.current === 'notch') {
+        t.at(350, () => set({ shape: 'hub' }));
+        t.at(750, () => undefined);
+      }
+      return;
+    }
+    if (view.current !== 'ask') t.at(300, () => set({ clock: '0:03' }));
     if (view.current === 'notch') {
-      t.at(300, () => set({ shape: 'wings' }));
-      clock(400, 3);
-      const land = dictate(t, '.isl .live', 500, 2600, 500);
+      const land = dictate(t, '.isl .live', 400);
       t.at(land, () => set({ landed: true }));
-      t.at(land + 1100, () => set({ shape: 'dial' }));
-      t.at(land + 2300, () => set({ shape: 'hub' }));
-      t.at(land + 2700, () => undefined);
+      t.at(land + 900, () => set(DIALED));
+      t.at(land + 1300, () => undefined);
     } else if (view.current === 'ask') {
-      t.at(250, () => set({ panel: true }));
-      const asked = reveal(t, '.qa-question .w', 700, 80);
-      const done = reveal(t, '.qa-answer .w', asked + 900, 45);
-      t.track('.qa-question', 'opacity', fadeIn(600, t.m.quick));
+      const done = reveal(t, '.qa-answer .w', 500, 45);
       stamp(t, '.qa-answer .cite', done + 60);
       t.track('.qa-card', 'opacity', fadeIn(done + 160, t.m.land));
     } else {
-      t.at(250, () => set({ bar: 'listening' }));
-      clock(300, 3);
       // One dictation lands and the bar goes away; the next one is paused, which is the end frame.
-      const land = 2750 + LAP;
-      const next = land + 1700;
-      dictate(t, '.any-bar .live', 400, 2600, 300, [next, next + 2000]);
-      t.at(2750, () => set({ bar: 'writing' }));
+      const next = HEARD + 150 + WRITE + 1700;
+      const land = dictate(t, '.any-bar .live', 300, [next, next + 2000]);
+      t.at(HEARD + 150, () => set({ bar: 'writing' }));
       t.at(land, () => set({ landed: true }));
       t.at(land + 900, () => set({ bar: 'away' }));
       t.at(next, () => set({ bar: 'listening', clock: '0:00' }));
-      clock(next + 100, 2);
+      for (const s of [1, 2]) t.at(next + 100 + s * 700, () => set({ clock: `0:0${s}` }));
       t.at(next + 2000, () => set({ bar: 'paused' }));
     }
   };
   const demo = useDemo({
     name: 'in any app',
     build,
+    steps: 2,
+    first: 2,
     onStep: (k) => {
       setTip(-1);
       setCopied(-1);
-      set({ view: view.current, ...(k === 0 ? START : END) });
+      set({ view: view.current, ...(k === 0 ? START[view.current] : END), ...(k === 1 && view.current === 'notch' ? DIALED : null) });
     },
   });
 
   const show = (to: View) => {
     view.current = to;
-    demo.act(() => set({ view: to, ...START, landed: to === 'ask', panel: to === 'ask' }));
+    demo.act(() => set({ view: to, ...START[to] }));
     demo.playStep(1);
     if (!demo.motion()) set({ view: to, ...END });
   };
@@ -216,7 +225,7 @@ export default function Anywhere() {
       ref={demo.scope}
       className="demo any-demo"
       data-demo="anywhere"
-      data-step="1"
+      data-step="2"
       data-view={state.view}
       data-shape={state.view === 'notch' ? state.shape : 'rest'}
       data-panel={state.view === 'ask' && state.panel ? 'open' : 'closed'}

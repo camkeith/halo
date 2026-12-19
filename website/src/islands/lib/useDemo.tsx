@@ -18,6 +18,9 @@ export interface DemoConfig {
   steps?: number;
   /** Sets React state to the start frame of `step` (0 is the start of the demo). */
   onStep?: (step: number) => void;
+  /** The step it starts from when it comes into view (default 1), for a first step whose start frame says
+   * little. Replay and the loop start from step 1. */
+  first?: number;
   /** When true, replay from step 1 after a natural finish while still in view. Skip parks on the end frame until Replay. */
   loop?: boolean;
 }
@@ -65,11 +68,13 @@ export function useDemo(cfg: DemoConfig): Demo {
     const root = scope.current;
     if (!root || !hydrated) return;
     const steps = cfgRef.current.steps ?? 1;
+    const first = cfgRef.current.first ?? 1;
     const plate = plateOf(root);
     let phase: 'end' | 'armed' | 'playing' = 'end';
     let tl: Timeline | null = null;
     let gen = 0;
     let armed = false;
+    let gone = false;
     /** Skip finishes without looping; Replay clears this and starts again. */
     let holdEnd = false;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -149,7 +154,7 @@ export function useDemo(cfg: DemoConfig): Demo {
       (entries) => {
         for (const e of entries) {
           if (phase === 'armed' && meetsThreshold(plate)) void run(Number(root.dataset.step) + 1);
-          else if (!e.isIntersecting && phase === 'playing') arm(1);
+          else if (!e.isIntersecting && phase === 'playing') arm(first);
         }
       },
       { threshold: [0, 0.1, 0.2, 0.3, 0.4] },
@@ -191,12 +196,17 @@ export function useDemo(cfg: DemoConfig): Demo {
       motion: () => armed && !mq.matches,
     };
 
-    try {
-      if (!mq.matches && !meetsThreshold(plate)) arm(1);
-    } catch {
-      finish();
-    }
-    io.observe(plate);
+    // Arming renders the start frame at once (flushSync), which React does not allow inside an effect. A
+    // microtask runs when the effect is over and still before the next paint, so no other frame shows.
+    queueMicrotask(() => {
+      if (gone) return;
+      try {
+        if (!mq.matches && !meetsThreshold(plate)) arm(first);
+      } catch {
+        finish();
+      }
+      io.observe(plate);
+    });
     // Paper shows the end frame: a demonstration that has not played yet is blank until it does.
     const onPrint = () => {
       if (phase !== 'end' || root.dataset.step !== String(steps)) finish();
@@ -205,6 +215,7 @@ export function useDemo(cfg: DemoConfig): Demo {
     window.addEventListener('beforeprint', onPrint);
     mq.addEventListener('change', onMotion);
     return () => {
+      gone = true;
       io.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('beforeprint', onPrint);

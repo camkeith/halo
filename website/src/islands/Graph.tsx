@@ -10,6 +10,7 @@ import type { Timeline } from './lib/timeline';
 type Kind = 'person' | 'company' | 'note' | 'meeting';
 const DATES = ['Sep 14', 'Sep 28', 'Oct 19', 'Nov 16', 'Dec 4', 'Dec 7'];
 const LAST = DATES.length - 1;
+const FIRST = 2; // where it starts playing: six items, and Jon with a place of work, a call and a past one
 const MONTHS = ['December', 'November', 'October', 'September'];
 const BAND = 122; // one month's height; site.css moves a node by the same amount
 
@@ -77,14 +78,14 @@ export default function Graph() {
   const [at, setAt] = useState(LAST);
   const [chosen, setChosen] = useState('jon');
   const build = (t: Timeline) => {
-    for (let k = 1; k <= LAST; k++) t.at(700 + (k - 1) * 900, () => setAt(k));
-    t.at(700 + LAST * 900, () => undefined);
+    for (let k = FIRST + 1; k <= LAST; k++) t.at(250 + (k - FIRST - 1) * 400, () => setAt(k));
+    t.at(250 + (LAST - FIRST) * 400, () => undefined);
   };
   const demo = useDemo({
     name: 'graph',
     build,
     onStep: (k) => {
-      setAt(k === 0 ? 0 : LAST);
+      setAt(k === 0 ? FIRST : LAST);
       setChosen('jon');
     },
   });
