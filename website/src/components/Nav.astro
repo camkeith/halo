@@ -1,7 +1,8 @@
 ---
 // The shared nav (add-website D4, D31; redesign-website D3): the outlined lockup home link, the
 // features page's sections, and the page's one action. Over the features page it is Lydite in both
-// schemes, so it belongs to the stage below it.
+// schemes, so it belongs to the stage below it. Under 1024 px the sections are in a menu, which needs
+// the page's script to close after a choice, so it is not offered without one.
 import Link from './Link.astro';
 import Download from './Download.astro';
 
@@ -10,6 +11,14 @@ interface Props {
 }
 
 const { stage = false } = Astro.props;
+// In page order, five at most (D3).
+const sections = [
+  ['#anywhere', 'In any app'],
+  ['#privacy', 'Privacy'],
+  ['#app', 'The app'],
+  ['#brain', 'Second brain'],
+  ['#questions', 'Questions'],
+];
 ---
 <header class:list={['site-nav', stage && 'lydite']}>
   <div class="frame nav-row">
@@ -25,13 +34,17 @@ const { stage = false } = Astro.props;
     </Link>
     {stage && (
       <nav class="nav-links" aria-label="On this page">
-        <Link href="#dictation">How it works</Link>
-        <Link href="#leaves">Privacy</Link>
-        <Link href="#library">Library</Link>
-        <Link href="#benchmarks">Benchmarks</Link>
-        <Link href="#questions">Questions</Link>
+        {sections.map(([href, name]) => <Link href={href}>{name}</Link>)}
       </nav>
     )}
     <Download />
+    {stage && (
+      <details class="menu">
+        <summary><span class="vh">Menu</span><i aria-hidden="true"></i></summary>
+        <nav aria-label="On this page">
+          {sections.map(([href, name]) => <Link href={href}>{name}</Link>)}
+        </nav>
+      </details>
+    )}
   </div>
 </header>
