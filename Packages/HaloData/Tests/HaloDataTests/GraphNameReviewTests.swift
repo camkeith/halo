@@ -57,7 +57,8 @@ struct GraphWordIndexer: GraphNoteMentionIndexing, GraphMeetingMentionIndexing {
     }
 }
 
-/// Holds one reading step until it is released, or for three seconds.
+/// Holds one reading step until it is released. The limit only ends a run that could never be released, because the
+/// step keeps the store from whoever would release it.
 private final class SlowIndexer: GraphNoteMentionIndexing, GraphMeetingMentionIndexing {
     enum Step { case matches, names }
     let step: Step
@@ -83,7 +84,7 @@ private final class SlowIndexer: GraphNoteMentionIndexing, GraphMeetingMentionIn
     private func hold<T>(_ current: Step) -> [T] {
         guard current == step else { return [] }
         started.withLock { $0 = true }
-        let end = ContinuousClock.now + .seconds(3)
+        let end = ContinuousClock.now + waitLimit(.seconds(30))
         while !release.withLock({ $0 }), ContinuousClock.now < end { usleep(1_000) }
         finished.withLock { $0 = true }
         return []
@@ -421,7 +422,8 @@ struct GraphNameFixture {
         #expect(try await f.store.undoChangeSet(id: dismissal, at: f.start).state == .tombstone)
     }
 
-    /// Reading a long note takes seconds. A dictation's first save must not wait for it.
+    /// Reading a long note takes seconds. A dictation's first save must not wait for it: the reading here ends only
+    /// after the save is done, so the order is what is checked, however slow the Mac is.
     @Test(arguments: [false, true]) func aDictationSavesWhileNamesAreBeingRead(inMeeting: Bool) async throws {
         let f = try await GraphNameFixture()
         defer { f.files.remove() }
@@ -455,9 +457,11 @@ struct GraphNameFixture {
             try await store.beginDictationJournal(
                 id: id, createdAt: f.start, language: "en", mode: nil, appName: nil, bundleID: nil, expiresAt: nil,
                 audioExpiresAt: nil)
-            #expect(!slow.finished.withLock { $0 }, "the first save waited for the \(step) step")
+            let waited = slow.finished.withLock { $0 }
             slow.release.withLock { $0 = true }
             try await reading.value
+            try #require(!waited, "the first save waited for the \(step) step")
+            #expect(slow.finished.withLock { $0 })
             try await store.discardDictation(id: id)
         }
     }
