@@ -57,6 +57,21 @@ The tokenizer reads a model's marks (`<|im_end|>`, `<|im_start|>`, `<tool_call>`
 - The filter stops forged turns, not orders in plain words. Qwen3.6 obeyed one as a tool result, and every model obeyed one inside the owner's message, where Ask and the summaries put notes and transcripts. Their real prompts were not tested. The taint gate (add-agent-tools) limits what a tool call can do; nothing yet protects the text of an answer or a summary.
 - Rejected: splitting the rendered prompt and encoding each message without marks. It needs each template's layout, and it changes tokens at the seams.
 
+### D7. A text-only build plans for the service's own memory
+
+Every other build carries a vision tower of 0.67 to 0.91 GB that Halo never loads. Admission counts file bytes, so the tower covered what the service needs beyond MLX's own peak. The 4-bit Qwen4 build is text only. Its footprint was 1.3 to 1.7 GB above the prediction, more than the 1 GiB margin.
+
+A build with lookup tables and no vision tower now counts 0.9 GB more, the size of that tower. Only the 4-bit Qwen4 build fits that description.
+
+| GB | Predicted at load, before and now | Free memory needed, before and now | Largest footprint above the prediction, before and now |
+|---|---|---|---|
+| Qwen4, 4-bit | 20.58, 21.48 | 21.65, 22.55 | 1.70, 0.80 |
+| Qwen4, 3-bit | 18.15, 18.15 | 19.22, 19.22 | 0.36, 0.36 |
+
+The margin is 1.07 GB, so it covers both. The 3-bit build has the tower and needs no correction. On a 32 GB Mac it leaves 15.1 GB for macOS and every other program. Whether that holds with normal programs open was not measured: no 32 GB Mac was available. If it does not, Ask says how much memory is missing and the 9B (about 7.9 GB) can be chosen.
+
+- Rejected: a larger margin or runtime constant for all models, which would raise what 8 and 16 GB Macs need for the 4B without a measured reason.
+
 ## Measurements
 
 All runs on one M4 Max with 48 GB on AC power, 2026-12-18, optimized Debug builds. They say nothing about a base 16 GB or 24 GB Mac. Other programs compiled during every run (load average 20 to 190, 10 to 13 GB of swap in use), so ranges are wide and only paired differences count.
@@ -118,7 +133,7 @@ Two runs of the old engine differ as much (lowest cosine 0.99959), and storing a
 | Summary of a 75 minute meeting: footprint / MLX peak | 21.75 / 20.23 | 17.94 / 16.92 | 21.36 / 19.85 |
 | The same Ask while the search model indexes: footprint / MLX peak | 22.93 / 21.45 | 19.16 / 18.25 | 22.43 / 21.06 |
 
-The formula holds for the MLX peak: the 4-bit build is at most 0.1 GB above it alone and 0.2 GB beside the search model. The footprint of the 4-bit build passes the prediction by 1.3 to 1.7 GB, more than admission's 1 GiB margin; Qwen3.6 stays within it. So a load that only just passes admission on a 48 GB Mac can push other programs into compression. The formula was not changed.
+The formula holds for the MLX peak: the 4-bit build is at most 0.1 GB above it alone and 0.2 GB beside the search model. The footprint of the 4-bit build passes the prediction by 1.3 to 1.7 GB, more than admission's 1 GiB margin; Qwen3.6 stays within it. D7 corrects this; the table shows the predictions before it.
 
 ## Risks
 
