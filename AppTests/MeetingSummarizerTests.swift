@@ -225,6 +225,29 @@ import Testing
         #expect(try await rig.temporary.store.meetingSummary(meetingID: id)?.template == "standup")
     }
 
+    /// The request for missing line numbers is part of the same part: the progress stays, a lost service is asked again,
+    /// and Cancel stores nothing.
+    @Test func theRequestForLineNumbersIsLikeTheOthers() async throws {
+        let bare = #"{"kind":"topic","heading":"Marketing","text":"Marketing waits for the numbers."}"#
+        let full = #"{"kind":"topic","heading":"Marketing","text":"Marketing waits for the numbers.","refs":[3]}"#
+        let first = #"{"kind":"overview","text":"The launch moves to March.","refs":[1]}"# + "\n" + bare
+        let rig = try await Rig([.reply(first), .cancelled, .reply(full), .reply(first), .hang(.writing)])
+        let store = rig.temporary.store
+        let id = try await rig.meeting()
+        rig.summarizer.summarize(id, template: .standup)
+        await rig.summarizer.settle()
+        #expect(try await store.meetingSummary(meetingID: id)?.lines.map(\.kind) == [.overview, .topic])
+        #expect(rig.service.requests.count == 3 && rig.summarizer.failures.isEmpty)
+
+        rig.summarizer.summarize(id, template: .general)
+        while rig.service.requests.count < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(rig.summarizer.activities[id] == .writing(part: 1, parts: 1))
+        rig.summarizer.cancel(id)
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.activities.isEmpty && rig.summarizer.failures.isEmpty)
+        #expect(try await store.meetingSummary(meetingID: id)?.template == "standup")
+    }
+
     @Test func anEditedSummaryIsNotReplacedByItself() async throws {
         let rig = try await Rig([.reply(Self.reply), .reply(Self.reply)])
         let id = try await rig.meeting()
