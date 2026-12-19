@@ -248,6 +248,22 @@ import Testing
         #expect(try await store.meetingSummary(meetingID: id)?.template == "standup")
     }
 
+    /// Critical memory pressure ends a load and the service with it. That is a lost service, not a failed summary.
+    @Test func aLoadThatTheServiceCancelledIsTriedAgain() async throws {
+        let lost = SwitchOutcome.refused(.cancelled)
+        let rig = try await Rig([.reply(Self.reply)], outcomes: [lost, lost])
+        let id = try await rig.meeting()
+        rig.summarizer.summarize(id, template: .general)
+        await rig.summarizer.settle()
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil && rig.summarizer.failures.isEmpty)
+        // Not for ever.
+        let gone = try await Rig([.reply(Self.reply)], outcomes: [lost, lost, lost])
+        let other = try await gone.meeting()
+        gone.summarizer.summarize(other, template: .general)
+        await gone.summarizer.settle()
+        #expect(gone.summarizer.failures[other] == .modelFailed && gone.service.activations.count == 3)
+    }
+
     @Test func anEditedSummaryIsNotReplacedByItself() async throws {
         let rig = try await Rig([.reply(Self.reply), .reply(Self.reply)])
         let id = try await rig.meeting()
