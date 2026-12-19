@@ -501,6 +501,51 @@ import Testing
         #expect(try await write(talk, line("topic", text, [1, 3, 4])).isEmpty != isKept)
     }
 
+    /// An offer is a task once somebody says "please do". Until then it is an idea.
+    @Test(arguments: [
+        ("Yes, please do that.", true), ("Good to know.", false), ("How long would that take?", false),
+        ("No need, we have one.", false),
+    ]) func anOfferNeedsAGoAhead(answer: String, isKept: Bool) async throws {
+        let talk: Talk = [(.others, "I could also put a callback form on the website."), (.me, answer)]
+        let kept = try await write(talk, action("Put a callback form on the website", [1]))
+        #expect(kept.isEmpty != isKept)
+    }
+
+    /// "Them" was named a few turns back: the task stays, and nobody is guessed as its owner.
+    @Test func aPronounMayPointFurtherBack() async throws {
+        let talk: Talk = [
+            (.me, "Is there another supplier?"), (.others, "There's one in Oakland. I haven't called them."),
+            (.others, "I'm with patients until six. Victor, can you?"), (.others, "Right."),
+            (.me, "I'll call them this afternoon."),
+        ]
+        let kept = try await write(talk, action("Call the Oakland supplier", owner: "Victor", [5]))
+        #expect(kept.count == 1 && kept.first?.owner == nil)
+        #expect(try await write(talk, action("Call the insurance company", owner: "Victor", [5])).isEmpty)
+    }
+
+    /// "Let's keep it as it is" settles something and gives nobody any work.
+    @Test func aPlanNobodyTakesIsNoTask() async throws {
+        #expect(
+            try await write([(.me, "Let's hold the sailor in reserve.")], action("Hold the sailor in reserve", [1]))
+                .isEmpty)
+        #expect(
+            try await write(
+                [(.me, "Let's print the signs."), (.others, "On it.")], action("Print the signs", [1])
+            ).count == 1)
+    }
+
+    /// Promised work is not finished work.
+    @Test(arguments: [
+        ("The license is renewed.", false), ("The license will be renewed.", true),
+        ("The data is exported nightly.", true), ("The studio is booked.", true),
+    ]) func promisedWorkIsNotFinished(text: String, isKept: Bool) async throws {
+        let talk: Talk = [
+            (.others, "I'll renew the license tomorrow."), (.me, "We export the data nightly."),
+            (.others, "I booked the studio."),
+        ]
+        #expect(try await write(talk, line("topic", text, [1, 2, 3])).isEmpty != isKept)
+    }
+
     // MARK: Due
 
     @Test func aDueDateBelongsToTheTask() async throws {

@@ -23,6 +23,8 @@ struct MeetingTalk: Equatable, Sendable {
         case need
         /// "Let's book it", "we'll book it."
         case plan
+        /// "I could book it": work only once somebody says "please do".
+        case offer
     }
 
     struct Act: Equatable, Sendable {
@@ -129,6 +131,7 @@ struct MeetingTalk: Equatable, Sendable {
         switch first {
         case "i'll": return promise(1)
         case "i" where ["will", "can", "shall"].contains(second): return promise(2)
+        case "i" where second == "could": return (.offer, 2)
         case "i'm" where second == "gonna": return promise(2)
         case "i'm" where second == "going" && third == "to": return promise(3)
         // "I'm sending it tonight."

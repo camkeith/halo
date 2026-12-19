@@ -131,12 +131,14 @@ enum MeetingSummaryWords {
     static func root(_ word: String) -> String {
         for suffix in ["ations", "ation", "ings", "ing", "ies", "ied", "ers", "ed", "es", "er", "s", "e", "y"]
         where word.hasSuffix(suffix) && word.count - suffix.count >= 3 {
-            let root = String(word.dropLast(suffix.count))
-            // "planning" and "plan" meet at "plan".
-            if root.count > 3, let last = root.last, root.dropLast().last == last { return String(root.dropLast()) }
-            return root
+            return undoubled(String(word.dropLast(suffix.count)))
         }
-        return word
+        return undoubled(word)
+    }
+
+    /// "planning" and "plan" meet at "plan", "called" and "call" at "cal".
+    private static func undoubled(_ word: String) -> String {
+        word.count > 3 && word.last == word.dropLast().last ? String(word.dropLast()) : word
     }
 
     static func digits(_ text: String) -> Set<String> {

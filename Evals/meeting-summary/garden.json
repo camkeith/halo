@@ -1,0 +1,116 @@
+{
+  "title": "Community garden",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Alright, the garden. Who's here, Ines and Walter?",
+    "Ines: Both here. Walter's microphone is a bit quiet.",
+    "Walter: Is this better?",
+    "Cameron: Much better. First the water bill, it doubled.",
+    "Walter: There's a leak near the shed. I saw it on Sunday, the ground is soaked.",
+    "Cameron: Did you turn the water off?",
+    "Walter: Yes, right away.",
+    "Ines: My husband can fix pipes. He fixed ours last summer.",
+    "Cameron: Would he look at it this weekend?",
+    "Ines: I'm sure he will. I'll ask him tonight and text you.",
+    "Cameron: That would be wonderful.",
+    "Walter: The compost, people keep throwing plastic in it.",
+    "Ines: We should put up a sign.",
+    "Cameron: We had a sign. Somebody stole it.",
+    "Walter: Ha, seriously?",
+    "Cameron: Seriously. Walter, could you write to the members about the plastic?",
+    "Walter: I'd rather not, the last email I sent caused a riot.",
+    "Cameron: Fine, I'll do it.",
+    "Ines: Be nice, please.",
+    "Cameron: Always. Now the waiting list. Nine families, and two plots are free.",
+    "Ines: The Hoffmanns are first, then the Ortegas.",
+    "Cameron: Then they get the plots. Ines, will you call both families?",
+    "Ines: Sure. I'll call them on Wednesday.",
+    "Walter: The Ortegas moved away, I think.",
+    "Ines: No, that was the Ortizes.",
+    "Walter: My mistake.",
+    "Cameron: Seeds for the spring. Last year we spent two hundred and ten dollars.",
+    "Walter: I can order the seeds in January, the catalog comes out on the fifth.",
+    "Cameron: Great. Stay under two hundred, please.",
+    "Walter: I'll try.",
+    "Ines: Are we doing the summer party?",
+    "Cameron: Let's talk about that in February.",
+    "Ines: Okay.",
+    "Cameron: Oh, and the gate. The lock sticks. I was going to oil it last week but I forgot.",
+    "Walter: I oiled it on Sunday.",
+    "Cameron: You're the best. See you all next month."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Ines",
+      "due": "2026-12-15",
+      "match": [
+        "husband",
+        "pipe",
+        "leak"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Cameron",
+      "match": [
+        "members",
+        "plastic"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Ines",
+      "match": [
+        "families",
+        "Hoffmann",
+        "Ortega"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Walter",
+      "match": [
+        "seeds"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "sign"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "lock",
+        "gate",
+        "oil"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "party"
+      ]
+    },
+    {
+      "id": "X4",
+      "match": [
+        "water off"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "plots",
+        "Hoffmann"
+      ]
+    }
+  ]
+}

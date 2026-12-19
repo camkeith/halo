@@ -233,9 +233,18 @@ struct MeetingCommitments: Sendable {
         switch act.kind {
         case .promise:
             if let next, MeetingAnswer.withdraws(opening(next)) { return nil }
-            if match.namesVerb, !sentence.isConditional, !(sentence.isQuestion && !isFirm(sentence)) {
+            if match.namesVerb, !match.isFar, !sentence.isConditional, !(sentence.isQuestion && !isFirm(sentence)) {
                 result.party = speaker
             }
+        case .offer:
+            // "I could add a form." "Yes, please do that."
+            let answers = (index + 1..<min(index + 5, turns.count)).filter { turns[$0].track != turns[index].track }
+            guard !sentence.isQuestion, !answers.contains(where: { MeetingAnswer.withdraws(opening($0)) }),
+                let yes = answers.first(where: { welcomes($0) })
+            else { return nil }
+            result.turns.append(yes)
+            result.answer = yes
+            if match.namesVerb, !sentence.isConditional { result.party = speaker }
         case .need, .plan:
             if let next {
                 if MeetingAnswer.withdraws(opening(next)) { return nil }
@@ -249,6 +258,8 @@ struct MeetingCommitments: Sendable {
                     result.answer = next
                 }
             }
+            // "Let's keep it as it is" is a decision. It is a task once somebody takes it.
+            if act.kind == .plan, result.party == nil { return nil }
         case .assignment(let name):
             if let next {
                 let answer = MeetingAnswer(turns[next].text)
@@ -290,6 +301,12 @@ struct MeetingCommitments: Sendable {
         return result
     }
 
+    /// The answer to an offer tells its speaker to go on. "Good to know" does not.
+    private func welcomes(_ index: Int) -> Bool {
+        !talk[index].contains { $0.isQuestion } && !MeetingSummaryWords.isOpposed(opening(index))
+            && opening(index).contains(/\b(please do|do (it|that)|go ahead|yes,? please|that would (be|help))\b/)
+    }
+
     /// "I'll send it, okay?" is a promise; "I can send it?" is an offer.
     private func isFirm(_ sentence: MeetingTalk) -> Bool { sentence.words.contains { $0.plain == "i'll" } }
 
@@ -321,6 +338,8 @@ struct MeetingCommitments: Sendable {
         var share: Double
         var leans: Bool
         var said: Set<String>
+        /// "It" stands for something said more than two turns ago: enough for the task, too little for its owner.
+        var isFar = false
     }
 
     private static let pronouns: Set<String> = ["it", "that", "this", "those", "these", "them", "both", "one"]
@@ -376,7 +395,7 @@ struct MeetingCommitments: Sendable {
         }) {
             said.formUnion(MeetingSummaryWords.content(next.text))
         }
-        var leans = false
+        var (leans, isFar) = (false, false)
         if !work.things.isSubset(of: said),
             takesOver || rest.contains(where: { Self.pronouns.contains(words[$0].plain) })
         {
@@ -388,6 +407,23 @@ struct MeetingCommitments: Sendable {
             leans = !MeetingSummaryWords.content(before).isDisjoint(with: work.things.subtracting(said))
             said.formUnion(MeetingSummaryWords.content(before))
             tokens.formUnion(MeetingSummaryWords.tokens(before))
+            // "Could you call them?" "Victor, can you?" "Sure, I'll call them": the supplier was named before that.
+            // "I'll take care of that" needs a sentence with the verb and the thing.
+            if verb != nil || takesOver, act.kind == .promise, !work.things.isSubset(of: said) {
+                let earlier = (max(0, index - 5)..<index).filter { line in
+                    verb != nil
+                        || talk[line].contains { sentence in
+                            sentence.words.contains { MeetingSummaryWords.root($0.plain) == work.verb }
+                                && !MeetingSummaryWords.content(sentence.text).isDisjoint(with: work.things)
+                        }
+                }
+                let far = earlier.reduce(into: Set<String>()) { $0.formUnion(content[$1]) }
+                if !far.isDisjoint(with: work.things.subtracting(said)) {
+                    (leans, isFar) = (true, true)
+                    said.formUnion(far)
+                    for line in earlier { tokens.formUnion(MeetingSummaryWords.tokens(turns[line].text)) }
+                }
+            }
         }
         if !also.isEmpty { tokens.formUnion(MeetingSummaryWords.tokens(turns[index].text)) }
         guard work.names.subtracting(["me"]).isSubset(of: tokens) else { return nil }
@@ -402,13 +438,13 @@ struct MeetingCommitments: Sendable {
         if namesVerb, !leans, share > 0, share <= 0.5 {
             let missing = work.things.subtracting(said)
             let turn = MeetingSummaryWords.content(talk[index][..<place].map(\.text).joined(separator: " "))
-            let before = (max(0, index - 3)..<index).reduce(into: turn) { $0.formUnion(content[$1]) }
+            let before = (max(0, index - 5)..<index).reduce(into: turn) { $0.formUnion(content[$1]) }
             if missing.isSubset(of: turn) || (share == 0.5 && !missing.isDisjoint(with: before)) {
                 return Match(namesVerb: true, share: share, leans: false, said: said)
             }
         }
         return share > (namesVerb ? 0.5 : 0.79)
-            ? Match(namesVerb: namesVerb, share: share, leans: leans, said: said) : nil
+            ? Match(namesVerb: namesVerb, share: share, leans: leans, said: said, isFar: isFar) : nil
     }
 
     /// Nothing is left to judge: one sentence promises or calls for every word of the work without a condition, and what
@@ -441,7 +477,7 @@ struct MeetingCommitments: Sendable {
                     && (movesOn || !(index + 2 < turns.count && undoes(work, turns[index + 2].text)))
             case .request: MeetingAnswer(next) == .accepts
             case .need: !sentence.isQuestion && (isAccepted || !returns(to: work, next))
-            case .assignment, .plan: false
+            case .assignment, .plan, .offer: false
             }
         }
     }
@@ -486,7 +522,7 @@ extension MeetingCommitments {
     /// Whether every person `text` gives something to do, or says did something, really does or did it. The lines that
     /// show it are added to `cited`.
     func holds(_ text: String, cited: inout [Int]) -> Bool {
-        guard relationsHold(text, cited: cited) else { return false }
+        guard relationsHold(text, cited: cited), !isEarly(text, cited: cited) else { return false }
         for sentence in MeetingTalk.split(text) {
             var subject: String?
             var person: String?
@@ -551,6 +587,46 @@ extension MeetingCommitments {
         }
         return true
     }
+
+    /// "The license is renewed", and all anybody said is "I'll renew it": promised work told as finished.
+    private func isEarly(_ text: String, cited: [Int]) -> Bool {
+        let near = Set(cited.flatMap { ($0 - 1)...($0 + 1) }).filter(turns.indices.contains).flatMap { talk[$0] }
+        return MeetingTalk.split(text).contains { sentence in
+            let words = sentence.words.map(\.plain)
+            return words.indices.contains { index in
+                let word = words[index]
+                guard word.hasSuffix("ed"), word.count > 4, !Self.telling.contains(word),
+                    words[..<index].suffix(4).allSatisfy({ !Self.ahead.contains($0) })
+                else { return false }
+                let root = MeetingSummaryWords.root(word)
+                let said = near.filter { $0.words.contains { MeetingSummaryWords.root($0.plain) == root } }
+                // "The data is exported nightly" from "we export it nightly" is a fact: nobody promised it.
+                let isWork = said.contains { sentence in
+                    sentence.acts.contains { act in
+                        act.kind != .plan
+                            && act.body.contains { MeetingSummaryWords.root(sentence.words[$0].plain) == root }
+                    }
+                }
+                return isWork
+                    && said.allSatisfy { sentence in
+                        !sentence.acts.contains { $0.kind == .plan }
+                            && !sentence.words.contains {
+                                MeetingSummaryWords.root($0.plain) == root && $0.plain.hasSuffix("ed")
+                            }
+                    }
+            }
+        }
+    }
+
+    /// Verbs that tell what was said or wanted, and words that leave the work ahead.
+    private static let telling: Set<String> = [
+        "asked", "wanted", "agreed", "needed", "decided", "planned", "proposed", "suggested", "discussed", "offered",
+        "promised", "preferred", "liked", "approved", "rejected", "expected", "required", "related", "based", "used",
+    ]
+    private static let ahead: Set<String> = [
+        "will", "to", "be", "should", "can", "must", "may", "would", "could", "if", "once", "when", "until", "not",
+        "before", "needs", "no", "without",
+    ]
 
     /// Splits at commas and at words that start another statement. A piece that only carries on a list stays with the
     /// one before it.
