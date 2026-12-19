@@ -257,3 +257,62 @@ import Testing
         }
     }
 }
+
+extension GraphErasureTests {
+    /// Search by meaning reads notes, meetings and dictations only. What the owner writes about people is never in it,
+    /// so a name that Separate or Forget takes away has no passage or vector to leave behind.
+    @Test func aPersonsNamesAreNeverFoundByMeaning() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let store = f.store
+        let embedder = FakePassageEmbedder()
+        func found(_ text: String) async throws -> [String] {
+            try await indexEverything(store, embedder)
+            return try await store.semanticPassages(
+                near: embedder.vector(text),
+                query: RetrievalLexicalQuery(query: AskQuery(terms: []), notes: .all, meetings: true),
+                dictations: true, space: embedder.space, limit: 10
+            ).map(\.id)
+        }
+        // The note says the name; the record's other name and workplace are close in meaning to the questions.
+        let note = try await store.createNote(title: "Plan", body: "Quillfeather fixed the gutter.", at: f.start)
+        let jon = try await store.createGraphIdentity(
+            kind: .person, displayName: "Jon Quillfeather", at: f.start
+        ).identity
+        _ = try await store.confirmGraphAlias("Furnace", for: jon, at: f.start)
+        let company = try await store.createGraphIdentity(
+            kind: .company, displayName: "Liability Lawyer", at: f.start
+        ).identity
+        let since = GraphRelationshipBound(instant: f.start, zone: "UTC", precision: .instant)
+        _ = try await store.createWorksAt(person: jon, company: company, start: since, at: f.start)
+        try await f.index()
+        #expect(try await found("boiler").isEmpty)
+        #expect(try await found("contract").isEmpty)
+        #expect(try await found("shingles") == [note])
+
+        let cameron = try await store.createGraphIdentity(
+            kind: .person, displayName: "Cameron Park", at: f.start
+        ).identity
+        _ = try await store.mergeGraphIdentity(jon, into: cameron, at: f.start)
+        #expect(try await found("boiler").isEmpty)
+        #expect(try await found("contract").isEmpty)
+        _ = try await store.separateGraphIdentity(jon.id, from: cameron, at: f.start)
+        #expect(try await found("boiler").isEmpty)
+        #expect(try await found("contract").isEmpty)
+
+        let now = try #require(try await store.ownerGraphIdentity(id: jon.id))
+        try await store.forgetGraphIdentity(id: jon.id, expectedRevision: now.revision, at: f.start)
+        #expect(try await found("boiler").isEmpty)
+        #expect(try await f.leftover("Furnace") == nil)
+        // Forget leaves the owner's note as it is, so it is still found. Deleting the note takes the name with it.
+        #expect(try await found("shingles") == [note])
+        try await store.deleteNoteNow(id: note)
+        #expect(try await found("shingles").isEmpty)
+        #expect(try await f.leftover("Quillfeather") == nil)
+        #expect(!contains(Data("Quillfeather".utf8), in: try await decryptedPages(store)))
+        let vectors = try await store.withDatabase { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM semantic_passage")
+        }
+        #expect(vectors == 0)
+    }
+}

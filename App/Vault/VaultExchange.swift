@@ -103,12 +103,17 @@ nonisolated enum VaultExchange {
         try VaultJSONLWriter.writeManifest(for: tables, in: staging)
     }
 
-    static func historyPowerAndIdleReady() -> Bool {
+    static func historyPowerAndIdleReady() -> Bool { isOnACPower() && isIdle() }
+
+    static func isOnACPower() -> Bool {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-            let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue(),
-            (source as String) == kIOPMACPowerKey,
-            let anyInput = CGEventType(rawValue: UInt32.max)
+            let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()
         else { return false }
+        return (source as String) == kIOPMACPowerKey
+    }
+
+    static func isIdle() -> Bool {
+        guard let anyInput = CGEventType(rawValue: UInt32.max) else { return false }
         return CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput) >= 10
     }
 }

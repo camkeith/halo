@@ -85,6 +85,10 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
     public var appleLine: String
     public var speechRows: [Row]
     public var cleanupRows: [Row]
+    /// The model that finds text by meaning (add-context-retrieval D8). Never part of "Recommended for this Mac.".
+    public var searchRows: [Row]
+    /// How far the library's index is, once that model is ready.
+    public var searchLine: String
     /// Bytes the speech and cleanup models keep on this Mac, installed or staged.
     public var storedBytes: Int64
     public var freeBytes: Int64
@@ -100,6 +104,10 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
 
     public static let speechTitle = "Speech"
     public static let cleanupTitle = "Cleanup"
+    public static let searchTitle = "Search"
+    public static let searchRole = "Search by meaning"
+    public static let searchMissingLine =
+        "Finds notes, meetings and dictations that mean the same in other words. Without it, search matches words."
     public static let storageTitle = "Storage"
     /// The one cartouche wording for the whole pane (add-llm-service D12).
     public static let leavesMac = "Downloads leave this Mac: huggingface.co and its download network."
@@ -107,7 +115,8 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
 
     public init(
         macLine: String, speechChoice: SpeechChoice, speechLine: String, appleLine: String, speechRows: [Row],
-        cleanupRows: [Row], storedBytes: Int64, freeBytes: Int64, storageItems: [StorageItem],
+        cleanupRows: [Row], searchRows: [Row] = [], searchLine: String = "", storedBytes: Int64, freeBytes: Int64,
+        storageItems: [StorageItem],
         recommendationLine: String?, downloadTitle: String?, downloadEnabled: Bool, downloadNotice: String? = nil
     ) {
         self.macLine = macLine
@@ -116,6 +125,8 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         self.appleLine = appleLine
         self.speechRows = speechRows
         self.cleanupRows = cleanupRows
+        self.searchRows = searchRows
+        self.searchLine = searchLine
         self.storedBytes = storedBytes
         self.freeBytes = freeBytes
         self.storageItems = storageItems
@@ -139,7 +150,7 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
 
 /// The facts the Models pane is built from. The App fills them from the registry, the store and the speech status.
 public struct ModelsSettingsInput: Sendable, Equatable {
-    public enum Kind: Sendable, Equatable { case speech, cleanup }
+    public enum Kind: Sendable, Equatable { case speech, cleanup, search }
 
     public enum Phase: Sendable, Equatable {
         case missing
@@ -218,12 +229,14 @@ public struct ModelsSettingsInput: Sendable, Equatable {
     /// False when `hw.memsize` could not be read.
     public var memoryKnown: Bool
     public var modelDownloadsOffline: Bool
+    /// The library index's state, shown once the search model is ready.
+    public var searchIndex: SearchIndexStatus?
 
     public init(
         chip: String, memoryBytes: UInt64, freeBytes: Int64, choice: ModelsSettingsViewState.SpeechChoice,
         pinApplied: Bool, languageName: String, languageIsEnglish: Bool, routedName: String?,
         appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true, modelDownloadsOffline: Bool = false,
-        routedAroundName: String? = nil
+        routedAroundName: String? = nil, searchIndex: SearchIndexStatus? = nil
     ) {
         self.chip = chip
         self.memoryBytes = memoryBytes
@@ -238,6 +251,36 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         self.memoryKnown = memoryKnown
         self.modelDownloadsOffline = modelDownloadsOffline
         self.routedAroundName = routedAroundName
+        self.searchIndex = searchIndex
+    }
+}
+
+/// How much of the library search by meaning covers, and why it is not adding more now.
+public struct SearchIndexStatus: Sendable, Equatable {
+    public enum Pause: String, Sendable, Equatable { case battery, lowPower, meeting, inUse }
+
+    public var indexed: Int
+    public var total: Int
+    public var pause: Pause?
+
+    public init(indexed: Int, total: Int, pause: Pause? = nil) {
+        self.indexed = indexed
+        self.total = total
+        self.pause = pause
+    }
+
+    public var line: String {
+        guard indexed < total else { return "Search by meaning covers your whole library." }
+        let percent = indexed * 100 / total
+        let state =
+            switch pause {
+            case nil: "Reading your library on this Mac."
+            case .battery: "Paused on battery."
+            case .lowPower: "Paused in Low Power Mode."
+            case .meeting: "Paused while a meeting records."
+            case .inUse: "Continues when you're not using this Mac."
+            }
+        return "\(state) \(percent)% done."
     }
 }
 
@@ -264,6 +307,9 @@ extension ModelsSettingsViewState {
             appleLine: appleLine(input.appleLanguageNames),
             speechRows: rows.filter { kind($0.id, in: input) == .speech },
             cleanupRows: rows.filter { kind($0.id, in: input) == .cleanup },
+            searchRows: rows.filter { kind($0.id, in: input) == .search },
+            searchLine: input.models.contains { $0.kind == .search && $0.phase == .ready }
+                ? input.searchIndex?.line ?? "" : searchMissingLine,
             storedBytes: stored,
             freeBytes: input.freeBytes,
             storageItems: input.models.map { item($0) },
@@ -423,6 +469,7 @@ extension ModelsSettingsViewState {
         switch model.kind {
         case .speech: return "Fits this Mac. It runs on this Mac's processors."
         case .cleanup: return "Fits this Mac. Cleans up English dictation."
+        case .search: return "Fits this Mac. Reads your library when the Mac is plugged in and idle."
         }
     }
 

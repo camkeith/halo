@@ -25,7 +25,8 @@ that returned no results. A missing observation, duplicate ID, unknown question
 or skipped answer invalidates the comparison. Put both runs on the same tier
 and model revision with the same generation settings, seed, context budget,
 fixture and prompts. Change the retrieval variant only. Use plain BM25/vector
-hybrid with recency for the baseline. Record these controls alongside the report.
+hybrid with recency for the baseline; `plain-hybrid-ranking-v1.json` freezes its
+ranking rule. Record these controls alongside the report.
 
 The JSON report includes the question digest, aggregate strict accuracies,
 paired wins and losses, and an exact two-sided McNemar diagnostic. G1 uses the

@@ -5,6 +5,37 @@ import Testing
 @testable import HaloData
 
 @MainActor @Suite struct RetrievalBackfillRunnerTests {
+    /// At background priority macOS holds the search model's process back so far that a batch took seconds.
+    @Test(arguments: [TaskPriority.background, .utility]) func stepsRunAtThePriorityOfTheirOwner(
+        priority: TaskPriority
+    ) async {
+        let seen = Mutex<TaskPriority?>(nil)
+        let runner = RetrievalBackfillRunner(
+            mayRun: { true }, shouldPause: { false },
+            advance: { _ in
+                seen.withLock { $0 = Task.basePriority }
+                return .idle
+            },
+            sleep: { _ in throw CancellationError() }, onError: { _ in })
+        await Task(priority: priority) { await runner.run() }.value
+        #expect(seen.withLock { $0 } == priority)
+    }
+
+    /// Only the owner's own wait raises the graph's name reading; the search model's priority does not.
+    @Test(arguments: [false, true]) func namesAreReadAtBackgroundPriorityUnlessTheOwnerWaits(waiting: Bool) async {
+        let seen = Mutex<TaskPriority?>(nil)
+        let step: @Sendable (@escaping @Sendable () -> Bool) async throws -> RetrievalBackfillStep = { _ in
+            seen.withLock { $0 = Task.basePriority }
+            return .idle
+        }
+        let runner = RetrievalBackfillRunner(
+            mayRun: { true }, shouldPause: { false }, mayRunForOwner: { true }, advanceGraph: step, advance: step,
+            sleep: { _ in throw CancellationError() }, onError: { _ in })
+        if waiting { runner.ownerIsWaiting(steps: 1) }
+        await Task(priority: .background) { await runner.run() }.value
+        #expect(seen.withLock { $0 } == (waiting ? .utility : .background))
+    }
+
     @Test func waitsForPowerAndDictationAndRechecksAdmissionInsideEachStep() async {
         var powerReady = false
         let guardHeld = Mutex(true)

@@ -690,7 +690,10 @@
                 try await keys.installRecoveredKeys(database: input.database, audio: input.audio)
                 let store = LocalStore(root: input.root, keys: keys)
                 await store.observePublication { step in
-                    if step == input.step { kill(getpid(), SIGKILL) }
+                    guard step == input.step else { return }
+                    kill(getpid(), SIGKILL)
+                    // The signal can land on another thread, and this one would run on into the next step.
+                    while true { pause() }
                 }
                 try await store.openJournalFixture()
                 Issue.record("Did not reach publication boundary")

@@ -87,6 +87,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        /// The index for search by meaning (add-context-retrieval D8).
+        var semanticLibrary: SemanticLibrary? = nil
         var onboardingInstalls: OnboardingInstalls? = nil
         var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
@@ -834,7 +836,8 @@ private struct ModelsHost: View {
             state: ModelsPaneBuilder.state(
                 settings: sources.settings, speech: sources.speech(), coordinator: sources.coordinator,
                 selfTests: sources.selfTests, choice: sources.downloadChoice,
-                modelDownloadsOffline: sources.network?.isOffline ?? false),
+                modelDownloadsOffline: sources.network?.isOffline ?? false,
+                searchIndex: sources.semanticLibrary?.status),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
                 download: { id in
@@ -869,6 +872,12 @@ private struct ModelsHost: View {
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
         .onDisappear { sources.languageModels?.setModelsPaneVisible(false) }
+        .task {
+            while !Task.isCancelled {
+                await sources.semanticLibrary?.refresh()
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
     }
 }
 

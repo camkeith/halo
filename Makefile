@@ -84,6 +84,7 @@ run: build
 
 # Run on a plain `make build` product, before `make test` turns the app into a test host (D12).
 smoke:
+	$(PYTHON) -I -B Scripts/test_smoke_symbols.py
 	Scripts/smoke-check.sh $(APP) $(CONFIG)
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).

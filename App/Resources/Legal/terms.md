@@ -103,7 +103,7 @@ If you use features that let Halo act for you, such as Halo's agent, or tools an
 
 ## Third-party models, components and services
 
-Halo runs machine learning models made by others, each under its own license, and shows their attribution in the app. The models Halo installs for speech recognition, word boosting, dictation cleanup, meetings and Ask include:
+Halo runs machine learning models made by others, each under its own license, and shows their attribution in the app. The models Halo installs for speech recognition, word boosting, dictation cleanup, meetings, Ask and search include:
 - **Parakeet Ultra** by Moondream, a post-training of NVIDIA parakeet-tdt-0.6b-v3, with the Core ML conversion by FluidInference, under the Creative Commons Attribution 4.0 license (CC BY 4.0).
 - **Parakeet TDT 0.6B v2** by NVIDIA, with the Core ML conversion by FluidInference, under the Creative Commons Attribution 4.0 license (CC BY 4.0).
 - **"S1-mini" by "Superwhisper"**, a derivative of Qwen3-0.6B by Alibaba Cloud, under the Apache License 2.0 with an additional term that "S1-mini" by "Superwhisper" is always identified by that name.
@@ -111,8 +111,9 @@ Halo runs machine learning models made by others, each under its own license, an
 - **Silero VAD** by Silero Team, with the Core ML conversion by FluidInference, under the MIT license, which Halo uses to find where people speak in a meeting.
 - **LocalVQE** by LocalAI, with the Core ML conversion by FluidInference, under the Apache License 2.0, which Halo uses to remove the echo of a call from your microphone.
 - **Qwen3.5-4B**, **Qwen3.5-9B** and **Qwen3.6-35B-A3B** by the Qwen team, Alibaba Cloud, with the MLX 4-bit conversions by mlx-community, under the Apache License 2.0, which Halo uses for Ask if you download one.
+- **Qwen3-Embedding 0.6B** by the Qwen team, Alibaba Cloud, with the MLX 4-bit conversion by mlx-community, under the Apache License 2.0, which Halo uses to search your library by meaning if you download it.
 
-A model browser is not in this build. Models for telling meeting speakers apart, voice recognition and semantic search are not in this build. If you use features that install other models, each model comes under its own license, and you agree to follow it.
+A model browser is not in this build. Models for telling meeting speakers apart and voice recognition are not in this build. If you use features that install other models, each model comes under its own license, and you agree to follow it.
 Halo also includes software components from other projects, each under its own license. [Licensing](https://github.com/camkeith/halo/blob/develop/LICENSING.md) lists them and their licenses, and Settings › About names those included in the app. When Halo uses Apple's on-device speech recognizer, that recognizer is part of macOS and is covered by Apple's terms for macOS.
 
 Halo downloads models from Hugging Face, and Hugging Face's own terms and the Hugging Face Privacy Policy apply to those downloads. The source code and the issues page are on GitHub, under the GitHub Terms of Service and the GitHub Privacy Statement. If you set up web search in Ask, the SearXNG instance or Exa service you choose receives the queries you approve and runs under its own terms and privacy practices, and Exa may charge your account for its use. We do not control Hugging Face, GitHub, Exa or any SearXNG instance and are not responsible for them. This website is served for us by Amazon Web Services, our service provider, as [This website](privacy.md#this-website) in the Privacy Policy describes.

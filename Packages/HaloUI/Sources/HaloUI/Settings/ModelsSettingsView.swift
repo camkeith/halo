@@ -36,7 +36,8 @@ public struct ModelsSettingsView: View {
         self.selectedLanguageModel = selectedLanguageModel
         switch opening {
         case .remove(let id):
-            _removing = State(initialValue: (state.speechRows + state.cleanupRows).first { $0.id == id })
+            _removing = State(
+                initialValue: (state.speechRows + state.cleanupRows + state.searchRows).first { $0.id == id })
         case .removeLanguageModel(let id):
             _removingLanguageModel = State(initialValue: language?.rows.first { $0.id == id })
         case .discard(let id):
@@ -101,6 +102,18 @@ public struct ModelsSettingsView: View {
                 Text(S.cleanupTitle)
             } footer: {
                 LeavesMacCartouche(S.leavesMac)
+            }
+            if !state.searchRows.isEmpty {
+                Section {
+                    if !state.searchLine.isEmpty { SettingsLine(text: state.searchLine) }
+                    ForEach(state.searchRows) { row in
+                        ModelRowView(row: row, actions: actions, removing: $removing, redownloading: $redownloading)
+                    }
+                } header: {
+                    Text(S.searchTitle)
+                } footer: {
+                    LeavesMacCartouche(S.leavesMac)
+                }
             }
             if let title = state.downloadTitle {
                 Section {

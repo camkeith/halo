@@ -264,6 +264,20 @@ public struct MentionHit: Sendable, Equatable, Identifiable {
     }
 }
 
+/// A note that says something close to the open one (add-context-retrieval D11).
+public struct RelatedNote: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    /// The start of the passage that is closest.
+    public var line: String
+
+    public init(id: String, title: String, line: String) {
+        self.id = id
+        self.title = title
+        self.line = line
+    }
+}
+
 public struct LinksPanelState: Sendable, Equatable {
     public var backlinks: [BacklinkGroup]
     /// Titles of the notes this note links to.
@@ -271,17 +285,22 @@ public struct LinksPanelState: Sendable, Equatable {
     /// Link targets with no note yet.
     public var unresolved: [String]
     public var mentions: [MentionHit]
+    public var related: [RelatedNote]
 
     public init(
-        backlinks: [BacklinkGroup] = [], outgoing: [String] = [], unresolved: [String] = [], mentions: [MentionHit] = []
+        backlinks: [BacklinkGroup] = [], outgoing: [String] = [], unresolved: [String] = [],
+        mentions: [MentionHit] = [], related: [RelatedNote] = []
     ) {
         self.backlinks = backlinks
         self.outgoing = outgoing
         self.unresolved = unresolved
         self.mentions = mentions
+        self.related = related
     }
 
-    public var isEmpty: Bool { backlinks.isEmpty && outgoing.isEmpty && unresolved.isEmpty && mentions.isEmpty }
+    public var isEmpty: Bool {
+        backlinks.isEmpty && outgoing.isEmpty && unresolved.isEmpty && mentions.isEmpty
+    }
 }
 
 // MARK: Outline (design D11)
@@ -485,6 +504,7 @@ public enum NoteInspectorCopy {
     public static let linkAll = "Link All"
     public static let embeddedIn = "Embedded in"
     public static let noLinks = "No links yet"
+    public static let related = "Related notes"
     public static func property(_ name: String) -> String { "Property \(name)" }
 
     // Outline (D11)

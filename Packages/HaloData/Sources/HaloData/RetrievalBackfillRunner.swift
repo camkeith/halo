@@ -103,7 +103,7 @@ import Synchronization
             let owner = ownerSteps > 0 && mayRunForOwner()
             if background || owner, !shouldPause() {
                 let cancelled = Mutex(false)
-                let task = Task(priority: owner ? .utility : .background) {
+                let task = Task(priority: owner ? .utility : Task.basePriority) {
                     [advance = owner ? advanceGraph : advance, shouldPause] in
                     // SQLite calls admission on its own queue, outside this task's cancellation context.
                     try await advance { !cancelled.withLock { $0 } && !shouldPause() }

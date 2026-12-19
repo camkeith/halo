@@ -206,6 +206,20 @@ import Testing
         #expect(!LibraryLoadState.ready.showsSkeleton(elapsed: 1))
     }
 
+    @Test func similarItemsLeaveOutWhatTheWordsFound() {
+        let now = LibraryTestSupport.now
+        func hit(_ id: String, _ kind: ItemKind) -> SearchHitValue {
+            SearchHitValue(id: id, kind: kind, title: id, createdAt: now, excerpt: nil)
+        }
+        var results = SearchResultsState(
+            query: "roof", groups: [SearchGroupValue(kind: .dictation, hits: [hit("a", .dictation)], total: 1)],
+            problems: [], section: .home, registry: LibraryTestSupport.fixtureRegistry, kinds: [.dictation, .note],
+            range: nil, calendar: enUS, now: now)
+        results.addSimilar([hit("b", .note), hit("a", .dictation), hit("c", .dictation)], calendar: enUS)
+        #expect(results.similar.map(\.id) == ["note:b", "dictation:c"])
+        #expect(results.total == 1)
+    }
+
     @Test func rangeScopedNoResultOffersSearchAllTimeOnly() {
         let now = LibraryTestSupport.now
         let week = LensRangeOption.thisWeek.interval(now: now, calendar: enUS)

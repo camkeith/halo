@@ -143,6 +143,7 @@ import Testing
             "v36-graph-inbox-seed",
             "v37-graph-name-review",
             "v39-meeting-summaries",
+            "v41-semantic-index",
             "v43-learned-sources",
         ]
         #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
