@@ -306,7 +306,7 @@ At the next start, before Ask or Memory can be used, Halo continues from step 2 
 - **the dictation,** when the box stayed ticked. It starts ticked. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words;
 - the journal's sets for this memory.
 
-`copyReply` copies named columns, so it must also copy `ask_reply_memory` and `erased_for`.
+`copyReply` copies named columns, so it must also copy `ask_reply_memory` and `erased_for`. A branch copies a message's marks before `copyReply` runs, because marks are refused once a reply exists.
 
 If the number of answers changed while the question was open, Halo asks again with the new number.
 
@@ -327,7 +327,7 @@ Forget keeps no mark or hash of what was forgotten, because a short sentence can
 - This matches learned words in `small-requests` (v43): once the owner confirms, the source can go and the entry stays. The default differs, because a spelling says nothing about the deleted call and a fact repeats it.
 - Moving to Trash says "2 memories go too when Trash empties in 30 days", with Show. The memory itself says "Goes if you delete this call" with Keep.
 - Being in Trash is read from the source, never stored on the memory. History thinning of a note keeps the source row and drops the exact place.
-- When an original chat is deleted and a copy of it remains, the source moves to the copy.
+- When a chat is deleted and any message with the same root remains, the source moves to one of those. For the builder: `memory_source_fixed` refuses an update of `source_id`, so the move is a delete and an insert in one transaction.
 
 **The test that scans.** `MemoryForgetTests` puts one random token through every path: typed, spoken with audio, cited, used without a citation, carried into later turns, corrected twice, in a renamed chat, a retried message, a branch of a branch, a memory saved from a copy, and a dictation still in `dictation-journal.db`. It forgets it, closes and reopens the library, and reads every text and blob column, every decrypted page with free pages of both databases (a byte scan of an encrypted file proves nothing), the log, and every other file and preference in the test root. It must find nothing. One case stops after each of steps 1 to 4 and opens again. One asks the same question again and may get only items the Forget question named. One expects to find the token before Forget, so a scan that reads nothing cannot pass.
 
