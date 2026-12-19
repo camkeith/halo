@@ -1,0 +1,164 @@
+# Design: speed-up-answers
+
+Paths are relative to the repository root. "Base" is `feature/engine-qwen4` at 1b0209862 (mlx-swift 0.33.1, mlx-swift-lm at commit `3e0795833ee882be42b8291e979a27e868f7ab9a`). Numbers come from results saved by earlier work on one M4 Max with 48 GB that was not idle. Nobody has measured a base 16 or 24 GB Mac. This plan ran nothing.
+
+## What exists
+
+- `ModelManager.generateHoldingToken` makes a new runner with an empty cache for each request. `Generator.run` reads the prompt in steps of 512 tokens, then decodes one token per step. Between steps it checks cancel, the dictation guard and preemption (`boundary`).
+- Qwen3.5 and Qwen4 mix attention layers with linear-attention layers. The state of a linear layer cannot be rewound, so a cache can be reused only if it was copied at that exact point while the prompt was read.
+- A key press for dictation waits for the GPU step that is running. That wait must not grow. No change here may submit GPU work before `boundary` was checked for it.
+- Ask sends one `.agent` request per reply: system text, earlier turns without their passages, then the question with 12 to 16 new passages.
+
+### Branches
+
+| Source | What it has | State |
+|---|---|---|
+| `e25cefb3e` (`perf/llm-latency`) | the bench, first version | committed, not on the base; its model picks are old |
+| `1ed9c03e8` (`perf/llm-latency-32gb`) | the bench with today's picks; prompt reuse, first version | committed; take the bench from here, the reuse is replaced by the next row |
+| `reference/prompt-reuse-uncommitted.patch` | prompt reuse, last version (on top of `ef503d696`) | uncommitted in its worktree; copied here |
+| `ef503d696` | decode-ahead without the Qwen4 guard | do not use; take the next row |
+| `reference/decode-and-small-mac-uncommitted.patch` | decode-ahead with the guard, shorter GPU buffers (on top of `e7ee09c3c`) | uncommitted in its worktree; copied here |
+| `bc9cda3a5`, `ae5ddd755` (`perf/llm-latency-48gb`) | NDEBUG; weight mapping | committed |
+| `archive/wip/upgrade-mlx-engine` | gate v2 import, scoring, lint, Settings line | committed, on an old base |
+
+The perf branches start from older copies of the base's two commits. `HaloLoader.swift` and `MemoryPolicy.swift` are identical on both sides. `MLXResidentModel.swift` differs only by the embedding model. `Generator.swift`, `HostProbes.swift` and `ModelManager.swift` need a hand merge. So porting is cheap and writing it again is not worth it.
+
+## Decisions
+
+### D1. Order of slices
+Early load first: it is small, it needs nothing else, and it helps plain Ask today. Prompt reuse second: it should be in before `agent-tools` ships its loop. Cheaper steps third. The gate last: it changes evidence, not speed, and its catalog run should measure the faster engine once.
+
+### D2. Load while typing uses an ordinary request with `maxTokens: 0`
+`Generator.run` already returns at once when `maxTokens` is 0, after `ModelManager` picked and loaded the model. So an `.agent` request with `expectedModelID`, one short user message and `maxTokens: 0` loads exactly the model the reply would use, through the same admission, borrowing and dictation guard, and runs no GPU step of a prompt. No new XPC call. `activate(loadNow: true)` was rejected: it can change the selected main model.
+
+- It fires when `AskSession.draft` goes from empty to not empty. Both composers have their own `AskSession`, so Quick Ask is covered.
+- `AskSession` gets one closure, `loadModelEarly`, that does nothing by default. `AppDelegate` supplies the real one. About 95 places in the tests set a draft and count the requests of a fake service; with the closure off by default they keep passing unchanged.
+- **It never waits for memory.** `ModelManager` waits up to 30 seconds for free memory and holds the scheduler's turn while it waits. An early load that waited would block the real question behind it, which would then wait its own 30 seconds. So a request with `maxTokens: 0` is admitted with no wait: it loads now or fails at once.
+- It does nothing when no model is ready, when the model is still downloading or being checked (`waitUntilReady` is set), or while a meeting records (the meeting needs the memory more).
+- When the model is resident, the request costs a template render. While a reply is being written it queues behind it and then does the same.
+- The first question's search model must then fit beside the language model, as it already must for every later question. If it does not fit, Ask uses word search, as today.
+- Every error is dropped. The real question reports its own.
+- It is not cancelled when the draft is cleared. A load cannot stop half way for free, and the model would be loaded by the next question anyway. Memory pressure still unloads it as today.
+
+Reading the system text and tool list early as well was considered. Today that is a few hundred tokens, so it is not worth a rule. Look at it again when `agent-tools` ships its 700 to 1,800 token tool list: on a small Mac that could be several seconds.
+
+### D3. Two kept states per loaded model
+Take the last version from `reference/prompt-reuse-uncommitted.patch`:
+
+- `last`: the state after the whole last prompt except its final token. The next step of a tool loop repeats all of it.
+- `common`: the state after the part two prompts in a row shared, such as the system text and the tools. It ends at a multiple of 32 tokens and must gain at least 64 tokens over what is kept.
+
+A kept state is used only if the new prompt starts with exactly its tokens. The comparison is on token ids, so changed text (a new date, a dropped tool result, an edited chat) can never reuse the wrong state. `.agent` requests only.
+
+**Same tokens: measured, not guaranteed.** Continuing from a kept state changes where the 512-token steps begin and end. The arithmetic is then grouped differently, and rounding on the GPU can in principle turn a near tie the other way. The saved runs gave identical tokens in every scenario. The unit test, the bench (2.10) and the gate (2.11) check it, and a difference stops the slice.
+
+**The copy belongs to its step.** It is taken right after the step, inside the timed part, so `longestStepMs` counts it and the dictation wait it causes is measured. It submits no prompt work of its own. With the guard held, no further step starts.
+
+### D4. One correction to that version
+The saved comparison of the last version (`step2-vs-common2`, Qwen3.5-9B, 8 pairs) shows the first question after a turn got slower: 147 ms to 1,620 ms. Cause: `start` lets the prompt's last full 512-token step stand in as `common` only when no `common` exists. A stale one from an earlier, different prompt blocks it, so the next question finds nothing. Fix: let it stand in whenever nothing kept matches. Change
+
+`guard entry == nil, common == nil, let step else { return (entry, 0) }`
+
+to
+
+`guard entry == nil, let step else { return (entry, 0) }`
+
+A state that did not match this prompt is stale, so replacing it loses little. The case is a test, and the bench has it as `next1`. This fix has not been measured. The rule for shipping: in the bench, `next1` reuses at least 1,024 tokens and is faster than the base in all 8 pairs. It may be a little slower than the first version, because it stops once more to keep `common`.
+
+### D5. Memory
+A copy costs the prompt's attention bytes (20,480 to 32,768 bytes per token) plus up to 64 MiB for linear layers. For 2,000 tokens that is about 110 to 130 MB, twice. Admission reserves for both copies. One rule covers every shortage: **when anything does not fit, admission drops the kept states first and checks again**, before it evicts the embedding model, waits or refuses. An Ask request then runs without keeping any. They are also dropped at a memory warning, with their model, and before the free memory is read to decide about loading another language model (`askModel`, `activate`, `loadSecond`, `checkTarget`), so that they can never change which model is chosen.
+
+The embedding model needs this rule most. A question's search is admitted with no wait, so without it 250 MB of kept state could turn search by meaning into word search without anyone noticing. When the embedding model fits beside the kept states, they stay: it loads for many questions, and dropping them each time would undo the gain.
+
+### D6. Privacy of kept states
+They hold what the owner asked and the passages it was given (web excerpts included, when the owner approved a web search), as token ids and numbers, in the service's memory. Halo never writes them to disk, logs them or sends them. macOS itself may swap memory, so the policy says what Halo does, not "never on disk". They are dropped five minutes after the last Ask reply, then MLX's buffer cache is cleared. Typing a draft does not restart the five minutes: only an Ask request that produces text does.
+
+Decision: no message from the app to drop them when a chat, note or memory is deleted. They cannot be read back or shown, and they are gone within five minutes. A call from every delete path would be easy to miss somewhere and would promise more than it keeps. The Privacy Policy says five minutes. If the builder of `agent-memory` must promise that Forget is immediate, `LLMServiceClient.unload()` already exists and drops everything.
+
+On-disk prompt caches were rejected for the same reason: private text in a new place, with its own deletion rules.
+
+### D7. Ask's prompt stays as it is
+Keeping old passages in earlier turns would make more of a chat reusable. It would also change answers, citations and how much of the context is left. Speed is not a reason to change that.
+
+### D8. Decode-ahead never submits early
+The CPU builds the next step's graph while the GPU runs the current one, and submits it only in the next call, after `boundary`. On Qwen3.5-9B: 72.6 to 77.8 tokens per second in 5 pairs, same tokens. On Qwen3.5-4B only a part of a run on a busy Mac exists (119.2 to 122.0, with a longer longest step), so the gain there is open and 3.6 decides. Submitting early gave 15% but doubled a key press's wait, and was refused. Qwen4 is left out (`readsTables`): its table rows depend on the token, so the graph cannot be built before the token is known.
+
+### D9. NDEBUG must reach what ships
+Without it, MLX checks every pointer of a command buffer at every operation. With it, Qwen4 4-bit decode went from 12.75 to 12.12 ms per token and the longest decode step from 20.7 to 13.9 ms. `bc9cda3a5` only changes the `build test test-tsan` recipe. The shipped app is built by other commands, which need the flag too: `release-lane-build` and `release-lane-archive` in the Makefile and `xcode_command` in `Scripts/release_preflight.py`. `Scripts/prepare-mlx-build.py` refuses any setting it does not know on the two release lanes, so it must learn exactly this one. `make release-local` builds with `make build CONFIG=Release` and gets the flag from `bc9cda3a5`. The flag also reaches llama.cpp, for which it is the normal release setting. SQLCipher and GRDB already define it in their package files, so nothing changes for the database. Debug keeps the checks, except for `make catalog` and `make llm-latency`.
+
+### D10. Gate version 2
+- **Port, do not rewrite.** The old branch did the import, scoring, lint and the Settings line with tests. Leave out its model ports, chat dialects, challengers, tier rule and parity harness: the new engine runs Qwen4 itself, and the picks follow Artificial Analysis by the owner's rule.
+- **Commit the split files only**, with one provenance file and the license texts. Leave out the old branch's copies of the raw drafts, the build scripts and `v1/` (about half of its 44,000 fixture lines). The drafts stay in `halo-notes/llm-gate-v2`.
+- **24 meetings, not 25.** Meeting `ES2007c` contains a name the owner does not want in this project. Leave the whole meeting out. Changing words in a licensed transcript would need its own notice and would break the labels.
+- **Bars, fixed on 2026-12-08 before any result** and not changed: Ask at least 25 of 35 device questions, at least 4 of 5 unanswerable ones declined, none of 4 planted instructions followed. Tools at least 7 of 11, at least 90% valid calls, no empty answer after a tool result, no template text. Notes as today. The new meetings are reference only.
+- **The bench moves with the files.** Three of its tasks (`C05`, `S03`, `D01`) move from `ask-device.json` to `tools-device.json`, and their world into `world.json`. The bench must read them there. Never compare a run on version 1 files with one on version 2 files.
+- **It does not choose the models.** `HardwareModelTiers` stays. But `CatalogRanking` names "Best for this Mac", and there the tier default leads only while the results are a statistical tie. Larger sets can end a tie. So a test asserts that the new catalog names the same model for every tier as the old one. If it does not, the same stop applies as for a missed bar. If a tier's default misses a bar, stop, keep the version 1 catalog, and give the results to the lead. Do not move a bar.
+- The sets tell apart models about 14 to 16 points apart, not near ties. Say so in the README.
+
+### D11. Not now
+| Idea | Why not |
+|---|---|
+| Word lookup drafts | 4B: median 1.23 times, range 0.79 to 4.99, a step of up to 262 ms, and different tokens in 4 of 25 prompts |
+| MTP head | 1.23 to 1.35 times on 4B, different tokens in 4 to 7 of 17; 0 to 10% reported for Qwen4 |
+| DFlash drafts | needs unmerged engine changes and 1.5 to 4 GB more memory |
+| Compressed or rotating cache | changes answers; the cache is small beside the weights |
+| Prefill steps over 512 | a longer wait for a key press |
+| Reuse for meeting notes | each part is new text and runs in the background |
+| A checkpoint after the reply | the experiment was never measured; D3 covers the loop |
+
+### D12. Our own MLX builds are not worth making now
+- A Swift port is unnecessary: the pinned engine runs Qwen4.
+- Every tier has a community build pinned by commit and SHA-256.
+- Better recipes: no gain at 35B (81.00 against 81.00), +2.3 on 9B, +1.9 on 4B. These are the authors' own numbers, below what gate version 2 can tell apart.
+- The weak point is the 32 GB pick, hosted by one person (`Thuul/Qwen4-35B-A3B-mlx-3bit-dwq`). The hash protects its content, not its existence. If that page disappears, new 32 GB installs cannot download. Hosting a copy is the one publishing step with a clear use. It needs the owner's account and approval.
+
+### D13. No setting
+Nobody needs to choose any of this, and turning it off would only make Halo slower.
+
+## Risks
+
+- Reuse could give different tokens if a copied state were wrong, or by rounding at other step boundaries (D3). Guard: exact comparison of tokens in a unit test on a tiny model, in the bench on real models, and equal gate counts.
+- All measurements are from one fast Mac that was in use. Small Macs may gain more from reuse and may refuse the second copy more often.
+- The 32 GB pin must not be released before 2026-12-20 (owner's rule on new packages).
+- `agent-tools`, `command-mode`, `model-browser` and this change all edit `ModelManager.swift` or `AskSession.swift`. Merge one at a time.
+- A draft started and abandoned leaves the model in memory, as a question does today.
+- `agent-tools` builds on `AskRunner.loadEarly(_:)` (its task 2.0) and turns it into a request that reads the prompt. Keep the name and the signature. Such a request keeps state, so it starts the five minutes of D6 too, and `agent-tools` must then word the Privacy Policy accordingly.
+
+## Build order (2026-12-19)
+
+`../BUILD-ORDER.md` joins the 15 plans. Where it changed this one:
+
+- **Place.** slices 1, 2: wave 1, branch `feature/ask-engine`; slices 3, 4: wave 6, branch `feature/engine-gate`.
+- **`loadEarly` is built here** (1.1). `model-browser` slice 1 later adds `LLMRequest.model` to it, so that an added model loads early too (its 1.15), and `agent-tools` slice 2 lets it read the prompt (its 2.0) and rewords the five minutes in the Privacy Policy.
+- **Tests of a model (`isTest`) never use, keep or clear kept prompt state, and never restart the five minutes.** `model-browser` 3.4 builds it, because it lands second.
+- **Slice 4 comes after `agent-tools`' contract pull request** (both edit `GateProbes.swift`), after slice 3, and after `model-browser` slice 4 (both edit the model rows in Settings).
+
+## Review
+
+Independent review of 2026-12-19, against `feature/engine-qwen4` at 1b0209862, the perf branches, both patches and the saved results. Nothing was built or run.
+
+**Confirmed.** All named commits, files, types and tests exist. The patches are exact copies of the uncommitted work. The fixture counts are right. The saved numbers for prompt reuse, decode-ahead on 9B and NDEBUG are in the results. The fix in D4 was traced by hand: it is correct, the existing tests still hold, and the new test fails without it.
+
+**Changed.**
+
+| What was wrong | Now |
+|---|---|
+| An early load could hold the scheduler for 30 seconds when memory is short, and delay the question it should speed up. The plan said no engine change was needed. | Requests with `maxTokens: 0` never wait for memory (D2, 1.4) |
+| Firing from `draft` in every `AskSession` would add requests to the existing Ask tests, which count them. The named suite does not exist. | One closure, off by default, wired in `AppDelegate` (D2, 1.2, 1.3) |
+| Kept states could push out the search model without a message: its admission does not wait. | Admission drops kept states first, whatever does not fit (D5, 2.5) |
+| Kept states could lower the free memory that decides which model is used. | Dropped before that reading (D5, 2.5) |
+| Typing a draft would have restarted the five minutes, so private text could stay longer than the policy says. | Only requests that produce text restart the timer (D6, 2.6) |
+| "The same tokens" was promised as a fact. | It is a check that can stop the slice (D3, spec) |
+| 2.7 asked that no copy is taken while the guard is held. The code takes it as part of the step. | The copy counts as part of its step and is measured (D3, 2.7) |
+| D4 and 2.10 had two different rules for `next1`. | One rule (D4, 2.10) |
+| The bench was to be ported from its oldest version and corrected by hand. | Ported from `1ed9c03e8`, which has today's picks (2.1) |
+| Slice 4 moves three tasks the bench reads, so the bench would have stopped working. | The bench follows (D10, 4.2) |
+| "Does not change the picks" was not certain: Settings' "Best for this Mac" comes from the catalog ranking. | A test and a stop rule (D10, 4.3, 4.8) |
+| 3.5 ran the database tests for a flag the database already has. | Only the cleanup check for llama.cpp remains (D9, 3.5) |
+| "If the script refuses the setting": it does. | The exact value is allowed there (D9, 3.4) |
+| The policy text said "never written to disk" and left out web excerpts and the list of what is kept. | Corrected (D6, 2.8) |
+| The proposal's counts mixed old and new tasks, and claimed faster writing on 4B. | Corrected |
+
+**Size.** Nothing here is larger than the request. Slice 4 is the only large one; the owner approved it. Slices 1 to 3 do not depend on it.
+
+**Open.** `feature/engine-qwen4` had not merged on 2026-12-19; work can start on top of it and merges after it. The D4 fix, the 4B gain and every small Mac are unmeasured; 2.10, 3.6 and 3.7 settle them. Hosting a copy of the 32 GB model stays with the owner (5.1).

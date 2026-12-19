@@ -1,0 +1,66 @@
+# Spec Delta: llm-service
+
+## ADDED Requirements
+
+### Requirement: Ask prompts continue from an earlier prompt
+For Ask requests, the service SHALL start prefill after the longest kept prefix that the new prompt repeats exactly, token by token. It SHALL keep the state after the whole last prompt and the state after the part two prompts had in common. The last prompt token SHALL always be decoded. A prompt that repeats no kept prefix SHALL be prefilled whole. At temperature 0, the tokens produced SHALL match those of a full prefill in the unit test, the latency bench and the gate before the change ships.
+
+#### Scenario: The next step of a reply
+- **WHEN** an Ask prompt starts with all the prompt tokens of the one before it
+- **THEN** only the tokens after them are prefilled
+
+#### Scenario: Another question
+- **WHEN** a new question shares the system text and tools of the question before it
+- **THEN** the question after that one is prefilled from the end of the shared part
+
+#### Scenario: A new chat after an unrelated one
+- **WHEN** no kept prefix matches a prompt
+- **THEN** it is prefilled whole, and its last full step is kept for the next question
+
+#### Scenario: Changed text
+- **WHEN** a token inside a kept prefix differs in the new prompt
+- **THEN** that prefix is not used
+
+### Requirement: Kept prompt state is short-lived and in memory only
+Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the last Ask reply, at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes. Halo SHALL never write it to disk or log it.
+
+#### Scenario: Idle
+- **WHEN** five minutes pass after an Ask reply
+- **THEN** no kept state remains and the model stays loaded
+
+#### Scenario: A draft without a question
+- **WHEN** Cameron types a draft four minutes after the last reply and sends nothing
+- **THEN** the kept state is dropped one minute later
+
+#### Scenario: Memory warning
+- **WHEN** macOS reports a memory warning
+- **THEN** the kept state is dropped
+
+### Requirement: Kept prompt state gives way to other work
+Admission SHALL reserve memory for kept state. When a request, a language model or the search model does not fit, the kept state SHALL be dropped first, before anything waits, is evicted or is refused. It SHALL not influence which model is chosen.
+
+#### Scenario: Memory is short
+- **WHEN** an Ask request fits in free memory but not together with the kept state
+- **THEN** the kept state is dropped and the request runs without keeping new state
+
+#### Scenario: The search model needs the room
+- **WHEN** a question's search by meaning fits in memory only without the kept state
+- **THEN** the kept state is dropped and the search runs by meaning
+
+### Requirement: No GPU work ahead of a step boundary
+The service SHALL not submit a step's GPU work before cancellation, the dictation guard and preemption were checked for that step. It MAY build the step earlier on the CPU.
+
+#### Scenario: Key press during decode
+- **WHEN** the dictation key goes down while a decode step runs
+- **THEN** the key press waits for that step at most
+
+#### Scenario: Key press during the last prefill step
+- **WHEN** the dictation key goes down while the last prefill step runs
+- **THEN** that step ends with its copy of the state, and no further step starts until the guard opens
+
+### Requirement: Shipped builds omit the engine's debug checks
+Every Release and Distribution build SHALL define `NDEBUG` for C and C++ targets. Ordinary Debug builds SHALL not.
+
+#### Scenario: The archive
+- **WHEN** the Distribution app is built
+- **THEN** its compile commands for MLX contain `NDEBUG`
