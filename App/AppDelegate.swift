@@ -2532,6 +2532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             service: service,
             period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
             haloSources: dictationSource.map { [$0] } ?? [])
+        model.readEventLinks = localStore.map(CalendarEventLinks.reader)
         let section = CalendarSection(
             model: model, settingsStore: settingsStore, clock: clock,
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),

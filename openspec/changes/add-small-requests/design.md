@@ -1,0 +1,53 @@
+# Design
+
+The owner asked not to be questioned, so each choice below was made by the implementer and can be overridden.
+
+## D1. What a calendar popover links to
+
+A recording matches an event by the calendar series key saved with it, and by the occurrence date for a repeating event. Nothing is matched by time or title. Notes are those whose text contains `halo://meeting/<id>`, which the insert picker writes (D3). Items in Trash are left out.
+
+The newest recording is the popover's main button, Open Meeting, ahead of Join. Earlier recordings and notes are rows above the buttons. The popover reads them again each minute, so a recording that starts while it is open appears. Without a recording or a linked note, nothing is drawn.
+
+The reads go through one optional closure on the calendar model, so the calendar still works without a library.
+
+## D2. Learned spellings follow their dictations
+
+Migration v43 adds `learned_source`: which dictations taught a learned word, spelling or suggestion.
+
+- A row learned before v43, or from a dictation history did not keep, has no source and stays.
+- Moving every source to Trash moves the row to Trash. Undo and Put Back return both. The row gets no change set of its own.
+- Erasing the dictation erases the row and its copies in the change journal.
+- A row taught by several dictations stays while one of them is kept.
+- Adding, editing, starring, teaching, importing or putting back a row by hand drops its sources, so it stays for good. A star confirms the word and not the misspelling Halo heard.
+- A dictation that reaches its own retention window confirms the row. The owner chose a window for dictations, not for vocabulary. A dictation already in Trash counts as deleted.
+- A word the owner added keeps its place and loses only the spelling a deleted dictation taught it.
+
+A suggestion's sources move to the word when it is promoted. The glossary is rebuilt when dictation history reports a removal, so the next dictation no longer uses a forgotten spelling.
+
+## D3. The insert picker
+
+The plus button sits first in the note's toolbar and Insert… is in the Edit menu. Both open one popover with a search field, a kind filter, the rows and Choose Image or PDF….
+
+Before anything is typed, it lists up to five items that share words with the note's title, then recent ones. Typing searches the library's full text. Up, Down, Return and Escape work from the field.
+
+A note inserts `[[Title]]`. A meeting inserts `[Title](halo://meeting/<id>)`. A dictation inserts its words. A file becomes the same encrypted attachment a paste makes. Each insert is one Undo. A meeting's title can come from an invitation, so it keeps the mark for text from outside Halo.
+
+A `halo://` link opens inside Halo without a question. Imported notes keep their rule that links do not act.
+
+## D4. One note as a file
+
+Notes live in the encrypted library, so there is no file to show. The More menu offers Export and Show in Finder…. The save panel says the copy is not encrypted before anything is written, and Finder then selects what was written.
+
+The note is written as its exact Markdown, one `.md` file. A note with images or PDFs becomes one new folder that holds the `.md` and its files, because the sandboxed edition may write only where the save panel points. The export never replaces a folder. The Edit, File and context menus use the same action. The menu also carries Save Version…, Open As Of… and Move to Trash, which were only in other menus.
+
+## D5. The floating bar's pill and its hover
+
+The well under the mark becomes a 40 by 28 pt capsule. The 18 pt mark keeps 11 pt beside it and 5 pt above and below. The fill stays `surface`, which shows on `bar-tint` in both appearances, so it needs no outline. DESIGN.md said `sunken`, which equals `bar-tint` in dark; it now matches the code. Every dictation and meeting width grows by 12 pt, so the words keep their room.
+
+Hovering lifts the bar one neutral tone (`bar-tint-hover`) and deepens its shadow in `hoverIn`, and leaving reverses it in `hoverOut`. Pause and Hide fade in after the lift. While paused, the hourglass also traces its figure-eight once in ink over 420 ms. Listening and Writing already move, so they only take the tone. The trace plays again only after the pointer has been away for one second. Reduce Motion keeps the tone and drops the trace. Nothing turns gold, glows or repeats.
+
+With Increase Contrast on, the bar gains a 1 pt `border` edge on every material.
+
+## D6. The small-bug sweep
+
+See `sweep.md` for each entry of the December 7 list, what it is now and why.

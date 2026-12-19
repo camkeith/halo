@@ -1,5 +1,7 @@
 import AppKit
 import HaloCore
+import HaloData
+import HaloUI
 import SwiftUI
 import Testing
 
@@ -34,6 +36,53 @@ import Testing
         surface.layoutSubtreeIfNeeded()
         #expect(findOpenButton(in: surface) == nil)
         #expect(fixture.workspace.launched.isEmpty)
+    }
+
+    /// add-small-requests D1: the event's meeting is the primary button, and its notes open from their titles.
+    @Test(arguments: [CalendarViewKind.week, .day])
+    func recordedEventOpensItsMeetingAndNotes(_ view: CalendarViewKind) async throws {
+        let links = CalendarEventLinks(
+            meetings: [.init(id: "m1", startedAt: FakeCalendar.date(9, 11), state: .done, durationMs: 42 * 60_000)],
+            notes: [.init(id: "n1", title: "Review follow-ups")])
+        for (title, destination, path) in [
+            ("Open Meeting", LibrarySection.meetings, LibraryRoute.item(.meeting, "m1")),
+            ("Review follow-ups", .notes, .item(.note, "n1")),
+        ] {
+            let fixture = try Fixture(hasCalendarApp: true, link: Fixture.callLink)
+            defer { fixture.closeDetails() }
+            fixture.harness.model.readEventLinks = { _ in links }
+            let surface = try await fixture.openDetails(in: view)
+            let button = try #require(await openButton(in: surface, title: title), "Expected \(title) in \(view).")
+            #expect((button.keyEquivalent == "\r") == (title == "Open Meeting"))
+            #expect(findOpenButton(in: surface, title: "Join")?.keyEquivalent.isEmpty == true)
+            button.performClick(nil)
+            try #require(await eventually { fixture.library.state.path == [path] })
+            #expect(fixture.library.state.destination == .section(destination))
+        }
+    }
+
+    @Test func eventWithNothingInHaloOffersNoMeeting() async throws {
+        let fixture = try Fixture(hasCalendarApp: true)
+        defer { fixture.closeDetails() }
+        var reads = 0
+        fixture.harness.model.readEventLinks = { @MainActor _ in
+            reads += 1
+            return CalendarEventLinks()
+        }
+        let surface = try await fixture.openDetails(in: .week)
+        try #require(await eventually { reads > 0 })
+        _ = try #require(await openButton(in: surface))
+        #expect(findOpenButton(in: surface, title: "Open Meeting") == nil)
+    }
+
+    @Test func recordedLineNamesTheLengthOrThatItIsRecording() {
+        func line(_ state: MeetingState, _ ms: Int?) -> String {
+            CalendarEventLinks.Meeting(id: "m", startedAt: .now, state: state, durationMs: ms).recordedLine
+        }
+        #expect(line(.done, 42 * 60_000).hasPrefix("Recorded in Halo · 42"))
+        #expect(line(.done, 5_000).hasPrefix("Recorded in Halo · 1"))
+        #expect(line(.interrupted, nil) == "Recorded in Halo")
+        #expect(line(.recording, nil) == "Halo is recording this event")
     }
 
     @Test(arguments: [CalendarViewKind.week, .day])
@@ -210,6 +259,7 @@ import Testing
         let workspace = FakeCalendarWorkspace()
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("CalendarPopoverActionTests.\(UUID())"))
         let section: CalendarSection
+        let library: LibraryWindowModel
         let window: NSWindow
         let anchor = NSView(frame: NSRect(x: 50, y: 90, width: 100, height: 40))
 
@@ -227,12 +277,12 @@ import Testing
             clock = FakeCalendarClock(now: now)
             if !hasCalendarApp { workspace.apps = [:] }
             let defaults = try #require(UserDefaults(suiteName: "CalendarPopoverActionTests.\(UUID())"))
+            library = LibraryWindowModel(store: nil, defaults: defaults)
             section = CalendarSection(
                 model: harness.model, settingsStore: CalendarSettingsStore(defaults: defaults),
                 clock: clock,
                 router: CalendarDefaultRouter(
-                    workspace: workspace, pasteboard: pasteboard,
-                    library: LibraryWindowModel(store: nil, defaults: defaults)),
+                    workspace: workspace, pasteboard: pasteboard, library: library),
                 datePicker: SystemCalendarDatePickerProvider())
             window = NSWindow(
                 contentRect: NSRect(x: 240, y: 240, width: 480, height: 360), styleMask: [.titled], backing: .buffered,

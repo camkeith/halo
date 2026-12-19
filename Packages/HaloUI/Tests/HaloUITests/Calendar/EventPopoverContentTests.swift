@@ -56,6 +56,21 @@ import Testing
         #expect(ended.callLine == nil && !ended.actions.contains(.join) && !ended.actions.contains(.copyLink))
     }
 
+    @Test func openMeetingIsPrimaryWhenTheEventWasRecordedAndJoinStaysPlain() {
+        let recorded = state(startsIn: -42) {
+            $0.callProvider = "Zoom"
+            $0.served.openMeeting = true
+        }
+        #expect(recorded.rows.contains(.halo))
+        #expect(recorded.actions.suffix(2) == [.join, .openMeeting])
+        #expect(recorded.primary == .openMeeting)
+        let deleted = state(startsIn: -90) {
+            $0.served.openMeeting = true
+            $0.live = .deleted
+        }
+        #expect(deleted.actions == [.close] && !deleted.rows.contains(.halo))
+    }
+
     @Test func invitationReadsFromThenReplyThenReplyInCalendarLast() {
         let invited = state(startsIn: 120) {
             $0.invitation = .needsReply

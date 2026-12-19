@@ -1,0 +1,44 @@
+## ADDED Requirements
+
+### Requirement: Calendar events open what Halo kept
+An event's popover SHALL offer Open Meeting when the library holds a recording of that occurrence, and SHALL list the notes that link to it. It SHALL NOT match a recording by time or title, and SHALL draw nothing when there is nothing to open.
+
+#### Scenario: A recorded standup
+- **WHEN** the owner opens the popover of an occurrence Halo recorded, and one note links to that meeting
+- **THEN** the popover shows how long the recording is, the note's title and Open Meeting, and each opens its item
+
+#### Scenario: Another occurrence
+- **WHEN** the owner opens another occurrence of the same repeating event
+- **THEN** the popover shows no recording
+
+### Requirement: Learned spellings go with their dictations
+A word, spelling or suggestion Halo learned SHALL go to Trash when every dictation that taught it is in Trash, SHALL return when one returns, and SHALL be erased with them, including its copies in the change journal. A row the owner added, edited, starred, taught, imported or put back SHALL stay. A dictation that expires by retention SHALL leave the row in place.
+
+#### Scenario: Deleting the only source
+- **WHEN** the owner corrects a name in a dictation and later deletes that dictation immediately
+- **THEN** the dictionary no longer holds the name, and the next dictation does not use it
+
+#### Scenario: A starred word
+- **WHEN** the owner stars the learned word before deleting the dictation
+- **THEN** the word stays and the misspelling is forgotten
+
+### Requirement: Insert from a note
+A note's toolbar SHALL have a plus button that opens a picker of notes, meetings, dictations and files. Choosing a row SHALL insert it at the caret as one Undo. A `halo://` link SHALL open in Halo without a question.
+
+#### Scenario: Link a meeting
+- **WHEN** the owner presses the plus button, types part of a meeting's title and presses Return
+- **THEN** the note holds a link with the meeting's title, and following it opens the meeting
+
+### Requirement: Export one note
+A note's More menu SHALL export that note as Markdown and then show it in Finder. The save panel SHALL say the copy is not encrypted before anything is written. An export SHALL NOT replace a folder.
+
+#### Scenario: A note with an image
+- **WHEN** the owner exports a note that embeds an image
+- **THEN** a new folder holds the Markdown file with the note's exact text and the image, and Finder selects the folder
+
+### Requirement: The bar's pill and hover
+The mark's well SHALL be a capsule at least 1.4 times as wide as it is tall. Hovering SHALL lift the bar one neutral tone. While paused, the mark SHALL also trace its figure-eight once in ink, and SHALL NOT trace again until the pointer has been away for one second. Under Reduce Motion only the tone SHALL change.
+
+#### Scenario: Hover while listening
+- **WHEN** the pointer enters the bar while Halo listens
+- **THEN** the tone lifts and the mark keeps following the voice with no trace

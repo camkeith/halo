@@ -212,6 +212,11 @@
                 popover("calendar-popover-invited-tentative", open: C.openEvent("lunch")),
                 popover("calendar-popover-canceled", open: C.openEvent("vendor-demo")),
                 popover("calendar-popover-repeating", open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recorded", with { $0.eventLinks = D.eventLinks }, open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recording-now", with { $0.eventLinks = D.eventLinks },
+                    open: C.openEvent("design-review")),
                 popover("calendar-popover-read-only", open: C.openEvent("holiday")),
                 popover("calendar-popover-birthday", open: C.openEvent("mom-birthday")),
                 popover("calendar-popover-long-title", open: C.openEvent("alex-sync")),

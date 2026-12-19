@@ -474,6 +474,12 @@ final class LibraryWindowModel {
         state.open(.item(.meeting, id))
     }
 
+    /// Shows Notes with note `id` open: a calendar popover's note link (add-small-requests D1).
+    func showNote(_ id: String) {
+        state.select(.section(.notes))
+        state.open(.item(.note, id))
+    }
+
     /// Shows Dictations, opening `id`'s detail when given: the status item, the bar's Open and the island's
     /// (add-dictation-history D4, D10).
     func openIndexedCitation(kind: ItemKind, replyID: String, number: Int) {

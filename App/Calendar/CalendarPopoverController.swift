@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import HaloUI
 import SwiftUI
 
@@ -1538,9 +1539,13 @@ struct CalendarEventPopoverView: View {
     @State private var copyConfirmation: UUID? = nil
     @State private var expandedInvitees: OccurrenceKey?
     @State private var expandedNotes: OccurrenceKey?
+    @State private var eventLinks: (key: OccurrenceKey, links: CalendarEventLinks)?
 
     var body: some View {
         panel
+            .task(id: LinkRead(key: currentEvent?.key, minute: Int(currentTime().timeIntervalSince1970 / 60))) {
+                await readLinks()
+            }
             .modifier(
                 CalendarEventLiveUpdates(
                     values: drawnValues, isDeleted: isDeleted, isMoved: movedEvent != nil,
@@ -1611,6 +1616,14 @@ struct CalendarEventPopoverView: View {
                             await router.perform(action)
                         }
                     }
+                    .fixedSize()
+                }
+                if let event = currentEvent, let action = meetingToOpen(for: event), let router,
+                    case .shown(let help) = router.availability(action)
+                {
+                    CalendarDetailActionButton(
+                        title: "Open Meeting", help: help, isPrimary: popoverState(for: event).primary == .openMeeting
+                    ) { openLink(action, of: event.key) }
                     .fixedSize()
                 }
                 if model.service.access == .fullAccess, !isDeleted { closeButton() }
@@ -1711,6 +1724,7 @@ struct CalendarEventPopoverView: View {
         var caption: String?
         var callLine: String?
         var actions: [EventPopoverState.Action]
+        var links: CalendarEventLinks?
         var flags: [Bool]
     }
 
@@ -1718,10 +1732,34 @@ struct CalendarEventPopoverView: View {
         let state = currentEvent.map { popoverState(for: $0) }
         return FitToken(
             values: drawnValues, caption: state?.caption, callLine: state?.callLine, actions: state?.actions ?? [],
+            links: currentEvent.flatMap { links(for: $0) },
             flags: [
                 model.service.access == .fullAccess, isDeleted, movedEvent != nil, updated != nil,
                 expandedInvitees != nil, expandedNotes != nil, model.isReadingEventDetail,
             ])
+    }
+
+    /// Read again each minute, so a recording that ends while the details show becomes a meeting with its length.
+    private struct LinkRead: Equatable {
+        var key: OccurrenceKey?
+        var minute: Int
+    }
+
+    private func readLinks() async {
+        guard let event = currentEvent, let read = model.readEventLinks else { return }
+        guard let links = try? await read(event), !Task.isCancelled else { return }
+        eventLinks = (event.key, links)
+    }
+
+    /// What Halo keeps from `event`, nil while there is nothing to open or the event is no longer presented.
+    private func links(for event: CalendarOccurrence) -> CalendarEventLinks? {
+        guard let eventLinks, eventLinks.key == event.key, !eventLinks.links.isEmpty, isPresenting(event.key)
+        else { return nil }
+        return eventLinks.links
+    }
+
+    private func meetingToOpen(for event: CalendarOccurrence) -> CalendarAction? {
+        links(for: event)?.meetings.first.map { .openMeeting($0.id) }
     }
 
     private func presentedDetail(for event: CalendarOccurrence) -> CalendarEventDetail? {
@@ -1937,11 +1975,54 @@ struct CalendarEventPopoverView: View {
                 Text("Notes").foregroundStyle(detailLabelInk)
                 CalendarDetailSkeleton(lines: 3, increaseContrast: model.increaseContrast)
             }
+            haloRows(for: event)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .haloTextStyle(HaloTokens.Typography.callout)
         .foregroundStyle(detailInk)
         .textSelection(.enabled)
+    }
+
+    /// What Halo kept from the event (add-small-requests D1): the newest recording, whose button is Open Meeting, any
+    /// earlier ones, then the notes that link to them.
+    @ViewBuilder private func haloRows(for event: CalendarOccurrence) -> some View {
+        if let links = links(for: event), let router {
+            let earlier = links.meetings.dropFirst().filter { router.availability(.openMeeting($0.id)).isShown }
+            let notes = links.notes.filter { router.availability(.openNote($0.id)).isShown }
+            if let newest = links.meetings.first, router.availability(.openMeeting(newest.id)).isShown {
+                Rectangle().fill(HaloTokens.Color.rule.color).frame(height: 1).accessibilityHidden(true)
+                Label(newest.recordedLine, systemImage: "person.2")
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(earlier) { meeting in
+                    linkButton(
+                        "\(time(meeting.startedAt)) · \(meeting.recordedLine)", symbol: "person.2",
+                        .openMeeting(meeting.id), event)
+                }
+                if !notes.isEmpty {
+                    Text("Notes in Halo").foregroundStyle(detailLabelInk)
+                    ForEach(notes) { linkButton($0.title, symbol: "note.text", .openNote($0.id), event) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func linkButton(
+        _ title: String, symbol: String, _ action: CalendarAction, _ event: CalendarOccurrence
+    ) -> some View {
+        if let router, case .shown(let help) = router.availability(action) {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Image(systemName: symbol).foregroundStyle(detailLabelInk).frame(width: 18).accessibilityHidden(true)
+                CalendarDetailActionButton(title: title, help: help, isLink: true) { openLink(action, of: event.key) }
+            }
+        }
+    }
+
+    /// Opens the item in the library window and closes a popover over the grid. The Day ledger keeps its selection.
+    private func openLink(_ action: CalendarAction, of key: OccurrenceKey) {
+        Task { @MainActor in
+            guard isPresenting(key), let router, await router.perform(action) else { return }
+            if case .week = source { close() }
+        }
     }
 
     private func metadataRows(for event: CalendarOccurrence) -> [CalendarEventMetadataRow] {
@@ -2017,10 +2098,11 @@ struct CalendarEventPopoverView: View {
     /// since `currentTime` reads the section's clock).
     func popoverState(for event: CalendarOccurrence) -> EventPopoverState {
         let detail = model.presentedEventDetail.flatMap { $0.key == event.key ? $0 : nil }
-        return EventPopoverState(
-            CalendarEventPopoverInput.make(
-                event, detail: detail, deleted: isDeleted, router: router, now: currentTime()),
-            now: currentTime())
+        var input = CalendarEventPopoverInput.make(
+            event, detail: detail, deleted: isDeleted, router: router, now: currentTime())
+        input.served.openMeeting =
+            meetingToOpen(for: event).map { router?.availability($0).isShown ?? false } ?? false
+        return EventPopoverState(input, now: currentTime())
     }
 
     /// Row 9 (D13): "Invitation" with the organizer and the user's reply, or "Invitees" for an event the user

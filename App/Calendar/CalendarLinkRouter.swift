@@ -145,8 +145,8 @@ final class SystemCalendarWorkspace: CalendarWorkspace {
     }
 }
 
-/// The production router on develop (D19): Open in Calendar, Join, links, Copy Link and Open in Dictations. Open
-/// Meeting, Open Recording, Open Note and the Record intent are hidden until add-calendar-links serves them. Nothing
+/// The production router (D19): Open in Calendar, Join, links, Copy Link, Open in Dictations, Open Meeting and Open Note
+/// (add-small-requests D1). Open Recording and the Record intent are hidden until add-calendar-links serves them. Nothing
 /// here makes a network call: links are handed to LaunchServices, and the tooltip names the app that will open them,
 /// never guessed from the link's host (review E13, M13).
 final class CalendarDefaultRouter: CalendarLinkRouter {
@@ -183,7 +183,11 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             .shown(help: "Opens in Dictations")
         case .copyDictation:
             .shown(help: "Copies the dictation")
-        case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
+        case .openMeeting:
+            library.state.registry.shipped.contains(.meetings) ? .shown(help: "Opens in Meetings") : .hidden
+        case .openNote:
+            library.state.registry.shipped.contains(.notes) ? .shown(help: "Opens in Notes") : .hidden
+        case .openRecording, .recordIntent, .setRecordIntent, .forgetRecordIntent:
             .hidden
         }
     }
@@ -214,7 +218,11 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             library.showDictations(selecting: id)
         case .copyDictation(let id):
             return await library.copyDictations([id])
-        case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
+        case .openMeeting(let id):
+            library.showMeeting(id)
+        case .openNote(let id):
+            library.showNote(id)
+        case .openRecording, .recordIntent, .setRecordIntent, .forgetRecordIntent:
             return false
         }
         return true

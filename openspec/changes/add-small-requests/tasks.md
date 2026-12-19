@@ -1,0 +1,12 @@
+## 1. Calendar links (D1)
+
+- [x] 1.1 Read an occurrence's recordings and the notes that link to them (`CalendarLinksTests`).
+- [x] 1.2 Show Open Meeting, earlier recordings and notes, and open them in the library (`CalendarPopoverActionTests`, `CalendarRouterTests`, `EventPopoverContentTests`).
+- [x] 1.3 Review `calendar-popover-recorded` and `calendar-popover-recording-now` in light and dark.
+
+## 2. Learned spellings (D2)
+
+- [x] 2.1 Add migration v43 and follow Trash, Undo, Put Back, erasing and retention (`LearnedSourcesTests`).
+- [x] 2.2 Pass the dictation's id from corrections and from the next dictation's field read.
+- [x] 2.3 Rebuild the glossary after a removal (`PersonalizationStoreModelTests`).
+- [x] 2.4 Describe the rule in the Privacy Policy.

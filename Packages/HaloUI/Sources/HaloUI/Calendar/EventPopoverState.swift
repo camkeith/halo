@@ -32,12 +32,18 @@ public struct EventPopoverState: Equatable, Sendable {
         public var copyLink: Bool
         public var openInCalendar: Bool
         public var openURL: Bool
+        /// A meeting recorded from this event can open (add-small-requests D1).
+        public var openMeeting: Bool
 
-        public init(join: Bool = true, copyLink: Bool = true, openInCalendar: Bool = true, openURL: Bool = true) {
+        public init(
+            join: Bool = true, copyLink: Bool = true, openInCalendar: Bool = true, openURL: Bool = true,
+            openMeeting: Bool = false
+        ) {
             self.join = join
             self.copyLink = copyLink
             self.openInCalendar = openInCalendar
             self.openURL = openURL
+            self.openMeeting = openMeeting
         }
     }
 
@@ -80,7 +86,7 @@ public struct EventPopoverState: Equatable, Sendable {
     }
 
     public enum Action: Equatable, Sendable {
-        case videoCall, copyLink, goThere, replyInCalendar, inviteInCalendar, openURL, join, openInCalendar
+        case videoCall, copyLink, goThere, replyInCalendar, inviteInCalendar, openURL, join, openMeeting, openInCalendar
         case close, openSystemSettings
     }
 
@@ -170,7 +176,8 @@ public struct EventPopoverState: Equatable, Sendable {
         if input.hasURL { rows.append(.url) }
         if input.hasNotes { rows.append(.notes) }
         let joins = !deleted && live.join != .hidden && input.served.join
-        if joins { rows.append(.halo) }
+        let opensMeeting = !deleted && input.served.openMeeting
+        if joins || opensMeeting { rows.append(.halo) }
         if footerReason != nil || (!deleted && input.served.openInCalendar) { rows.append(.footer) }
         self.rows = rows
 
@@ -186,6 +193,7 @@ public struct EventPopoverState: Equatable, Sendable {
             if input.hasURL && input.served.openURL { actions.append(.openURL) }
             if input.served.openInCalendar { actions.append(.openInCalendar) }
             if joins { actions.append(.join) }
+            if opensMeeting { actions.append(.openMeeting) }
         } else {
             actions = [.close]
         }
@@ -195,6 +203,8 @@ public struct EventPopoverState: Equatable, Sendable {
             primary = .close
         } else if case .moved = input.live {
             primary = .goThere
+        } else if opensMeeting {
+            primary = .openMeeting
         } else if joins && live.join == .primary {
             primary = .join
         } else {
