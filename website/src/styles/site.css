@@ -1043,6 +1043,13 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
 .shelf button { position: relative; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; font: 400 12px / 1 var(--font-ui); color: var(--ink-2); transition: color var(--t-press); }
 @media (hover: hover) { .shelf li:hover { background: var(--sunken); } .shelf button:hover { color: var(--ink); } }
 
+/* On a phone the open dial is almost as wide as the desktop, so what is behind it steps back instead of
+   showing half words at its sides. */
+@media (max-width: 599px) {
+  .menubar span, .draft { transition: opacity var(--t-open); }
+  :is([data-shape="dial"], [data-shape="hub"]) :is(.menubar span, .draft) { opacity: 0; }
+}
+
 /* Quick Ask, above where the Dock would be. */
 .qa { position: absolute; left: calc(50% - min(240px, 50% - 12px)); bottom: 16px; width: min(480px, 100% - 24px); display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--ink); opacity: 0; visibility: hidden; transform: translateY(12px); transition: opacity var(--t-open), transform var(--t-open), visibility var(--t-open); }
 [data-panel="open"] .qa { opacity: 1; visibility: visible; transform: none; }
@@ -1054,7 +1061,7 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
 .qa-field, .field { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: var(--radius-xl); background: var(--sunken); font: 400 14px / 20px var(--font-ui); color: var(--ink-2); }
 
 /* The floating bar. */
-.any-bar { position: absolute; left: calc(50% - 118px); bottom: 16px; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity var(--t-open), transform var(--t-open), visibility var(--t-open); }
+.any-bar { position: absolute; left: calc(50% - 124px); bottom: 16px; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity var(--t-open), transform var(--t-open), visibility var(--t-open); }
 [data-view="bar"]:not([data-bar="away"]) .any-bar { opacity: 1; visibility: visible; transform: none; }
 .any-bar .live > *, .any-bar .stack > *, .any-bar .bar-btn > .glyph { transition: opacity var(--t-press); }
 .stack { display: inline-grid; }
