@@ -1059,6 +1059,7 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
   .any-tab { padding-top: 4px; }
   .scene { height: 452px; }
   .scene-act { left: 50%; bottom: 10px; width: 160px; margin-left: -80px; }
+  .scene > .replay { top: auto; bottom: 25px; } /* beside the button: the open dial is as wide as the scene */
   .qa, .any-bar { bottom: 66px; }
   .draft { top: 96px; }
 }
