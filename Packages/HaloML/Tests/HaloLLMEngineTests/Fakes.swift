@@ -3,6 +3,8 @@ import HaloCore
 import Synchronization
 import Testing
 
+import enum MLXLMCommon.ToolCallFormat
+
 @testable import HaloLLMEngine
 
 /// The fixture tokenizer (byte-level, one token per byte; `<|im_end|>` is 258), shared by the fakes.
@@ -142,12 +144,17 @@ final class FakeResidentModel: ResidentModel {
     let stopTokens: Set<Int> = [FixtureTokenizer.imEnd]
     let log: StepLog
     let reply: [Int]
+    let toolCallFormat: ToolCallFormat?
 
-    init(spec: ModelSpec, tokenizer: any ChatTemplateTokenizer, log: StepLog, reply: [Int]) {
+    init(
+        spec: ModelSpec, tokenizer: any ChatTemplateTokenizer, log: StepLog, reply: [Int],
+        toolCallFormat: ToolCallFormat?
+    ) {
         self.spec = spec
         self.tokenizer = tokenizer
         self.log = log
         self.reply = reply
+        self.toolCallFormat = toolCallFormat
         bytes = spec.files.reduce(0) { $0 + $1.size }
     }
 
@@ -161,6 +168,8 @@ final class FakeLoader: ModelLoading {
     let tokenizer: TokenizerBridge
     let log: StepLog
     let reply = Mutex(FixtureTokenizer.tokens("OK"))
+    /// The fixture's template teaches no calls, so tests that need them name the dialect here.
+    let toolCallFormat = Mutex<ToolCallFormat?>(nil)
     let failing = Mutex<Set<String>>([])
     let loads = Mutex<[String]>([])
     let architectureChecks = Recorder<String>()
@@ -188,7 +197,9 @@ final class FakeLoader: ModelLoading {
     ) async throws -> any ResidentModel {
         if failing.withLock({ $0.contains(spec.id) }) { throw LLMServiceError.loadFailed(spec.id) }
         loads.withLock { $0.append(spec.id) }
-        return FakeResidentModel(spec: spec, tokenizer: tokenizer, log: log, reply: reply.withLock { $0 })
+        return FakeResidentModel(
+            spec: spec, tokenizer: tokenizer, log: log, reply: reply.withLock { $0 },
+            toolCallFormat: toolCallFormat.withLock { $0 })
     }
 
     func loadEmbedder(

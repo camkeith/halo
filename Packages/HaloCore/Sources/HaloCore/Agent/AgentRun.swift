@@ -73,7 +73,7 @@ public struct AgentRun: Equatable, Sendable {
 
     // MARK: Rounds
 
-    /// Starts the next round. False means it must be asked without tools, and is the last.
+    /// Starts the next round. False means it is the last: ask it with an empty `LLMRequest.tools`.
     public mutating func startRound() -> Bool {
         round += 1
         if wrongCalls >= Self.maximumWrongCalls { round = Self.maximumRounds }

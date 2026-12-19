@@ -70,7 +70,8 @@ public struct LLMRequest: Codable, Hashable, Sendable {
     public var temperature: Double
     /// If supplied, do not render or generate against any other model.
     public var expectedModelID: ModelSpec.ID? = nil
-    /// The tools the model may call. Nil renders, reads and encodes the request as before tools existed.
+    /// The tools the model may call. Nil renders, reads and encodes the request as before tools existed. An empty list
+    /// offers none, as in the last round of a run, and still keeps a call that the model writes out of the text.
     public var tools: [LLMTool]? = nil
 
     public init(id: UUID = UUID(), role: ModelRole, messages: [LLMMessage], maxTokens: Int, temperature: Double = 0) {

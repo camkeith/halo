@@ -610,4 +610,123 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(try await job.value.finish == .cancelled)
         #expect(await manager.reservedBytes == 0)
     }
+
+    // MARK: Tools (add-agent-tools D2)
+
+    private static let openItem = ToolCallTests.tools[1]
+
+    private static func withTools(_ request: LLMRequest, _ tools: [LLMTool] = [ModelManagerTests.openItem])
+        -> LLMRequest
+    {
+        var request = request
+        request.tools = tools
+        return request
+    }
+
+    /// A harness whose model teaches Qwen's calls and answers `reply`.
+    private static func calling(_ reply: String) async throws -> Harness {
+        let h = try await Harness()
+        h.loader.toolCallFormat.withLock { $0 = .xmlFunction }
+        h.loader.reply.withLock { $0 = FixtureTokenizer.tokens(reply) }
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        return h
+    }
+
+    private static func text(_ events: [LLMStreamEvent.Kind]) -> String {
+        events.map { if case .text(let text) = $0 { text } else { "" } }.joined()
+    }
+
+    @Test func onlyTextOutsideACallIsStreamed() async throws {
+        let call = ToolCallTests.call("open_item", [("item", "3")])
+        let reply = "Let me look.\n\n" + call + "\nOne moment."
+        let h = try await Self.calling(reply)
+        // Longer than `StreamingText.interval`, so text goes out while the call is being written.
+        h.log.stepSeconds.withLock { $0 = 0.005 }
+        let events = Recorder<LLMStreamEvent.Kind>()
+
+        let result = try await h.manager.generate(Self.withTools(Self.ask(maxTokens: 500))) { events.append($0) }
+
+        #expect(result.finish == .stop)
+        #expect(result.text == "Let me look.\n\n\nOne moment.")
+        #expect(result.calls == [LLMToolCall(name: "open_item", arguments: #"{"item":3}"#)])
+        #expect(result.rawCalls == reply)
+        #expect(result.malformedCalls == 0)
+        let streamed = Self.text(events.all)
+        #expect(streamed.hasPrefix("Let me look."))
+        #expect(result.text.hasPrefix(streamed))
+    }
+
+    @Test func aCallCutOffAtTheLimitIsCounted() async throws {
+        let call = ToolCallTests.call("open_item", [("item", "3")])
+        let h = try await Self.calling(call)
+        let result = try await h.manager.generate(Self.withTools(Self.ask(maxTokens: call.utf8.count - 20)))
+        #expect(result.finish == .length)
+        #expect(result.text.isEmpty && result.calls.isEmpty)
+        #expect(result.malformedCalls == 1)
+        #expect(result.rawCalls == String(call.dropLast(20)))
+    }
+
+    @Test func cancellingDuringACallGivesNoCall() async throws {
+        let h = try await Self.calling(
+            ToolCallTests.call("open_item", [("item", String(repeating: "3", count: 2_000))]))
+        h.log.stepSeconds.withLock { $0 = 0.002 }
+        let manager = h.manager
+        let request = Self.withTools(Self.ask(maxTokens: 4_000))
+        let events = Recorder<LLMStreamEvent.Kind>()
+        let runner = h.log.runnerCount + 1
+        let job = Task { try await manager.generate(request) { events.append($0) } }
+        await eventually { h.log.steps(of: runner).count > 60 }
+        await manager.cancel(requestID: request.id)
+        let result = try await job.value
+        #expect(result.finish == .cancelled)
+        #expect(result.calls.isEmpty && result.rawCalls == nil && result.malformedCalls == 0)
+        #expect(Self.text(events.all).isEmpty)
+    }
+
+    /// The last round of a run offers none, but the model has seen calls and may still write one.
+    @Test func anEmptyToolListKeepsCallsOutOfTheText() async throws {
+        let h = try await Self.calling("Done. " + ToolCallTests.call("open_item", [("item", "3")]))
+        let result = try await h.manager.generate(Self.withTools(Self.ask(maxTokens: 500), []))
+        #expect(result.text == "Done. ")
+        #expect(result.calls.isEmpty && result.malformedCalls == 1)
+    }
+
+    @Test func aTemplateWithoutCallsRefusesTools() async throws {
+        let h = try await Harness()
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        let manager = h.manager
+        await #expect(throws: LLMServiceError.toolsUnsupported) {
+            try await manager.generate(Self.withTools(Self.ask(maxTokens: 4)))
+        }
+        #expect(await manager.reservedBytes == 0)
+        #expect(try await manager.generate(Self.ask(maxTokens: 4)).text == "OK")
+    }
+
+    /// Nothing changes for a request without tools: the same prompt, and a reply that is not read for calls.
+    @Test func aRequestWithoutToolsIsAnsweredAsBefore() async throws {
+        let reply = "Let me look. " + ToolCallTests.call("open_item", [("item", "3")])
+        let h = try await Self.calling(reply)
+        let events = Recorder<LLMStreamEvent.Kind>()
+        let result = try await h.manager.generate(Self.ask(maxTokens: 500)) { events.append($0) }
+        #expect(result == LLMResult(text: reply, finish: .stop, stats: result.stats))
+        #expect(Self.text(events.all) == reply)
+        let prompt = try await FixtureTokenizer.load().render([["role": "user", "content": "hi"]], tools: nil)
+        #expect(result.stats.promptTokens == prompt.count)
+    }
+
+    @Test func theToolsAndEarlierCallsAreInThePrompt() async throws {
+        let h = try await Self.calling("OK")
+        let raw = ToolCallTests.call("open_item", [("item", "3")])
+        var request = Self.withTools(Self.ask(maxTokens: 4))
+        request.messages += [
+            LLMMessage(role: .assistant, content: "", calls: raw), LLMMessage(role: .tool, content: "[3] Pier"),
+        ]
+        let result = try await h.manager.generate(request)
+        let prompt = try await FixtureTokenizer.load().render(
+            [
+                ["role": "user", "content": "hi"], ["role": "assistant", "content": raw],
+                ["role": "tool", "content": "[3] Pier"],
+            ], tools: [Self.openItem.templateValue()])
+        #expect(result.stats.promptTokens == prompt.count)
+    }
 }

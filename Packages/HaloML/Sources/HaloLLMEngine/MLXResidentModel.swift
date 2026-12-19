@@ -49,7 +49,7 @@ public struct MLXModelLoader: ModelLoading {
         }
         let config = try? Data(contentsOf: directory.appending(path: "config.json"))
         return MLXResidentModel(
-            spec: spec, loaded: loaded, tokenizer: tokenizer,
+            spec: spec, loaded: loaded, tokenizer: tokenizer, toolCallFormat: ToolCallFormat.prompted(in: directory),
             kvBytesPerToken: config.map(KVGeometry.bytesPerToken) ?? 0)
     }
 }
@@ -158,6 +158,7 @@ final class MLXResidentModel: ResidentModel {
     let spec: ModelSpec
     let loaded: LoadedModel
     let bridge: TokenizerBridge
+    let toolCallFormat: ToolCallFormat?
     let bytes: Int64
     let kvBytesPerToken: Int64
     let stopTokens: Set<Int>
@@ -167,10 +168,14 @@ final class MLXResidentModel: ResidentModel {
         "The committee reviewed the quarterly schedule, the venue options and the travel budget, and agreed to "
         + "meet again after the site visits to compare the notes each member had collected. "
 
-    init(spec: ModelSpec, loaded: LoadedModel, tokenizer: TokenizerBridge, kvBytesPerToken: Int64) {
+    init(
+        spec: ModelSpec, loaded: LoadedModel, tokenizer: TokenizerBridge, toolCallFormat: ToolCallFormat?,
+        kvBytesPerToken: Int64
+    ) {
         self.spec = spec
         self.loaded = loaded
         self.bridge = tokenizer
+        self.toolCallFormat = toolCallFormat
         self.kvBytesPerToken = kvBytesPerToken
         bytes = loaded.model.parameters().flattened().reduce(Int64(0)) { $0 + Int64($1.1.nbytes) }
         var stops = loaded.configuration.eosTokenIds

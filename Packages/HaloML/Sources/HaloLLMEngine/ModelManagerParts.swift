@@ -1,5 +1,6 @@
 import Foundation
 import HaloCore
+import MLXLMCommon
 
 /// A loaded model as the manager sees it. It holds MLX state, so it never leaves the `ModelManager` actor.
 public protocol ResidentModel: AnyObject {
@@ -9,6 +10,8 @@ public protocol ResidentModel: AnyObject {
     /// KV cache bytes per token of context, for admission.
     var kvBytesPerToken: Int64 { get }
     var tokenizer: any ChatTemplateTokenizer { get }
+    /// How its chat template teaches it to call tools. Nil when the template teaches none that Halo can read.
+    var toolCallFormat: ToolCallFormat? { get }
     /// Token ids that end a turn.
     var stopTokens: Set<Int> { get }
     /// A runner over a new, empty cache.
