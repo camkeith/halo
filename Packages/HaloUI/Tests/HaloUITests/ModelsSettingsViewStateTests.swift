@@ -34,6 +34,32 @@ import Testing
         #expect(ModelsSettingsViewState.ByteWords.gigabytes(12_400_000_000) == "12 GB")
     }
 
+    /// add-context-retrieval D8: the search model has its own section, and its line follows the index.
+    @Test func theSearchSectionSaysWhatTheModelIsForAndHowFarTheIndexIs() {
+        func state(_ phase: ModelsSettingsInput.Phase, _ index: SearchIndexStatus?) -> ModelsSettingsViewState {
+            var input = input(models: [
+                model(), model(id: "search", name: "Qwen3-Embedding", kind: .search, required: nil, phase: phase),
+            ])
+            input.searchIndex = index
+            return ModelsSettingsViewState.make(input)
+        }
+        let missing = state(.missing, nil)
+        #expect(missing.searchRows.map(\.id) == ["search"] && missing.speechRows.map(\.id) == ["speech"])
+        #expect(missing.searchLine == ModelsSettingsViewState.searchMissingLine)
+        #expect(state(.ready, nil).searchLine.isEmpty)
+        let lines: [(SearchIndexStatus.Pause?, String)] = [
+            (nil, "Reading your library on this Mac. 62% done."), (.battery, "Paused on battery. 62% done."),
+            (.lowPower, "Paused in Low Power Mode. 62% done."),
+            (.meeting, "Paused while a meeting records. 62% done."),
+            (.inUse, "Continues when you're not using this Mac. 62% done."),
+        ]
+        for (pause, line) in lines {
+            #expect(state(.ready, SearchIndexStatus(indexed: 1_240, total: 2_000, pause: pause)).searchLine == line)
+        }
+        #expect(SearchIndexStatus(indexed: 3, total: 3).line == "Search by meaning covers your whole library.")
+        #expect(SearchIndexStatus(indexed: 0, total: 0).line == "Search by meaning covers your whole library.")
+    }
+
     @Test func aModelsSizeReadsTheSameInOnboardingAndSettings() {
         let state = ModelsSettingsViewState.make(input(models: [model(bytes: 632_190_000)]))
         #expect(state.speechRows[0].size == ModelDownloadCopy.size(632_190_000))

@@ -86,6 +86,8 @@ final class LibraryWindowModel {
     /// a test host, so a meeting item keeps the built-in view.
     @ObservationIgnored var meetingPages: MeetingPageContext?
     @ObservationIgnored var askRunner: AskRunner?
+    /// Adds items close in meaning under the word results; nil without search by meaning.
+    @ObservationIgnored var embedder: (any PassageEmbedder)?
     @ObservationIgnored weak var askNotices: AskNotices?
     /// Counts erasures outside Trash, which leave `state.trash` as it was.
     private(set) var chatsErased = 0
@@ -585,6 +587,7 @@ final class LibraryWindowModel {
         requestedSearchRange = range
         let calendar = state.calendar
         let search = self.search
+        let similar = similarSearch(kinds: kinds, range: range)
         searchTask = Task { [weak self] in
             do {
                 let results = try await search(query, Set(kinds.compactMap(Self.scope)), range, calendar)
@@ -593,6 +596,18 @@ final class LibraryWindowModel {
                     query: text, groups: results.groups.map(Self.group), problems: results.problems,
                     section: self.state.section, registry: self.state.registry, kinds: kinds, range: range,
                     calendar: calendar, now: self.state.now, rangePreset: rangePreset)
+                guard let similar else { return }
+                // Typing on cancels this before a model runs.
+                try await Task.sleep(for: Self.similarDelay)
+                // The word results stand on their own, so a failure here is not the library's.
+                do {
+                    let hits = try await similar()
+                    guard !hits.isEmpty, generation == self.searchGeneration else { return }
+                    self.state.search?.addSimilar(hits, calendar: calendar)
+                } catch  where !(error is CancellationError) {
+                    let reason = DictationHistory.reason(error)
+                    HaloLog.store.notice("library similar failed reason=\(reason, privacy: .public)")
+                }
             } catch is CancellationError {
                 return
             } catch StoreError.notOpen {
@@ -601,6 +616,42 @@ final class LibraryWindowModel {
                 guard let self, generation == self.searchGeneration else { return }
                 HaloLog.store.notice("library search failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 self.state.load = .unavailable
+            }
+        }
+    }
+
+    private static let similarDelay: Duration = .milliseconds(250)
+    private static let similarLimit = 8
+
+    /// Finds items by meaning for a query that is only words, in the same kinds, folder and dates. A tag filter has
+    /// no counterpart here, so it leaves word search alone.
+    private func similarSearch(kinds: Set<ItemKind>, range: DateInterval?) -> (
+        @Sendable () async throws -> [SearchHitValue]
+    )? {
+        guard let store, let embedder, state.effectiveLens.tagPaths.isEmpty,
+            let text = SearchQuery.parse(state.lens.query, visibleKinds: Self.scopes(state.registry.visibleKinds))
+                .plainWords, text.count >= 3
+        else { return nil }
+        var folder: String?
+        if case .folder(let id) = state.destination { folder = id }
+        let notes: RetrievalLexicalQuery.Notes =
+            folder.map { .folders([$0]) } ?? (kinds.contains(.note) ? .all : .none)
+        let query = RetrievalLexicalQuery(
+            query: AskQuery(terms: [], range: range), notes: notes,
+            meetings: folder == nil && kinds.contains(.meeting))
+        let dictations = folder == nil && kinds.contains(.dictation)
+        return {
+            guard let vector = await embedder.queryVector(text, within: .seconds(3)) else { return [] }
+            return try await store.semanticPassages(
+                near: vector, query: query, dictations: dictations, space: embedder.space, limit: Self.similarLimit,
+                perItem: 1
+            ).map { hit in
+                let line = SemanticSearch.firstLine(hit.text)
+                let kind = Self.kind(hit.kind)
+                return SearchHitValue(
+                    id: hit.id, kind: kind,
+                    title: hit.kind == .dictation ? line : hit.title ?? kind.singular.capitalized,
+                    createdAt: hit.date, excerpt: hit.kind == .dictation ? nil : line)
             }
         }
     }
@@ -1478,7 +1529,7 @@ final class LibraryWindowModel {
         }
     }
 
-    private static func kind(_ scope: SearchScope) -> ItemKind {
+    private nonisolated static func kind(_ scope: SearchScope) -> ItemKind {
         switch scope {
         case .note: .note
         case .meeting: .meeting

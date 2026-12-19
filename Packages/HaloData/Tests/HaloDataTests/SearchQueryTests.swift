@@ -4,6 +4,14 @@ import Testing
 @testable import HaloData
 
 @Suite struct SearchQueryTests {
+    @Test func onlyPlainWordsAreSearchedByMeaning() {
+        func words(_ text: String) -> String? { SearchQuery.parse(text, visibleKinds: [.note, .dictation]).plainWords }
+        #expect(words(" roof repair cost ") == "roof repair cost")
+        for text in ["", "\"roof repair\"", "roof -tiles", "roof OR gutter", "file:roof", "roof type:note"] {
+            #expect(words(text) == nil)
+        }
+    }
+
     let all: Set<SearchScope> = [.note, .meeting, .dictation]
     let shipping: Set<SearchScope> = [.dictation]
 

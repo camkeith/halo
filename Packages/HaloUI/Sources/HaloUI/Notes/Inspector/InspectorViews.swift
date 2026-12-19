@@ -334,6 +334,22 @@ public struct LinksPanel: View {
                     InspectorSectionTitle(text: "\(NoteInspectorCopy.unlinkedMentions) (\(state.mentions.count))")
                 }
             }
+            if !state.related.isEmpty {
+                section(NoteInspectorCopy.related) {
+                    ForEach(state.related) { note in
+                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                            Button(note.title) { actions.openNote(note.id) }
+                                .buttonStyle(.link)
+                                .haloTextStyle(HaloTokens.Typography.label)
+                                .foregroundStyle(HaloTokens.Color.ink.color)
+                            Text(note.line)
+                                .haloTextStyle(HaloTokens.Typography.callout)
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+            }
         }
         .padding(.top, HaloTokens.Spacing.xs)
     }

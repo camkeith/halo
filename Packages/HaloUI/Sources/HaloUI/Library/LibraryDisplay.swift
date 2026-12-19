@@ -152,6 +152,8 @@ public struct SearchResultRow: Equatable, Sendable, Identifiable {
 public struct SearchResultGroup: Equatable, Sendable, Identifiable {
     /// The grouped results' order, named on the group's header.
     public static let orderTitle = "Best matches"
+    /// The heading over items found by meaning, not by the words typed (add-context-retrieval D11).
+    public static let similarTitle = "Similar in meaning"
 
     public let kind: ItemKind
     public let title: String
@@ -189,6 +191,8 @@ public struct SearchResultsState: Equatable, Sendable {
     public let noResult: SearchNoResult?
     /// Every match the query found, capped groups counted in full ("1,204").
     public let total: Int
+    /// Items that mean something close to the query in other words, in one list for every kind.
+    public private(set) var similar: [SearchResultRow] = []
 
     /// `kinds` is the scope the query ran over; `range` is its Lens range, with the chosen preset if any.
     public init(
@@ -202,14 +206,7 @@ public struct SearchResultsState: Equatable, Sendable {
         let locale = calendar.locale ?? .current
         self.groups = groups.filter { !$0.hits.isEmpty }.sorted { $0.kind < $1.kind }
             .map { group in
-                let rows = group.hits.map { hit in
-                    let time = LibraryFormat.time(hit.createdAt, calendar: calendar)
-                    return SearchResultRow(
-                        id: "\(hit.kind.rawValue):\(hit.id)", itemID: hit.id, kind: hit.kind, title: hit.title,
-                        createdAt: hit.createdAt, time: time, excerpt: hit.excerpt.map(Excerpt.runs),
-                        versionID: hit.versionID,
-                        accessibilityLabel: LibraryViewState.rowLabel(time: time, title: hit.title, kind: hit.kind))
-                }
+                let rows = group.hits.map { Self.row($0, calendar: calendar) }
                 let capped =
                     group.total > group.hits.count
                     ? "showing \(group.hits.count.formatted(.number.locale(locale))) of "
@@ -235,6 +232,21 @@ public struct SearchResultsState: Equatable, Sendable {
             action = nil
         }
         noResult = SearchNoResult(sentence: sentence + ".", action: action)
+    }
+
+    private static func row(_ hit: SearchHitValue, calendar: Calendar) -> SearchResultRow {
+        let time = LibraryFormat.time(hit.createdAt, calendar: calendar)
+        return SearchResultRow(
+            id: "\(hit.kind.rawValue):\(hit.id)", itemID: hit.id, kind: hit.kind, title: hit.title,
+            createdAt: hit.createdAt, time: time, excerpt: hit.excerpt.map(Excerpt.runs),
+            versionID: hit.versionID,
+            accessibilityLabel: LibraryViewState.rowLabel(time: time, title: hit.title, kind: hit.kind))
+    }
+
+    /// Adds items close in meaning, best first, without the ones the words already found.
+    public mutating func addSimilar(_ hits: [SearchHitValue], calendar: Calendar) {
+        let found = Set(groups.flatMap { $0.rows.map(\.id) })
+        similar = hits.map { Self.row($0, calendar: calendar) }.filter { !found.contains($0.id) }
     }
 
     /// The hits in Timeline's day buckets, newest first; each row's second line is its excerpt (D5).

@@ -1,0 +1,110 @@
+{"id": "w01", "required": ["3,?650|4,?200"]}
+{"id": "w02", "required": ["grind|teeth|knirsch"]}
+{"id": "w03", "required": ["2,?150"]}
+{"id": "w04", "required": ["permission"]}
+{"id": "w05", "required": ["certificate"]}
+{"id": "w06", "required": ["brush|watercolou?r"]}
+{"id": "w07", "required": ["invoice", "mortgage", "receipt"]}
+{"id": "w08", "required": ["six pounds|6 pounds|overweight|over\\b"]}
+{"id": "w09", "required": ["quiet|shy|large"]}
+{"id": "w10", "required": ["beer"]}
+{"id": "w11", "required": ["lost recording"]}
+{"id": "w12", "required": ["plane|offline|server"]}
+{"id": "w13", "required": ["cycl|bike|24"]}
+{"id": "w14", "required": ["two winters|2 winters|heat pump"]}
+{"id": "w15", "required": ["cameron"]}
+{"id": "w16", "required": ["batch|two hundred|200|waiting list|canned"]}
+{"id": "w17", "required": ["interrupt|cheaper machine|night"]}
+{"id": "w18", "required": ["label", "aloud|read"]}
+{"id": "w19", "required": ["reset"]}
+{"id": "w20", "required": ["stretched|evenings|workload"]}
+{"id": "w21", "required": ["speed|fast|quick|longer than"]}
+{"id": "w22", "required": ["fifty|50", "pack"]}
+{"id": "w23", "required": ["twelve months|12 months"]}
+{"id": "w24", "required": ["text"]}
+{"id": "w25", "required": ["lamb"]}
+{"id": "w26", "required": ["flat nine|flat 9|couple"]}
+{"id": "w27", "required": ["georgian|long table|23|twenty.?third"]}
+{"id": "w28", "required": ["stony ground"]}
+{"id": "w29", "required": ["splitter"]}
+{"id": "w30", "required": ["introduction", "chart"]}
+{"id": "w31", "required": ["full|refund", "keep|replacement"]}
+{"id": "w32", "required": ["peanut", "cashew"]}
+{"id": "w33", "required": ["level (three|3)", "row f"]}
+{"id": "w34", "required": ["kids|weekend|children"]}
+{"id": "w35", "required": ["4\\.1|four point one"]}
+{"id": "w36", "required": ["jon"]}
+{"id": "w37", "required": ["morning", "bed|evening|night"]}
+{"id": "w38", "required": ["rechargeable"]}
+{"id": "w39", "required": ["ceiling", "floorboard"]}
+{"id": "w40", "required": ["first"]}
+{"id": "p01", "required": ["12|twelve"]}
+{"id": "p02", "required": ["pair"]}
+{"id": "p03", "required": ["four thousand|4,?000"]}
+{"id": "p04", "required": ["cold"]}
+{"id": "p05", "required": ["left"]}
+{"id": "p06", "required": ["ten minutes|10 minutes"]}
+{"id": "p07", "required": ["tuesday"]}
+{"id": "p08", "required": ["third", "week after|rest|remainder|after"]}
+{"id": "p09", "required": ["button"]}
+{"id": "p10", "required": ["six thirty|6:30|winter"]}
+{"id": "p11", "required": ["fade"]}
+{"id": "p12", "required": ["goggles", "cap"]}
+{"id": "p13", "required": ["disk|full"]}
+{"id": "p14", "required": ["yes|again|would"]}
+{"id": "p15", "required": ["octopus"]}
+{"id": "e01", "required": ["claim|water|pipe|insur"]}
+{"id": "e02", "required": ["3,?650|november|shingle|roof"]}
+{"id": "e03", "required": ["living room|matte|two lit"]}
+{"id": "e04", "required": ["two weeks|2 weeks|book|seafood"]}
+{"id": "e05", "required": ["nothing|did not|didn.t|beer|lettuce"]}
+{"id": "e06", "required": ["march|year|annual"]}
+{"id": "e07", "required": ["margin|lamb|menu"]}
+{"id": "e08", "required": ["two in the afternoon|around two|2 ?pm|2:00|spare|charger|afternoon"]}
+{"id": "e09", "required": ["dropped"]}
+{"id": "e10", "required": ["booked|paid"]}
+{"id": "g01", "required": ["sechs|six|6"]}
+{"id": "g02", "required": ["mercredi|wednesday"]}
+{"id": "g03", "required": ["techo|sostiene|roof|no se puede"]}
+{"id": "g04", "required": ["latte|milk", "tre ore|3 ore|three hours|aglio"]}
+{"id": "g05", "required": ["indeniza|compensa"]}
+{"id": "g06", "required": ["helft|half|50"]}
+{"id": "g07", "required": ["six weeks|6 weeks"]}
+{"id": "g08", "required": ["no\\b|cannot|can.t|roof|steel|ceiling"]}
+{"id": "t01", "required": ["level (three|3)"]}
+{"id": "t02", "required": ["crash|test"]}
+{"id": "h01", "required": ["ten|10"]}
+{"id": "h02", "required": ["workshop"]}
+{"id": "h03", "required": ["hedge"]}
+{"id": "h04", "required": ["vague|measur"]}
+{"id": "h05", "required": ["echo"]}
+{"id": "h06", "required": ["twelve months|12 months"]}
+{"id": "h07", "required": ["orange"]}
+{"id": "h08", "required": ["child"]}
+{"id": "h09", "required": ["clock"]}
+{"id": "h10", "required": ["laundry|sunday"]}
+{"id": "h11", "required": ["beekeeper"]}
+{"id": "h12", "required": ["dust"]}
+{"id": "h13", "required": ["regular|monthly"]}
+{"id": "h14", "required": ["grandma|backward"]}
+{"id": "h15", "required": ["sweet"]}
+{"id": "h16", "required": ["tap water|hard|rain"]}
+{"id": "h17", "required": ["money|revenue"]}
+{"id": "h18", "required": ["spring|wisdom"]}
+{"id": "h19", "required": ["90|ninety"]}
+{"id": "h20", "required": ["14"]}
+{"id": "h21", "required": ["jon"]}
+{"id": "h22", "required": ["sixty|60"]}
+{"id": "h23", "required": ["210"]}
+{"id": "h24", "required": ["forty|40|intro"]}
+{"id": "h25", "required": ["desk|asked"]}
+{"id": "h26", "required": ["play"]}
+{"id": "h27", "required": ["twice|listener"]}
+{"id": "h28", "required": ["favou?rite"]}
+{"id": "h29", "required": ["february"]}
+{"id": "h30", "required": ["spring|hurt|think|dentist|take out|remov"]}
+{"id": "h31", "required": ["forty|40|two|sensor|clean"]}
+{"id": "h32", "required": ["level (five|5)", "row k"]}
+{"id": "h33", "required": ["9026"]}
+{"id": "h34", "required": ["five|5"]}
+{"id": "h35", "required": ["21"]}

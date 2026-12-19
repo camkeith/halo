@@ -88,6 +88,7 @@ import Testing
         #expect(
             ModelRegistry.all.map(\.id) == [
                 "parakeet-ultra-coreml", "s1-mini-q4km", "parakeet-tdt-v2-coreml", "parakeet-ctc-110m-coreml",
+                "qwen3-embedding-0.6b-4bit-dwq",
             ])
         let pins = ModelRegistry.onboarding.map { [$0.repo, $0.revision, $0.license] }
         #expect(
@@ -122,7 +123,7 @@ import Testing
 
     @Test func boostingModelIsPersonalizationOnly() {
         #expect(ModelRegistry.personalization.map(\.id) == [ModelRegistry.parakeetCtc110m.id])
-        #expect(ModelRegistry.all.last?.id == ModelRegistry.parakeetCtc110m.id)
+        #expect(ModelRegistry.all.contains { $0.id == ModelRegistry.parakeetCtc110m.id })
         #expect(!ModelRegistry.onboarding.contains { $0.id == ModelRegistry.parakeetCtc110m.id })
         let downloadable = ModelRegistry.all.map(\.id)
         for gigabytes: UInt64 in [8, 16, 32, 64] {

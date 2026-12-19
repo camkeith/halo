@@ -298,6 +298,48 @@ public struct SpeedMeasurement: Codable, Hashable, Sendable {
     }
 }
 
+/// Texts to turn into vectors (add-context-retrieval D8). A query is owner-waiting work; passages are background work.
+public struct EmbeddingRequest: Codable, Hashable, Sendable {
+    public static let maximumTexts = 64
+
+    public var id: UUID
+    public var spec: ModelSpec
+    public var texts: [String]
+    public var purpose: EmbeddingPurpose
+    /// The leading dimensions to keep. The model is trained so that a prefix of its vector is itself a vector.
+    public var dimensions: Int
+
+    public init(id: UUID = UUID(), spec: ModelSpec, texts: [String], purpose: EmbeddingPurpose, dimensions: Int) {
+        self.id = id
+        self.spec = spec
+        self.texts = texts
+        self.purpose = purpose
+        self.dimensions = dimensions
+    }
+}
+
+/// Unit vectors in the order of the request's texts, as one run of little-endian `Float32`.
+public struct EmbeddingReply: Codable, Hashable, Sendable {
+    public var values: Data
+    public var dimensions: Int
+
+    public init(vectors: [[Float]], dimensions: Int) {
+        values = vectors.reduce(into: Data(capacity: vectors.count * dimensions * 4)) { data, vector in
+            vector.withUnsafeBytes { data.append(contentsOf: $0) }
+        }
+        self.dimensions = dimensions
+    }
+
+    /// Nil when the bytes are not `count` vectors.
+    public func vectors(count: Int) -> [[Float]]? {
+        guard dimensions > 0, values.count == count * dimensions * 4 else { return nil }
+        let all = [Float](unsafeUninitializedCapacity: count * dimensions) { buffer, used in
+            used = values.copyBytes(to: buffer) / 4
+        }
+        return (0..<count).map { Array(all[($0 * dimensions)..<(($0 + 1) * dimensions)]) }
+    }
+}
+
 /// A reply that carries a value or the service's error, so an `LLMServiceError` reaches the caller as is.
 public enum LLMReply<Value: Codable & Sendable>: Codable, Sendable {
     case value(Value)
@@ -325,6 +367,7 @@ extension LLMJSONMessage {
 extension LLMRequest: LLMJSONMessage {}
 extension ActivateRequest: LLMJSONMessage {}
 extension ModelSpec: LLMJSONMessage {}
+extension EmbeddingRequest: LLMJSONMessage {}
 extension LLMReply: LLMJSONMessage {}
 extension LLMStreamEvent: LLMJSONMessage {}
 
@@ -340,7 +383,9 @@ extension LLMStreamEvent: LLMJSONMessage {}
     /// Like `generate`; while it runs, the service sends `LLMStreamEvent`s to the `HaloLLMStreamSinkXPC` the client
     /// exported on this connection (add-ask D4). Replies `LLMReply<LLMResult>` with the full text.
     func generateStreaming(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
-    /// One way. `requestID` is an `LLMRequest.id` UUID string.
+    /// `request` is an `EmbeddingRequest`; replies `LLMReply<EmbeddingReply>`.
+    func embed(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way. `requestID` is an `LLMRequest.id` or `EmbeddingRequest.id` UUID string.
     func cancel(requestID: String)
     /// One way, ordered by `sequence`; a repeated `held` with the same sequence is the heartbeat (D9).
     /// Model work requires an initial update and waits for preceding updates to be applied on its connection.

@@ -143,6 +143,20 @@ public actor LLMServiceClient {
         Self.proxy(connection)?.cancel(requestID: requestID.uuidString)
     }
 
+    /// Throws `cancelled` when the caller's task is cancelled or the service ends.
+    public func embed(_ embedding: EmbeddingRequest) async throws -> [[Float]] {
+        let data = try embedding.jsonData()
+        let reply: EmbeddingReply = try await withTaskCancellationHandler {
+            try await request(generationID: embedding.id) { service, reply in service.embed(data, withReply: reply) }
+        } onCancel: {
+            Task { await self.cancel(requestID: embedding.id) }
+        }
+        guard reply.dimensions == embedding.dimensions, let vectors = reply.vectors(count: embedding.texts.count) else {
+            throw LLMServiceError.loadFailed("embedding")
+        }
+        return vectors
+    }
+
     public func quickCheck(_ spec: ModelSpec) async throws -> QuickCheckResult {
         let data = try spec.jsonData()
         return try await request { service, reply in service.quickCheck(data, withReply: reply) }

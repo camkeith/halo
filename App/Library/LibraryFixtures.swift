@@ -340,6 +340,27 @@
             return searchState(state, text: text, range: range, hits: hits, total: hits.count)
         }
 
+        /// Word results, or none, with the items that mean something close under them (add-context-retrieval D11).
+        @MainActor static func searchSimilar(_ text: String) -> LibraryWindowState {
+            var state = searching(text, mode: .list)
+            state.search?.addSimilar(
+                [
+                    SearchHitValue(
+                        id: "similar-note", kind: .note, title: "Lisbon plans",
+                        createdAt: now.addingTimeInterval(-900_000),
+                        excerpt:
+                            "Renew the travel documents before the flights are booked, the office takes three weeks."),
+                    SearchHitValue(
+                        id: "similar-meeting", kind: .meeting, title: "Trip check-in",
+                        createdAt: now.addingTimeInterval(-400_000),
+                        excerpt: "Jon still needs an appointment at the consulate."),
+                    SearchHitValue(
+                        id: "similar-dictation", kind: .dictation, title: "Ask Jon to ring the embassy on Monday.",
+                        createdAt: now.addingTimeInterval(-200_000), excerpt: nil),
+                ], calendar: calendar)
+            return state
+        }
+
         /// The store's 200-hit cap in grouped results: "Showing 200 of 1,204".
         @MainActor static var searchCapped: LibraryWindowState {
             let hits = (0..<200).map { index in

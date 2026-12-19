@@ -299,6 +299,150 @@ extension PurgeScanTests {
     }
 }
 
+extension PurgeScanTests {
+    /// Deleting or forgetting a source removes its passages and the bytes of its vectors from every page.
+    @Test(arguments: ["note", "imported", "meeting", "dictation"])
+    func aDeletedSourceLeavesNoPassageOrVector(kind: String) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        try await store.open()
+        let token = purgeToken()
+        let when = try at("2026-11-01T00:00:00Z")
+        // A neighbour of each kind's table must stay searchable.
+        let kept = try await store.insertDictation(
+            rawText: "The boiler is old.", cleanedText: nil, bundleID: nil, createdAt: when)
+        let id: String
+        switch kind {
+        case "note": id = try await store.createNote(title: "Plan", body: "\(token) roof", at: when)
+        case "imported":
+            id = "doc"
+            try await store.beginVaultImport(sourceID: "batch", at: when)
+            try await store.importVaultNote(
+                VaultImportNote(
+                    sourceID: "batch", entryID: id, noteID: id, title: "Plan", body: "\(token) roof", folders: [],
+                    clipping: false, occurrences: []), at: when)
+        case "meeting":
+            id = try await finishedMeeting(store, at: when, state: .processing)
+            try await store.replaceSegments(
+                meetingID: id, track: .others,
+                with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "\(token) roof")], engine: "parakeetUltra",
+                ms: 10)
+            try await store.setMeetingState(id: id, .done)
+        default:
+            id = try await store.insertDictation(
+                rawText: "\(token) roof", cleanedText: nil, bundleID: nil, createdAt: when)
+        }
+        let embedder = FakePassageEmbedder()
+        try await indexEverything(store, embedder)
+        let vectors = try await store.withDatabase { db in
+            try Data.fetchAll(
+                db,
+                sql: """
+                    SELECT embedding FROM semantic_passage
+                    WHERE chunk_id IN (SELECT id FROM retrieval_chunk WHERE source_id = ?1) OR dictation_id = ?1
+                    """, arguments: [id])
+        }
+        let vector = try #require(vectors.first)
+        #expect(contains(vector, in: try await decryptedPages(store)))
+
+        switch kind {
+        case "note": try await store.deleteNoteNow(id: id)
+        case "imported":
+            let preview = try #require(try await store.vaultForgetPreview(sourceID: "batch"))
+            _ = try await store.forgetVaultSource(confirming: preview)
+        case "meeting": try await store.deleteMeetingNow(id: id)
+        default: try await store.deleteDictation(id: id)
+        }
+        #expect(try await tokensRemain(store, [token]) == false)
+        let pages = try await decryptedPages(store)
+        for vector in vectors { #expect(!contains(vector, in: pages)) }
+        let left = try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT dictation_id FROM semantic_passage")
+        }
+        #expect(left == [kept])
+        await store.close()
+    }
+}
+
+extension PurgeScanTests {
+    /// The vectors go in the erase's own transaction. Refused, the note keeps them and nothing is reported erased. When
+    /// only the cleanup after it fails, the erase is reported, and the next retention pass finishes it.
+    @Test(arguments: [true, false])
+    func anEraseThatStopsAtTheVectorsIsReportedTruthfully(refused: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        try await store.open()
+        let token = purgeToken()
+        let id = try await store.createNote(title: "Plan", body: "\(token) roof", at: Date())
+        let vector = try #require(try await indexedVectors(store).first)
+        let reported = EraseReport()
+        func erase() async throws { try await store.deleteNoteNow(id: id, onErase: { reported.count += 1 }) }
+
+        if refused {
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER refuse_delete BEFORE DELETE ON semantic_passage BEGIN
+                          SELECT RAISE(ABORT, 'refused');
+                        END
+                        """)
+            }
+            await #expect(throws: (any Error).self) { try await erase() }
+            #expect(await reported.count == 0)
+            #expect(try await tokensRemain(store, [token]))
+            #expect(try await passageCount(store) == 1)
+            try await store.write { db in try db.execute(sql: "DROP TRIGGER refuse_delete") }
+            try await erase()
+        } else {
+            // An open read in another store keeps the log from being truncated after the erase commits.
+            let peer = fixture.store()
+            try await peer.open()
+            let hold = ReadHold()
+            let reading = Task {
+                try await peer.read { db in
+                    _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM note")
+                    hold.markEntered()
+                    hold.block()
+                }
+            }
+            await hold.waitUntilEntered()
+            await #expect(throws: StoreError.checkpointIncomplete) { try await erase() }
+            #expect(await reported.count == 1)
+            #expect(try await passageCount(store) == 0)
+            let log = URL(filePath: fixture.databaseURL.path + "-wal")
+            #expect(try Data(contentsOf: log).isEmpty == false)
+            hold.unblock()
+            try await reading.value
+            await peer.close()
+            try await store.runRetention(at: Date())
+            #expect(try Data(contentsOf: log).isEmpty)
+        }
+        #expect(await reported.count == 1)
+        #expect(try await passageCount(store) == 0)
+        #expect(!contains(vector, in: try await decryptedPages(store)))
+        await store.close()
+    }
+}
+
+@MainActor private final class EraseReport {
+    var count = 0
+    nonisolated init() {}
+}
+
+/// Indexes every source by meaning and returns the stored vectors, so that a scan can look for their bytes.
+private func indexedVectors(_ store: LocalStore) async throws -> [Data] {
+    try await indexEverything(store, FakePassageEmbedder())
+    return try await store.withDatabase { try Data.fetchAll($0, sql: "SELECT embedding FROM semantic_passage") }
+}
+
+private func passageCount(_ store: LocalStore) async throws -> Int {
+    try await store.withDatabase { try Int.fetchOne($0, sql: "SELECT count(*) FROM semantic_passage") ?? 0 }
+}
+
 /// Every application table the scan reads, from `sqlite_master`.
 private func applicationTables(_ store: LocalStore) async throws -> [String] {
     try await store.withDatabase { db in
@@ -457,11 +601,15 @@ extension PurgeScanTests {
                 kept = [word]
             }
             #expect(try await tokensRemain(store, [heard]))
+            let vectors = try await indexedVectors(store)
+            #expect(vectors.count == 2)
 
             try await erase([first, second], in: store, by: erasing)
             if let undoneLast { try await store.undoChangeSet(undoneLast) }
             _ = try await store.walTruncateCounts()
             let pages = try await decryptedPages(store)
+            #expect(try await passageCount(store) == 0)
+            for vector in vectors { #expect(!contains(vector, in: pages)) }
             for (name, token) in [("word", word), ("heard", heard), ("other", other)] {
                 let hit = try await textHit(store, token: token)
                 if kept.contains(token) {
@@ -525,6 +673,8 @@ extension PurgeScanTests {
                 db, sql: "SELECT COUNT(*) FROM retrieval_chunk WHERE body LIKE ?", arguments: ["%\(said)%"])
         }
         #expect(before == 2)
+        let vectors = try await indexedVectors(store)
+        #expect(vectors.count == 2)
 
         if erasing != .deleteNow {
             try await store.trashNote(id: note, at: f.start)
@@ -546,10 +696,11 @@ extension PurgeScanTests {
             #expect(try await textHit(store, token: token) == nil)
             #expect(!contains(Data(token.utf8), in: pages))
         }
+        for vector in vectors { #expect(!contains(vector, in: pages)) }
         let rows = try await store.read { db in
             try [
                 "graph_name_candidate", "graph_name_scan", "graph_name_choice", "graph_name_dismissal",
-                "graph_name_dismissal_source", "mention", "retrieval_chunk",
+                "graph_name_dismissal_source", "mention", "retrieval_chunk", "semantic_passage",
             ].filter { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") != 0 }
         }
         #expect(rows.isEmpty)
@@ -568,6 +719,8 @@ extension PurgeScanTests {
         _ = try await store.learn(
             pairs: [LearnedPair(wrong: heard, right: word)], via: .correction, from: .dictation(dictation))
         let person = try await store.createGraphIdentity(kind: .person, displayName: word, at: f.start).identity
+        let vectors = try await indexedVectors(store)
+        #expect(vectors.count == 1)
         func forget() async throws {
             try await store.forgetGraphIdentity(id: person.id, expectedRevision: person.revision, at: f.start)
         }
@@ -588,6 +741,8 @@ extension PurgeScanTests {
             #expect(try await textHit(store, token: token) == nil)
             #expect(!contains(Data(token.utf8), in: pages))
         }
+        #expect(try await passageCount(store) == 0)
+        for vector in vectors { #expect(!contains(vector, in: pages)) }
         await store.close()
     }
 
