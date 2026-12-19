@@ -17,13 +17,15 @@ Before changing the channel: (1) that build is public and installs on a clean Ma
 
 ### D2. The order
 
-Show it (the stage), state it (four facts), explain it (dictation), then the second reason to want Halo: the second brain (D21). After that, the small things people find out late (D22), names, and the doubts in turn: does my voice leave, how does it work, is it in my way, is it accurate, what does it cost, and everything else. The first version put the library near the end as four tiles; the owner asked for it to be a main part of the page. Only the dictation scene is sticky.
+Hero, In any app, Privacy, the app's window, the calendar, the second brain, dictation step by step, names, the measurement, everyday features, price, questions, closing band.
 
-To make room the crash section, the strip of bar states, the benchmark table, six of fifteen questions and the closing band's lines went. The questions that went are answered in the sections themselves. The old height caps (8,100 and 11,500 px) fit six panels. Measured now: about 12,700 px at 1440 and 16,100 px at 390, so the caps are 13,500 and 16,500.
+The owner asked for the notch and Quick Ask right after the hero, privacy in the upper half, and the app and the second brain next. The page now goes from what a visitor can do at once, to why it is safe, to what it adds up to. Dictation step by step moved down, because the hero and the scene already show it. The calendar stands beside the window it belongs to and before the question that uses it. The four facts, the What leaves your Mac table and the drawn path of a voice became the Privacy section, so each fact is said once.
+
+Measured with every demonstration finished: 9,675 px at 1440 and 13,716 px at 390, so the caps went down to 10,500 and 14,500.
 
 ### D3. The nav belongs to the stage
 
-On the features page the nav is Lydite in both schemes and links to five sections from 1024 px. Elsewhere it is unchanged.
+On the features page the nav is Lydite in both schemes and names five sections in page order: In any app, Privacy, The app, Second brain, Questions. Under 1024 px they are in a menu, which is a `details` element. It needs the page's script to close after a choice, so it is not offered without one. Under 360 px the release button leaves the nav, because the hero has the same one. How Halo is measured is linked from the measurement and the footer.
 
 ### D4. The hourglass
 
@@ -40,36 +42,29 @@ The hero is Halo's own live mark at full size, not an abstract picture of sound.
 - Below 960 px the order is headline, mark, spoken and typed lines, key, then the action, so a phone shows the cause and the result together. The script waits until the mark and the typed line are both in view.
 - A press under 450 ms, or a click from assistive technology, plays the whole sentence. Results are announced only when the visitor caused them.
 
-### D5. Four facts
+### D5. The four facts (replaced)
 
-No account, works offline, encrypted, free for personal use. Each can be checked in the policy, the code or the license. No user counts, ratings, quotes or speed claims.
+They are in the Privacy section now (D24).
 
 ### D6. What leaves your Mac
 
-A static table that repeats the Privacy Policy's list, plus the two ways out that are easy to forget: the app you dictate into, and text you copy. "Full list" is only honest if those are there. When the policy changes, this table changes in the same change; a build with update checks must update it too. It replaces the On this Mac demonstration, which previewed a model swap and an outbound tool that do not exist.
+The list in the Privacy section follows the Privacy Policy, plus the two ways out that are easy to forget: the app you dictate into, and text you copy. When the policy changes, it changes in the same change; a build with update checks must add them.
 
-### D7. Where your voice goes
+### D7. Where your voice goes (removed)
 
-One line runs from speech to words to a cursor inside a frame labelled "This Mac". It is wiped on with a CSS view timeline (clip-path) where the browser supports it and motion is allowed, and stands complete everywhere else. This is the only scroll-linked motion. The voice is the mark's twisted, milled ribbon seen from the side, not a waveform, which DESIGN.md forbids. The timeline is set with longhands, because the CSS minifier folds a named timeline into the `animation` shorthand, where browsers drop the whole declaration. It needs no script, so the no-scroll-listener rule holds; `site-check` limits every keyframe to properties that never cause layout.
+The drawn line said what the Wi-Fi switch now lets a visitor try. With it went the page's only scroll-linked motion.
 
 ### D8. Names without a number
 
-The section shows what was heard and what is written. Halo's term-recall results are in README.md but not in `docs/benchmarks/results.json`, the only source the site may quote, so no figure appears. The example was run through the app's own matching, with the Mac's spell checker as the app uses it: a saved Zoë, José and GitHub turn "Ask Zoe and Jose about the Git Hub release." into exactly what the page shows. Another spelling of the same sound, such as Caitlin for Kaitlyn, is left alone until it is corrected or given a "sounds like", and the page says so.
+The section shows what was heard and what is written. Halo's term-recall results are in README.md but not in `docs/benchmarks/results.json`, the only source the site may quote, so no figure appears. The example leads with work terms, at the owner's wish, and was run through the app's own matching with the Mac's spell checker: with kubectl ("sounds like" cube cuttle), GitHub and Jon ("sounds like" John) saved, "Ask John to run cube cuttle before the Git Hub release." gives exactly what the page shows. From the spelling alone only Git Hub is fixed; kubectl and Jon need one correction or a "sounds like", and the copy says so.
 
 ### D9. Crash-safe history
 
 It is one line among the everyday features now (D22). It says "all but the last moment", because a crash loses about a second.
 
-### D10. The app's own pictures
+### D10. No pictures of the app
 
-Two pictures come from the app's snapshot run, light and dark, with fixture content and no third-party name:
-
-| Picture | Snapshot entry | Encoding |
-|---|---|---|
-| Library window, 2100 by 1120 | `library-rail-kinds` | lower edge cropped, `cwebp -near_lossless 40`, about 64 KB |
-| Quick Ask panel, 1280 by 1054 | `quick-ask-after-first-send` | `cwebp -q 86 -sharp_yuv`, about 38 KB |
-
-Refresh them with `make snapshots ONLY=<entry>` in an unlocked session. The library picture also says "Hold to dictate in any app", which is the app's own label; the page's copy does not repeat it. The Quick Ask picture is left out on a phone, where its text would be too small and the demonstration above it shows the same thing. The app has no snapshot entry for People or Graph, so those are drawn (D21).
+The pictures of the library window and Quick Ask are gone. They showed people this page does not use, could not be operated, and had to be rendered again for every change. The window and the scene are drawn from the app's layout instead (D23, D25).
 
 ### D11. Questions
 
@@ -90,13 +85,14 @@ None is weaker for a reader; each closes a gap a review found.
 | Rule | Change | Why |
 |---|---|---|
 | Hallmark latency must match `data-latency-ms`, and be no faster than the published p50 | replaced by: no duration in a demonstration, or in text outside Benchmarks | the old rules let an invented figure stand if it matched its own attribute (D4) |
-| Frame loop only in `hourglass.ts` | scroll and wheel listeners are now refused there too | the exception was for frames only |
+| Frame loop only in `hourglass.ts` | also in `lib/page.ts`; naming the scroll or wheel event is refused everywhere else | links within the page (D27) |
 | Repository links | `/releases` is refused unless the channel is `dmg` | that page holds test builds (D1) |
 | Channel wording | "TestFlight", "App Store" and "Download Halo" are refused while `soon`, in labels and alternative text too | D1 |
 | Store badge | the credit line is required, and CSS may not resize it | Apple's guidelines |
 | Built CSS | keyframes, and named timelines in the shorthand, are checked after minifying | the source was valid while the build was not (D7) |
 
-| Benchmarks on the features page | no table is required; the score after cleanup is refused there | one figure is easier to trust than a table, and the second score needs its explanation beside it (below) |
+| Benchmarks on the features page | the table is in the sheet, with the same semantics rules; the score after cleanup is refused there | one figure is easier to trust than a table, and the second score needs its explanation beside it (below) |
+| Promises | new: absolute privacy wording is refused, "any app" needs its limits, and the figure's limits must be outside the sheet | D23, D24, D26 |
 | Coming next | new: every switch in `next` must match the labels on the page | D20 |
 
 `check_own_rules()` proves the new patterns on every run.
@@ -123,7 +119,7 @@ The sentences are ones anybody could say, with a filler and a change of mind, an
 
 | Said | Typed |
 |---|---|
-| um can you send Maya the deck on Thursday no wait Friday | Can you send Maya the deck on Friday? |
+| um can you send Jon the deck on Thursday no wait Friday | Can you send Jon the deck on Friday? |
 | um let's move the launch to Monday no wait Tuesday and uh tell the team | Let's move the launch to Tuesday and tell the team. |
 | um I'll bring the cake no wait the drinks on Saturday | I'll bring the drinks on Saturday. |
 
@@ -166,20 +162,52 @@ The page says "a folder of Markdown" and does not name the note apps it can impo
 
 ### D21. The second brain, as one story
 
-A list of features does not show why they belong together, so the section follows one launch down the app's own Timeline rail: a note on Friday, a call on Monday, the people behind it since September, a question on Tuesday. The marks are the rail's shapes (square note, ring meeting, filled circle, and a diamond for the question).
+One launch runs through the whole page: the hero asks for the deck on Friday, the call moves the launch to Tuesday, the note says ten percent on the first day, the calendar shows the week, and Ask answers "What did we decide about the launch?" from all three. The people are Cameron and Jon, first names only, at the owner's wish.
 
-- **The details agree.** The call moves the launch to Tuesday, the note's newest version says Tuesday, the dictation in the hero asks for the deck on Friday, and the answer cites all three.
-- **The map.** It follows the app's Strata layout: bands by month with the newest on top, shape for kind, neutral only, gold only on where a connection was read. It plays six dates, and the visitor can then drag the date or choose an item. Each person rises to the month they last came up in. Positions are a percentage across and a month down, so one drawing fits every width with no layout code. A moved connection waits until its ends arrive, so a line never points at nothing.
+- **Heading.** "Ask what you decided last week." says what a person can do. "Remembers" is in the headline already. Dictations are deleted after 30 days unless the person chooses otherwise, so no line says forever.
+- **The map.** It follows the app's Strata layout: bands by month with the newest on top, shape for kind, neutral only, gold only on where a connection was read. It plays six dates, and the visitor can then drag the date or choose an item. Each person rises to the month they last came up in. Positions are a percentage across and a month down, so one drawing fits every width with no layout code.
 - **Ask.** The question, the evidence line, the numbered answer and the cards use the app's words and shapes, and each number opens the exact passage beside it.
-- **What comes next** stands beside the Quick Ask picture: four lines, each labelled (D20).
+- **What comes next** stands under the map: four lines, each labelled (D20).
 
 ### D22. Everyday features
 
 Eight short lines for what the app does and the page used to hide: snippets, hands-free, Teach Halo, replay, search, crash recovery, languages and opening at login. Static, with no icons. Each is in README.md as available.
 
+### D23. In any app
+
+The notch, Quick Ask and the floating bar answer one question: where is Halo while I work? So they share one desktop the visitor switches between, not three demonstrations. The sizes are the app's (`NotchLayout`): a 187 by 32 pt housing, 299 pt wings, a 320 by 172 pt dial, 264 pt with the shelf. The notch is one shape that a `clip-path` opens and closes. The dial has the app's controls in the app's order and its keys: Left and Right along the row, Down into the shelf, Escape to close.
+
+What the app does not do is not shown: the shelf has Copy and no Paste, the shelf is called optional because it is off until chosen, and a line says to press Control-Shift-Command-H before sharing a screen, because nothing hides by itself. The floating bar's Mac has no notch. Icons are drawn for the page; none is an Apple symbol.
+
+"In any app" is the owner's phrase and README's. The earlier spec refused it as an overclaim. It now stands only beside its two limits, no text field and password fields, and `site-check` fails without them.
+
+### D24. Privacy
+
+The owner wants privacy to be prominent without badges or absolutes. The hero says "Your voice never leaves your Mac.", which the policy supports: audio never leaves through Halo. The section's switch is a checkbox and CSS. It changes words, not only colors, and says that it is an example. The lists name the only three kinds of request Halo makes. `site-check` refuses absolute promises such as "nothing leaves your Mac", "100% private" and "forever".
+
+### D25. The app's window and the calendar
+
+Radio buttons and `:has(:checked)`, so the arrow keys, a screen reader and a browser without JavaScript all work, and no island loads. Each view is drawn from the app's own window, with only what a standard build ships; Meetings shows Me and Others and no summary.
+
+The owner asked for a day with meetings, notes and dictations in it. The app's calendar shows the Mac's calendar events and dictations only (`CalendarHaloItems.swift`); recorded meetings and notes are in Home's timeline. The page follows the app and says where the others are.
+
+### D26. The measurement and its sheet
+
+The page states one figure in plain words with its limits. The table behind it opens in a sheet over the page: a `dialog`, centered, or the whole screen on a phone. The button is a link to How Halo is measured, which is what it does without JavaScript. The sheet has no address of its own, because the full page has one. The score after cleanup stays on that page, and the sheet says why it is separate. No speed is stated: `results.json` marks the timing as deferred.
+
+### D27. Opening, closing and going somewhere
+
+Three timings from `tokens.json`, one curve: 140 ms for hover and press, 220 ms for a change of view, 280 ms for a part that opens or closes.
+
+- **Questions.** The answer's row grows from `0fr` to `1fr` while it fades in. `interpolate-size` is not needed, so Firefox and WebKit animate too. WebKit 26.5 hides the content the moment a `details` closes, and transitions on `::details-content` did not run reliably there, so an element inside it carries the transition and the page script closes the `details` after it. Without JavaScript, only WebKit closes at once. Find in page and a link to a question still open it.
+- **Links within the page.** `scroll-behavior: smooth` was measured first. Chromium took 0.3 s for a short way and 1.5 s for a long one, stopped early once, and missed the heading twice when a demonstration loaded on the way. WebKit crossed 12,000 px in 0.2 s, which reads as a jump. So the page script moves the page itself in 0.4 to 0.6 s, aims at where the target is in every frame, and holds it there for 1.5 s while the page settles. A wheel, a finger, a press or a key ends it. CSS still does it when the script does not run.
+- **What was removed.** Dictation's sticky scene changed its height after loading, so links below it landed wrong. It plays as one chain now.
+
+Rules changed for this, each still enforced: `requestAnimationFrame` is allowed in one more file, and the name of the wheel event in that file only, once, for a passive listener.
+
 ## Risks
 
-- **The page must follow the app.** `next` in `site.ts`, the story, the table in D6 and the FAQ go stale when features ship. CLAUDE.md says to update them in the same change.
+- **The page must follow the app.** `next` in `site.ts`, the story, the lists in D24 and the FAQ go stale when features ship. CLAUDE.md says to update them in the same change.
 - **Drawing cost.** The mark is drawn on a 2D canvas at up to 2x pixel density, and only while it moves. Measured while it fills and writes: a median frame of 8.3 ms in Chromium and 8 ms in Firefox on a 120 Hz screen, and 17 ms in WebKit, which runs at 60 Hz.
 - **Unarchived deltas.** `add-asr-benchmarks` and `add-license` also modify "One features page", "Honest content" or the footer. Archive them before this change.
 

@@ -7,37 +7,55 @@
 - **WHEN** the channel is `soon`
 - **THEN** every release button reads "Follow the release on GitHub" and opens the repository, and no page says Halo can be downloaded, is on TestFlight or is on the Mac App Store
 
-### Requirement: What leaves your Mac
-The features page SHALL state, without JavaScript, what is never sent and, in one table, everything that can leave the Mac through Halo with who receives it and when. It SHALL agree with `docs/legal/privacy.md`, include the app the visitor dictates into and the clipboard, and link the policy.
+### Requirement: Privacy section
+The upper half of the features page SHALL hold a Privacy section that lists what works without the internet and everything that uses it, with who receives it and when. It SHALL agree with `docs/legal/privacy.md`, name the app the visitor dictates into, the clipboard and exports as places words go, and link the policy.
 
 #### Scenario: Same list as the policy
-- **WHEN** the table is compared with "What leaves your Mac" in the Privacy Policy
-- **THEN** every way out in the policy is in the table, and the table promises nothing the policy does not
+- **WHEN** the section is compared with "What leaves your Mac" in the Privacy Policy
+- **THEN** model downloads, web search in Ask, remote images, links, copies and exports are all there, and nothing is promised that the policy does not
 
-### Requirement: Path of a voice
-The page SHALL draw the path from microphone to cursor as one line inside a frame labelled "This Mac", gold only on the microphone's stretch, which is drawn as the mark's milled ribbon and never as a waveform. Where CSS view timelines are supported and motion is allowed the line MAY be revealed by scrolling; everywhere else it SHALL stand complete.
+#### Scenario: Wi-Fi switch
+- **WHEN** the visitor turns the example switch off, with or without JavaScript
+- **THEN** the four features on the Mac still read "Works" and the three that use the internet read "Waits", "Off" and "Not loaded"
 
-#### Scenario: Reduce Motion
-- **WHEN** the page is shown with `prefers-reduced-motion: reduce`
-- **THEN** the whole line is visible without scrolling through the section
+### Requirement: Privacy promises
+The hero SHALL say "Your voice never leaves your Mac." The page SHALL NOT say or imply that nothing ever leaves the Mac, that Halo is completely private or cannot be attacked, or that it keeps words forever.
 
-#### Scenario: Line completes on screen
-- **WHEN** the line is revealed by scrolling at 360 x 640, 390 x 844 or 1440 x 900
-- **THEN** it is complete while the whole drawing is still below the navigation bar
+#### Scenario: Absolute wording
+- **WHEN** the built features page contains such a phrase
+- **THEN** `make site-check` fails and names it
 
 ### Requirement: Everyday features
-The page SHALL name at most eight further features in one static list, each one that README.md describes as available. The crash line SHALL say that the last moment can be lost.
+The page SHALL name at most eight further features in one static list, one sentence each, each one that README.md describes as available. The crash line SHALL NOT say that nothing is lost.
 
 #### Scenario: Crash line
 - **WHEN** the list is read
-- **THEN** it says Halo transcribes all but the last moment after it quits midway, and never that nothing is lost
+- **THEN** it says Halo transcribes what it kept when it reopens
 
-### Requirement: Notes demonstration
-The Notes chapter SHALL show a link typed into a note and listed under Outgoing links, the note's backlinks, and a version history whose entries show the note's earlier wording.
+### Requirement: In any app
+One section after the hero SHALL show the notch, Quick Ask and the floating bar on one desktop scene the visitor switches between. The notch SHALL open and close its dial and its shelf of recent dictations, by pointer and by the arrow keys. The shelf SHALL offer Copy and no Paste. The section SHALL say that Halo copies the words when there is no text field, never types into a password field, and does not hide itself while a screen is shared.
 
-#### Scenario: Earlier version
-- **WHEN** the visitor chooses "Today 10:51 AM" after the demo finished
-- **THEN** the note shows that version's line and the entry is marked as pressed
+#### Scenario: Dial by keyboard
+- **WHEN** the dial has focus and the visitor presses Right, Down and Escape
+- **THEN** the focus moves along the dial, then into the shelf, and then the dial closes with the focus on the notch
+
+#### Scenario: A Mac without a notch
+- **WHEN** the visitor chooses the floating bar
+- **THEN** the scene shows no notch, and the bar listens, writes, lands a sentence and goes, then shows a second dictation paused
+
+### Requirement: The app's window
+The page SHALL show one window with the app's own sidebar order, drawn from the app's layout, where choosing Home, Calendar, Ask, Notes, Meetings or Dictations changes the view and one line of text. It SHALL work without JavaScript and by the arrow keys, and SHALL show only what a standard build ships.
+
+#### Scenario: Without JavaScript
+- **WHEN** JavaScript is disabled and the visitor chooses Notes
+- **THEN** the note and its line show
+
+### Requirement: Calendar section
+A section after the app's window SHALL show five days with events and what was dictated, and choosing a day SHALL change both lists. It SHALL say that Halo reads the calendars already on the Mac, asks first and cannot change an event, and that notes and recorded meetings are in Home's timeline, because the app's calendar does not show them.
+
+#### Scenario: Choose a day
+- **WHEN** the visitor chooses Tuesday
+- **THEN** that day's events and dictations replace Monday's without moving the page
 
 ### Requirement: Coming next label
 `next` in `website/src/site.ts` SHALL hold one switch for each feature the page shows that a standard build does not have. While a switch is on, every place that shows the feature SHALL carry the label "Coming next", and `make site-check` SHALL fail when a label is missing, left behind or worded otherwise.
@@ -50,18 +68,25 @@ The Notes chapter SHALL show a link typed into a note and listed under Outgoing 
 - **WHEN** its switch is set to `false` and the site is built
 - **THEN** its labels are gone and `make site-check` passes
 
-### Requirement: One story from note to answer
-The Second brain section SHALL tell one story with the same people and project in four chapters, in order: a note, a call, the people and the map behind it, and a question answered from all of it. Every name, date and sentence in one chapter SHALL agree with the others.
+### Requirement: Section menu
+The features page's nav SHALL name at most five sections, in page order. Under 1024 px it SHALL hold them in a menu that closes after a choice, on Escape and on a press outside.
+
+#### Scenario: Phone menu
+- **WHEN** the visitor opens the menu at 390 px and chooses Privacy
+- **THEN** the menu closes smoothly and the page scrolls to Privacy
+
+### Requirement: One story
+The hero, the scene, the app's window, the calendar, the map and Ask SHALL tell one story with the same project. People SHALL be first names only, Cameron and Jon. Every date and sentence SHALL agree.
 
 #### Scenario: Sources agree
-- **WHEN** the three sources of the Ask answer are compared with the Meetings and Notes chapters and the hero
+- **WHEN** the three sources of the Ask answer are compared with the app's window and the hero
 - **THEN** the cited line of the call, the line of the note and the dictated sentence are the same words
 
 ### Requirement: Map of people and time
 The map SHALL draw notes, meetings, people and companies by shape in bands by month, newest at the top, with no gold on the canvas. A slider SHALL move the "As of" date, and the items, the connections and the chosen item's panel SHALL show only what was recorded by that date. Choosing an item SHALL list its connections and say whether each came from a note, a meeting or People.
 
 #### Scenario: Where a person worked then
-- **WHEN** the visitor moves the date to September 28 with Maya Chen chosen
+- **WHEN** the visitor moves the date to September 28 with Jon chosen
 - **THEN** the panel names the earlier company, and on October 19 it names the new one and shows the first as ended
 
 #### Scenario: Keyboard and touch
@@ -76,8 +101,37 @@ The map SHALL draw notes, meetings, people and companies by shape in bands by mo
 The page SHALL answer common questions in static `details` elements that work without JavaScript, and SHALL state the price and the license limits in plain words that agree with `LICENSE` and the Terms.
 
 #### Scenario: Without JavaScript
-- **WHEN** JavaScript is disabled and the visitor opens "Does it work offline?"
+- **WHEN** JavaScript is disabled and the visitor opens "Which Macs does it run on?"
 - **THEN** the answer shows
+
+### Requirement: Opening and closing
+Everything that opens, closes or changes SHALL use the page's three timings, from `tokens.json`, and one ease-out curve: 140 ms for hover and press, 220 ms for a change of view, 280 ms for a part that opens or closes. A second press partway SHALL turn it around from where it is. Nothing outside the part SHALL move, except what an opened answer pushes down.
+
+#### Scenario: Partway
+- **WHEN** the visitor opens a question and presses it again after 110 ms, in Chromium, WebKit or Firefox
+- **THEN** its height goes back from where it was, without a jump
+
+#### Scenario: Reduce Motion
+- **WHEN** a question is opened or the sheet is opened with `prefers-reduced-motion: reduce`
+- **THEN** the answer has its full height at once and the sheet fades in 120 ms without moving
+
+### Requirement: Links within the page
+A link to a place on the same page SHALL scroll there smoothly in 0.4 to 0.6 s whatever the distance, end with the target under the sticky nav, move the focus to it, update the address, and leave Back returning to where the visitor was. The visitor's own wheel, touch, press or key SHALL stop it at once. A link to a question SHALL open it. Under Reduce Motion it SHALL jump.
+
+#### Scenario: A demonstration loads on the way
+- **WHEN** the visitor follows Questions from the top of the page at 390 px
+- **THEN** the heading stands below the nav when the page is still
+
+#### Scenario: The visitor scrolls
+- **WHEN** the visitor turns the wheel while the page is on its way
+- **THEN** the page follows the wheel and does not go on to the target
+
+### Requirement: Measurement sheet
+The Benchmarks section SHALL state its figure in plain words with its limits, and a button SHALL open a `dialog` with the table, the Mac, the date, what the numbers mean and a link to How Halo is measured. Escape, the close button and a press outside SHALL close it and return the focus to the button, and the page behind SHALL NOT scroll or shift. Without JavaScript the button SHALL be a link to How Halo is measured. No limit and no privacy fact SHALL be only in the sheet.
+
+#### Scenario: Limits in view
+- **WHEN** the built page does not say "lower is better", "before cleanup" and that the visitor's own voice will differ outside the sheet
+- **THEN** `make site-check` fails
 
 ### Requirement: Hero stage
 The hero SHALL be a full-width Lydite stage with Halo's thick hourglass at large scale and a key the visitor holds. While it is held the mark SHALL fill with gold from the bottom with the scripted voice's loudness. On release the state SHALL read Writing while one gold streak traces the figure eight; then the sentence and the hallmark "on this Mac · Parakeet" SHALL land in one piece as the mark settles on its lower lobe.
@@ -130,15 +184,8 @@ The hero SHALL show what was said and what Halo types. The words that cleanup re
 - **WHEN** "Thursday no wait Friday" was said
 - **THEN** "Thursday no wait" is struck through and the typed sentence says Friday
 
-### Requirement: Meetings tile
-The Meetings tile SHALL show the bar's meeting state with a solid gold dot and "Recording", captions forming on two tracks named Me and Others, the recording stopping, the transcript taking its hallmark, and a replay with one contour per track. After playing, each turn's time SHALL be a button that moves the replay to it. It SHALL NOT show a summary.
-
-#### Scenario: Move the replay
-- **WHEN** the visitor activates 01:04 after the demo finished
-- **THEN** that turn is marked and the playhead stands at 01:04
-
 ### Requirement: Ask tile
-The Ask chapter SHALL show one question, an evidence line, an answer with a numbered citation after each claim, a card for each source, a hallmark, and the passage of the source chosen, in the app's words. It SHALL show reading only, never an edit.
+The second brain's Ask demonstration SHALL show one question, an evidence line, an answer with a numbered citation after each claim, a card for each source, a hallmark, and the passage of the source chosen, in the app's words. It SHALL show reading only, never an edit.
 
 #### Scenario: Answer at rest
 - **WHEN** the Ask demo finishes
@@ -166,25 +213,21 @@ The stage SHALL say it is a scripted demo and never uses the microphone. A short
 - **THEN** the scripted hold plays once and the typed sentence is announced
 
 ### Requirement: Lydite in both schemes
-The features page's nav, the hero stage, the pipeline, the closing band and the notch island SHALL use Lydite values in both color schemes.
+The features page's nav, the hero stage, the desktop scene, the Ask and map plates and the closing band SHALL use Lydite values in both color schemes.
 
 #### Scenario: Light appearance
 - **WHEN** the page is shown with `prefers-color-scheme: light`
-- **THEN** the hero stage and the pipeline look the same as in dark
+- **THEN** the hero stage and the desktop scene look the same as in dark
 
 ### Requirement: Scroll-linked motion
-Motion linked to scrolling SHALL be CSS only, limited to `transform`, `opacity`, `clip-path` and `stroke-dashoffset`, and only under `prefers-reduced-motion: no-preference`. A browser without CSS view timelines SHALL show the finished state. A named timeline SHALL be written so that the built CSS keeps it valid, never inside the `animation` shorthand.
+Nothing on the page SHALL be linked to the scroll position. A named timeline SHALL never stand inside the `animation` shorthand, where a browser drops it.
 
 #### Scenario: Minified CSS
 - **WHEN** the built CSS holds an `animation` shorthand with a named timeline
 - **THEN** `make site-check` fails
 
-#### Scenario: No view timelines
-- **WHEN** the page is opened in a browser that does not support `animation-timeline: view()`
-- **THEN** the pipeline's line stands complete
-
-### Requirement: One animation frame loop
-Halo's own website code SHALL call `requestAnimationFrame` only in `website/src/islands/lib/hourglass.ts`. Its loop SHALL stop when nothing moves, when the stage is off screen and when the page is hidden, and SHALL never start under Reduce Motion.
+### Requirement: Frame loops
+Halo's own website code SHALL call `requestAnimationFrame` only in `website/src/islands/lib/hourglass.ts`, for the hero's mark, and in `website/src/lib/page.ts`, for a link's way to its target. The first SHALL stop when nothing moves, off screen and on a hidden page, and SHALL never start under Reduce Motion. The second SHALL end within 2.1 s.
 
 #### Scenario: Off screen while held
 - **WHEN** the visitor holds the key and the stage is scrolled out of view
@@ -201,24 +244,17 @@ Figures SHALL appear only inside demonstrations and example pictures, with the f
 - **WHEN** a demonstration or a sentence outside Benchmarks states a duration in seconds or milliseconds that could be read as speed
 - **THEN** `make site-check` fails
 
-### Requirement: The app's own window
-The Second brain section SHALL show Halo's library window and, from 600 px, its Quick Ask panel in the page's color scheme, rendered by the app's snapshot run from fixture data and captioned as example content. They SHALL show no real person's data and no third-party app's name or icon.
-
-#### Scenario: Dark appearance
-- **WHEN** the page is shown with `prefers-color-scheme: dark`
-- **THEN** both pictures are the dark ones
-
 ### Requirement: Printing
 Printed pages SHALL use the light values whatever the screen's color scheme, with the demonstrations at their end frames and no text lost or overlapping.
 
 #### Scenario: Print from a dark screen
 - **WHEN** the features page is printed with `prefers-color-scheme: dark`
-- **THEN** the text is dark on light, the hero shows the mark, the typed line and its hallmark, and the table of what leaves the Mac ends above the paragraph after it
+- **THEN** the text is dark on light, the hero shows the mark, the typed line and its hallmark, and the open dial of the notch can be read
 
 ## MODIFIED Requirements
 
 ### Requirement: One features page
-The features page (`/`) SHALL contain, in this order: nav; hero stage; four facts; Dictation; Second brain (a note, a call, people and the map, Ask and what comes next); everyday features; Names; What leaves your Mac; Where your voice goes; the floating bar and the notch; Benchmarks; Price; Questions; a closing band with the release button; and a footer. It SHALL NOT contain testimonials, user counts, a blog, a team section, a newsletter or email capture, or a cookie banner.
+The features page (`/`) SHALL contain, in this order: nav; hero stage; In any app; Privacy; the app's window; the calendar; Second brain (Ask, people and the map, what comes next); Dictation; Names; Benchmarks; everyday features; Price; Questions; a closing band with the release button; and a footer. The page SHALL NOT contain testimonials, user counts, a blog, a team section, a newsletter or email capture, or a cookie banner.
 
 #### Scenario: Section order
 - **WHEN** the page is loaded at 1440 by 900
@@ -230,10 +266,10 @@ The features page (`/`) SHALL contain, in this order: nav; hero stage; four fact
 
 #### Scenario: Page length
 - **WHEN** the page is measured after every demo has finished
-- **THEN** its scroll height is at most 13,500 px at 1440 by 900 and at most 16,500 px at 390 by 844
+- **THEN** its scroll height is at most 10,500 px at 1440 by 900 and at most 14,500 px at 390 by 844
 
 ### Requirement: Availability and the only action
-The page's only call to action SHALL be the release channel's button, in graphite, in the nav, the hero, the closing band and the footer. The availability line SHALL show the channel's `availability` text as real text. The site SHALL show an App Store badge only in the `appstore` channel: Apple's unmodified artwork, 40 px or taller, with Apple's credit line in the footer. Apart from what macOS draws in "The app's own window", it SHALL NOT show another Apple asset or a third-party asset.
+The page's only call to action SHALL be the release channel's button, in graphite, in the nav, the hero, the closing band and the footer. The availability line SHALL show the channel's `availability` text as real text. The site SHALL show an App Store badge only in the `appstore` channel: Apple's unmodified artwork, 40 px or taller, with Apple's credit line in the footer. It SHALL NOT show another Apple asset or a third-party asset.
 
 #### Scenario: Changing availability
 - **WHEN** the owner sets a live channel and its address in `website/src/site.ts` and runs `make site-check`
@@ -267,35 +303,35 @@ Every color in the site's sources SHALL be a custom property from the generated 
 
 #### Scenario: Gold only for listening and provenance
 - **WHEN** every element whose computed color or background uses `gold-ink`, `gold-wash` or a gold mark image is listed after all demos finish
-- **THEN** each one is a hallmark, a citation, a cited span, the listening level, the mark warming up, writing or ready, the recording dot, the microphone's stretch of the pipeline or a mark, and none is a button other than a citation, a link or a selection
+- **THEN** each one is a hallmark, a citation, a cited span, the listening level, the mark warming up, writing or ready, or a mark, and none is a button other than a citation, a link or a selection
 
 ### Requirement: Motion rules
-Animations SHALL change only `transform`, `opacity`, SVG `stroke-dashoffset` and `clip-path`, with the durations and curves of `tokens.json` and no overshoot; no transition SHALL exceed 280 ms, except the level tracks, the replay's playhead and linear fills that depict elapsed time. The hero's canvas follows "Hero stage". There SHALL be no scroll listener, parallax, glow, shimmer, pulse, marquee or particle effect.
+Animations SHALL change only `transform`, `opacity`, SVG `stroke-dashoffset` and `clip-path`, with the durations and curves of `tokens.json` and no overshoot; no transition SHALL exceed 280 ms, except the level tracks. CSS transitions MAY also change colors, and the row height of an answer that opens. The hero's canvas follows "Hero stage". There SHALL be no scroll listener, parallax, glow, shimmer, pulse, marquee or particle effect.
 
 #### Scenario: Animated properties
 - **WHEN** the keyframes of every animation returned by `document.getAnimations()` during a full scroll of the page are collected
-- **THEN** they set only `transform`, `opacity`, `strokeDashoffset` and `clipPath`
+- **THEN** they set only `transform`, `opacity`, `strokeDashoffset`, `clipPath`, `visibility` and, after a hover or a press, colors
 
 #### Scenario: A keyframe that causes layout
 - **WHEN** a stylesheet's `@keyframes` sets `width`
 - **THEN** `make site-check` fails and names the property
 
 ### Requirement: Only the demonstrations move
-Headlines, body copy and plates SHALL be static at first paint; only the demonstrations and the pipeline's line SHALL animate.
+Headlines, body copy and plates SHALL be static at first paint; only the demonstrations and what the visitor operates SHALL animate.
 
 #### Scenario: Copy is static
 - **WHEN** the page loads with motion allowed and is scrolled to any section
 - **THEN** that section's headline and body copy are at full opacity before its demonstration plays
 
 ### Requirement: Play on entry, rest after
-A demo in a plate SHALL play when 40 percent of it, or 90 percent of the viewport height for a taller plate, is visible. One that leaves view before it finished SHALL reset and play again on re-entry. When a demo finishes, its animations SHALL be cancelled so the authored end frame shows. Meetings, Notes, the map and Ask SHALL play once. At rest no animation, timer or `requestAnimationFrame` callback SHALL run, apart from the pipeline's scroll-linked line.
+A demo in a plate SHALL play when 40 percent of it, or 90 percent of the viewport height for a taller plate, is visible. One that leaves view before it finished SHALL reset and play again on re-entry. When a demo finishes, its animations SHALL be cancelled so the authored end frame shows. The scene, the map and Ask SHALL play once. At rest no animation, timer or `requestAnimationFrame` callback SHALL run.
 
 #### Scenario: Nothing runs at rest
 - **WHEN** the hero has finished and the visitor has not touched the key
 - **THEN** no `requestAnimationFrame` callback is requested
 
 #### Scenario: Reset when out of view
-- **WHEN** the Meetings demo is playing and the visitor scrolls until it is fully out of view, then back
+- **WHEN** the Ask demo is playing and the visitor scrolls until it is fully out of view, then back
 - **THEN** its animations are cancelled when it leaves and it plays again from its start frame on re-entry
 
 #### Scenario: Smooth playback
@@ -310,15 +346,15 @@ A finished demo SHALL stay at its end frame, keeping what the visitor changed, u
 - **THEN** source 2 still shows and nothing replays
 
 #### Scenario: Live controls after autoplay
-- **WHEN** the Notes demo has finished and the visitor presses an earlier version
-- **THEN** the note's text visibly changes
+- **WHEN** the scene has finished and the visitor presses "Close the dial"
+- **THEN** the dial closes
 
 ### Requirement: Reduce Motion and no JavaScript
 Under `prefers-reduced-motion: reduce`, when JavaScript does not run, and before an island hydrates, every demo SHALL show its server-rendered end frame. Under Reduce Motion every transition SHALL be an opacity change of 120 ms with no transform, Replay SHALL be hidden, and the live controls SHALL stay visible and keep working. Without JavaScript, Replay and the live controls SHALL NOT be rendered.
 
 #### Scenario: Reduce Motion end frames
 - **WHEN** the page loads with `prefers-reduced-motion: reduce`
-- **THEN** the hero shows the mark, the typed line and its hallmark, Meetings shows its transcript and hallmark, Ask shows its answer and a source, and no transform animation runs
+- **THEN** the hero shows the mark, the typed line and its hallmark, the scene shows the notch with its dial and shelf open, Ask shows its answer and a source, and no transform animation runs
 
 #### Scenario: Live controls under Reduce Motion
 - **WHEN** the visitor holds and releases the hero's key with `prefers-reduced-motion: reduce`
@@ -329,7 +365,7 @@ Under `prefers-reduced-motion: reduce`, when JavaScript does not run, and before
 - **THEN** every demo shows its end frame, the hero's key is a drawing labelled "Hold Fn to talk", and no Replay button is visible
 
 ### Requirement: Islands render the end frame
-Each of the seven demonstrations (hero, dictation, Notes, Meetings, the map, Ask, bar and notch) SHALL be one React island hydrated when it nears the viewport, whose server render is its end frame; everything else on every page SHALL be static HTML and CSS. If an island in a plate fails while arming or playing, it SHALL show its end frame. The built HTML SHALL contain no `style` attribute.
+Each of the five demonstrations that play (hero, the desktop scene, the map, Ask, dictation) SHALL be one React island hydrated when it nears the viewport, whose server render is its end frame; everything else on every page SHALL be static HTML and CSS. If an island in a plate fails while arming or playing, it SHALL show its end frame. The built HTML SHALL contain no `style` attribute.
 
 #### Scenario: Script fails
 - **WHEN** the island scripts fail to load
@@ -351,7 +387,7 @@ When the hero hydrates within the first 2 s of the page with motion allowed, it 
 - **THEN** the hero shows the mark, the typed line and its hallmark
 
 ### Requirement: JavaScript only for demonstrations
-React, Motion and Astro's island runtime SHALL load only on the features page, as same-origin files, with at most 110 KB of gzip-compressed JavaScript in total; the privacy, terms, benchmarks and 404 pages SHALL load no JavaScript. Halo's own website code SHALL add no scroll listener.
+React, Motion, Astro's island runtime and one page script (`website/src/lib/page.ts`: the sheet, the menu, closing a question, and links within the page) SHALL load only on the features page, as same-origin files, with at most 110 KB of gzip-compressed JavaScript in total; the privacy, terms, benchmarks and 404 pages SHALL load no JavaScript. Halo's own website code SHALL add no scroll listener, and only the page script MAY listen to the wheel, passively and only while it scrolls.
 
 #### Scenario: Legal page without script
 - **WHEN** the built privacy, terms, benchmarks and 404 pages are read
@@ -360,6 +396,10 @@ React, Motion and Astro's island runtime SHALL load only on the features page, a
 #### Scenario: Budget printed
 - **WHEN** `make site-check` runs
 - **THEN** it prints the features page's gzip-compressed JavaScript total, which is at most 110 KB
+
+#### Scenario: A wheel listener elsewhere
+- **WHEN** another source file names the `wheel` or `scroll` event
+- **THEN** `make site-check` fails
 
 ### Requirement: The thick mark everywhere
 Every place the site draws the Halo mark SHALL use the thick hourglass, the ribbon of the app icon: `halo-mark-thick.svg` and the lockups built from it at large and lockup sizes, and the thick small masters (the same ribbon in matte, crossover break opened) from 14 to 32 px. The favicon and Apple touch icon SHALL be rendered from `Design/Brand/AppIcon/AppIcon.appiconset`.
@@ -376,31 +416,12 @@ Every place the site draws the Halo mark SHALL use the thick hourglass, the ribb
 - **WHEN** the hero's still frame (Reduce Motion) is compared side by side with the app icon rendered by Apple's `ictool`
 - **THEN** the ribbon has the icon's width, faces and crossover, without the squircle ground
 
-### Requirement: Bar and notch demonstration
-The demo SHALL show a stylized screen with an abstract notch, one plain window and the floating bar, on a Lydite ground in both schemes and drawn larger than life, and SHALL play in sequence, never both at once: the bar from Warming up to Typed; then the island in Listening, Writing and Ready, captioned "Around the notch"; then the bar in Listening, ending Paused. No bezel, camera, keyboard, device outline or menu bar SHALL be drawn.
-
-#### Scenario: Resting frame
-- **WHEN** the autoplay finishes
-- **THEN** the bar reads "Paused 00:41" with Resume, the island draws nothing beyond its hull, and no timer ticks
-
-#### Scenario: Draft fills
-- **WHEN** the autoplay starts
-- **THEN** the window's draft is empty, and it takes one sentence as each of the first two runs is ready
-
-#### Scenario: Paused has no gold
-- **WHEN** the bar reads Paused
-- **THEN** its mark is ink-3 only
-
-#### Scenario: One indicator at a time
-- **WHEN** the autoplay is sampled at any moment
-- **THEN** the bar and the island are never both showing a dictation state
-
 ### Requirement: Accessible demonstrations
 Each demo plate SHALL be a `figure` with a visually hidden `figcaption` that says what it shows, animated decoration SHALL be hidden from assistive technology, every live control SHALL be a labelled button or input reachable by keyboard with a visible 2 px graphite focus ring, and every page SHALL have one `h1`, `lang="en"` and landmarks.
 
 #### Scenario: Keyboard path
 - **WHEN** the visitor tabs through the page
-- **THEN** focus reaches the nav links and button, the hero's key, each Replay or Skip control, the note versions, the meeting times, the map's items and date, the Ask citations and cards, and the questions in reading order, each with a visible focus ring and an accessible name, and never an element inside an `aria-hidden` container
+- **THEN** focus reaches the nav links and button, the hero's key, each Replay or Skip control, the scene's views and dial, the Wi-Fi switch, the app's sections, the calendar's days, the Ask citations and cards, the map's items and date, the measurement button and the questions in reading order, each with a visible focus ring and an accessible name, and never an element inside an `aria-hidden` container
 
 ### Requirement: Honest content
 The site SHALL describe only what the current build does, or label it as planned. It SHALL make no speed claim without a published measurement, SHALL NOT use the words "open source", and SHALL NOT name or compare competitors or third-party apps on the features page.
@@ -414,14 +435,18 @@ The site SHALL describe only what the current build does, or label it as planned
 - **THEN** the features page gives only the score before cleanup, and How Halo is measured gives both, says why the second is higher and says that a fairer test is still to come
 
 ### Requirement: No overclaiming
-The features page SHALL NOT promise more than the build does: dictation works "in the apps you already type in", cleanup can be undone and can be turned off, and an answer's citations open the passages they come from. Capabilities a standard build does not have SHALL follow "Coming next label".
+The features page SHALL NOT promise more than the build does: cleanup can be undone and turned off, and an answer's citations open the passages they come from. "In any app" SHALL stand only on a page that also says what happens without a text field and in a password field. Capabilities a standard build does not have SHALL follow "Coming next label".
 
 #### Scenario: Demo availability
 - **WHEN** a visitor reads about Meetings, Notes or Ask
 - **THEN** every behavior described is in README.md as available, and current behavior agrees with the Privacy Policy
 
+#### Scenario: Any app without its limits
+- **WHEN** the built features page says "any app" and one of the two limits is missing
+- **THEN** `make site-check` fails
+
 #### Scenario: Overclaim phrases
-- **WHEN** the built features page (`website/dist/index.html`) is searched for "any app", "every app", "full version history", "every claim", "take everything out" and "the whole time"
+- **WHEN** the built features page is searched for "full version history", "every claim", "take everything out" and "the whole time"
 - **THEN** there is no match
 
 ### Requirement: Metadata, icons and 404
@@ -443,7 +468,7 @@ Every page SHALL have a title, a description, an absolute canonical URL built fr
 
 ### Requirement: Second brain demonstration
 **Reason**: The graph is not shipped, and the page showed it as if it were.
-**Migration**: "Notes demonstration", and later "Map of people and time", labelled.
+**Migration**: "Map of people and time", labelled.
 
 ### Requirement: Graph on phones
 **Reason**: The old graph demonstration is removed.
@@ -455,7 +480,7 @@ Every page SHALL have a title, a description, an absolute canonical URL built fr
 
 ### Requirement: On this Mac demonstration
 **Reason**: It previewed a model swap check and an outbound tool confirmation that do not exist.
-**Migration**: "What leaves your Mac" and "Path of a voice".
+**Migration**: "Privacy section".
 
 ### Requirement: Hero demonstration
 **Reason**: The hero is a stage the visitor drives; the turning mark, the drawn key and the two-lobe meter are gone.
@@ -463,7 +488,7 @@ Every page SHALL have a title, a description, an absolute canonical URL built fr
 
 ### Requirement: Meetings demonstration
 **Reason**: It ended in a summary with cited moments, which this build does not write.
-**Migration**: "Meetings tile".
+**Migration**: "The app's window".
 
 ### Requirement: Ask demonstration
 **Reason**: It showed Ask editing a note, with Undo. The page now shows reading only.
@@ -475,4 +500,8 @@ Every page SHALL have a title, a description, an absolute canonical URL built fr
 
 ### Requirement: Bar state strip
 **Reason**: It took a row of the page to explain states the stage already plays.
-**Migration**: "Bar and notch demonstration".
+**Migration**: "In any app".
+
+### Requirement: Bar and notch demonstration
+**Reason**: The bar, the notch and Quick Ask are three answers to one question, so they share one scene the visitor operates.
+**Migration**: "In any app".

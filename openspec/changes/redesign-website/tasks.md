@@ -31,6 +31,17 @@
 - [x] 5.7 The score after cleanup only on How Halo is measured, with its reason (D14). Verify: `site-check` refuses it on the features page.
 - [x] 5.8 Chromium and WebKit at 390, 768, 1024, 1440 and 2560 px, light and dark, with Reduce Motion, without JavaScript and on paper. Verify: no horizontal scroll, no error, no request to another site.
 
+## 6. The owner's second review, 2026-12-18
+
+- [x] 6.1 New headline, subtitle, menu, title, description and share image; the hero ends with the sentence in the library (D2, D3). Verify: two lines from 320 to 2560 px.
+- [x] 6.2 Cameron and Jon only; names led by work terms, run through the app's matching and cleanup (D8, D18).
+- [x] 6.3 In any app: one scene for the notch, Quick Ask and the bar (D23). Verify: keys, copy, shelf, Escape and turning around partway in Chromium and WebKit.
+- [x] 6.4 Privacy section with the Wi-Fi switch, compared line by line with the policy (D24).
+- [x] 6.5 The app's window and the calendar, without JavaScript (D25).
+- [x] 6.6 The measurement sheet (D26). Verify: focus, Escape, outside press, wheel behind it, Reduce Motion and no JavaScript in three engines.
+- [x] 6.7 Smooth questions, menu, hover and press, and links within the page (D27). Verify: every link at 390 and 1440 px in three engines, with and without Reduce Motion; frame times with the CPU slowed four times.
+- [x] 6.8 `site-check` rules for promises, limits, the sheet and the page script.
+
 ## 4. Release (owner and lead)
 
 - [ ] 4.1 Review in Safari and with VoiceOver on a Mac, and on a phone.
