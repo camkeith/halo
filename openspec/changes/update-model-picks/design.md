@@ -51,7 +51,12 @@ Quick checks are kept per engine, so the update makes every installed model due 
 - A check that a question waits for also runs in Low Power Mode and on a hot Mac.
 - With no model loaded, a check waits 15 s for memory and then ends with `notEnoughMemory`. The question ends with Ask's usual sentence instead of waiting without end, after at most two such waits (another model's check, then its own). The other models get their checks in the same pass, so the owner can choose one.
 - Too little memory is never a failed check. The refused check runs again by itself after a full 30 s pause, as often as needed, so a summary that waits for it is written once there is memory. Other errors still hold until the next question or launch.
-- Not changed: while another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and a question for the unchecked model waits as long.
+- A question waits at most 2 minutes for an installed model's check, whatever holds it: loading a 35B build took up to 28 s on a busy M4 Max, another model's check can be ahead, and a check that the service ended runs again after 30 s, inside the same wait. It then says "Halo is still checking (name). Try again in a moment." The time of a download does not count.
+- When the memory is the known cause, the question ends sooner and says so: at once when its check was refused for memory, and after 30 s while memory pressure keeps its check from being sent, also when the pressure begins later. A check already sent goes on under pressure, and its question waits on. In every case the check goes on or runs again.
+- A memory warning does not pause a check that has loaded its own model. It finishes and gives the memory back; paused, it would keep up the warning that paused it. Critical pressure still ends it.
+- A check never shares the memory with another load. Whoever loads a main or second model ends the check, waits until its model is gone, and only then decides whether the new model fits. If it does not, the request is queued and nothing was unloaded for it. The app runs the check again later.
+- A check that waits uses its model when something else loads it meanwhile.
+- Not changed: while another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and the other checks wait behind it.
 
 Nothing is deleted and nothing is selected for the owner. Qwen4 becomes the main model only through Use as Main Model.
 
