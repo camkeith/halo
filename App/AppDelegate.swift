@@ -1336,7 +1336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 save: { [weak self] in
                     guard let store = self?.personalizationStore else { throw StoreError.notOpen }
-                    return try await store.teachWords($0)
+                    return try await store.teachWords($0, known: $1)
                 },
                 undo: { [weak self] in await self?.personalizationStore?.undoTeachWords($0, words: $1) ?? false },
                 boostingMissing: { [weak self] in

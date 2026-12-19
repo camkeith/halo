@@ -19,7 +19,7 @@ Migration v43 adds `learned_source`: which dictations taught a learned word, spe
 - Moving every source to Trash moves the row to Trash. Undo and Put Back return both. The row gets no change set of its own.
 - Erasing the dictation erases the row and its copies in the change journal.
 - A row taught by several dictations stays while one of them is kept.
-- Adding, editing, starring, teaching, importing or putting back a row by hand drops its sources, so it stays for good. A star confirms the word and not the misspelling Halo heard.
+- Adding, editing, starring, teaching, importing or putting back a row by hand drops its sources, so it stays for good. A star confirms the word and not the misspelling Halo heard. Asking for a word the dictionary already has counts too: adding it, renaming another word to it, importing a file that names it, or taking it through Teach Halo your words. Nothing is added then, but the word and the spellings the owner gave stay. Correct… in Dictations is different: it teaches from that dictation, so the dictation is one more source.
 - A dictation that reaches its own retention window confirms the row. The owner chose a window for dictations, not for vocabulary. A dictation already in Trash counts as deleted.
 - A word the owner added keeps its place and loses only the spelling a deleted dictation taught it.
 

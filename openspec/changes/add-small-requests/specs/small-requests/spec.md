@@ -18,6 +18,10 @@ A word, spelling or suggestion Halo learned SHALL go to Trash when every dictati
 - **WHEN** the owner corrects a name in a dictation and later deletes that dictation immediately
 - **THEN** the dictionary no longer holds the name, and the next dictation does not use it
 
+#### Scenario: A learned word added by hand
+- **WHEN** the owner adds or imports a word and spelling Halo had already learned, and then deletes the dictation
+- **THEN** the word and the spelling stay
+
 #### Scenario: A starred word
 - **WHEN** the owner stars the learned word before deleting the dictation
 - **THEN** the word stays and the misspelling is forgotten

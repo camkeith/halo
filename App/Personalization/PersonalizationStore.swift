@@ -158,8 +158,9 @@ actor PersonalizationStore {
     }
 
     /// What "Teach Halo your words" saves (add-word-calibration D8): one change set, or nil when nothing changed.
-    func teachWords(_ words: [LocalStore.TaughtWord]) async throws -> String? {
-        let id = try await edit { try await $0.teachWords(words) }
+    /// `known` is what the dictionary already has of the session's words, kept for good.
+    func teachWords(_ words: [LocalStore.TaughtWord], known: [LocalStore.TaughtWord] = []) async throws -> String? {
+        let id = try await edit { try await $0.teachWords(words, known: known) }
         if id != nil {
             let spellings = words.flatMap(\.spellings)
             hooks.log(

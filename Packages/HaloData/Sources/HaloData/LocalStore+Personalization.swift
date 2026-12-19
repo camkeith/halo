@@ -102,7 +102,8 @@ extension LocalStore {
 
     // MARK: Journaled dictionary writes
 
-    /// Adds an entry with manual aliases. A key already in the dictionary throws `duplicate`. The user's own word and
+    /// Adds an entry with manual aliases. A key already in the dictionary throws `duplicate`, after keeping that entry
+    /// and its given spellings for good: the owner asked for them by hand (add-small-requests D2). The user's own word and
     /// sounds-like spellings lift the tombstones a replacement Undo left for those pairs (journaled, so Undo of the
     /// add restores them).
     public func addWord(
@@ -110,7 +111,10 @@ extension LocalStore {
         turnID: String? = nil, at time: Date = Date()
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
+        return try await withWrite { db -> Result<String, StoreError> in
+            if let existing = try Self.keepExisting(db, term: term, spellings: aliases) {
+                return .failure(.duplicate(existingTerm: existing))
+            }
             var journal = PersonalizationJournal()
             let entryID = try Self.insertEntry(
                 db, &journal, term: term, source: .manual, starred: starred, stamp: stamp)
@@ -119,27 +123,24 @@ extension LocalStore {
                     db, &journal, entryID: entryID, text: alias, source: .manual, via: nil, stamp: stamp)
             }
             try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
-            return try journal.commit(
-                db, messageKey: "added-word", author: author, turnID: turnID, createdAt: stamp)
-        }
+            return .success(
+                try journal.commit(db, messageKey: "added-word", author: author, turnID: turnID, createdAt: stamp))
+        }.get()
     }
 
     /// Renames an entry and, when `aliases` is given, makes its aliases exactly that list: an alias with a key already
     /// on the entry keeps its row (and how it was learned) with the new spelling; the others are removed or added as
-    /// manual. Saving the word with its sounds-like spellings lifts their tombstones, as in `addWord`.
+    /// manual. Saving the word with its sounds-like spellings lifts their tombstones, as in `addWord`, and a term
+    /// another entry holds throws `duplicate` as there.
     public func editWord(
         id: String, term: String, aliases: [String]? = nil, author: ChangeAuthor = .owner, turnID: String? = nil,
         at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
+        return try await withWrite { db -> Result<String?, StoreError> in
             let key = try Self.termKey(term)
-            if let existing = try String.fetchOne(
-                db,
-                sql: "SELECT term FROM dictionary_entry WHERE folded = ? AND id != ? AND trashed_at IS NULL",
-                arguments: [key, id])
-            {
-                throw StoreError.duplicate(existingTerm: existing)
+            if let existing = try Self.keepExisting(db, term: term, spellings: aliases ?? [], except: id) {
+                return .failure(.duplicate(existingTerm: existing))
             }
             var journal = PersonalizationJournal()
             try journal.track(db, .dictionaryEntry, id: id) {
@@ -167,8 +168,8 @@ extension LocalStore {
                 try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
             }
             try Self.confirmWord(db, id: id, spellings: aliases != nil)
-            return try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp)
-        }
+            return .success(try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp))
+        }.get()
     }
 
     public func setStarred(
@@ -314,12 +315,17 @@ extension LocalStore {
 
     /// One save of "Teach Halo your words" as one change set: the words that are not in the dictionary yet, and the
     /// chosen spellings as aliases learned with Teach Halo. Unlike `teach`, it never lifts a tombstone: a pair the
-    /// person undid is skipped. Nil when nothing changed.
+    /// person undid is skipped. `known` holds the session's other words and spellings, which the dictionary already
+    /// has: they are kept for good and never added. Nil when nothing changed.
     public func teachWords(
-        _ words: [TaughtWord], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+        _ words: [TaughtWord], known: [TaughtWord] = [], author: ChangeAuthor = .owner, turnID: String? = nil,
+        at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await withWrite { db in
+            for word in known {
+                _ = try Self.keepExisting(db, term: word.term, spellings: word.spellings.map(\.text))
+            }
             var journal = PersonalizationJournal()
             for word in words {
                 let key = try Self.termKey(word.term)
@@ -403,12 +409,21 @@ extension LocalStore {
     }
 
     /// One import (D15): terms as `imported` entries, and two-column rows as an `imported` alias of the right side
-    /// (its entry is added when missing). Rows whose key is taken are skipped.
+    /// (its entry is added when missing). Rows whose key is taken are skipped. `known` holds the file's rows the
+    /// dictionary already has: they are kept for good and never added (add-small-requests D2).
     public func importWords(
-        _ rows: [ImportResult.Row], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+        _ rows: [ImportResult.Row], known: [ImportResult.Row] = [], author: ChangeAuthor = .owner,
+        turnID: String? = nil, at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await withWrite { db in
+            for row in known {
+                switch row {
+                case .term(let term): _ = try Self.keepExisting(db, term: term, spellings: [])
+                case .alias(let wrong, let right): _ = try Self.keepExisting(db, term: right, spellings: [wrong])
+                case .snippet: throw StoreError.invalidJournal
+                }
+            }
             var journal = PersonalizationJournal()
             for row in rows {
                 switch row {
@@ -841,6 +856,24 @@ extension LocalStore {
         {
             try LearnedSources.confirm(db, .dictionaryAlias, id: alias)
         }
+    }
+
+    /// The owner asked by hand for a word the dictionary may already have: that word, and those of the given
+    /// spellings it has, no longer depend on a dictation. Returns the word as written there, or nil without one.
+    private static func keepExisting(
+        _ db: Database, term: String, spellings: [String], except id: String? = nil
+    ) throws -> String? {
+        guard let entry = try entryID(db, key: termKey(term)), entry != id else { return nil }
+        try LearnedSources.confirm(db, .dictionaryEntry, id: entry)
+        for spelling in spellings {
+            if let alias = try String.fetchOne(
+                db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND folded = ? AND trashed_at IS NULL",
+                arguments: [entry, TermFold.key(spelling)])
+            {
+                try LearnedSources.confirm(db, .dictionaryAlias, id: alias)
+            }
+        }
+        return try String.fetchOne(db, sql: "SELECT term FROM dictionary_entry WHERE id = ?", arguments: [entry])
     }
 
     private static func trashEntry(

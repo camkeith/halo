@@ -42,3 +42,7 @@
 - [x] 6.3 Review the library list, palette, Settings, Diagnostics and Welcome entries in light and dark.
 - [x] 6.4 Show 40 words of a search excerpt with the match in view, the whole excerpt as help, and a notice that names only the ignored operators typed (`LibrarySearchTests`, `SearchQueryTests`, `LibraryViewStateTests`; `library-shipping-search-*` in light and dark, `-narrow` at 720 pt).
 - [x] 6.5 Keep the toolbar query readable when the appearance changes (`SearchFieldAppearanceTests`, `library-shipping-search-*`).
+
+## 7. Review round 1
+
+- [x] 7.1 Keep a word and its given spellings when the owner adds, renames to, imports or calibrates one Halo had only learned (`DictionaryPaneTests`, `WordCalibrationSessionTests`, `VocabularyImportTests`).

@@ -209,6 +209,47 @@ import Testing
         #expect(try await rig.entries().map(\.term) == ["pgvector"])
     }
 
+    /// Halo learned the word and its spelling from a dictation; the owner then asks for them by hand, and the
+    /// dictation is deleted (add-small-requests D2).
+    @Test(arguments: ["add", "add the word only", "edit", "import", "import with a new word", "cancelled import"])
+    func aWordAskedForByHandOutlivesTheDictationThatTaughtIt(_ path: String) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let dictation = try await rig.library.store.insertDictation(
+            rawText: "ask Shivon", cleanedText: nil, bundleID: nil, createdAt: Date())
+        _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Shivon", right: "Siobhan")], from: dictation)
+        await rig.model.reload()
+        switch path {
+        case "add":
+            #expect(await !rig.model.add("siobhan", aliases: ["Shivon"]))
+            #expect(rig.model.state.duplicate?.word == "Siobhan")
+        case "add the word only":
+            #expect(await !rig.model.add("Siobhan", aliases: []))
+        case "edit":
+            #expect(await rig.model.add("Shiobhan", aliases: []))
+            let typo = try #require(rig.model.state.rows.first { $0.word == "Shiobhan" })
+            #expect(await !rig.model.edit(typo.id, word: "Siobhan", aliases: ["Shivon"]))
+        case "import":
+            rig.model.importData(Data("Siobhan\nShivon,Siobhan".utf8), format: .csv)
+            #expect(rig.model.state.pendingImport == nil)
+            await rig.model.importWork?.value
+        default:
+            rig.model.importData(Data("Shivon,Siobhan\npgvector".utf8), format: .csv)
+            let pending = try #require(rig.model.state.pendingImport)
+            #expect(pending.adding == 1)
+            if path == "cancelled import" {
+                rig.model.cancelImport(pending.confirmationID)
+            } else {
+                await rig.model.confirmImport(pending.confirmationID)?.value
+            }
+        }
+        try await rig.library.store.deleteDictation(id: dictation)
+        let words = try await rig.entries().map(\.term)
+        #expect(words.contains("Siobhan") == (path != "cancelled import"))
+        let spellings = try await rig.library.store.aliases().map(\.text)
+        #expect(spellings == (["add the word only", "cancelled import"].contains(path) ? [] : ["Shivon"]))
+    }
+
     @Test func reimportOfAnExistingAliasHasNoPreviewOrUndo() async throws {
         var notices: [HaloNotice] = []
         let rig = try await rig(post: { notices.append($0.notice) })
