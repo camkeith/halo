@@ -37,7 +37,7 @@ func indexForTests(_ store: LocalStore, _ embedder: any PassageEmbedder) async t
 }
 
 /// Reads the vectors `EmbeddingModelTests` wrote, or lists the texts it must embed.
-private final class RecordedEmbedder: PassageEmbedder {
+final class RecordedEmbedder: PassageEmbedder {
     struct Input: Codable, Hashable {
         var purpose: EmbeddingPurpose
         var text: String
@@ -84,13 +84,9 @@ private final class RecordedEmbedder: PassageEmbedder {
     }
 }
 
-/// How often Ask's retrieval returns the passage that answers a question, by word search alone and with search by
-/// meaning (add-context-retrieval tasks 5.x). Opt in with `TEST_RUNNER_HALO_RETRIEVAL_EVAL=<directory>`; never set in
-/// CI. The first run writes `<directory>/texts.json`; `EmbeddingModelTests` turns it into `vectors.f32`; the second
-/// run scores. `HALO_RETRIEVAL_HELDOUT=1` adds the held-out questions, which are scored once.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_RETRIEVAL_EVAL"] != nil), .serialized)
-struct RetrievalQualityTests {
-    private struct Source: Decodable {
+/// The synthetic library and questions in `Evals/retrieval`, with Corpus S as unrelated sources.
+enum RetrievalCorpus {
+    struct Source: Decodable {
         struct Version: Decodable { var text: String }
         var id: String
         var kind: String
@@ -100,7 +96,7 @@ struct RetrievalQualityTests {
         var versions: [Version]?
     }
 
-    private struct Question: Decodable {
+    struct Question: Decodable {
         var id: String
         var stratum: String
         var prompt: String
@@ -108,22 +104,21 @@ struct RetrievalQualityTests {
         var quote: String?
     }
 
-    private static let environment = ProcessInfo.processInfo.environment
-    private let calendar: Calendar = {
+    static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         return calendar
     }()
-    private let now = Date(timeIntervalSince1970: 1_794_916_800)  // Tuesday 2026-11-17 12:00 UTC
+    static let now = Date(timeIntervalSince1970: 1_794_916_800)  // Tuesday 2026-11-17 12:00 UTC
 
-    private static func rows<Row: Decodable>(_ path: String) throws -> [Row] {
+    static func rows<Row: Decodable>(_ path: String) throws -> [Row] {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         return try String(contentsOf: root.appending(path: path), encoding: .utf8).split(separator: "\n").map {
             try JSONDecoder().decode(Row.self, from: Data($0.utf8))
         }
     }
 
-    private func add(_ source: Source, titles: inout [String: Int], to store: LocalStore) async throws {
+    private static func add(_ source: Source, titles: inout [String: Int], to store: LocalStore) async throws {
         let day = try Date(source.date + "T09:00:00Z", strategy: .iso8601)
         let text = try #require(source.text ?? source.versions?.last?.text)
         switch source.kind {
@@ -148,21 +143,33 @@ struct RetrievalQualityTests {
         }
     }
 
+    /// Fills `store` with the development library, and the held-out items as well when asked.
+    static func fill(_ store: LocalStore, heldOut: Bool) async throws {
+        var sources: [Source] = try rows("Evals/retrieval/library.jsonl")
+        sources += try rows("Evals/brain/S/sources.jsonl") as [Source]
+        if heldOut { sources += try rows("Evals/retrieval/heldout/library.jsonl") as [Source] }
+        var titles: [String: Int] = [:]
+        for source in sources { try await add(source, titles: &titles, to: store) }
+    }
+}
+
+/// How often Ask's retrieval returns the passage that answers a question, by word search alone and with search by
+/// meaning (add-context-retrieval tasks 5.x). Opt in with `TEST_RUNNER_HALO_RETRIEVAL_EVAL=<directory>`; never set in
+/// CI. The first run writes `<directory>/texts.json`; `EmbeddingModelTests` turns it into `vectors.f32`; the second
+/// run scores. `HALO_RETRIEVAL_HELDOUT=1` adds the held-out questions, which are scored once.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_RETRIEVAL_EVAL"] != nil), .serialized)
+struct RetrievalQualityTests {
+    private static let environment = ProcessInfo.processInfo.environment
+
     @Test(.timeLimit(.minutes(20))) func rightPassageInTheFirstFive() async throws {
         let directory = URL(filePath: Self.environment["HALO_RETRIEVAL_EVAL"]!)
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
         let heldOut = Self.environment["HALO_RETRIEVAL_HELDOUT"] == "1"
-        var sources: [Source] = try Self.rows("Evals/retrieval/library.jsonl")
-        sources += try Self.rows("Evals/brain/S/sources.jsonl") as [Source]
-        var questions: [Question] = try Self.rows("Evals/retrieval/questions.jsonl")
-        if heldOut {
-            sources += try Self.rows("Evals/retrieval/heldout/library.jsonl") as [Source]
-            questions = try Self.rows("Evals/retrieval/heldout/questions.jsonl")
-        }
-        var titles: [String: Int] = [:]
-        for source in sources { try await add(source, titles: &titles, to: store) }
+        let questions: [RetrievalCorpus.Question] = try RetrievalCorpus.rows(
+            heldOut ? "Evals/retrieval/heldout/questions.jsonl" : "Evals/retrieval/questions.jsonl")
+        try await RetrievalCorpus.fill(store, heldOut: heldOut)
         let floor = Self.environment["HALO_RETRIEVAL_FLOOR"].flatMap(Float.init) ?? SemanticSearch.space.floor
         let embedder = try RecordedEmbedder(directory: directory, floor: floor)
         try await indexForTests(store, embedder)
@@ -176,7 +183,8 @@ struct RetrievalQualityTests {
             var passages: [String: Int] = [:]
             for question in questions {
                 let result = try await retriever.retrieve(
-                    question.prompt, scope: scope, now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+                    question.prompt, scope: scope, now: RetrievalCorpus.now, calendar: RetrievalCorpus.calendar,
+                    locale: Locale(identifier: "en_US"))
                 passages[question.stratum, default: 0] += result.passages.count
                 guard let quote = question.quote else { continue }
                 let rank = result.passages.firstIndex { $0.text.contains(quote) }.map { $0 + 1 }
@@ -207,7 +215,8 @@ struct RetrievalQualityTests {
 
     /// The best similarity for answered and unanswerable questions, which is what the floor has to separate.
     private func similarity(
-        _ embedder: RecordedEmbedder, store: LocalStore, questions: [Question], scope: AskScope, lines: inout [String]
+        _ embedder: RecordedEmbedder, store: LocalStore, questions: [RetrievalCorpus.Question], scope: AskScope,
+        lines: inout [String]
     ) async throws {
         let open = EmbeddingSpace(
             modelID: embedder.space.modelID, revision: embedder.space.revision, dimensions: embedder.space.dimensions,
