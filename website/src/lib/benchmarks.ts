@@ -87,6 +87,14 @@ export function show(pointer: string): string {
   return format(pointer, at(pointer));
 }
 
+// Word accuracy: 100 minus the word error rate at a pointer, with one decimal. Its element carries
+// data-measured="accuracy:<pointer>", which site-check works out again from the results file.
+export function accuracy(pointer: string): string {
+  const rate = at(pointer);
+  if (typeof rate !== 'number') throw new Error(`docs/benchmarks/results.json: ${pointer} is not a number`);
+  return `${(100 - rate).toFixed(1)}%`;
+}
+
 // A difference from the published score in words, never as a signed number (D12).
 export function difference(halo: number, published: number): string {
   const points = Math.abs(halo - published).toFixed(2);
