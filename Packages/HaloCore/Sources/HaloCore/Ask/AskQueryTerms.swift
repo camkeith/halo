@@ -215,8 +215,8 @@ public enum AskQueryTerms {
 
     /// Removes one full date after "on", "during" or "from" (French "le") and returns its day: `2026-03-08`,
     /// `March 8, 2026` or `8 March 2026`, with month names in English or the calendar's language. Two dates, a date
-    /// without a year, a future day and "since", "before" or "after" a date name no single day to search, so their
-    /// words stay terms.
+    /// without a year, a future day, "since", "before" or "after" a date and "from" a date "to" or "until" something
+    /// name no single day to search, so their words stay terms.
     private static func takeDay(_ text: inout String, now: Date, calendar: Calendar) -> DateInterval? {
         var months: [String: Int] = [:]
         for language in [Locale(identifier: "en_US"), calendar.locale ?? Locale(identifier: "en_US")] {
@@ -229,13 +229,19 @@ public enum AskQueryTerms {
         let name = months.keys.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
         let ordinal = "(?:st|nd|rd|th)?"
         let date =
-            #"\b(?:(\d{4})-(\d{2})-(\d{2})|(\#(name)) (\d{1,2})\#(ordinal),? (\d{4})|(\d{1,2})\#(ordinal) (\#(name)) (\d{4}))\b"#
+            #"\b(?:(\d{4})-(\d{2})-(\d{2})|(\#(name)) (\d{1,2})\#(ordinal),? (\d{4})|(\d{1,2})\#(ordinal) (\#(name)) (\d{4}))\b(?!-\d)"#
         guard let regex = try? NSRegularExpression(pattern: date, options: .caseInsensitive) else { return nil }
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         guard matches.count == 1, let match = matches.first, let found = Range(match.range, in: text),
             let cue = text[..<found.lowerBound].range(
                 of: #"\b(?:on|during|from|le)\s+$"#, options: [.regularExpression, .caseInsensitive])
         else { return nil }
+        let opensRange =
+            text[cue].lowercased().hasPrefix("from")
+            && text[found.upperBound...].range(
+                of: #"^\s*(?:[-\u2013]|(?:to|until|till|through|thru|onwards?|on|forward)\b)"#,
+                options: [.regularExpression, .caseInsensitive]) != nil
+        guard !opensRange else { return nil }
         func part(_ group: Int) -> String? { Range(match.range(at: group), in: text).map { String(text[$0]) } }
         let month = (part(4) ?? part(8)).flatMap { months[$0.lowercased(with: calendar.locale)] }
         guard let year = (part(1) ?? part(6) ?? part(9)).flatMap(Int.init),
@@ -274,9 +280,8 @@ public enum AskQueryTerms {
                 range = lastWeek(now: now, calendar: calendar)
             case "last" where next == "month":
                 length = 2
-                range = calendar.dateInterval(of: .month, for: now).flatMap {
-                    calendar.dateInterval(of: .month, for: $0.start.addingTimeInterval(-1))
-                }
+                let following = index + 2 < words.count ? words[index + 2] : nil
+                range = following == "of" ? nil : lastMonth(after: words[..<index], now: now, calendar: calendar)
             case "on", "last":
                 if let next, let weekday = weekdays[next] {
                     length = 2
@@ -317,6 +322,25 @@ public enum AskQueryTerms {
             return DateInterval(start: start, end: tomorrow(now: now, calendar: calendar))
         default:
             return nil
+        }
+    }
+
+    /// "Last month" is the calendar month before this one, and "in the last month" runs up to today. Any other word
+    /// that changes its meaning ("since last month", "first and last month") names no range to search.
+    private static func lastMonth(after words: ArraySlice<String>, now: Date, calendar: Calendar) -> DateInterval? {
+        switch words.last {
+        case "the":
+            guard ["in", "over", "during", "within"].contains(words.dropLast().last ?? ""),
+                let start = calendar.date(byAdding: .month, value: -1, to: now)
+            else { return nil }
+            return DateInterval(
+                start: calendar.startOfDay(for: start), end: tomorrow(now: now, calendar: calendar))
+        case "and", "every", "since", "before", "after", "until":
+            return nil
+        default:
+            return calendar.dateInterval(of: .month, for: now).flatMap {
+                calendar.dateInterval(of: .month, for: $0.start.addingTimeInterval(-1))
+            }
         }
     }
 

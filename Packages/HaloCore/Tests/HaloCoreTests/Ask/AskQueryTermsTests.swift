@@ -173,6 +173,33 @@ import Testing
         #expect(parse("last month", now: date(2027, 1, 5)).afterDay == "2026-12-01")
     }
 
+    /// A question about a longer time must not read one day or month and miss the rest.
+    @Test(arguments: [
+        "cobalt from March 8, 2026 until now", "cobalt from March 8, 2026 onwards", "cobalt from 2026-03-08 on",
+        "cobalt from 8 March 2026 to April", "cobalt from 2026-03-08 through the summer",
+        "cobalt ticket on 2026-03-08-17",
+        "cobalt since last month", "cobalt before last month", "the last month of the cobalt lease",
+        "cobalt first and last month deposit", "every last month of cobalt",
+    ])
+    func anOpenOrLongerTimeNamesNoSingleDayOrMonth(question: String) {
+        let query = parse(question)
+        #expect(query.range == nil)
+        #expect(query.terms.contains { $0.text == "cobalt" })
+    }
+
+    @Test func aDayFollowedByOtherWordsIsStillThatDay() {
+        #expect(parse("what did I say on March 8, 2026 to Jon").afterDay == "2026-03-08")
+        #expect(parse("what came from 2026-03-08 about cobalt").afterDay == "2026-03-08")
+    }
+
+    @Test(arguments: ["cobalt in the last month", "cobalt over the last month", "cobalt during the last month"])
+    func theLastMonthRunsUpToToday(question: String) {
+        let query = parse(question)
+        #expect(query.afterDay == "2026-11-07")
+        #expect(query.beforeDay == "2026-12-08")
+        #expect(query.terms.map(\.text) == ["cobalt"])
+    }
+
     @Test func historyCuesPreserveScopeTermsAndTime() {
         let query = parse("What did the earlier versions say about Juniper yesterday?")
         #expect(query.includesEarlierVersions)
