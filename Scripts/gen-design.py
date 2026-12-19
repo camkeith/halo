@@ -375,7 +375,7 @@ def css_source(tokens):
     for key in ("readingMeasure", "transcriptTimestampGutter", "transcriptSpeakerGutter", "transcriptCollapseBelow"):
         sizes.append(("--" + kebab(key), number(layout[key]) + "px"))
     for name, key in (("height", "height"), ("radius", "radius"), ("well", "wellSize"),
-                      ("well-radius", "wellRadius"), ("mark", "markSize"), ("card-width", "cardWidth"),
+                      ("well-width", "wellWidth"), ("button-radius", "buttonRadius"), ("mark", "markSize"), ("card-width", "cardWidth"),
                       ("card-height", "cardHeight")):
         sizes.append(("--bar-" + name, number(bar[key]) + "px"))
     for key in ("height", "glyphSize", "glyphGap"):
