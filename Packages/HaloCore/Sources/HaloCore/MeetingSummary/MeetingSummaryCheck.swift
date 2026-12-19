@@ -75,7 +75,7 @@ struct MeetingSummaryCheck {
         if line.kind == .action {
             due = line.due.flatMap { duePhrase($0, of: line, cited: &cited) }
             if let commitments {
-                guard !isIdle(line.text),
+                guard !isIdle(line.text), commitments.relationsHold(line.text, cited: cited),
                     let found = commitments.commitment(to: .init(line.text, due: line.due), near: cited)
                 else { return nil }
                 guard !isTakenBack(line.text, after: (cited + found.turns).max() ?? 0) else { return nil }
@@ -290,7 +290,7 @@ struct MeetingSummaryCheck {
     /// A suggestion, an offer or a fact is not a decision. In English one cited line has to settle it.
     private func settles(_ text: String) -> Bool {
         text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().contains(
-            /\b(let's|decided|decision|agreed?|settled?|settles|locked|(is|are) fixed|approved|rejected|we go with|go(ing)? with|we're not|we are not|we won't|we'll|we will|stays?|keep it|then that's|is the plan|no [a-z ]{1,20} then)\b/
+            /\b(let's|decided|decision|agreed?|settled?|settles|locked|(is|are) fixed|approved|rejected|we go with|go(ing)? with|we're not|we are not|we won't|we'll|we will|stays?|keep it|then that's|then [a-z ]{1,20} it is|we wait|stick with|is the plan|no [a-z ]{1,20} then)\b/
         )
     }
 

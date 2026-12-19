@@ -69,7 +69,8 @@ struct MeetingCommitments: Sendable {
             .map(MeetingSummaryWords.root))
     /// Words that open a sentence and never name a person.
     private static let openers: Set<String> = [
-        "okay", "ok", "great", "good", "right", "yes", "yeah", "no", "sure", "well", "so", "now", "thanks", "perfect",
+        "okay", "ok", "great", "good", "right", "yes", "yeah", "no", "sure", "well", "so", "now", "thanks", "thank",
+        "perfect",
         "alright", "hey", "hi", "hello", "morning", "afternoon", "evening", "sorry", "actually", "fine", "cool", "nice",
         "true", "exactly", "again", "then", "finally", "next", "hmm", "oh", "ah", "look", "listen", "honestly",
         "basically", "obviously", "maybe", "fair", "understood", "excellent", "awesome", "wonderful", "lovely",
@@ -396,6 +397,16 @@ struct MeetingCommitments: Sendable {
         let namesVerb = verb != nil || takesOver
         // "It" stands for the work only beside its verb.
         guard namesVerb || !leans else { return nil }
+        // "Marta drops off the samples" after talk of the lights: half of "light samples" is in the promise, and the
+        // rest was said just before it.
+        if namesVerb, !leans, share > 0, share <= 0.5 {
+            let missing = work.things.subtracting(said)
+            let turn = MeetingSummaryWords.content(talk[index][..<place].map(\.text).joined(separator: " "))
+            let before = (max(0, index - 3)..<index).reduce(into: turn) { $0.formUnion(content[$1]) }
+            if missing.isSubset(of: turn) || (share == 0.5 && !missing.isDisjoint(with: before)) {
+                return Match(namesVerb: true, share: share, leans: false, said: said)
+            }
+        }
         return share > (namesVerb ? 0.5 : 0.79)
             ? Match(namesVerb: namesVerb, share: share, leans: leans, said: said) : nil
     }
@@ -418,12 +429,16 @@ struct MeetingCommitments: Sendable {
             let isAccepted = MeetingAnswer(next) == .accepts || isGlad(next)
             // "I was thinking I'll do it, but", "I told them I'll do it and I did": a plain promise opens its sentence.
             let lead = sentence.words[..<max(0, act.body.lowerBound - 1)].map(\.plain)
+            // "Thank you. And the food?" closes the subject: "he won't do it again" then answers about the food.
+            let movesOn =
+                isAccepted && index + 1 < turns.count && talk[index + 1].last?.isQuestion == true
+                && MeetingSummaryWords.content(next).isDisjoint(with: work.things)
             let isDirect =
                 lead.count <= 4 && !sentence.words.contains { ["but", "did", "told", "would"].contains($0.plain) }
             return switch act.kind {
             case .promise:
                 isDirect && (isAccepted || !returns(to: work, next))
-                    && !(index + 2 < turns.count && undoes(work, turns[index + 2].text))
+                    && (movesOn || !(index + 2 < turns.count && undoes(work, turns[index + 2].text)))
             case .request: MeetingAnswer(next) == .accepts
             case .need: !sentence.isQuestion && (isAccepted || !returns(to: work, next))
             case .assignment, .plan: false
@@ -471,8 +486,10 @@ extension MeetingCommitments {
     /// Whether every person `text` gives something to do, or says did something, really does or did it. The lines that
     /// show it are added to `cited`.
     func holds(_ text: String, cited: inout [Int]) -> Bool {
+        guard relationsHold(text, cited: cited) else { return false }
         for sentence in MeetingTalk.split(text) {
             var subject: String?
+            var person: String?
             var isPromise = false
             for piece in pieces(sentence.words) {
                 if let agent = agent(piece) {
@@ -488,13 +505,48 @@ extension MeetingCommitments {
                     guard let names = found.names else { return false }
                     rest = found.rest
                     subject = names
+                    person = names
                     (isPromise, rest) = Self.promise(rest)
+                } else if let person,
+                    let place = piece.prefix(2).firstIndex(where: { ["he", "she"].contains($0.plain) })
+                {
+                    // "Jon is ill, so she presents."
+                    subject = person
+                    (isPromise, rest) = Self.promise(Array(piece[(place + 1)...]))
                 } else if !startsWork(piece) {
                     // A part without a person.
                     subject = nil
                 }
                 guard let subject else { continue }
                 guard stands(subject, will: isPromise, rest, cited: &cited) else { return false }
+            }
+        }
+        return true
+    }
+
+    /// "Priya's assistant", and "her assistant" after Priya: somebody said so in one breath, or Priya said "my
+    /// assistant".
+    func relationsHold(_ text: String, cited: [Int]) -> Bool {
+        let near = Set(cited.flatMap { ($0 - 1)...($0 + 1) }).filter(turns.indices.contains)
+        for sentence in MeetingTalk.split(text) {
+            var person: String?
+            for (index, word) in sentence.words.enumerated() {
+                let bare = word.text.replacing(/['\u{2019}]s$/, with: "")
+                let isOwner = bare != word.text && isPerson(bare)
+                if isPerson(bare) { person = bare }
+                guard isOwner || ["his", "her"].contains(word.plain), let person, index + 1 < sentence.words.count
+                else { continue }
+                let thing = MeetingSummaryWords.root(sentence.words[index + 1].plain)
+                let name = MeetingSummaryWords.tokens(person).first ?? ""
+                let isSaid = near.contains { line in
+                    let said = MeetingSummaryWords.tokens(turns[line].text)
+                    guard said.contains(where: { MeetingSummaryWords.root($0) == thing }) else { return false }
+                    if said.contains(name) { return true }
+                    return turns[line].track == .others && said.contains("my")
+                        && (MeetingSummaryWords.tokens(othersName ?? "").contains(name)
+                            || (line > 0 && MeetingSummaryWords.tokens(turns[line - 1].text).contains(name)))
+                }
+                guard isSaid else { return false }
             }
         }
         return true
@@ -518,7 +570,10 @@ extension MeetingCommitments {
         }
         var result: [[MeetingTalk.Word]] = []
         for piece in pieces where !piece.isEmpty {
-            if !result.isEmpty, subject(piece, opensSentence: false) == nil, agent(piece) == nil, !startsWork(piece) {
+            let isPronoun = piece.prefix(2).contains { ["he", "she"].contains($0.plain) }
+            if !result.isEmpty, !isPronoun, subject(piece, opensSentence: false) == nil, agent(piece) == nil,
+                !startsWork(piece)
+            {
                 result[result.count - 1] += piece
             } else {
                 result.append(piece)

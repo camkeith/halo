@@ -216,6 +216,17 @@ import Testing
                     (.others, "Somebody should ask the hosting company about the spike."),
                     (.me, "Good point. Let's not forget that."),
                 ], "Ask the hosting company about the spike"))
+        // "He won't do it again" answers the question about the food.
+        let poster = "I can write the text for the poster, that part is easy."
+        let food = "Last year Peter ran the grill. He told me he won't do it again."
+        #expect(
+            try await stays(
+                [(.others, poster), (.me, "Thank you. And the food?"), (.others, food)], "Write the text for the poster"
+            ))
+        #expect(
+            try await !stays(
+                [(.others, poster), (.me, "Thank you."), (.others, "Actually, I won't do it.")],
+                "Write the text for the poster"))
         // A word that sentence does not hold, a condition, or an answer that comes back to it.
         #expect(try await !stays([(.me, "I'll send the draft to legal.")], "Send the new draft to legal"))
         #expect(try await !stays([(.me, "I'll send the draft if legal asks.")], "Send the draft"))
@@ -457,6 +468,37 @@ import Testing
         #expect(kept.map(\.segmentIDs) == [["s2"]] && kept.first?.owner == "Me")
         #expect(try await write(talk, action("Cancel the budget", [])).isEmpty)
         #expect(try await write(talk, line("topic", "The budget is late.", [])).isEmpty)
+    }
+
+    /// "Light samples": the lights were said just before the promise. A word nobody said near it is no proof.
+    @Test func aDescribingWordMayComeFromJustBefore() async throws {
+        let talk: Talk = [
+            (.me, "What about the lights over the island?"), (.others, "My assistant Marta will drop off the samples."),
+        ]
+        #expect(try await write(talk, action("Drop off the light samples", [2])).first?.owner == "Marta")
+        #expect(try await write(talk, action("Drop off the marble samples", [2])).isEmpty)
+        let inspector: Talk = [
+            (.others, "One more thing, the city inspector. Somebody has to be at the house on the twenty-second."),
+            (.me, "I'm in Denver that day."),
+        ]
+        let task = "Be at the house on the twenty-second for the city inspector"
+        let kept = try await write(inspector, action(task, owner: "Me", due: "on the twenty-second", [1]))
+        #expect(kept.map(\.text) == [task] && kept.first?.owner == nil)
+    }
+
+    /// Whose daughter, and who "she" is, has to be said too.
+    @Test(arguments: [
+        ("Nadia is moving to Boston, so her daughter will draw the poster.", false),
+        ("Nadia's daughter draws.", false),
+        ("Nadia was going to design the poster, but she is moving to Boston.", true),
+        ("Ruth called Nadia and she booked the gym.", false),
+        ("Ruth called Nadia.", true),
+    ]) func aPossessiveNamesTheRightPerson(text: String, isKept: Bool) async throws {
+        let talk: Talk = [
+            (.others, "Nadia was going to design the poster, but she's moving to Boston."), (.me, "Who could help?"),
+            (.others, "My daughter draws."), (.others, "Ruth called Nadia and Nadia booked the gym."),
+        ]
+        #expect(try await write(talk, line("topic", text, [1, 3, 4])).isEmpty != isKept)
     }
 
     // MARK: Due
