@@ -146,6 +146,18 @@ for (const cta of document.querySelectorAll<HTMLAnchorElement>('a[data-cta]')) {
   });
 }
 
+// One filled button in view (D28): the bar's is an outline while the hero's or the closing band's shows.
+const bar = document.querySelector('.site-nav [data-cta]');
+const shown = new Set<Element>();
+const watch = new IntersectionObserver(
+  (entries) => {
+    for (const e of entries) shown[e.isIntersecting ? 'add' : 'delete'](e.target);
+    bar?.classList.toggle('is-main', shown.size === 0);
+  },
+  { rootMargin: '-56px 0px 0px' }, // under the bar it is hidden
+);
+for (const main of document.querySelectorAll('.hero-act [data-cta], .closing [data-cta]')) watch.observe(main);
+
 const shut = (d: HTMLDetailsElement) => (still.matches ? (d.open = false) : fold(d));
 const menu = document.querySelector<HTMLDetailsElement>('.menu');
 document.addEventListener('click', (e) => {

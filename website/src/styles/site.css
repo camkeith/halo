@@ -168,9 +168,16 @@ h2 {
 .nav-home { display: block; flex: none; }
 .nav-home img, .footer-brand img { width: 102px; height: 36px; }
 
-/* The page's one action (D9): graphite, never gold, never a pill; hover and press are overlay
-   layers whose opacity changes, so even hover animates only opacity. */
+/* The page's one action (D9, redesign-website D28): never gold, never a pill. On a light ground it is
+   graphite; on a dark one graphite looks switched off, so it is ink with ground-colored text. Hover and
+   press are overlay layers whose opacity changes. */
 .button {
+  --cta: var(--graphite);
+  --cta-text: var(--on-graphite);
+  --cta-hover: var(--graphite-hover);
+  --cta-press: var(--graphite-pressed);
+  --cta-hover-tint: 1;
+  --cta-press-tint: 1;
   position: relative;
   isolation: isolate;
   display: inline-flex;
@@ -178,11 +185,17 @@ h2 {
   height: 36px;
   padding: 0 14px;
   border-radius: var(--radius-md);
-  background: var(--graphite);
-  color: var(--on-graphite);
+  background: var(--cta);
+  color: var(--cta-text);
   font: 500 15px / 20px var(--font-ui);
   text-decoration: none;
   white-space: nowrap;
+}
+@media screen {
+  .lydite .button { --cta: var(--ink); --cta-text: var(--ground); --cta-hover: var(--ground); --cta-press: var(--ground); --cta-hover-tint: 0.16; --cta-press-tint: 0.32; }
+}
+@media screen and (prefers-color-scheme: dark) {
+  .button { --cta: var(--ink); --cta-text: var(--ground); --cta-hover: var(--ground); --cta-press: var(--ground); --cta-hover-tint: 0.16; --cta-press-tint: 0.32; }
 }
 .button::before, .button::after {
   content: "";
@@ -193,13 +206,13 @@ h2 {
   opacity: 0;
   transition: opacity var(--t-press);
 }
-.button::before { background: var(--graphite-hover); }
-.button::after { background: var(--graphite-pressed); }
+.button::before { background: var(--cta-hover); }
+.button::after { background: var(--cta-press); }
 
 @media (hover: hover) {
-  .button:hover::before { opacity: 1; }
+  .button:hover::before { opacity: var(--cta-hover-tint); }
 }
-.button:active::after { opacity: 1; }
+.button:active::after { opacity: var(--cta-press-tint); }
 
 /* Section bands and rules (D3): alternating ground and sunken, a 1 px rule between bands. */
 .band { position: relative; border-top: 1px solid var(--rule); padding-block: var(--space-6xl); }
@@ -696,14 +709,11 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
   .nav-row { gap: var(--space-sm); }
   .site-nav .button { height: 36px; padding: 0 10px; font-size: 13px; }
 }
-/* One main action on the stage (D28): light on Lydite, where graphite looks switched off. The bar's copy
-   of it is the quiet one. */
-.site-nav.lydite .button { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--ink); }
-.site-nav.lydite .button::before { background: var(--sunken); }
-.site-nav.lydite .button::after { background: var(--rule); }
-:is(.hero-act, .closing) .button { height: 44px; padding: 0 18px; background: var(--ink); color: var(--ground); font-size: 16px; font-weight: 600; }
-:is(.hero-act, .closing) .button::before { background: var(--on-graphite); }
-:is(.hero-act, .closing) .button::after { background: var(--ink-2); }
+/* One filled button in view (D28): the footer's is an outline, and over the features page the bar's is one
+   until the hero's has left the screen (lib/page.ts). */
+.site-nav.lydite .button { transition: background-color var(--t-view), color var(--t-view), box-shadow var(--t-view); }
+:is(.site-nav.lydite .button:not(.is-main), .site-footer .button) { --cta: transparent; --cta-text: var(--ink); --cta-hover: var(--sunken); --cta-press: var(--rule); --cta-hover-tint: 1; --cta-press-tint: 1; box-shadow: inset 0 0 0 1px var(--border); }
+:is(.hero-act, .closing) .button { height: 44px; padding: 0 18px; font-size: 16px; font-weight: 600; }
 
 /* The stage: words on the left, the vessel on the right, the instrument row under both. On a wide screen
    the island lies over the whole grid and shares its tracks, so the words keep their own clicks. */
