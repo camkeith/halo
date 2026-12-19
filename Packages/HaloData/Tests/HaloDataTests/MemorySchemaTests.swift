@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import HaloCore
 import Testing
 
 @testable import HaloData
@@ -39,6 +40,109 @@ import Testing
             }
             await store.close()
         }
+    }
+
+    /// Chats branched before v44 get the link that a branch writes today, when the words, the times and the order prove
+    /// it. Everything else stays apart, and Forget names it.
+    @Test func branchesFromBeforeTheUpgradeFindTheirOriginal() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v43-learned-sources")
+        try await old.open()
+        let ask = "Please note that Jon runs the Harbor project"
+        try await old.write { db in
+            // A question, the request, which was edited once, and one more. Renamed later.
+            try chat(db, "first", title: "Plans", at: 0)
+            try message(db, "a1", in: "first", after: nil, "Who leads what?", at: 0)
+            try message(db, "a2", in: "first", after: "a1", "Please note that Jon runs", at: 1, selected: false)
+            try message(db, "a2-edited", in: "first", after: "a1", ask, at: 2, editOf: "a2")
+            try message(db, "a3", in: "first", after: "a2-edited", "Thanks", at: 3)
+            // A branch through the edited request, which then went on in its own way and edited a copied message.
+            try chat(db, "branch", title: "Who leads what?", at: 10)
+            try message(db, "b1", in: "branch", after: nil, "Who leads what?", at: 0)
+            try message(db, "b2", in: "branch", after: "b1", ask, at: 2)
+            try message(db, "b3", in: "branch", after: "b2", "And who leads Pier?", at: 11)
+            try message(db, "b2-edited", in: "branch", after: "b1", ask, at: 12, editOf: "b2")
+            // A branch of that branch.
+            try chat(db, "second", title: "Renamed too", at: 20)
+            try message(db, "c1", in: "second", after: nil, "Who leads what?", at: 0)
+            try message(db, "c2", in: "second", after: "c1", ask, at: 2)
+            try message(db, "c3", in: "second", after: "c2", "And who leads Pier?", at: 11)
+            // The same words and no copy: asked at another time, in the same second as another chat, and after another
+            // first message.
+            try chat(db, "later", title: "Later", at: 30)
+            try message(db, "d1", in: "later", after: nil, ask, at: 30)
+            try chat(db, "same second", title: "Twin", at: 30)
+            try message(db, "e1", in: "same second", after: nil, ask, at: 30)
+            try chat(db, "other start", title: "Other", at: 40)
+            try message(db, "f1", in: "other start", after: nil, "Hello", at: 0)
+            try message(db, "f2", in: "other start", after: "f1", ask, at: 2)
+        }
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        let links = try await store.withDatabase { db in
+            Dictionary(
+                uniqueKeysWithValues: try Row.fetchAll(
+                    db, sql: "SELECT id, copied_from FROM ask_version WHERE copied_from IS NOT NULL"
+                ).map { ($0["id"] as String, $0["copied_from"] as String) })
+        }
+        #expect(links == ["b1": "a1", "b2": "a2-edited", "c1": "a1", "c2": "a2-edited", "c3": "b3"])
+
+        // The card changed the words, so only the message's own text finds the ones that are not linked.
+        let words = "Jon leads Harbor"
+        let id = try await store.save(
+            words, from: .asked(versionID: "c2", range: 0..<ask.utf16.count, edited: typed(words)))
+        let question = try await store.memoryForgetQuestion(id: id)
+        #expect(Set(question.alsoIn.map(\.id)) == ["d1", "e1", "f2"] && question.alsoIn.allSatisfy { $0.kind == .ask })
+        try await store.forget(id)
+        for copy in ["a2", "a2-edited", "b2", "b2-edited", "c2"] {
+            #expect(try await store.messageText(copy) == "[forgotten]", "\(copy)")
+        }
+        for other in ["d1", "e1", "f2"] { #expect(try await store.messageText(other) == ask, "\(other)") }
+        #expect(try await store.messageText("a3") == "Thanks")
+        await store.close()
+    }
+
+    /// What the upgrade finds is what a branch records today.
+    @Test func theUpgradeFindsTheLinksThatABranchWrites() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = askEpoch.addingTimeInterval(0.987)
+        var last = try await store.ask(toRemember: "Jon leads Harbor", at: start).version
+        for number in 1...3 {
+            let next = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Again", sentAt: start.addingTimeInterval(Double(number)),
+                lookIn: askScope())
+            try await store.appendTurn(
+                conversationID: try await store.chat(of: last), parentVersionID: last.id, version: next,
+                attachments: [])
+            let chat = try await store.branchConversation(
+                throughVersionID: next.id, at: start.addingTimeInterval(Double(10 * number)))
+            last = try #require(try await store.conversation(id: chat)?.selectedPath().last)
+        }
+        func links() async throws -> [String: String] {
+            try await store.withDatabase {
+                Dictionary(
+                    uniqueKeysWithValues: try Row.fetchAll(
+                        $0, sql: "SELECT id, copied_from FROM ask_version WHERE copied_from IS NOT NULL"
+                    ).map { ($0["id"], $0["copied_from"]) })
+            }
+        }
+        let written = try await links()
+        let sql = try LocalStore.migrationSQL(name: "v44-agent-memory")
+        let from = try #require(sql.range(of: "WITH RECURSIVE pair"))
+        let to = try #require(sql.range(of: ";", range: from.upperBound..<sql.endIndex))
+        try await store.write { db in
+            try db.execute(sql: "UPDATE ask_version SET copied_from = NULL")
+            try db.execute(sql: String(sql[from.lowerBound..<to.upperBound]))
+        }
+        #expect(try await links() == written)
+        #expect(written.count == 2 + 3 + 4)
+        await store.close()
     }
 
     @Test func memoryRowsKeepTheirChecks() async throws {
@@ -252,4 +356,35 @@ private func message(_ db: Database, _ id: String, text: String = "remember thes
             INSERT INTO ask_version (id, turn_id, ordinal, text, sent_at, look_in, selected)
             VALUES (?, ?, 1, ?, 't', '{}', 1)
             """, arguments: [id, "t-\(id)", text])
+}
+
+// MARK: A library from before v44
+
+private func stamp(_ second: Int) -> String { StoreTime.string(from: askEpoch.addingTimeInterval(Double(second))) }
+
+private func chat(_ db: Database, _ id: String, title: String, at second: Int) throws {
+    try db.execute(
+        sql: "INSERT INTO ask_conversation (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        arguments: [id, title, stamp(second), stamp(second)])
+}
+
+/// A message as the app stored it. `editOf` puts it in that message's turn, in its place.
+private func message(
+    _ db: Database, _ id: String, in chat: String, after parent: String?, _ text: String, at second: Int,
+    selected: Bool = true, editOf first: String? = nil
+) throws {
+    let turn = "turn \(first ?? id)"
+    if first == nil {
+        try db.execute(
+            sql: "INSERT INTO ask_turn (id, conversation_id, parent_version_id, created_at) VALUES (?, ?, ?, ?)",
+            arguments: [turn, chat, parent, stamp(second)])
+    } else {
+        try db.execute(sql: "UPDATE ask_version SET selected = 0 WHERE turn_id = ?", arguments: [turn])
+    }
+    let scope = String(decoding: try JSONEncoder().encode(askScope()), as: UTF8.self)
+    try db.execute(
+        sql: """
+            INSERT INTO ask_version (id, turn_id, ordinal, text, sent_at, look_in, selected)
+            SELECT ?, ?, count(*) + 1, ?, ?, ?, ? FROM ask_version WHERE turn_id = ?
+            """, arguments: [id, turn, text, stamp(second), scope, selected, turn])
 }

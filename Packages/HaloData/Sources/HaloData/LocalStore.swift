@@ -2676,7 +2676,7 @@ public actor LocalStore {
         return migrator
     }
 
-    private static func migrationSQL(name: String) throws -> String {
+    static func migrationSQL(name: String) throws -> String {
         guard
             let url = Bundle.module.url(forResource: name, withExtension: "sql", subdirectory: "Migrations")
                 ?? Bundle.module.url(forResource: name, withExtension: "sql")

@@ -61,6 +61,26 @@ CREATE INDEX agent_input_span_source ON agent_input_span(source_kind,source_id);
 
 ALTER TABLE ask_version ADD COLUMN copied_from TEXT;      -- the first original's id, when a chat is branched
 CREATE INDEX ask_version_copied ON ask_version(copied_from) WHERE copied_from IS NOT NULL;
+
+-- Chats branched before this version. A branch is younger than its own first message, and its messages repeat the words,
+-- the time and the order of an older chat from the start. Nothing less counts as a copy. The + keeps SQLite from trying
+-- every chat against every other.
+WITH RECURSIVE pair(copy,original) AS (
+  SELECT c.id,o.id FROM ask_version c
+    JOIN ask_turn ct ON ct.id=c.turn_id AND ct.parent_version_id IS NULL
+    JOIN ask_conversation chat ON chat.id=ct.conversation_id AND chat.created_at>c.sent_at
+    JOIN ask_version o ON o.sent_at=c.sent_at AND o.text=c.text AND o.rowid<c.rowid
+    JOIN ask_turn ot ON ot.id=o.turn_id AND +ot.parent_version_id IS NULL AND ot.conversation_id<>ct.conversation_id
+  UNION
+  SELECT c.id,o.id FROM pair
+    JOIN ask_turn ct ON ct.parent_version_id=pair.copy JOIN ask_version c ON c.turn_id=ct.id
+    JOIN ask_turn ot ON ot.parent_version_id=pair.original
+    JOIN ask_version o ON o.turn_id=ot.id AND o.sent_at=c.sent_at AND o.text=c.text AND o.rowid<c.rowid
+)
+UPDATE ask_version SET copied_from=first.original FROM (
+  SELECT copy,original,min(o.rowid) FROM pair JOIN ask_version o ON o.id=original GROUP BY copy
+) AS first WHERE first.copy=ask_version.id;
+
 ALTER TABLE ask_reply ADD COLUMN erased_for TEXT CHECK(erased_for IN ('memory'));
 
 CREATE TRIGGER memory_fixed BEFORE UPDATE ON memory

@@ -90,7 +90,8 @@ extension LocalStore {
                         memories: try MemoryStore.versions(
                             db, where: "memory.id IN (SELECT value FROM json_each(?))",
                             [try MemoryEraser.list(scope.taken.versions)]), learnedWords: scope.learnedWords),
-                    alsoIn: try mentions.places(db, except: Set(scope.plan.requests + scope.plan.dictations)),
+                    alsoIn: try mentions.places(
+                        db, requests: scope.plan.requests, except: Set(scope.plan.requests + scope.plan.dictations)),
                     similar: others.filter { mentions.matches($0.words) },
                     versions: Set(scope.plan.versions), requests: Set(scope.plan.requests))
             }
@@ -256,7 +257,11 @@ private struct MemoryMentions {
             }
     }
 
-    func places(_ db: Database, except known: Set<String>) throws -> [MemoryForgetQuestion.Place] {
+    /// `requests` are the messages that asked for it. One with the same text that is not known to be a copy of them, from
+    /// a chat branched before v44, is the owner's to decide about.
+    func places(
+        _ db: Database, requests: [String], except known: Set<String>
+    ) throws -> [MemoryForgetQuestion.Place] {
         let indexes: [(kind: MemorySource.Kind, fts: String, column: String, text: String, sql: String)] = [
             (
                 .note, "note_fts", "", "note.title || ' ' || note.body",
@@ -312,6 +317,18 @@ private struct MemoryMentions {
                     if !found.contains(place) { found.append(place) }
                 }
             }
+        }
+        for id in try String.fetchAll(
+            db,
+            sql: """
+                SELECT ask_version.id FROM ask_version JOIN ask_turn ON ask_turn.id = turn_id
+                JOIN ask_conversation ON ask_conversation.id = conversation_id
+                WHERE ask_conversation.trashed_at IS NULL AND text != ? AND text IN (
+                  SELECT text FROM ask_version WHERE id IN (SELECT value FROM json_each(?)))
+                """, arguments: [MemoryEraser.forgotten, try MemoryEraser.list(requests)])
+        where !known.contains(id) {
+            let place = MemoryForgetQuestion.Place(kind: .ask, id: id)
+            if !found.contains(place) { found.append(place) }
         }
         return found
     }
