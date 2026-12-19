@@ -179,7 +179,20 @@ import Testing
         "cobalt from 8 March 2026 to April", "cobalt from 2026-03-08 through the summer",
         "cobalt ticket on 2026-03-08-17",
         "cobalt since last month", "cobalt before last month", "the last month of the cobalt lease",
-        "cobalt first and last month deposit", "every last month of cobalt",
+        "cobalt first and last month deposit", "every last month of cobalt", "our last month in the cobalt flat",
+        "cobalt from March 8, 2026, until now", "cobalt from March 8, 2026 up to now",
+        "cobalt on March 8, 2026 or later", "cobalt on March 8, 2026 and after",
+        "cobalt from March 8, 2026 until today",
+        "cobalt from March 8, 2026 and March 9", "cobalt from March 8, 2026 \u{2014} March 12",
+        "cobalt from March 8, 2026 \u{2192} March 12", "anything about cobalt not on 2026-03-08",
+        "cobalt between March 8, 2026 and March 12, 2026", "cobalt on or after March 8, 2026",
+        "cobalt le 8 mars 2026 au 12 mars", "cobalt from last month until now", "cobalt from last month on",
+        "cobalt since the beginning of last month", "cobalt up to last month", "cobalt by last month",
+        "cobalt through last month", "cobalt except last month", "cobalt not last month",
+        "cobalt older than last month",
+        "cobalt prior to last month", "cobalt between last month and now", "cobalt this month and last month",
+        "cobalt since yesterday", "cobalt before yesterday", "cobalt until today", "cobalt since Monday",
+        "cobalt from Monday to Friday", "cobalt since last week", "cobalt, yesterday or later",
     ])
     func anOpenOrLongerTimeNamesNoSingleDayOrMonth(question: String) {
         let query = parse(question)
@@ -188,8 +201,43 @@ import Testing
     }
 
     @Test func aDayFollowedByOtherWordsIsStillThatDay() {
-        #expect(parse("what did I say on March 8, 2026 to Jon").afterDay == "2026-03-08")
+        #expect(parse("what did Jon say on March 8, 2026 on the cobalt call").afterDay == "2026-03-08")
         #expect(parse("what came from 2026-03-08 about cobalt").afterDay == "2026-03-08")
+    }
+
+    /// Nothing else to search for, so one day is better than no answer. Ask says which day it read.
+    @Test(arguments: ["what did I say since yesterday", "what did I dictate from yesterday until now"])
+    func anOpenTimeAloneStillReadsItsDay(question: String) {
+        let query = parse(question)
+        #expect(query.dateOnly)
+        #expect(query.afterDay == "2026-12-06")
+        #expect(parse("what did I say from March 8, 2026 onwards").afterDay == "2026-03-08")
+    }
+
+    @Test func aWeekdayBesideADateIsPartOfIt() {
+        let query = parse("cobalt on Friday, March 6, 2026")
+        #expect(query.afterDay == "2026-03-06")
+        #expect(query.terms.map(\.text) == ["cobalt"])
+        #expect(parse("cobalt on Friday, March 6").range == nil)
+    }
+
+    @Test(arguments: [
+        ("cobalt on March 8, 2026", "2026-03-08"), ("cobalt from March 8, 2026", "2026-03-08"),
+        ("cobalt yesterday", "2026-12-06"), ("cobalt from yesterday", "2026-12-06"), ("cobalt last week", "2026-11-29"),
+        ("cobalt on Monday", "2026-11-30"), ("cobalt last month", "2026-11-01"),
+    ])
+    func aPlainDateNarrows(question: String, afterDay: String) {
+        #expect(parse(question).afterDay == afterDay)
+        #expect(parse(question).terms.map(\.text) == ["cobalt"])
+    }
+
+    @Test func lastWeekStartsWhereMidnightIsSkipped() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        let now = try #require(ISO8601DateFormatter().date(from: "2018-11-07T15:00:00Z"))
+        let range = try #require(AskQueryTerms.parse("last week", now: now, calendar: calendar).range)
+        #expect(range.start == ISO8601DateFormatter().date(from: "2018-10-28T03:00:00Z"))
+        #expect(range.end == ISO8601DateFormatter().date(from: "2018-11-04T03:00:00Z"))
     }
 
     @Test(arguments: ["cobalt in the last month", "cobalt over the last month", "cobalt during the last month"])

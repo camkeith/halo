@@ -64,14 +64,20 @@ public enum AskQueryTerms {
         var phrases: [String] = []
         var unquoted = extractPhrases(question, into: &phrases)
         let snapshot = takeSnapshot(&unquoted, now: now, calendar: calendar)
+        let months = monthNumbers(calendar)
+        dropWeekdayBeforeDate(&unquoted, months: months)
         var words = tokens(unquoted)
         let includesEarlierVersions = takeHistoryCues(&words)
-        var range = takeDate(&words, now: now, calendar: calendar)
-        if range == nil, let day = takeDay(&unquoted, now: now, calendar: calendar) {
-            range = day
-            words = tokens(unquoted)
-            _ = takeHistoryCues(&words)
+        var found = takeDate(&words, now: now, calendar: calendar)
+        if found == nil, let day = takeDay(unquoted, months: months, now: now, calendar: calendar) {
+            var rest = tokens(day.rest)
+            _ = takeHistoryCues(&rest)
+            // The words of a longer time stay terms, unless there is nothing else to search for.
+            if !day.date.isOpen || !hasTerms(rest) { words = rest }
+            found = day.date
         }
+        // Reading one day of a longer time would hide the rest. With no words to search for, that day is all there is.
+        let range = found.flatMap { $0.isOpen && (hasTerms(words) || !phrases.isEmpty) ? nil : $0.range }
         var terms: [AskQuery.Term] = phrases.map { AskQuery.Term(text: $0, isPhrase: true) }
         for word in words where word.count >= minimumLetters && !stopWords.contains(word) {
             guard !terms.contains(where: { $0.text == word }) else { continue }
@@ -86,6 +92,10 @@ public enum AskQueryTerms {
             query.beforeDay = day(end, calendar)
         }
         return query
+    }
+
+    private static func hasTerms(_ words: [String]) -> Bool {
+        words.contains { $0.count >= minimumLetters && !stopWords.contains($0) }
     }
 
     /// Strips one of `-ing`, `-ed`, `-es`, `-s`, `-e` when at least 4 letters remain.
@@ -213,19 +223,62 @@ public enum AskQueryTerms {
     /// Words that name a date on their own, so they are never search terms.
     static let dateWords: Set<String> = Set(weekdays.keys).union(["today", "tonight", "yesterday"])
 
-    /// Removes one full date after "on", "during" or "from" (French "le") and returns its day: `2026-03-08`,
-    /// `March 8, 2026` or `8 March 2026`, with month names in English or the calendar's language. Two dates, a date
-    /// without a year, a future day, "since", "before" or "after" a date and "from" a date "to" or "until" something
-    /// name no single day to search, so their words stay terms.
-    private static func takeDay(_ text: inout String, now: Date, calendar: Calendar) -> DateInterval? {
+    /// A date phrase's own day, week or month, and whether the words around it make the time longer than that.
+    private struct FoundDate {
+        var range: DateInterval
+        var isOpen: Bool
+    }
+
+    /// Words that, beside a date, name a time that starts or ends there instead of that date.
+    private static let rangeWords: Set<String> = [
+        "since", "until", "till", "to", "through", "thru", "before", "after", "between", "by", "than", "except", "not",
+        "onward", "onwards", "forward", "later", "earlier", "up", "au", "jusquau",
+    ]
+    /// Words that may stand between a range word and its date: "since the beginning of last month".
+    private static let rangeFillers: Set<String> = [
+        "the", "beginning", "start", "middle", "end", "of", "early", "late", "on", "in", "during",
+    ]
+
+    /// Whether a date between these words is one end of a longer time. "From" a date with no end is still that date.
+    private static func isOpen(before: ArraySlice<String>, after: ArraySlice<String>) -> Bool {
+        let cue = before.last
+        if let word = before.last(where: { !rangeFillers.contains($0) }), rangeWords.contains(word) { return true }
+        guard let next = after.first else { return false }
+        if rangeWords.contains(next) || (next == "on" && cue == "from") { return true }
+        guard next == "and" || next == "or", let other = after.dropFirst().first else { return false }
+        return rangeWords.contains(other) || dateWords.contains(other) || other == "last" || other == "this"
+            || other.first?.isNumber == true
+            || monthNumbers(nil)[other] != nil
+    }
+
+    /// Month names in English and in the calendar's language.
+    private static func monthNumbers(_ calendar: Calendar?) -> [String: Int] {
         var months: [String: Int] = [:]
-        for language in [Locale(identifier: "en_US"), calendar.locale ?? Locale(identifier: "en_US")] {
+        for language in [Locale(identifier: "en_US"), calendar?.locale].compactMap(\.self) {
             var gregorian = Calendar(identifier: .gregorian)
             gregorian.locale = language
             for (index, name) in gregorian.monthSymbols.enumerated() where !name.isEmpty {
                 months[name.lowercased(with: language)] = index + 1
             }
         }
+        return months
+    }
+
+    /// "Friday, March 6" is March 6, not last Friday.
+    private static func dropWeekdayBeforeDate(_ text: inout String, months: [String: Int]) {
+        let name = months.keys.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        text = text.replacingOccurrences(
+            of:
+                #"\b(?:\#(weekdays.keys.joined(separator: "|"))),?\s+(?=(?:\#(name)) \d|\d{1,2}\w{0,2} (?:\#(name))\b|\d{4}-\d)"#,
+            with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// The one full date after "on", "during" or "from" (French "le"), and the text without it: `2026-03-08`,
+    /// `March 8, 2026` or `8 March 2026`, with month names in English or the calendar's language. Two dates, a date
+    /// without a year and a future day name no single day to search, so their words stay terms.
+    private static func takeDay(
+        _ text: String, months: [String: Int], now: Date, calendar: Calendar
+    ) -> (date: FoundDate, rest: String)? {
         let name = months.keys.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
         let ordinal = "(?:st|nd|rd|th)?"
         let date =
@@ -236,12 +289,6 @@ public enum AskQueryTerms {
             let cue = text[..<found.lowerBound].range(
                 of: #"\b(?:on|during|from|le)\s+$"#, options: [.regularExpression, .caseInsensitive])
         else { return nil }
-        let opensRange =
-            text[cue].lowercased().hasPrefix("from")
-            && text[found.upperBound...].range(
-                of: #"^\s*(?:[-\u2013]|(?:to|until|till|through|thru|onwards?|on|forward)\b)"#,
-                options: [.regularExpression, .caseInsensitive]) != nil
-        guard !opensRange else { return nil }
         func part(_ group: Int) -> String? { Range(match.range(at: group), in: text).map { String(text[$0]) } }
         let month = (part(4) ?? part(8)).flatMap { months[$0.lowercased(with: calendar.locale)] }
         guard let year = (part(1) ?? part(6) ?? part(9)).flatMap(Int.init),
@@ -253,13 +300,19 @@ public enum AskQueryTerms {
         guard parts.isValidDate(in: gregorian), let start = gregorian.date(from: parts), start <= now,
             let range = gregorian.dateInterval(of: .day, for: start)
         else { return nil }
-        text.replaceSubrange(cue.lowerBound..<found.upperBound, with: " ")
-        return range
+        let after = text[found.upperBound...]
+        let dash = after.range(of: #"^\s*[-\u2013\u2014\u2192]"#, options: .regularExpression) != nil
+        let open =
+            dash || isOpen(before: tokens(String(text[..<found.lowerBound]))[...], after: tokens(String(after))[...])
+        return (
+            FoundDate(range: range, isOpen: open),
+            text.replacingCharacters(in: cue.lowerBound..<found.upperBound, with: " ")
+        )
     }
 
-    /// Removes every relative date phrase from `words` and returns the first one's range.
-    private static func takeDate(_ words: inout [String], now: Date, calendar: Calendar) -> DateInterval? {
-        var found: DateInterval?
+    /// Removes every relative date phrase from `words` and returns the first one. Two of them name no single time.
+    private static func takeDate(_ words: inout [String], now: Date, calendar: Calendar) -> FoundDate? {
+        var found: FoundDate?
         var kept: [String] = []
         var index = 0
         while index < words.count {
@@ -291,7 +344,12 @@ public enum AskQueryTerms {
                 if let weekday = weekdays[word] { range = mostRecent(weekday: weekday, now: now, calendar: calendar) }
             }
             if let range {
-                if found == nil { found = range }
+                let open = isOpen(before: words[..<index], after: words[(index + length)...])
+                if open {
+                    // The words that open it belong to the time, not to what to search for.
+                    while let last = kept.last, rangeFillers.contains(last) { kept.removeLast() }
+                }
+                found = FoundDate(range: found?.range ?? range, isOpen: open || found != nil)
                 index += length
             } else {
                 kept.append(word)
@@ -325,8 +383,8 @@ public enum AskQueryTerms {
         }
     }
 
-    /// "Last month" is the calendar month before this one, and "in the last month" runs up to today. Any other word
-    /// that changes its meaning ("since last month", "first and last month") names no range to search.
+    /// "Last month" is the calendar month before this one, and "in the last month" runs up to today. The last month
+    /// of something else ("first and last month", "our last month") names no range to search.
     private static func lastMonth(after words: ArraySlice<String>, now: Date, calendar: Calendar) -> DateInterval? {
         switch words.last {
         case "the":
@@ -335,7 +393,7 @@ public enum AskQueryTerms {
             else { return nil }
             return DateInterval(
                 start: calendar.startOfDay(for: start), end: tomorrow(now: now, calendar: calendar))
-        case "and", "every", "since", "before", "after", "until":
+        case "and", "every", "my", "our", "your", "his", "her", "their", "its":
             return nil
         default:
             return calendar.dateInterval(of: .month, for: now).flatMap {
@@ -346,7 +404,8 @@ public enum AskQueryTerms {
 
     private static func lastWeek(now: Date, calendar: Calendar) -> DateInterval? {
         guard let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start,
-            let start = calendar.date(byAdding: .weekOfYear, value: -1, to: thisWeek)
+            // From inside the week: its first midnight may be one the clocks skip.
+            let start = calendar.dateInterval(of: .weekOfYear, for: thisWeek.addingTimeInterval(-1))?.start
         else { return nil }
         return DateInterval(start: start, end: thisWeek)
     }
@@ -387,13 +446,16 @@ public enum AskQueryTerms {
         "each", "else", "even", "ever", "every", "everything", "few", "find", "first", "for", "from", "further", "get",
         "give",
         "got", "had", "has", "have", "having", "her", "here", "hers", "herself", "him", "himself", "his", "how",
-        "into", "its", "itself", "just", "know", "last", "let", "list", "many", "meetings", "mention", "mentioned",
+        "into", "its", "itself", "just", "know", "last", "later", "let", "list", "many", "meetings", "mention",
+        "mentioned",
         "more",
-        "most", "much", "must", "myself", "need", "next", "not", "notes", "now", "off", "once", "one", "only", "other",
+        "most", "much", "must", "myself", "need", "next", "not", "notes", "now", "off", "once", "one", "only", "onward",
+        "onwards", "other",
         "our", "ours", "ourselves", "out", "over", "own", "please", "recap", "remind", "said", "same", "say",
-        "says", "she", "should", "show", "some", "something", "such", "summarise", "summarize", "summary", "tell",
+        "says", "she", "should", "show", "since", "some", "something", "such", "summarise", "summarize", "summary",
+        "tell",
         "than", "that", "the", "their", "theirs", "them", "themselves", "then", "there", "these", "they", "thing",
-        "things", "this", "those", "through", "too", "under", "until", "very", "want", "was", "were", "what",
+        "things", "this", "those", "through", "till", "too", "under", "until", "very", "want", "was", "were", "what",
         "when", "where", "which", "while", "who", "whom", "why", "will", "with", "would", "you", "your", "yours",
         "yourself", "yourselves",
     ]
