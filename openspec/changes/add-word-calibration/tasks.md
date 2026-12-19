@@ -34,7 +34,8 @@
 - [x] 5a.5 Undo in one transaction, no take during it, removed spellings off (D6, D9, D11). Verify: `TeachWordsTests`, `nothingStartsWhileUndoIsWriting`, `aSpellingRemovedByHandComesBackOff`.
 - [x] 5a.6 A take ends with its window out of sight; the closed-library line follows the library. Verify: `theWindowEndsTheTake`, `theScreenFollowsTheLibraryOpening`.
 - [x] 5a.7 Sentences in English only; sample words (D4). Verify: `CalibrationPromptsTests`, the `calibration-*` snapshots.
-- [x] 5a.8 Everyday words in the measurement (D16). Verify: `Evals/personalization/README.md`.
+- [x] 5a.8 Recheck: small words around a spelling, standalone symbols, a partly failed undo (D5, D9). Verify: `smallWordsAroundAFormAreTrimmed`, `standaloneSymbolsCount`, `aFailedUndoSaysWhatHappened`.
+- [x] 5a.9 Everyday words in the measurement (D16). Verify: `Evals/personalization/README.md`.
 
 ## 6. Acceptance with a real voice
 

@@ -510,9 +510,10 @@ import Observation
         guard activity == .idle, !isSaving else { return }
         isSaving = true
         defer { isSaving = false }
+        let count = saves.count
         while let last = saves.last {
             guard await environment.undo(last.id, last.words) else {
-                step = .finish(.undoFailed)
+                step = .finish(saves.count < count ? .undonePartly : .undoFailed)
                 return
             }
             saves.removeLast()

@@ -360,12 +360,15 @@ public struct WordCalibrationViewState: Equatable, Sendable {
     public enum Finish: Equatable, Sendable {
         case added(Int)
         case undone
+        /// The newest saves were taken back, an earlier one was not.
+        case undonePartly
         case undoFailed
 
         public var title: String {
             switch self {
             case .added(let count): "\(WordCalibrationViewState.words(count)) added"
             case .undone: "Undone"
+            case .undonePartly: "Halo undid only part of it"
             case .undoFailed: "Halo couldn't undo that"
             }
         }
@@ -375,6 +378,8 @@ public struct WordCalibrationViewState: Equatable, Sendable {
             case .added: "You can change them any time in Settings \u{203A} Dictionary."
             case .undone:
                 "Halo took back what you saved here and won't learn those spellings again. You can still add one yourself in Settings \u{203A} Dictionary."
+            case .undonePartly:
+                "Halo took back what you saved last, but not what you saved before it. That is still in Settings \u{203A} Dictionary, where you can change it."
             case .undoFailed:
                 "Something you saved here is still in Settings \u{203A} Dictionary, where you can change it."
             }

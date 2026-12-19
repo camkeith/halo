@@ -114,6 +114,7 @@
             ),
             ("calibration-added", { window(.finish(.added(2))) }),
             ("calibration-undone", { window(.finish(.undone)) }),
+            ("calibration-undo-partly", { window(.finish(.undonePartly)) }),
             ("calibration-undo-failed", { window(.finish(.undoFailed)) }),
         ]
 

@@ -75,6 +75,8 @@ import Testing
         var failsSave = false
         /// Holds `undo` until the test lets it go.
         var holdUndo = false
+        /// How many more undos work; nil for all.
+        var undosLeft: Int?
         private(set) var store: PersonalizationStore!
         private(set) var session: WordCalibrationSession!
         private(set) var environment: WordCalibrationSession.Environment!
@@ -120,6 +122,10 @@ import Testing
                 },
                 undo: { [unowned self] id, words in
                     while holdUndo { await Task.yield() }
+                    if let left = undosLeft {
+                        guard left > 0 else { return false }
+                        undosLeft = left - 1
+                    }
                     return await store.undoTeachWords(id, words: words)
                 },
                 boostingMissing: { [unowned self] in boostingMissing },
@@ -313,6 +319,28 @@ import Testing
         rig.holdUndo = false
         #expect(await eventually { rig.screen == .finish(.undone) })
         #expect(rig.capture.startAttempts == 2)
+    }
+
+    /// Two saves are undone newest first. When the second undo fails, the first one still happened.
+    @Test(arguments: [0, 1]) func aFailedUndoSaysWhatHappened(undosThatWork: Int) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.enter("Grafana")
+        await rig.say("Graphana")
+        await rig.say("Graphana")
+        await rig.save()
+        await rig.say("giraffe")
+        #expect(rig.outcome?.wrong == ["Grafana"])
+        rig.session.actions.tryAnother()
+        await rig.say("giraffe")
+        await rig.say("giraffe")
+        await rig.save()
+        #expect(Set(try await rig.aliases().map(\.text)) == ["Graphana", "giraffe"])
+        rig.undosLeft = undosThatWork
+        rig.session.actions.undo()
+        let isPart = undosThatWork == 1
+        #expect(await eventually { rig.screen == .finish(isPart ? .undonePartly : .undoFailed) })
+        #expect(Set(try await rig.aliases().map(\.text)) == (isPart ? ["Graphana"] : ["Graphana", "giraffe"]))
     }
 
     @Test func aSpellingRemovedByHandComesBackOff() async throws {
