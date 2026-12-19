@@ -69,23 +69,29 @@ done
 report sandbox "$p"
 
 # 3. No Accessibility API, no updater, no tool launch path and no undocumented name in any Mach-O file, linked or
-#    looked up by name.
+#    looked up by name. The files are exactly the app and its two services; the development build adds two from Xcode.
 p=""
-count=0
+want="MacOS/Halo
+XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
+XPCServices/HaloSpeech.xpc/Contents/MacOS/HaloSpeech"
+[ -z "$debug" ] || want+=$'\nMacOS/Halo.debug.dylib\nMacOS/__preview.dylib'
+got=""
 while IFS= read -r -d '' f; do
     file -b "$f" | grep -q Mach-O || continue
-    count=$((count + 1))
     name=${f#"$APP/Contents/"}
+    got+="$name"$'\n'
     nm -u "$f" 2> /dev/null | grep -qE '_(AXUIElement|AXIsProcessTrusted|AXObserver|kAX)' && p+="$name links Accessibility; "
     strings -a "$f" | grep -qE 'AXUIElement|AXIsProcessTrusted|AXObserver|AXTrustedCheck' && p+="$name names Accessibility; "
     otool -L "$f" | grep -q Sparkle && p+="$name links Sparkle; "
     strings -a "$f" | grep -qE 'SPUUpdater|SPUStandardUpdater' && p+="$name names Sparkle; "
     strings -a "$f" | grep -q '/usr/bin/fdesetup' && p+="$name runs fdesetup; "
     nm -u "$f" 2> /dev/null | grep -qE '_(CGS|SLS)[A-Z]' && p+="$name links a private window server symbol; "
+    strings -a "$f" | grep -qE '^_?(CGS|SLS)[A-Z][a-z]' && p+="$name names a private window server symbol; "
     strings -a "$f" | grep -qE 'kCGSSession|AppleFnUsageType|screenIs(Unl|L)ocked|beginMenuTrackingNotification' \
         && p+="$name has an undocumented name; "
 done < <(find "$APP" -type f -print0)
-[ "$count" -ge 3 ] || p+="found only $count Mach-O files; "
+[ "$(sort <<< "${got%$'\n'}")" = "$(sort <<< "$want")" ] \
+    || p+="Mach-O files differ: $(diff <(sort <<< "$want") <(sort <<< "${got%$'\n'}") | grep '^[<>]' | tr '\n' ' '); "
 [ -z "$(find "$APP" -iname '*sparkle*' -print -quit)" ] || p+="Sparkle files in the bundle; "
 [ -z "$(plist "$APP" SUFeedURL)" ] || p+="SUFeedURL in Info.plist; "
 report no-accessibility-no-updater "$p"
