@@ -27,7 +27,9 @@ import Testing
     @Test(arguments: ["CLAUDE.md", "README.md"])
     func countMatchesTheDocs(file: String) throws {
         let stated = try Self.statedCount(in: file)
-        #expect(stated.entries == WindowSnapshot.windows.count, "\(file) states \(stated.entries)")
+        #expect(
+            stated.entries == WindowSnapshot.windows.count,
+            "\(file) states \(stated.entries), not \(WindowSnapshot.windows.count)")
         #expect(stated.pngs == 2 * stated.entries)
     }
 

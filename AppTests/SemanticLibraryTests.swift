@@ -42,8 +42,10 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: directory.appending(path: "weights.bin"))
         await resources.verify(spec.id)
-        try await waitUntil { try await Self.space(fixture.store) == SemanticSearch.space.identity }
-        try await waitUntil { library.status != nil }
+        try await waitUntil(timeout: .seconds(30)) {
+            try await Self.space(fixture.store) == SemanticSearch.space.identity
+        }
+        try await waitUntil(timeout: .seconds(30)) { library.status != nil }
 
         // Missing without a removal, as at each launch before the check, keeps the index.
         library.close()
@@ -61,7 +63,7 @@ import Testing
         library.open(fixture.store)
         removal.recorded = true
         await resources.remove(spec.id)
-        try await waitUntil { try await Self.space(fixture.store) == nil }
+        try await waitUntil(timeout: .seconds(30)) { try await Self.space(fixture.store) == nil }
         #expect(library.status == nil)
     }
 

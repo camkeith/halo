@@ -134,6 +134,8 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
         task = Task(priority: .background) { [weak self] in
             do {
                 try await store.useSemanticSpace(SemanticSearch.space)
+            } catch is CancellationError {
+                return
             } catch {
                 let reason = DictationHistory.reason(error)
                 HaloLog.store.notice("semantic index failed reason=\(reason, privacy: .public)")
