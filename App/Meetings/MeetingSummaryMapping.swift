@@ -41,7 +41,8 @@ enum MeetingSummaryMapping {
             .init(text: "Waiting for free memory", detail: memoryAdvice(machine))
         case .pausedForDictation: .init(text: "Paused while you dictate")
         case .writing(let part, let parts):
-            .init(text: "Writing summary", detail: parts > 1 ? "Part \(part) of \(parts)" : nil)
+            .init(
+                text: "Writing summary", detail: parts > 1 ? "Part \(part) of \(parts)" : nil, isWriting: true)
         }
     }
 

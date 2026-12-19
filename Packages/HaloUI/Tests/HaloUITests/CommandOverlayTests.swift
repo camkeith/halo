@@ -73,7 +73,8 @@ import Testing
         #expect(
             titles == [
                 "Go to Home", "Go to Calendar", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations",
-                "Go to Action items", "View as Timeline", "View as List", "Search Library", "Record Meeting", "Show Trash",
+                "Go to Action items", "View as Timeline", "View as List", "Search Library", "Record Meeting",
+                "Show Trash",
                 "New Folder…", "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
             ])
         // Trash ships with dictations (add-trash-everywhere D6), so Show Trash can always act.

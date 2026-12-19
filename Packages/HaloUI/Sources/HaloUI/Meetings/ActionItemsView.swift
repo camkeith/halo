@@ -49,6 +49,7 @@ public struct ActionItemsView: View {
     private let perform: @MainActor @Sendable (MeetingSummaryAction) -> Void
     private let open: @MainActor (_ meetingID: String, _ anchor: MeetingSummaryAnchor?) -> Void
     @State private var showsDone: Bool
+    @FocusState private var pageFocused: Bool
 
     public init(
         state: ActionItemsViewState, showsDone: Bool = false,
@@ -89,6 +90,11 @@ public struct ActionItemsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        // The page takes the first focus, not the first item's text, where a stray key would replace it.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($pageFocused)
+        .defaultFocus($pageFocused, true)
         .scrollBounceBehavior(.basedOnSize)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .navigationTitle(LibrarySection.actionItems.title)

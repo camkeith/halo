@@ -12,9 +12,18 @@ struct MeetingSummaryView: View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xl2) {
             if let progress = state.progress {
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                    TranscribingMark(size: 16)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                        .accessibilityHidden(true)
+                    Group {
+                        if progress.isWriting {
+                            TranscribingMark(size: 16)
+                        } else {
+                            Image(systemName: "hourglass")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(HaloTokens.Color.ink3.color)
+                                .frame(width: 16, height: 16)
+                        }
+                    }
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    .accessibilityHidden(true)
                     sentence(progress.text, progress.detail)
                     Spacer(minLength: HaloTokens.Spacing.sm)
                     Button("Cancel") { perform(.cancel) }

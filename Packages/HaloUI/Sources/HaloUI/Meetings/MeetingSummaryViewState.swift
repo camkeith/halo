@@ -127,10 +127,13 @@ public struct MeetingSummaryViewState: Equatable, Sendable {
     public struct Progress: Equatable, Sendable {
         public var text: String
         public var detail: String?
+        /// The model is at work, so the mark moves. False while the summary waits.
+        public var isWriting: Bool
 
-        public init(text: String, detail: String? = nil) {
+        public init(text: String, detail: String? = nil, isWriting: Bool = false) {
             self.text = text
             self.detail = detail
+            self.isWriting = isWriting
         }
     }
 
