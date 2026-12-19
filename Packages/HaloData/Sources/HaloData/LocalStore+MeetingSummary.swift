@@ -84,14 +84,21 @@ extension LocalStore {
     }
 
     /// The highest label of everything the model read: every segment, whatever a line cites, since anyone's words can
-    /// steer any line, and a title that came from an invitation. The transcript still has the input's key here.
-    private static func summaryTaint(_ db: Database, meeting: String) throws -> TaintLabel {
-        let outside = try Bool.fetchOne(
-            db, sql: "SELECT in_person=1 OR calendar_series_key IS NOT NULL FROM meeting WHERE id=?",
-            arguments: [meeting])
+    /// steer any line, and a title that came from an invitation. The occurrence date marks every calendar link; only a
+    /// repeating event has a series key. A link made after a summary raises nothing: it fills an empty title only, so
+    /// that summary never read it. The transcript still has the input's key here.
+    static func summaryTaint(_ db: Database, meeting: String) throws -> TaintLabel {
+        guard
+            let outside = try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT in_person=1 OR calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL
+                    FROM meeting WHERE id=?
+                    """, arguments: [meeting])
+        else { throw StoreError.invalidJournal }
         return try String.fetchAll(
             db, sql: "SELECT DISTINCT taint FROM transcript_segment WHERE meeting_id=?", arguments: [meeting]
-        ).reduce(outside == true ? .mixed : .firstParty) { result, stored in
+        ).reduce(outside ? .mixed : .firstParty) { result, stored in
             guard let label = TaintLabel(rawValue: stored) else { throw StoreError.invalidJournal }
             return TaintRuns.maximum(result, label)
         }
