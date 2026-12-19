@@ -43,7 +43,7 @@ extension LocalStore {
             defer { keyData.resetBytes(in: 0..<keyData.count) }
             let sealed = try Self.sealAttachment(data, id: id, key: keyData)
             let lease = try await self.attachmentPublicationLease()
-            defer { try? lease.close() }
+            defer { AskAttachmentCleanup.release(lease) }
             let staging = try self.fileURL("Staging/\(id).haloattach")
             try self.ensureAttachmentsDirectory()
             try self.writePrivate(sealed, to: staging)
@@ -156,7 +156,7 @@ extension LocalStore {
             if requireLease { throw StoreError.conflict }
             return
         }
-        defer { try? lease.close() }
+        defer { AskAttachmentCleanup.release(lease) }
         let paths = try await read { db in
             guard try db.tableExists("source_asset") else {
                 return try String.fetchSet(db, sql: "SELECT relative_path FROM attachment")

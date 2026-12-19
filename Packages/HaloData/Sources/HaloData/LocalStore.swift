@@ -829,6 +829,10 @@ public actor LocalStore {
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE trashed_at IS NOT NULL")
                 return (try Self.deleteDictationRows(db, ids: ids), ids.count)
             }
+            let personalization = try await self.write { db in
+                try PersonalizationTrash.purgeAll(db, cutoff: nil)
+            }
+            // The chats go last, so no other purge can fail between erasing them and removing their files.
             var chats: [String] = []
             var paths: [String] = []
             if self.includesAsk {
@@ -838,9 +842,6 @@ public actor LocalStore {
                     return (chats, try AskStore.purge(db, conversationIDs: chats))
                 }
                 if !chats.isEmpty { await onChatsPurged?(chats) }
-            }
-            let personalization = try await self.write { db in
-                try PersonalizationTrash.purgeAll(db, cutoff: nil)
             }
             if identities > 0 || !ids.isEmpty || !meetings.isEmpty || dictations.count > 0 || personalization > 0 {
                 // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
@@ -2081,6 +2082,8 @@ public actor LocalStore {
             _ = try PersonalizationTrash.purgeAll(db, cutoff: trashCutoff)
             return (paths, askPaths, dictationIDs.count, dictationAudio.count)
         }
+        // The chats are erased. If a step below fails, the next retention sweeps their files.
+        if !askPaths.isEmpty { askDeleteCleanupPending = true }
         try await requireFullTruncate()
         try await finishMeetingPurgesAfterTruncate()
         for path in paths {
