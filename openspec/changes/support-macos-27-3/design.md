@@ -24,7 +24,7 @@ On macOS 27.3 a window with a unified toolbar that is not key draws a lighter to
 
 Home, Dictations' list and the library's List passed only because the Lens bar paints opaque `ground` up through the toolbar.
 
-Halo keeps the system's look. DESIGN.md takes macOS 27's chrome as it comes, and fix-main-window-chrome D2 rules out window-level overrides. On macOS 27 the test captures the key window, as `make snapshots` already requires; on macOS 26 it still captures one that is not key. Checking for key only before the wait was not enough: 3 of 6 repeat runs failed with the band. The test now accepts a capture only if the window was key on both sides of it, tries three times, and then fails. A mismatch in a key window always fails. The cost: no test covers the look of a window that is not key on macOS 27.
+Halo keeps the system's look. DESIGN.md takes macOS 27's chrome as it comes, and fix-main-window-chrome D2 rules out window-level overrides. On macOS 27 the test captures the key window, as `make snapshots` already requires; on macOS 26 it still captures one that is not key. Checking for key only before the wait was not enough: 3 of 6 repeat runs failed with the band. The band also outlasts the moment a window becomes key. The test now accepts a capture only if the window stayed key from before the wait until after the capture, tries three times, and then fails. A mismatch in a key window always fails. The cost: no test covers the look of a window that is not key on macOS 27.
 
 ### D3. Clicks before the first layout
 
