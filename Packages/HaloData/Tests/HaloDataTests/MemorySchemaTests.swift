@@ -105,6 +105,44 @@ import Testing
         await store.close()
     }
 
+    /// Two chats that start alike in the same second, and a branch of one of them: a wrong link would erase words from a
+    /// chat that has nothing to do with the memory (second look s04).
+    @Test func aBranchWithTwoPossibleOriginalsIsNotLinked() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v43-learned-sources")
+        try await old.open()
+        let ask = "Remember that Jon leads Harbor"
+        try await old.write { db in
+            for (name, next) in [("a", "Thanks"), ("b", "And Pier?")] {
+                try chat(db, name, title: name, at: 0)
+                try message(db, "\(name)1", in: name, after: nil, ask, at: 0)
+                try message(db, "\(name)2", in: name, after: "\(name)1", next, at: 1)
+            }
+            // A branch of the second, and a branch of that one.
+            for (name, time) in [("c", 9), ("d", 20)] {
+                try chat(db, name, title: name, at: time)
+                try message(db, "\(name)1", in: name, after: nil, ask, at: 0)
+                try message(db, "\(name)2", in: name, after: "\(name)1", "And Pier?", at: 1)
+            }
+        }
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        let linked = try await store.withDatabase {
+            try Int.fetchOne($0, sql: "SELECT count(*) FROM ask_version WHERE copied_from IS NOT NULL")
+        }
+        #expect(linked == 0)
+        let words = "Jon leads Harbor"
+        let id = try await store.save(
+            words, from: .asked(versionID: "b1", range: 0..<ask.utf16.count, edited: typed(words)))
+        #expect(Set(try await store.memoryForgetQuestion(id: id).alsoIn.map(\.id)) == ["a1", "c1", "d1"])
+        try await store.forget(id)
+        #expect(try await store.messageText("b1") == "[forgotten]")
+        for other in ["a1", "c1", "d1"] { #expect(try await store.messageText(other) == ask, "\(other)") }
+        await store.close()
+    }
+
     /// What the upgrade finds is what a branch records today.
     @Test func theUpgradeFindsTheLinksThatABranchWrites() async throws {
         let fixture = StoreFixture()
@@ -134,7 +172,7 @@ import Testing
         }
         let written = try await links()
         let sql = try LocalStore.migrationSQL(name: "v44-agent-memory")
-        let from = try #require(sql.range(of: "WITH RECURSIVE pair"))
+        let from = try #require(sql.range(of: "WITH RECURSIVE start"))
         let to = try #require(sql.range(of: ";", range: from.upperBound..<sql.endIndex))
         try await store.write { db in
             try db.execute(sql: "UPDATE ask_version SET copied_from = NULL")
