@@ -240,7 +240,7 @@ struct MeetingCommitments: Sendable {
         result.isDoubtful = sentence.isConditional
         let speaker: Party = turns[index].track == .me ? .me : .others
         // "I'll send it. Actually, scratch that."
-        let rest = talk[index][(place + 1)...].map { MeetingTalk.marked([$0.words]) }
+        let rest = talk[index][(place + 1)...].map { MeetingTalk.marked([($0.words, $0.isQuestion)]) }
         if rest.contains(where: MeetingAnswer.withdraws) { return nil }
         let next = index + 1 < turns.count ? index + 1 : nil
         switch act.kind {
@@ -269,7 +269,7 @@ struct MeetingCommitments: Sendable {
             if match.namesVerb, !sentence.isConditional { result.party = speaker }
         case .need, .plan:
             if let next {
-                if MeetingAnswer.withdraws(start(next)) { return nil }
+                if MeetingAnswer.withdraws(start(next)) || MeetingAnswer.someoneRefuses(start(next)) { return nil }
                 if opening(next).contains(
                     /^(yes |ok |okay |sure )?(leave (it|that) (with|to) me|(i'm )?on it|i've got (it|this|that)|consider it done)\b/
                 ),
@@ -356,7 +356,9 @@ struct MeetingCommitments: Sendable {
     }
 
     /// The same with its clauses marked.
-    private func start(_ index: Int) -> String { MeetingTalk.marked(talk[index].prefix(2).map(\.words)) }
+    private func start(_ index: Int) -> String {
+        MeetingTalk.marked(talk[index].prefix(2).map { ($0.words, $0.isQuestion) })
+    }
 
     private func mentions(_ name: String, _ index: Int) -> Bool {
         !Set(MeetingSummaryWords.tokens(name)).isDisjoint(with: MeetingSummaryWords.tokens(turns[index].text))
