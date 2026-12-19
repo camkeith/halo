@@ -5,6 +5,22 @@ import Testing
 @testable import HaloData
 
 @MainActor @Suite struct RetrievalBackfillRunnerTests {
+    /// At background priority macOS holds the search model's process back so far that a batch took seconds.
+    @Test(arguments: [TaskPriority.background, .utility]) func stepsRunAtThePriorityOfTheirOwner(
+        priority: TaskPriority
+    ) async {
+        let seen = Mutex<TaskPriority?>(nil)
+        let runner = RetrievalBackfillRunner(
+            mayRun: { true }, shouldPause: { false },
+            advance: { _ in
+                seen.withLock { $0 = Task.basePriority }
+                return .idle
+            },
+            sleep: { _ in throw CancellationError() }, onError: { _ in })
+        await Task(priority: priority) { await runner.run() }.value
+        #expect(seen.withLock { $0 } == priority)
+    }
+
     @Test func waitsForPowerAndDictationAndRechecksAdmissionInsideEachStep() async {
         var powerReady = false
         let guardHeld = Mutex(true)

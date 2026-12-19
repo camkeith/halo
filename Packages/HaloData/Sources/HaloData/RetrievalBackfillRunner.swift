@@ -60,7 +60,7 @@ import Synchronization
             let delay: Duration
             if mayRun(), !shouldPause() {
                 let cancelled = Mutex(false)
-                let task = Task(priority: .background) { [advance, shouldPause] in
+                let task = Task(priority: Task.basePriority) { [advance, shouldPause] in
                     // SQLite calls admission on its own queue, outside this task's cancellation context.
                     try await advance { !cancelled.withLock { $0 } && !shouldPause() }
                 }

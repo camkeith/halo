@@ -178,7 +178,9 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
                 HaloLog.store.notice("semantic index failed reason=\(reason, privacy: .public)")
             })
         self.runner = runner
-        task = Task(priority: .background) { [weak self, removal] in
+        // Not `.background`: XPC carries it into the service, where macOS held each batch back for seconds. Between
+        // steps the dictation guard, the idle rules and the language model's turn still hold indexing back.
+        task = Task(priority: .utility) { [weak self, removal] in
             await removal?.value
             // Without its row in the library nothing could be stored, so no text is embedded until it is there.
             var delay = Duration.seconds(5)
