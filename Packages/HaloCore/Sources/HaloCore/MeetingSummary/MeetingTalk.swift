@@ -46,6 +46,12 @@ struct MeetingTalk: Equatable, Sendable {
         split(text).map { MeetingTalk($0.words, isQuestion: $0.isQuestion, isPerson: isPerson) }
     }
 
+    /// Lowercased, with a comma where a clause ends and a full stop after each sentence.
+    static func marked(_ sentences: [[Word]]) -> String {
+        sentences.map { $0.map { $0.plain + ($0.endsClause ? "," : "") }.joined(separator: " ") + "." }
+            .joined(separator: " ")
+    }
+
     static func split(_ text: String) -> [(words: [Word], isQuestion: Bool)] {
         var result: [(words: [Word], isQuestion: Bool)] = []
         var words: [Word] = []
@@ -188,7 +194,7 @@ struct MeetingTalk: Equatable, Sendable {
             return length.map { (.assignment(to: name.text), $0) }
         }
 
-        let negated = index > 0 && (plain[index - 1].hasSuffix("n't") || plain[index - 1] == "not")
+        let negated = index > 0 && (plain[index - 1].hasSuffix("n't") || ["not", "no"].contains(plain[index - 1]))
         if !negated, ["need", "needs", "has", "have", "got", "ought"].contains(first), second == "to" {
             return (.need, 2)
         }
@@ -256,7 +262,7 @@ enum MeetingAnswer: Equatable, Sendable {
         } else if !accepted,
             start.contains(
                 /^((oh|ah|well|um|hmm|honestly|actually|yeah) )*(no|nope|nah|sorry|unfortunately|already|not|never|i can't|i cannot|i won't|i don't|i couldn't|we can't|we won't|don't|it's done|that's done)\b/
-            ) || Self.withdraws(start)
+            ) || Self.withdraws(MeetingTalk.marked(sentences.prefix(2).map(\.words)))
         {
             self = .refuses
         } else if start.contains(/\b(i|i'm|i've|i'd|i'll|me|my|we|we're|we've)\b/) || hedged {
@@ -266,10 +272,18 @@ enum MeetingAnswer: Equatable, Sendable {
         }
     }
 
-    /// Words that take the last thing back, whatever it was. "Let's not forget that" does not.
-    static func withdraws(_ plain: String) -> Bool {
-        plain.replacing(/(\bnot|n't) forget\b/, with: "").contains(
-            /\b(scratch that|let's (wait|hold|postpone)|never ?mind|no need|not necessary|don't (bother|worry about (it|that)|need (it|that|this))|actually,? no|let me not|(he|she|they) (refused|declined|can't|won't|couldn't|said no)|(park|leave) (it|that|this)(?! (with|to|for me))|(forget|skip|drop|cancel|scrap) (it|that|this|about it|about that)|(took|taken) care of|(is|was|it's|that's|already) (done|handled|sorted|finished|sent|off)|already (did|got|have|has)|(finished|completed|handled|did) (it|that|this))\b/
-        )
+    /// Words that take the last thing back, whatever it was. `said` keeps its punctuation: "let's wait" and "no need"
+    /// point back only at the end of a clause or with an "it". "Let's wait for Jon", "cancel that meeting" and "leave it
+    /// on my desk" are about something else, and "let's not forget that" asks for the work.
+    static func withdraws(_ said: String) -> Bool {
+        said.replacing(/(\bnot|n't) forget\b/, with: "")
+            // "That" and "this" without a thing after them.
+            .replacing(
+                /\b(that|this)(?=[.,;:!?]|$| (one|until|till|for|now|then|and|but|again|too|please|because|since|with|to|on|in|at|i|we|he|she|they|is|was|so|anymore|yet|today|tomorrow|off|from|after|before|if|entirely|completely)\b)/,
+                with: "it"
+            )
+            .contains(
+                /\b(scratch it|never ?mind(?! (the|my|your|his|her|their|our|if|how|what)\b)|let's (wait|hold off)(?=[.,;:!?]|$| (with|on) it\b)|let's hold off (until|till|for)|let's postpone it|no need(?=[.,;:!?]|$| anymore| (to|for) ([a-z]+ )?it\b)|it(('s| is)( really)?) not necessary|don't bother(?=[.,;:!?]|$| ([a-z]+ ){1,2}it\b)|don't (worry about|need) it|actually,? no(?=[.,;:!?]|$)|let me not|(he|she|they) (refused|declined|can't|won't|couldn't|said no)(?=[.,;:!?]|$| (to )?((?!make\b)[a-z]+ )?it\b)|(park|leave) it(?! (with|to|for me|on|in|at|by|there|here)\b)|drop it(?! (off|on|in|into|at|by|with|there|here)\b)|(forget|skip|cancel|scrap)( about)? it|(took|taken) care of(?=[.,;:!?]|$| it\b)|(it|that)('s| is| was) (already )?(done|handled|sorted|finished|sent|off)|already ([a-z]+ it\b|(did|got|have|has|done|handled|sorted|finished|sent)(?=[.,;:!?]|$| (yesterday|on|last)\b))|(finished|completed|handled|did) it)\b|^([a-z]+[.,] )?(already|not) (off|done|handled|sorted|finished|sent|necessary)\b/
+            )
     }
 }

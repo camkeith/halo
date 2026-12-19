@@ -172,6 +172,42 @@ import Testing
         #expect(kept.isEmpty, "\(talk): \(kept.map(\.text))")
     }
 
+    /// What is said after a promise takes it back only when it points at it.
+    @Test(arguments: [
+        ("Great, let's hold the next call on Tuesday.", true), ("Let's wait for Jon to join.", true),
+        ("Let's hold a vote on the logo now.", true), ("Let's postpone the retro to March.", true),
+        ("Thanks. No need to call me back.", true), ("Good. Let's skip this slide.", true),
+        ("Perfect. Cancel that meeting, please.", true), ("Great, leave it on my desk when you're done.", true),
+        ("Thanks, drop it in the shared folder.", true), ("Great. The website is done too.", true),
+        ("Good. I already have the numbers for March.", true), ("Thanks. They can't meet before noon.", true),
+        ("Great. Jon took care of the catering.", true), ("Don't bother Jon with the details.", true),
+        ("Great. A call is not necessary.", true), ("Actually, no changes on my side.", true),
+        ("Good. Never mind the typo on page two.", true),
+        ("I'd say let's wait.", false), ("Let's wait, they may call.", false), ("Let's wait with that.", false),
+        ("Let's hold off.", false), ("Let's hold off on that until March.", false), ("Let's postpone it.", false),
+        ("Let's postpone that to March.", false), ("No need, they have it.", false), ("No need to send it.", false),
+        ("Skip that for now.", false), ("Let's leave it for now.", false), ("Never mind.", false),
+        ("That's already done.", false), ("Oh, Jon already sent it.", false), ("Jon took care of it.", false),
+        ("Don't bother.", false), ("Actually, no.", false), ("We don't need that anymore.", false),
+    ]) func onlyWordsThatPointBackTakeATaskBack(answer: String, stays: Bool) async throws {
+        let talk: Talk = [(.me, "I'll send the contract to Acme tomorrow."), (.others, answer)]
+        let kept = try await write(talk, action("Send the contract to Acme", owner: "Me"))
+        #expect(kept.isEmpty != stays, "\(answer)")
+    }
+
+    @Test(arguments: [
+        ("Okay, we keep the studio.", "Keep the studio", true),
+        ("No band this year, then.", "No band this year", true),
+        ("So no more take-home test.", "No more take-home test", true),
+        ("For now the plan is the charger in the box.", "The charger goes in the box for now", true),
+        ("So no band this year?", "No band this year", false),
+        ("We keep getting calls about the studio.", "Keep getting calls about the studio", false),
+        ("No one has called the band.", "No one has called the band", false),
+    ]) func aDecisionNeedsWordsThatSettleIt(said: String, text: String, isKept: Bool) async throws {
+        let kept = try await write([(.others, said)], line("decision", text))
+        #expect(kept.isEmpty != isKept, "\(said)")
+    }
+
     @Test(arguments: doubtful.indices) func theReviewDecidesATaskNobodyTookOn(index: Int) async throws {
         let (talk, task, owner) = Self.doubtful[index]
         let reply = action(task, owner: owner, Array(1...talk.count))

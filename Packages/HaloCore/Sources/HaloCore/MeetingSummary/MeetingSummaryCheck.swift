@@ -304,7 +304,7 @@ struct MeetingSummaryCheck {
     /// A suggestion, an offer or a fact is not a decision. In English one cited line has to settle it.
     private func settles(_ text: String) -> Bool {
         text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().contains(
-            /\b(let's|decided|decision|agreed?|settled?|settles|locked|(is|are) fixed|approved|rejected|we go with|go(ing)? with|we're not|we are not|we won't|we'll|we will|stays?|keep it|then that's|then [a-z ]{1,20} it is|we wait|stick with|is the plan|no [a-z ]{1,20} then)\b/
+            /\b(let's|decided|decision|agreed?|settled?|settles|locked|(is|are) fixed|approved|rejected|we go with|go(ing)? with|we're not|we are not|we won't|we'll|we will|stays?|keep it|then that's|then [a-z ]{1,20} it is|we wait|stick with|is the plan|no [a-z ]{1,20},? then|we keep (?![a-z]+ing\b)|(the|our) plan is)\b|\b(so|then) no (?!one\b)[a-z][^.?!]*[.!]/
         )
     }
 
