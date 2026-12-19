@@ -103,7 +103,10 @@ struct MeetingSummaryCheck {
 
     /// Not doing something is no work.
     private func isIdle(_ text: String) -> Bool {
-        MeetingSummaryWords.plain(text).contains(/^(hold off|do not|don't|avoid|never|not|wait|refrain|leave)\b/)
+        // "Leave the key on the desk" is work, "Leave it as it is" is not.
+        MeetingSummaryWords.plain(text).contains(
+            /^((hold off|do not|don't|avoid|never|not|wait|refrain)\b|leave\b.*\b(open|alone|unchanged|as (it )?is|as they are|for now)\b)/
+        )
     }
 
     /// A heading is a few words, and the names and numbers in it were said. One with a name may hold nothing else that

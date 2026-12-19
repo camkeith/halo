@@ -521,6 +521,24 @@ import Testing
         #expect(try await write(pipes, action("Ask the husband to look at the pipes", [3])).count == 1)
     }
 
+    @Test func leavingAKeyIsWorkAndLeavingItOpenIsNot() async throws {
+        let key: Talk = [
+            (.others, "I need the key for the storage room."), (.me, "I have it. I'll leave it on your desk tonight."),
+        ]
+        #expect(try await write(key, action("Leave the storage room key on the desk", [1, 2])).first?.owner == "Me")
+        let open: Talk = [(.others, "Who handles Japan?"), (.me, "I'll leave the Japan question open for now.")]
+        #expect(try await write(open, action("Leave the Japan question open for now", [1, 2])).isEmpty)
+    }
+
+    /// "It" may stand for something earlier in the same sentence.
+    @Test func aPronounMayPointIntoItsOwnSentence() async throws {
+        let talk: Talk = [
+            (.me, "Two of the kids have allergies, right?"),
+            (.others, "Three. Their mother sent me a list, I'll forward it to you."), (.me, "Please do."),
+        ]
+        #expect(try await write(talk, action("Forward the allergy list to Me", [2])).count == 1)
+    }
+
     /// An offer is a task once somebody says "please do". Until then it is an idea.
     @Test(arguments: [
         ("Yes, please do that.", true), ("Good to know.", false), ("How long would that take?", false),

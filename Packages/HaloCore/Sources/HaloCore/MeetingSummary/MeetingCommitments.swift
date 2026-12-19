@@ -401,8 +401,8 @@ struct MeetingCommitments: Sendable {
         if !work.things.isSubset(of: said),
             takesOver || rest.contains(where: { Self.pronouns.contains(words[$0].plain) })
         {
-            // What "it" stands for: earlier in the turn, or the turn before.
-            var context = talk[index][..<place].map(\.text)
+            // What "it" stands for: earlier in the sentence or the turn, or the turn before.
+            var context = talk[index][..<place].map(\.text) + [text(0..<act.body.lowerBound)]
             if index > 0 { context.append(turns[index - 1].text) }
             if index > 1, turns[index - 1].track == turns[index].track { context.append(turns[index - 2].text) }
             let before = context.joined(separator: " ")
