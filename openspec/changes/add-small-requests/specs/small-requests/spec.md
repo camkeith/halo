@@ -66,11 +66,15 @@ A link inserted for a note SHALL open that note, whatever characters its title h
 - **THEN** the note holds one link, marked as text from outside Halo, and following it opens the imported note
 
 ### Requirement: Export one note
-A note's More menu SHALL export that note as Markdown and then show it in Finder. The save panel SHALL say the copy is not encrypted before anything is written. An export SHALL NOT replace a folder.
+A note's More menu SHALL export that note as Markdown and then show it in Finder. The panel SHALL say the copy is not encrypted before anything is written. An export SHALL NOT replace a folder or offer to.
 
 #### Scenario: A note with an image
 - **WHEN** the owner exports a note that embeds an image
 - **THEN** a new folder holds the Markdown file with the note's exact text and the image, and Finder selects the folder
+
+#### Scenario: The same note again
+- **WHEN** the owner exports that note to the same place once more
+- **THEN** a second folder with the next number is made, and nothing asks about replacing the first
 
 ### Requirement: The bar's pill and hover
 The mark's well SHALL be a capsule at least 1.4 times as wide as it is tall. Hovering SHALL lift the bar one neutral tone. While paused, the mark SHALL also trace its figure-eight once in ink, and SHALL NOT trace again until the pointer has been away for one second. Under Reduce Motion only the tone SHALL change.

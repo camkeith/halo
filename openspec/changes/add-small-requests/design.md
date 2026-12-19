@@ -39,9 +39,9 @@ A `halo://` link opens inside Halo without a question. Imported notes keep their
 
 ## D4. One note as a file
 
-Notes live in the encrypted library, so there is no file to show. The More menu offers Export and Show in Finder…. The save panel says the copy is not encrypted before anything is written, and Finder then selects what was written.
+Notes live in the encrypted library, so there is no file to show. The More menu offers Export and Show in Finder…. The panel says the copy is not encrypted before anything is written, and Finder then selects what was written.
 
-The note is written as its exact Markdown, one `.md` file. A note with images or PDFs becomes one new folder that holds the `.md` and its files, because the sandboxed edition may write only where the save panel points. The export never replaces a folder. The Edit, File and context menus use the same action. The menu also carries Save Version…, Open As Of… and Move to Trash, which were only in other menus.
+The note is written as its exact Markdown, one `.md` file. A note with images or PDFs becomes one new folder that holds the `.md` and its files, because the sandboxed edition may write only where the panel points. A save panel would offer to replace a folder, which Halo never does, so that note asks only for a place, and a name already there gets the next number. Finder selects the new folder and not the Markdown file inside it: the folder is the copy, and moving only the file would lose the images. A plain note uses the save panel, whose Replace is carried out. The Edit, File and context menus use the same action. The menu also carries Save Version…, Open As Of… and Move to Trash, which were only in other menus.
 
 ## D5. The floating bar's pill and its hover
 

@@ -13,12 +13,11 @@ nonisolated struct NoteExport: Sendable {
     }
 
     enum Failure: Error, Equatable {
-        case unsaved, nameTaken, unreadable, unwritable
+        case unsaved, unreadable, unwritable
 
         var sentence: String {
             switch self {
             case .unsaved: "Halo couldn't save your last changes, so it didn't export the note."
-            case .nameTaken: "A folder with that name is already there. Choose another name."
             case .unreadable: "Halo couldn't read an image or PDF in this note, so it didn't export the note."
             case .unwritable: "Halo couldn't write the copy there. Choose another place."
             }
@@ -35,14 +34,14 @@ nonisolated struct NoteExport: Sendable {
 
     var isFolder: Bool { !attachments.isEmpty }
     var fileName: String { name + ".md" }
-    /// What the save panel suggests.
+    /// What the save panel suggests, or the new folder's first choice.
     var suggestedName: String { isFolder ? name : fileName }
 
-    /// The save panel's message, read before anything is written.
+    /// The panel's message, read before anything is written.
     var message: String {
         let place =
             isFolder
-            ? "Halo makes a folder with the note and its \(attachments.count == 1 ? "attachment" : "\(attachments.count) attachments"). "
+            ? "Halo makes a new folder for \u{201C}\(name)\u{201D} in this location, with the note and its \(attachments.count == 1 ? "attachment" : "\(attachments.count) attachments"). "
             : ""
         return place + "This copy is not encrypted. Anyone who can open it can read it."
     }
@@ -91,30 +90,37 @@ nonisolated struct NoteExport: Sendable {
         return NoteExport(name: name, text: text, attachments: attachments)
     }
 
-    /// Writes the copy at `url` and returns the Markdown file to show. The save panel has already asked about
-    /// replacing a file; a folder is never replaced.
+    /// Writes the copy and returns what Finder selects. A plain note goes to `url`, where the save panel has already
+    /// asked about replacing a file. A note with attachments becomes a new folder inside `url`, named like it or with
+    /// the next free number, because a copy of it is the folder: moving only the Markdown file would lose the rest.
     @concurrent func write(to url: URL) async throws -> URL {
         guard isFolder else {
             do { try Data(text.utf8).write(to: url, options: .atomic) } catch { throw Failure.unwritable }
             return url
         }
-        guard mkdir(url.path(percentEncoded: false), 0o755) == 0 else {
-            throw errno == EEXIST ? Failure.nameTaken : .unwritable
-        }
-        let file = url.appending(path: fileName, directoryHint: .notDirectory)
+        let folder = try makeFolder(in: url)
         do {
-            try Data(text.utf8).write(to: file, options: .withoutOverwriting)
-            for attachment in attachments {
-                try attachment.data.write(
-                    to: url.appending(path: attachment.name, directoryHint: .notDirectory),
-                    options: .withoutOverwriting)
+            for file in [Attachment(name: fileName, data: Data(text.utf8))] + attachments {
+                try file.data.write(
+                    to: folder.appending(path: file.name, directoryHint: .notDirectory), options: .withoutOverwriting)
             }
         } catch {
             // Only the folder this call just made.
-            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: folder)
             throw Failure.unwritable
         }
-        return file
+        return folder
+    }
+
+    private func makeFolder(in place: URL) throws(Failure) -> URL {
+        for number in 1...999 {
+            let name = number == 1 ? name : "\(name) \(number)"
+            // No trailing slash: with one, a file of this name reads as a missing folder.
+            let path = place.appending(path: name, directoryHint: .notDirectory).path(percentEncoded: false)
+            if mkdir(path, 0o755) == 0 { return place.appending(path: name, directoryHint: .isDirectory) }
+            guard errno == EEXIST else { break }
+        }
+        throw .unwritable
     }
 }
 
@@ -129,27 +135,39 @@ extension NoteEditorHost {
             title: storedTitle, text: editor.sourceView.string, noteID: noteID, store: store)
     }
 
-    static func savePanel(for export: NoteExport) -> NSSavePanel {
-        let panel = NSSavePanel()
+    /// A plain note's save panel, or the place for a note's new folder: a save panel would offer to replace a folder.
+    static func exportPanel(for export: NoteExport) -> NSSavePanel {
+        let panel: NSSavePanel
+        if export.isFolder {
+            let picker = NSOpenPanel()
+            picker.canChooseDirectories = true
+            picker.canChooseFiles = false
+            picker.allowsMultipleSelection = false
+            panel = picker
+        } else {
+            panel = NSSavePanel()
+            panel.nameFieldStringValue = export.suggestedName
+            panel.isExtensionHidden = false
+        }
         panel.title = NoteExport.title
         panel.message = export.message
         panel.prompt = "Export"
-        panel.nameFieldStringValue = export.suggestedName
-        panel.isExtensionHidden = false
         panel.canCreateDirectories = true
         return panel
     }
 
-    /// Export and Show in Finder…: the save panel, the copy, then Finder with the copy selected.
+    /// Export and Show in Finder…: the panel, the copy, then Finder with the copy selected.
     func exportAndShow() async {
         guard canExport, let window = editor.window else { return }
         do {
             let export = try await makeExport()
-            let panel = Self.savePanel(for: export)
+            let panel = Self.exportPanel(for: export)
             guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
-            let file = try await export.write(to: url)
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let copy = try await export.write(to: url)
             HaloLog.notes.notice("notes export ok=1 attachments=\(export.attachments.count, privacy: .public)")
-            NSWorkspace.shared.activateFileViewerSelecting([file])
+            NSWorkspace.shared.activateFileViewerSelecting([copy])
         } catch {
             let failure = error as? NoteExport.Failure ?? .unreadable
             HaloLog.notes.notice("notes export ok=0 reason=\(String(describing: failure), privacy: .public)")

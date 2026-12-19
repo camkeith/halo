@@ -85,7 +85,9 @@
                             id: note, title: "Single", body: body, author: .owner, runs: [], at: Date())
                     }
                     let export = try await NoteExport.make(title: "Single", text: body, noteID: note, store: store)
-                    _ = try await export.write(to: picked.appending(path: export.suggestedName))
+                    // A file goes where the save panel says; a folder goes inside the place the person picked.
+                    _ = try await export.write(
+                        to: export.isFolder ? picked : picked.appending(path: export.suggestedName))
                     result[name] = export.isFolder == (name == "noteFolder") ? "ok" : "wrongKind"
                 } catch {
                     result[name] = code(error)
