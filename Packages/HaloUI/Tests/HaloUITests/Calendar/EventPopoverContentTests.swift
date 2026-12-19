@@ -56,14 +56,22 @@ import Testing
         #expect(ended.callLine == nil && !ended.actions.contains(.join) && !ended.actions.contains(.copyLink))
     }
 
-    @Test func openMeetingIsPrimaryWhenTheEventWasRecordedAndJoinStaysPlain() {
-        let recorded = state(startsIn: -42) {
-            $0.callProvider = "Zoom"
-            $0.served.openMeeting = true
+    /// While the call can be joined, a person who dropped out wants back in. After it, the recording is what is left.
+    @Test func aRecordedEventLeadsWithJoinUntilItEnds() {
+        func recorded(_ startsIn: Int, link: Bool = true) -> EventPopoverState {
+            state(startsIn: startsIn) {
+                $0.callProvider = link ? "Zoom" : nil
+                $0.served.openMeeting = true
+            }
         }
-        #expect(recorded.rows.contains(.halo))
-        #expect(recorded.actions.suffix(2) == [.join, .openMeeting])
-        #expect(recorded.primary == .openMeeting)
+        for minutes in [6, -42] {
+            #expect(recorded(minutes).rows.contains(.halo))
+            #expect(recorded(minutes).actions.suffix(2) == [.openMeeting, .join])
+            #expect(recorded(minutes).primary == .join)
+        }
+        #expect(recorded(-90).actions.last == .openMeeting && recorded(-90).primary == .openMeeting)
+        #expect(!recorded(-90).actions.contains(.join))
+        #expect(recorded(-42, link: false).primary == .openMeeting)
         let deleted = state(startsIn: -90) {
             $0.served.openMeeting = true
             $0.live = .deleted

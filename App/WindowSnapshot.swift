@@ -216,7 +216,7 @@
                     "calendar-popover-recorded", with { $0.eventLinks = D.eventLinks }, open: C.openEvent("standup")),
                 popover(
                     "calendar-popover-recording-now", with { $0.eventLinks = D.eventLinks },
-                    open: C.openEvent("design-review")),
+                    open: C.openEvent("customer-call")),
                 popover("calendar-popover-read-only", open: C.openEvent("holiday")),
                 popover("calendar-popover-birthday", open: C.openEvent("mom-birthday")),
                 popover("calendar-popover-long-title", open: C.openEvent("alex-sync")),

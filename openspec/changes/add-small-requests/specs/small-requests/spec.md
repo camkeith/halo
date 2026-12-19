@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Calendar events open what Halo kept
-An event's popover SHALL offer Open Meeting when the library holds a recording of that occurrence, and SHALL list the notes that link to it. It SHALL NOT match a recording by time or title, and SHALL draw nothing when there is nothing to open.
+An event's popover SHALL offer Open Meeting when the library holds a recording of that occurrence, and SHALL list the notes that link to it. While the call can be joined, Join SHALL be the main button; otherwise Open Meeting SHALL be. It SHALL NOT match a recording by time or title, and SHALL draw nothing when there is nothing to open.
 
 #### Scenario: A recorded standup
 - **WHEN** the owner opens the popover of an occurrence Halo recorded, and one note links to that meeting
 - **THEN** the popover shows how long the recording is, the note's title and Open Meeting, and each opens its item
+
+#### Scenario: The call is still on
+- **WHEN** the owner opens the popover of a recorded event with a call link before it ends, and again after
+- **THEN** Return joins the call before the end and opens the meeting after it
 
 #### Scenario: Another occurrence
 - **WHEN** the owner opens another occurrence of the same repeating event

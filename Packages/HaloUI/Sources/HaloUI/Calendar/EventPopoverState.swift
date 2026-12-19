@@ -192,8 +192,8 @@ public struct EventPopoverState: Equatable, Sendable {
             if input.invitation == nil && input.organizesWithInvitees { actions.append(.inviteInCalendar) }
             if input.hasURL && input.served.openURL { actions.append(.openURL) }
             if input.served.openInCalendar { actions.append(.openInCalendar) }
-            if joins { actions.append(.join) }
             if opensMeeting { actions.append(.openMeeting) }
+            if joins { actions.append(.join) }
         } else {
             actions = [.close]
         }
@@ -203,10 +203,10 @@ public struct EventPopoverState: Equatable, Sendable {
             primary = .close
         } else if case .moved = input.live {
             primary = .goThere
-        } else if opensMeeting {
-            primary = .openMeeting
         } else if joins && live.join == .primary {
             primary = .join
+        } else if opensMeeting {
+            primary = .openMeeting
         } else {
             primary = nil
         }

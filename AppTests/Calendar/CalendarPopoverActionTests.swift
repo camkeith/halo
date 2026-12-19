@@ -38,9 +38,10 @@ import Testing
         #expect(fixture.workspace.launched.isEmpty)
     }
 
-    /// add-small-requests D1: the event's meeting is the primary button, and its notes open from their titles.
-    @Test(arguments: [CalendarViewKind.week, .day])
-    func recordedEventOpensItsMeetingAndNotes(_ view: CalendarViewKind) async throws {
+    /// add-small-requests D1: Join stays the main button while the call is on, then the event's meeting is. Its notes
+    /// open from their titles.
+    @Test(arguments: [CalendarViewKind.week, .day], [false, true])
+    func recordedEventOpensItsMeetingAndNotes(_ view: CalendarViewKind, _ ended: Bool) async throws {
         let links = CalendarEventLinks(
             meetings: [.init(id: "m1", startedAt: FakeCalendar.date(9, 11), state: .done, durationMs: 42 * 60_000)],
             notes: [.init(id: "n1", title: "Review follow-ups")])
@@ -48,16 +49,35 @@ import Testing
             ("Open Meeting", LibrarySection.meetings, LibraryRoute.item(.meeting, "m1")),
             ("Review follow-ups", .notes, .item(.note, "n1")),
         ] {
-            let fixture = try Fixture(hasCalendarApp: true, link: Fixture.callLink)
+            let fixture = try Fixture(
+                hasCalendarApp: true, link: Fixture.callLink, now: FakeCalendar.date(9, ended ? 12 : 11, 5))
             defer { fixture.closeDetails() }
             fixture.harness.model.readEventLinks = { _ in links }
             let surface = try await fixture.openDetails(in: view)
             let button = try #require(await openButton(in: surface, title: title), "Expected \(title) in \(view).")
-            #expect((button.keyEquivalent == "\r") == (title == "Open Meeting"))
-            #expect(findOpenButton(in: surface, title: "Join")?.keyEquivalent.isEmpty == true)
+            #expect((button.keyEquivalent == "\r") == (ended && title == "Open Meeting"))
+            #expect(findOpenButton(in: surface, title: "Join")?.keyEquivalent == (ended ? nil : "\r"))
             button.performClick(nil)
             try #require(await eventually { fixture.library.state.path == [path] })
             #expect(fixture.library.state.destination == .section(destination))
+        }
+    }
+
+    /// Open in Calendar, Open Meeting, Join and Close are wider together than the popover.
+    @Test func aRecordedCallsButtonsStayInsideThePopover() async throws {
+        let fixture = try Fixture(hasCalendarApp: true, link: Fixture.callLink)
+        defer { fixture.closeDetails() }
+        fixture.harness.model.readEventLinks = { _ in
+            CalendarEventLinks(
+                meetings: [.init(id: "m1", startedAt: FakeCalendar.date(9, 11), state: .recording, durationMs: nil)])
+        }
+        let surface = try await fixture.openDetails(in: .week)
+        _ = try #require(await openButton(in: surface, title: "Open Meeting"))
+        surface.layoutSubtreeIfNeeded()
+        for title in ["Open in Calendar", "Open Meeting", "Join", "Close"] {
+            let button = try #require(findOpenButton(in: surface, title: title), "\(title)")
+            let frame = button.convert(button.bounds, to: surface)
+            #expect(frame.minX >= 12 && frame.maxX <= surface.bounds.maxX - 12, "\(title) \(frame) \(surface.bounds)")
         }
     }
 

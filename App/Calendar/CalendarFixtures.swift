@@ -519,8 +519,9 @@
                     .init(id: "note-followups", title: "Standup follow-ups"),
                     .init(id: "note-launch", title: "Launch plan with Jon"),
                 ]),
-            "design-review": CalendarEventLinks(
-                meetings: [.init(id: "meeting-review", startedAt: at(7, 13, 31), state: .recording, durationMs: nil)]),
+            // Joined early, and it has a call link: Join and Open Meeting side by side.
+            "customer-call": CalendarEventLinks(
+                meetings: [.init(id: "meeting-call", startedAt: at(7, 14, 17), state: .recording, durationMs: nil)]),
         ]
 
         static let longNotes = """

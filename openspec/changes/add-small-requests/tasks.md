@@ -53,3 +53,4 @@
 - [x] 7.6 Keep an inserted link a link beside `!`, a backslash, `[` or `(` (`NoteInsertTests`).
 - [x] 7.7 Ask only for a place when the copy is a folder, number a taken name, and select the folder in Finder (`NoteExportTests`, `make store-probe`).
 - [x] 7.8 Say the row the arrow keys choose in the insert picker (`InsertPickerKeyTests`).
+- [x] 7.9 Keep Join as the main button until the event ends, then Open Meeting (`EventPopoverContentTests`, `CalendarPopoverActionTests`; `calendar-popover-recorded` and `-recording-now` in light and dark).

@@ -6,7 +6,7 @@ The owner asked not to be questioned, so each choice below was made by the imple
 
 A recording matches an event by the calendar series key saved with it, and by the occurrence date for a repeating event. Nothing is matched by time or title. Notes are those whose text contains `halo://meeting/<id>`, which the insert picker writes (D3). Items in Trash are left out.
 
-The newest recording is the popover's main button, Open Meeting, ahead of Join. Earlier recordings and notes are rows above the buttons. The popover reads them again each minute, so a recording that starts while it is open appears. Without a recording or a linked note, nothing is drawn.
+Open Meeting opens the newest recording. From ten minutes before the start until the end, an event with a call link keeps Join as the main button and Return, and Open Meeting is a plain button beside it: someone who dropped out of a call Halo is recording wants back in. With both, the four buttons are wider than the popover, so Join and Close stand on a second row. After the end Join is gone and Open Meeting is the main button. Earlier recordings and notes are rows above the buttons. The popover reads them again each minute, so a recording that starts while it is open appears. Without a recording or a linked note, nothing is drawn.
 
 The reads go through one optional closure on the calendar model, so the calendar still works without a library.
 

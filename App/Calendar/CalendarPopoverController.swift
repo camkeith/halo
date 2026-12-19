@@ -1582,52 +1582,27 @@ struct CalendarEventPopoverView: View {
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: HaloTokens.Spacing.sm) {
-                Spacer(minLength: 0)
-                if model.service.access != .fullAccess {
-                    accessLostActions
-                } else if isDeleted {
-                    closeButton(isPrimary: true)
-                } else if movedEvent != nil, let goThere {
-                    CalendarDetailActionButton(title: "Go There", help: "Shows the event's new day", isPrimary: true) {
-                        if let move = movedEvent { goThere(move) }
+            VStack(alignment: .trailing, spacing: HaloTokens.Spacing.sm) {
+                // All four buttons are wider than the popover, so Join and Close get their own row.
+                if joinIsShown && meetingIsShown {
+                    HStack(spacing: HaloTokens.Spacing.sm) {
+                        leadingActions
+                        meetingButton
                     }
-                    .fixedSize()
-                } else if let event = currentEvent, isPresenting(event.key), let router,
-                    case .shown(let help) = router.availability(.openInCalendar)
-                {
-                    CalendarDetailActionButton(title: "Open in Calendar", help: help) {
-                        Task { @MainActor in
-                            guard isPresenting(event.key) else { return }
-                            await router.perform(.openInCalendar)
-                        }
+                    HStack(spacing: HaloTokens.Spacing.sm) {
+                        joinButton
+                        if model.service.access == .fullAccess, !isDeleted { closeButton() }
                     }
-                    .fixedSize()
-                }
-                if let event = currentEvent, let action = joinAction(for: event), let router,
-                    case .shown(let help) = router.availability(action)
-                {
-                    CalendarDetailActionButton(
-                        title: "Join", help: help, isPrimary: popoverState(for: event).primary == .join
-                    ) {
-                        Task { @MainActor in
-                            guard let latest = liveEvent, latest.key == event.key, joinAction(for: latest) == action
-                            else { return }
-                            await router.perform(action)
-                        }
+                } else {
+                    HStack(spacing: HaloTokens.Spacing.sm) {
+                        leadingActions
+                        meetingButton
+                        joinButton
+                        if model.service.access == .fullAccess, !isDeleted { closeButton() }
                     }
-                    .fixedSize()
                 }
-                if let event = currentEvent, let action = meetingToOpen(for: event), let router,
-                    case .shown(let help) = router.availability(action)
-                {
-                    CalendarDetailActionButton(
-                        title: "Open Meeting", help: help, isPrimary: popoverState(for: event).primary == .openMeeting
-                    ) { openLink(action, of: event.key) }
-                    .fixedSize()
-                }
-                if model.service.access == .fullAccess, !isDeleted { closeButton() }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(HaloTokens.Spacing.lg)
         .focusable(focusRootOnOpen)
@@ -1653,6 +1628,67 @@ struct CalendarEventPopoverView: View {
             guard let confirmation else { return }
             try? await Task.sleep(for: .seconds(1))
             if !Task.isCancelled, copyConfirmation == confirmation { copyConfirmation = nil }
+        }
+    }
+
+    private var joinIsShown: Bool { isShown(currentEvent.flatMap(joinAction)) }
+
+    private var meetingIsShown: Bool { isShown(currentEvent.flatMap(meetingToOpen)) }
+
+    private func isShown(_ action: CalendarAction?) -> Bool {
+        guard let action, let router else { return false }
+        return router.availability(action).isShown
+    }
+
+    /// Open in Calendar, or what replaces it: Go There, or the actions for lost access and a deleted event.
+    @ViewBuilder private var leadingActions: some View {
+        if model.service.access != .fullAccess {
+            accessLostActions
+        } else if isDeleted {
+            closeButton(isPrimary: true)
+        } else if movedEvent != nil, let goThere {
+            CalendarDetailActionButton(title: "Go There", help: "Shows the event's new day", isPrimary: true) {
+                if let move = movedEvent { goThere(move) }
+            }
+            .fixedSize()
+        } else if let event = currentEvent, isPresenting(event.key), let router,
+            case .shown(let help) = router.availability(.openInCalendar)
+        {
+            CalendarDetailActionButton(title: "Open in Calendar", help: help) {
+                Task { @MainActor in
+                    guard isPresenting(event.key) else { return }
+                    await router.perform(.openInCalendar)
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder private var meetingButton: some View {
+        if let event = currentEvent, let action = meetingToOpen(for: event), let router,
+            case .shown(let help) = router.availability(action)
+        {
+            CalendarDetailActionButton(
+                title: "Open Meeting", help: help, isPrimary: popoverState(for: event).primary == .openMeeting
+            ) { openLink(action, of: event.key) }
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder private var joinButton: some View {
+        if let event = currentEvent, let action = joinAction(for: event), let router,
+            case .shown(let help) = router.availability(action)
+        {
+            CalendarDetailActionButton(
+                title: "Join", help: help, isPrimary: popoverState(for: event).primary == .join
+            ) {
+                Task { @MainActor in
+                    guard let latest = liveEvent, latest.key == event.key, joinAction(for: latest) == action
+                    else { return }
+                    await router.perform(action)
+                }
+            }
+            .fixedSize()
         }
     }
 
