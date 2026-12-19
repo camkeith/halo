@@ -33,7 +33,8 @@ import Testing
 
     private func rig(
         boosting: DictionarySettingsViewState.Boosting = .ready,
-        post: @escaping @MainActor (SettingsPaneOutcome) -> Void = { _ in }
+        post: @escaping @MainActor (SettingsPaneOutcome) -> Void = { _ in },
+        teachWords: @escaping @MainActor (String?) -> Void = { _ in }
     ) async throws -> Rig {
         let library = try await TemporaryStore()
         let store = PersonalizationStore(
@@ -42,12 +43,24 @@ import Testing
         let model = DictionaryPaneModel(
             environment: DictionaryPaneModel.Environment(
                 store: { store }, commonWords: Self.spelling, language: { .en }, boosting: { boosting },
-                downloadBoosting: {}, chooseFile: { nil }, postOutcome: post))
+                downloadBoosting: {}, chooseFile: { nil }, postOutcome: post, teachWords: teachWords))
         let undo = UndoManager()
         undo.groupsByEvent = false
         model.undoManager = undo
         await model.reload()
         return Rig(library: library, store: store, model: model, undo: undo)
+    }
+
+    @Test func teachOpensTheSessionAndSayItNamesTheRowsWord() async throws {
+        var opened: [String?] = []
+        let rig = try await rig(teachWords: { opened.append($0) })
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("Siobhan", aliases: []))
+        rig.model.actions.teachWords()
+        let row = try #require(rig.model.state.rows.first)
+        rig.model.actions.sayIt(row.id)
+        rig.model.actions.sayIt("no such row")
+        #expect(opened == [nil, "Siobhan"])
     }
 
     @Test func refusedAndEmptyImportsReleasePendingRowsAndWriteNothing() async throws {

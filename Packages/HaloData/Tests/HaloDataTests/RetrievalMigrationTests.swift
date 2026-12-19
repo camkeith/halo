@@ -63,7 +63,10 @@ import Testing
                 "v20-context-retrieval", "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
                 "v23-knowledge-graph",
                 "v24-retrieval-projection",
-                "v25-ask-retrieval-lineage",
+                "v25-ask-retrieval-lineage", "v26-graph-note-work", "v27-graph-meeting-work",
+                "v28-dictation-publication", "v29-graph-alias", "v30-calendar-graph-grant", "v31-graph-meeting-roots",
+                "v32-graph-layout", "v33-graph-sources", "v34-graph-named-views", "v35-meeting-calendar-proof",
+                "v36-graph-inbox-seed", "v43-learned-sources",
             ]
             #expect(try await store.migrationIdentifiers() == previous + appended)
             #expect(try await store.noteVersionID(id: note) == version)

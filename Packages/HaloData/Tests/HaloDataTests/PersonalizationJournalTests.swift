@@ -248,7 +248,7 @@ import Testing
     }
 
     @Test func everyMessageKeyHasATemplateAndAnUndoName() throws {
-        #expect(ChangeMessage.personalizationKeys.count == 18)
+        #expect(ChangeMessage.personalizationKeys.count == 19)
         for key in ChangeMessage.personalizationKeys {
             let name = try #require(ChangeMessage.undoName(forKey: key))
             #expect(!name.isEmpty)

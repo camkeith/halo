@@ -231,6 +231,9 @@ import Testing
 
     @Test func globeLine() {
         #expect(state().globeLine == nil)
+        #expect(
+            state { $0.globeKey = .notRead }.globeLine
+                == "If Fn opens Emoji or switches input sources, set your Globe key to Do Nothing.")
         let emoji = state { $0.globeKey = .emojiAndSymbols }
         #expect(emoji.globeLine == "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo.")
         #expect(S.openKeyboardSettingsTitle == "Open Keyboard Settings")

@@ -157,6 +157,46 @@ actor PersonalizationStore {
         return id
     }
 
+    /// What "Teach Halo your words" saves (add-word-calibration D8): one change set, or nil when nothing changed.
+    func teachWords(_ words: [LocalStore.TaughtWord]) async throws -> String? {
+        let id = try await edit { try await $0.teachWords(words) }
+        if id != nil {
+            let spellings = words.flatMap(\.spellings)
+            hooks.log(
+                PersonalizationLogLine.calibrationSaved(
+                    words: words.count, spellings: spellings.count, common: spellings.count { $0.isCommon }))
+        }
+        return id
+    }
+
+    /// The folds of the word's spellings the person removed before (add-word-calibration D6); none when the library
+    /// cannot say.
+    func removedSpellings(term: String) async -> Set<String> {
+        do {
+            return try await backend.removedSpellings(term: term)
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.learn, reason: DictationHistory.reason(error)))
+            return []
+        }
+    }
+
+    /// Undoes one `teachWords` save and remembers its pairs as undone (add-word-calibration D9).
+    func undoTeachWords(_ changeSetID: String, words: [LocalStore.TaughtWord]) async -> Bool {
+        do {
+            let result = try await backend.undoTeachWords(changeSetID: changeSetID, words: words)
+            await rebuild()
+            return result.state == .undone
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.undo, reason: DictationHistory.reason(error)))
+            return false
+        }
+    }
+
+    /// One "Teach Halo your words" take (add-word-calibration D12): its result code and word count.
+    nonisolated func logTake(_ take: PersonalizationLogLine.CalibrationTake, words: Int) {
+        hooks.log(PersonalizationLogLine.calibrationTake(take, words: words))
+    }
+
     /// Pairs a correction in Dictations taught Halo (D11): applied at once as one change set, or nil when every pair
     /// was already there or the dictation was deleted meanwhile.
     func learnCorrection(_ pairs: [LearnedPair], from dictationID: String) async throws -> String? {

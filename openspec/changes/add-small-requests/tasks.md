@@ -24,7 +24,8 @@
 - [x] 4.1 Export the note as Markdown, or as a new folder with its attachments, then select it in Finder (`NoteExportTests`).
 - [x] 4.2 Say in the save panel that the copy is not encrypted.
 - [x] 4.3 Offer it in the note's More menu, its context menu and the File menu (`NoteMenuTests`, `ShortcutCollisionTests`).
-- [x] 4.4 Review `notes-more-menu` in light and dark.
+- [x] 4.4 Export one note inside the sandboxed edition (`make store-probe`).
+- [x] 4.5 Review `notes-more-menu` in light and dark.
 
 ## 5. Floating bar (D5)
 

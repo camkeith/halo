@@ -207,13 +207,14 @@ struct DiagnosticsInputs: Equatable {
             case .changeInputSource: "Change Input Source"
             case .emojiAndSymbols: "Show Emoji & Symbols"
             case .startDictation: "Start Dictation"
-            case .systemDefault: HaloEdition.isAppStore ? "Not checked" : "System default"
+            case .systemDefault: "System default"
+            case .notRead: "Not checked"
             }
         guard key == .fn else {
             return Row(id: "globe", name: "Globe key", status: .ready, words: "\(words) · Not used by Halo")
         }
         // The store edition does not read this setting (add-macos-testflight D10), so it has nothing to warn about.
-        guard report.globe != .doNothing, !HaloEdition.isAppStore else {
+        guard report.globe.acts else {
             return Row(
                 id: "globe", name: "Globe key", status: report.globe == .doNothing ? .ready : .info, words: words)
         }

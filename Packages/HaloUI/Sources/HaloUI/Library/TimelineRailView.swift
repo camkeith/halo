@@ -65,7 +65,10 @@ struct LibraryTimelineView: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                    if let header = state.homeHeader { HomeHeaderRow(header: header) }
+                    if let header = state.homeHeader {
+                        HomeHeaderRow(header: header)
+                        if state.offersWordCalibration { TeachWordsOfferRow(actions: actions) }
+                    }
                     RailLensBar(state: $state, viewport: viewport)
                 }
                 .background(HaloTokens.Color.ground.color)

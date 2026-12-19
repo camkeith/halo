@@ -24,9 +24,15 @@ public enum GlobeKeyAction: String, Sendable, Codable, CaseIterable {
     case doNothing, changeInputSource, emojiAndSymbols, startDictation
     /// The preference is absent or holds an unknown value.
     case systemDefault
+    /// The store edition does not read the preference (add-macos-testflight D10).
+    case notRead
 
-    public init(fnUsageType: Int?) {
+    /// The key is known to do something of its own, so Fn alone may not be enough.
+    public var acts: Bool { self != .doNothing && self != .notRead }
+
+    public init(fnUsageType: Int?, isAppStore: Bool = HaloEdition.isAppStore) {
         switch fnUsageType {
+        case nil where isAppStore: self = .notRead
         case 0: self = .doNothing
         case 1: self = .changeInputSource
         case 2: self = .emojiAndSymbols

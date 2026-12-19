@@ -412,7 +412,7 @@ import Testing
     }
 }
 
-private func withPersonalStore(_ body: (LocalStore) async throws -> Void) async throws {
+func withPersonalStore(_ body: (LocalStore) async throws -> Void) async throws {
     let fixture = StoreFixture()
     defer { fixture.remove() }
     let store = fixture.store()

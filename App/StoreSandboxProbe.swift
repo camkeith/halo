@@ -70,6 +70,28 @@
             await imports.start(trustingText: false, verifyRecovery: { true })?.value
             result["import"] = "\(imports.phase) notes=\(imports.progress.notes)"
 
+            // One note, as its More menu exports it (add-small-requests D4): a file, the same file replaced, then a
+            // folder once the note embeds an image.
+            let note = try await store.createNote(title: "Single", body: "Synthetic.", at: Date())
+            for name in ["noteFile", "noteFileAgain", "noteFolder"] {
+                do {
+                    var body = "Synthetic."
+                    if name == "noteFolder" {
+                        let image = try await store.addAttachment(
+                            noteID: note, name: "Pixel.png", contentType: "image/png", data: Data("pixel".utf8),
+                            taint: .thirdParty, at: Date())
+                        body = "![[\(image)]]"
+                        _ = try await store.commitNote(
+                            id: note, title: "Single", body: body, author: .owner, runs: [], at: Date())
+                    }
+                    let export = try await NoteExport.make(title: "Single", text: body, noteID: note, store: store)
+                    _ = try await export.write(to: picked.appending(path: export.suggestedName))
+                    result[name] = export.isFolder == (name == "noteFolder") ? "ok" : "wrongKind"
+                } catch {
+                    result[name] = code(error)
+                }
+            }
+
             // The second export of each kind replaces the first, which swaps two folders inside the grant.
             for (name, selection) in [
                 ("obsidian", VaultExportSelection.obsidian(includeHistory: false)),

@@ -140,6 +140,9 @@ public struct DictionarySettingsView: View {
                     .accessibilityLabel(S.removeSelectedTitle)
                 }
                 .fixedSize()
+                Button(S.teachShortTitle, action: actions.teachWords)
+                    .help(S.teachTitle)
+                    .accessibilityLabel(S.teachTitle)
                 Button(S.importTitle) { actions.chooseImport() }
                 Menu {
                     Button(S.clearLearnedTitle) { confirm = .clearLearned }
@@ -214,6 +217,7 @@ public struct DictionarySettingsView: View {
             if entries.count == 1, let row = state.rows.first(where: { $0.id == entries[0] }) {
                 Button(S.editTitle) { startEditing(row) }
                     .disabled(editing != nil || draft != nil)
+                Button(S.sayItTitle) { actions.sayIt(row.id) }
                 Button(row.starred ? "Unstar" : "Star") { actions.setStarred(row.id, !row.starred) }
             }
             if !entries.isEmpty {

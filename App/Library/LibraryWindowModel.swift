@@ -68,6 +68,9 @@ final class LibraryWindowModel {
         var dictationsChanged: @MainActor () -> Void = {}
         /// Trash put back, Delete Now or Empty Trash changed dictionary or snippet rows.
         var personalizationChanged: @MainActor () -> Void = {}
+        /// Home's Teach Halo offer: start it, or never offer it again (add-word-calibration D15).
+        var teachWords: @MainActor () -> Void = {}
+        var dismissTeachWords: @MainActor () -> Void = {}
     }
 
     /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
@@ -1009,6 +1012,8 @@ final class LibraryWindowModel {
             openModelSettings: { [weak self] in self?.host.openSettings("Models") },
             openDictationSettings: { [weak self] in self?.host.openSettings("Dictation") },
             recordMeeting: { [weak self] in self?.host.recordMeeting() },
+            teachWords: { [weak self] in self?.host.teachWords() },
+            dismissTeachWords: { [weak self] in self?.host.dismissTeachWords() },
             command: { [weak self] command in
                 guard let self else { return }
                 switch command {

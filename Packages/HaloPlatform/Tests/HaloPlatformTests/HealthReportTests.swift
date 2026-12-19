@@ -61,7 +61,8 @@ struct HealthReportTests {
         #expect(GlobeKeyAction(fnUsageType: 1) == .changeInputSource)
         #expect(GlobeKeyAction(fnUsageType: 2) == .emojiAndSymbols)
         #expect(GlobeKeyAction(fnUsageType: 3) == .startDictation)
-        #expect(GlobeKeyAction(fnUsageType: nil) == .systemDefault)
+        #expect(GlobeKeyAction(fnUsageType: nil, isAppStore: false) == .systemDefault)
+        #expect(GlobeKeyAction(fnUsageType: nil, isAppStore: true) == .notRead)
         #expect(GlobeKeyAction(fnUsageType: 9) == .systemDefault)
         #expect(HealthReport.check(probes(fnUsage: 2), facts: facts(26, 1)).globe == .emojiAndSymbols)
     }

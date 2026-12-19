@@ -113,7 +113,7 @@ import Testing
         }
     }
 
-    @Test(arguments: ["star", "edit", "teach", "import", "suggestion", "put back"])
+    @Test(arguments: ["star", "edit", "teach", "teach words", "import", "suggestion", "put back"])
     func confirmingByHandKeepsTheWord(_ action: String) async throws {
         try await withStore { store in
             let id = try await dictation(store)
@@ -129,6 +129,11 @@ import Testing
             case "star": _ = try await store.setStarred(id: entry.id, starred: true)
             case "edit": _ = try await store.editWord(id: entry.id, term: "Siobhan", aliases: ["Shivon", "Shavon"])
             case "teach": _ = try await store.teach(term: "Siobhan", alias: "Shivon")
+            case "teach words":
+                // Nil: the word and spelling are there already, and choosing them again still confirms both.
+                _ = try await store.teachWords([
+                    .init(term: "Siobhan", spellings: [.init(text: "Shivon", isCommon: false)])
+                ])
             case "import": _ = try await store.importWords([.alias(wrong: "Shivon", right: "Siobhan")])
             case "put back":
                 _ = try await store.trashDictations(ids: [id], at: Date())

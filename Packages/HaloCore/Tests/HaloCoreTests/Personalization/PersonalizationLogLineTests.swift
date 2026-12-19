@@ -17,6 +17,12 @@ import Testing
         #expect(PersonalizationLogLine.learned(pairs: 2) == "personalization learned pairs=2")
         #expect(PersonalizationLogLine.imported(added: 117, skipped: 3) == "personalization import added=117 skipped=3")
         #expect(
+            PersonalizationLogLine.calibrationTake(.interrupted, words: 2)
+                == "calibration take result=interrupted words=2")
+        #expect(
+            PersonalizationLogLine.calibrationSaved(words: 5, spellings: 3, common: 1)
+                == "calibration saved words=5 spellings=3 common=1")
+        #expect(
             PersonalizationLogLine.doneFields(
                 boosted: 50, ctcHits: 1, snapHits: 2, snippets: 1, snippetFallback: true, contextRead: true,
                 learnRead: false)

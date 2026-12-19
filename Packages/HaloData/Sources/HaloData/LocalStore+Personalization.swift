@@ -289,6 +289,119 @@ extension LocalStore {
         }
     }
 
+    /// One word of "Teach Halo your words" with the mishearings to save (add-word-calibration D7, D8).
+    public struct TaughtWord: Sendable, Equatable {
+        public struct Spelling: Sendable, Equatable {
+            public let text: String
+            /// The person turned on a spelling made only of common words. It is stored as a manual alias, because
+            /// snap ignores a learned one.
+            public let isCommon: Bool
+
+            public init(text: String, isCommon: Bool) {
+                self.text = text
+                self.isCommon = isCommon
+            }
+        }
+
+        public let term: String
+        public let spellings: [Spelling]
+
+        public init(term: String, spellings: [Spelling]) {
+            self.term = term
+            self.spellings = spellings
+        }
+    }
+
+    /// One save of "Teach Halo your words" as one change set: the words that are not in the dictionary yet, and the
+    /// chosen spellings as aliases learned with Teach Halo. Unlike `teach`, it never lifts a tombstone: a pair the
+    /// person undid is skipped. Nil when nothing changed.
+    public func teachWords(
+        _ words: [TaughtWord], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            for word in words {
+                let key = try Self.termKey(word.term)
+                let entryID =
+                    try Self.entryID(db, key: key)
+                    ?? Self.insertEntry(db, &journal, term: word.term, source: .manual, starred: false, stamp: stamp)
+                try LearnedSources.confirm(db, .dictionaryEntry, id: entryID)
+                for spelling in word.spellings {
+                    let span = try Self.termKey(spelling.text)
+                    guard span != key, try !Self.isTombstoned(db, TombstonePair(spanFold: span, termFold: key)) else {
+                        continue
+                    }
+                    let id = try Self.upsertAlias(
+                        db, &journal, entryID: entryID, text: spelling.text,
+                        source: spelling.isCommon ? .manual : .learned, via: .teach, stamp: stamp, countSighting: false)
+                    try LearnedSources.confirm(db, .dictionaryAlias, id: id)
+                    let source = try String.fetchOne(
+                        db, sql: "SELECT source FROM dictionary_alias WHERE id = ?", arguments: [id])
+                    if spelling.isCommon, source == VocabularySource.learned.rawValue {
+                        try journal.track(db, .dictionaryAlias, id: id) {
+                            try db.execute(
+                                sql: "UPDATE dictionary_alias SET source = 'manual' WHERE id = ?", arguments: [id])
+                        }
+                    }
+                }
+            }
+            return try Self.commitIfChanged(db, journal, "taught-words", author, turnID, stamp)
+        }
+    }
+
+    /// Undoes one `teachWords` change set and remembers its pairs as undone, so no session, dictation or correction
+    /// learns them again (add-word-calibration D9).
+    public func undoTeachWords(changeSetID: String, words: [TaughtWord], at time: Date = Date()) async throws
+        -> UndoResult
+    {
+        let stamp = StoreTime.string(from: time)
+        let includesAsk = includesAsk
+        // One transaction: the save is taken back and its pairs are remembered, or neither happened.
+        return try await withWrite { db in
+            let before = try String.fetchOne(
+                db, sql: "SELECT undo_state FROM change_set WHERE id = ?", arguments: [changeSetID])
+            let result = try ChangeJournal.undo(
+                db, changeSetID: changeSetID, createdAt: stamp, indexedAt: nil, includesAsk: includesAsk,
+                graphCreatedAt: StoreTime.retrievalStamp(from: time))
+            // A set that was already undone changes nothing, so it adds no tombstone either.
+            guard before == UndoState.available.rawValue, result.state == .undone else { return result }
+            for word in words {
+                for spelling in word.spellings {
+                    try Self.insertTombstone(db, span: spelling.text, term: word.term, stamp: stamp)
+                }
+            }
+            return result
+        }
+    }
+
+    /// The folds of the spellings this word once had and no longer has, from the journal: removed in Settings or by
+    /// Clear Learned Words (add-word-calibration D6). "Teach Halo your words" offers them switched off.
+    public func removedSpellings(term: String) async throws -> Set<String> {
+        let key = try Self.termKey(term)
+        return try await withDatabase { db in
+            guard let entryID = try Self.entryID(db, key: key) else { return [] }
+            let rows = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT before_value FROM change_field
+                    WHERE object_kind = ? AND field_name = 'row' AND before_value IS NOT NULL
+                    """,
+                arguments: [PersonalizationKind.dictionaryAlias.rawValue])
+            var removed = Set<String>()
+            for row in rows {
+                let values = try PersonalizationJournal.decode(row)
+                if case .text(entryID) = values["entry_id"], case .text(let folded) = values["folded"] {
+                    removed.insert(folded)
+                }
+            }
+            return removed.subtracting(
+                try String.fetchAll(
+                    db, sql: "SELECT folded FROM dictionary_alias WHERE entry_id = ? AND trashed_at IS NULL",
+                    arguments: [entryID]))
+        }
+    }
+
     /// One import (D15): terms as `imported` entries, and two-column rows as an `imported` alias of the right side
     /// (its entry is added when missing). Rows whose key is taken are skipped.
     public func importWords(
@@ -339,7 +452,7 @@ extension LocalStore {
                 db,
                 sql: """
                     SELECT id FROM dictionary_alias
-                    WHERE source = 'learned' AND trashed_at IS NULL ORDER BY rowid
+                    WHERE (source = 'learned' OR learned_via IS NOT NULL) AND trashed_at IS NULL ORDER BY rowid
                     """)
             for id in aliasIDs {
                 try journal.trash(db, .dictionaryAlias, id: id, at: stamp)
