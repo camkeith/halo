@@ -79,6 +79,14 @@ import Testing
         #expect(try await Self.space(fixture.store) == SemanticSearch.space.identity)
 
         library.open(fixture.store)
+        // A count still running when the index stops must not bring the status back.
+        let late = (0..<20).map { _ in Task { await library.refresh() } }
+        await Task.yield()
+        library.close()
+        for count in late { await count.value }
+        #expect(library.status == nil)
+
+        library.open(fixture.store)
         removal.recorded = true
         await resources.remove(spec.id)
         try await waitUntil(timeout: .seconds(30)) { try await Self.space(fixture.store) == nil }

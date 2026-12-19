@@ -110,7 +110,8 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
     func captureWillStart() { runner?.captureWillStart() }
 
     func refresh() async {
-        guard let store, task != nil, let progress = try? await store.semanticProgress() else { return }
+        // Counting takes a moment, and the index may have stopped meanwhile.
+        guard let store, let task, let progress = try? await store.semanticProgress(), task == self.task else { return }
         status = SearchIndexStatus(indexed: progress.indexed, total: progress.total, pause: pause)
     }
 
