@@ -160,7 +160,7 @@ Requires Xcode 26.0.1 (see `.xcode-version`). Every action has a Makefile target
 | `make bootstrap` | verify the Xcode version, install the Metal Toolchain and pinned XcodeGen 2.49.0, generate the project |
 | `make generate` | regenerate `Halo.xcodeproj` from `project.yml` (the project is not committed, except `Package.resolved`) |
 | `make resolve` | create or update package pins; all other builds resolve only from `Package.resolved` |
-| `make build` | Debug build into `build/DerivedData`; `BUILD_SETTINGS` passes extra build settings, for example `make build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'` for latency measurement (never in CI) |
+| `make build` | Debug build into `build/DerivedData`; `BUILD_SETTINGS` passes extra build settings, for example `make build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'` for latency measurement (never in CI); every configuration but Debug defines `NDEBUG` for C and C++, which turns off MLX's check of every operation, and `NDEBUG=1` does so for a Debug build to measure (`make catalog` and `make llm-latency` pass it) |
 | `make run` | build and open the app |
 | `make smoke` | structural checks of the built bundle; run on a plain build, before `make test` |
 | `make test` | full suite through `xcodebuild` (result bundle at `build/Test.xcresult`) |

@@ -9,6 +9,10 @@ SCHEME ?= Halo
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
+# SwiftPM defines no NDEBUG for C targets, so without this MLX checks every pointer of a command buffer again at each
+# operation. Debug keeps those checks unless NDEBUG=1 asks for a build to measure.
+NDEBUG ?=
+NDEBUG_FLAG = $(if $(filter-out Debug,$(CONFIG))$(NDEBUG),'GCC_PREPROCESSOR_DEFINITIONS=$$(inherited) NDEBUG=1')
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
 	-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
@@ -68,7 +72,7 @@ clean:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py clean "$(CONFIG)" "$(DERIVED)"
 
 build test test-tsan:
-	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
+	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) $(NDEBUG_FLAG)
 
 # Synthetic data only. Never part of test or CI. Leave the Mac on AC and idle during packing.
 .PHONY: vault-acceptance
@@ -196,7 +200,7 @@ CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
 LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
 catalog:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(MAKE) --no-print-directory build NDEBUG=1 BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
 	@mkdir -p build/llm-latency
 	lockf -k $(LOCK) $(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
 		$(if $(MODELS),-HaloGateModels "$(MODELS)") \
@@ -211,7 +215,7 @@ REPEATS ?= 5
 LOCK ?= build/llm-latency/gpu.lock
 llm-latency:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the latency bench is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(MAKE) --no-print-directory build NDEBUG=1 BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
 	@mkdir -p build/llm-latency
 	$(PYTHON) -I Evals/llm-gate/latency.py run $(LLM_SERVICE) --model $(MODEL) --repeats $(REPEATS) \
 		--lock $(LOCK) --out build/llm-latency/$(notdir $(MODEL)).jsonl
