@@ -194,7 +194,12 @@ struct MeetingSummaryCheck {
             turn(index).text.lowercased()
                 .contains(/\b(skip|cancel|drop|forget|scrap|finished|completed|did|done) (it|that|this)\b/)
         }
-        let named = reversals.filter { $0.index > last && 2 * $0.words.intersection(thing).count >= thing.count }
+        // One stray word of several ("sponsor" for "the sponsor packet") is another subject.
+        let named = reversals.filter { index, said in
+            guard index > last else { return false }
+            let shared = said.intersection(words).count
+            return thing.isSubset(of: said) || (shared > 1 && 2 * shared >= words.count)
+        }
         return Set(soon + named.map(\.index)).sorted().prefix(2).map(turn)
     }
 

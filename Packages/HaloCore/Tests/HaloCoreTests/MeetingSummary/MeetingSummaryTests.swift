@@ -231,6 +231,15 @@ import Testing
         #expect(review.contains(later) == doubts)
     }
 
+    @Test func aLaterLineAboutSomethingElseCastsNoDoubt() {
+        let check = check([
+            (.me, "I'll draft the sponsor packet."), (.others, "One sponsor hasn't paid."), (.others, "Fine."),
+            (.others, "We are not drafting the packet this year."),
+        ])
+        let line = MeetingSummaryLineDraft(kind: .action, text: "Draft the sponsor packet", segmentIDs: ["s1"])
+        #expect(check.doubts(line).map(\.id) == ["s4"])
+    }
+
     @Test func aRefusalIsNoPlainPromise() throws {
         for text in ["I will not send the draft.", "I won't send the draft, I will wait."] {
             let check = check([(.me, text)])
