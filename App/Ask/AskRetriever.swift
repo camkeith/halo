@@ -111,8 +111,7 @@ nonisolated struct AskRetriever: Sendable {
                 items = Set(result.sources.compactMap { Item(source: $0) })
             }
             // Halo may have misread the dates, and a wrong date must not hide the answer: look once more without them.
-            guard result.passages.isEmpty, result.evidence.dates?.widened == false, query.snapshot == nil,
-                !query.terms.isEmpty
+            guard result.passages.isEmpty, query.range != nil, query.snapshot == nil, !query.terms.isEmpty
             else { break }
             query.range = nil
             query.afterDay = nil

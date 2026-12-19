@@ -27,49 +27,56 @@ public struct AskChunk: Equatable, Sendable {
     }
 }
 
-/// The days Halo read from a question, for the evidence line.
+/// The days Halo searched for a question that named a time, for the evidence line.
 public struct AskSearchedDates: Equatable, Sendable {
-    /// The first and last day, both `YYYY-MM-DD` and both included.
-    public var first: String
-    public var last: String
+    /// The first and last day, both `YYYY-MM-DD` and both included. Nil is an open end, and two open ends are every
+    /// date, when the question named a time that Halo does not read.
+    public var first: String?
+    public var last: String?
     /// Nothing from those days matched, so the search ran again without them.
     public var widened: Bool
 
-    public init(first: String, last: String, widened: Bool = false) {
+    public init(first: String?, last: String?, widened: Bool = false) {
         self.first = first
         self.last = last
         self.widened = widened
     }
 
     public init?(_ query: AskQuery, calendar: Calendar) {
+        if query.searchesEveryDate {
+            self.init(first: nil, last: nil)
+            return
+        }
         let calendar = Calendar.gregorian(matching: calendar)
-        guard let first = query.afterDay, let end = query.beforeDay.flatMap({ Self.date($0, calendar) }),
+        guard let end = query.beforeDay.flatMap({ Self.date($0, calendar) }),
             let last = calendar.date(byAdding: .day, value: -1, to: end)
         else { return nil }
-        self.init(first: first, last: AskQueryTerms.day(last, calendar))
+        self.init(first: query.afterDay, last: AskQueryTerms.day(last, calendar))
     }
 
-    /// "2026-03-08/2026-03-08", then "/other" after the second search.
+    /// "2026-03-08/2026-03-08", with nothing for an open end, then "/other" after the second search.
     public init?(stored: String) {
-        let parts = stored.split(separator: "/").map(String.init)
+        let parts = stored.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 2 || (parts.count == 3 && parts[2] == "other") else { return nil }
-        self.init(first: parts[0], last: parts[1], widened: parts.count == 3)
+        self.init(
+            first: parts[0].isEmpty ? nil : parts[0], last: parts[1].isEmpty ? nil : parts[1],
+            widened: parts.count == 3)
     }
 
-    public var stored: String { "\(first)/\(last)" + (widened ? "/other" : "") }
+    public var stored: String { "\(first ?? "")/\(last ?? "")" + (widened ? "/other" : "") }
 
-    /// "March 8, 2026", or the first and last day of a longer time.
+    /// "from March 8, 2026", with the first and last day of a longer time, "up to March 8, 2026" or "at every date".
     public func label(calendar: Calendar, locale: Locale) -> String {
         let calendar = Calendar.gregorian(matching: calendar)
-        guard let start = Self.date(first, calendar), let end = Self.date(last, calendar) else { return first }
-        if first == last {
+        guard let last, let end = Self.date(last, calendar) else { return "at every date" }
+        guard let first, first != last, let start = Self.date(first, calendar) else {
             var style = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
             style.locale = locale
-            return start.formatted(style)
+            return (first == nil ? "up to " : "from ") + end.formatted(style)
         }
         let style = Date.IntervalFormatStyle(
             date: .long, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        return (start..<end).formatted(style)
+        return "from " + (start..<end).formatted(style)
     }
 
     private static func date(_ day: String, _ calendar: Calendar) -> Date? {
@@ -199,10 +206,10 @@ public enum AskPassages {
         let ordered = AskScope.Kind.displayOrder.filter(kinds.contains)
         let place = AskScope.phrase(kinds: ordered)
         let label = dates?.label(calendar: calendar, locale: locale)
-        let dated = label.map { "\(place) from \($0)" } ?? place
+        let dated = label.map { "\(place) \($0)" } ?? place
         guard passages > 0 else {
             if let label, dates?.widened == true {
-                return "Nothing in \(place) matched, from \(label) or any other date."
+                return "Nothing in \(place) matched, \(label) or at any other date."
             }
             return "Nothing in \(dated) matched."
         }

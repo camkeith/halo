@@ -205,13 +205,67 @@ import Testing
         #expect(parse("what came from 2026-03-08 about cobalt").afterDay == "2026-03-08")
     }
 
-    /// Nothing else to search for, so one day is better than no answer. Ask says which day it read.
-    @Test(arguments: ["what did I say since yesterday", "what did I dictate from yesterday until now"])
-    func anOpenTimeAloneStillReadsItsDay(question: String) {
+    /// With nothing else to search for, the dates are the whole question, so the whole time is read. Now is Monday
+    /// December 7. A nil day is an open end.
+    @Test(
+        arguments: [
+            ("what did I say since yesterday", "2026-12-06", "2026-12-08"),
+            ("what did I dictate from yesterday until now", "2026-12-06", "2026-12-08"),
+            ("what did I say since Monday", "2026-11-30", "2026-12-08"),
+            ("what did I say since the beginning of last month", "2026-11-01", "2026-12-08"),
+            ("what did I say yesterday or later", "2026-12-06", "2026-12-08"),
+            ("what did I say after March 8, 2026", "2026-03-08", "2026-12-08"),
+            ("what did I say from March 8, 2026 onwards", "2026-03-08", "2026-12-08"),
+            ("what did I say from March 8, 2026, until today", "2026-03-08", "2026-12-08"),
+            ("what did I say between last month and now", "2026-11-01", "2026-12-08"),
+            ("what did I do until Tuesday", nil, "2026-12-02"), ("everything up to last month", nil, "2026-12-01"),
+            ("everything by March 8, 2026", nil, "2026-03-09"),
+            ("what did I say yesterday or earlier", nil, "2026-12-07"),
+            ("everything before March 8, 2026", nil, "2026-03-08"), ("everything before yesterday", nil, "2026-12-06"),
+            ("everything prior to last month", nil, "2026-11-01"),
+            ("everything older than March 8, 2026", nil, "2026-03-08"),
+            ("what did I say from Monday to Friday", "2026-11-30", "2026-12-05"),
+            ("what did I say from Thursday to Tuesday", "2026-11-26", "2026-12-02"),
+            ("what did I say between March 8, 2026 and March 12, 2026", "2026-03-08", "2026-03-13"),
+            ("what did I say from March 8, 2026 to last month", "2026-03-08", "2026-12-01"),
+            ("what did I say yesterday and today", "2026-12-06", "2026-12-08"),
+        ] as [(String, String?, String)])
+    func anOpenTimeAloneIsReadWhole(question: String, afterDay: String?, beforeDay: String) {
         let query = parse(question)
         #expect(query.dateOnly)
-        #expect(query.afterDay == "2026-12-06")
-        #expect(parse("what did I say from March 8, 2026 onwards").afterDay == "2026-03-08")
+        #expect(query.afterDay == afterDay)
+        #expect(query.beforeDay == beforeDay)
+        #expect(!query.searchesEveryDate)
+    }
+
+    /// A weekday span asked on its last day ends today.
+    @Test func aWeekdaySpanMayEndToday() {
+        let query = parse("what did I say from Monday to Friday", now: date(2026, 12, 18, 15))
+        #expect(query.afterDay == "2026-12-14")
+        #expect(query.beforeDay == "2026-12-19")
+    }
+
+    @Test func aTimeThatCannotBeReadSearchesEveryDate() {
+        let alone = parse("what did I say except yesterday")
+        #expect(alone.dateOnly && alone.searchesEveryDate)
+        #expect(alone.afterDay == nil && alone.beforeDay == nil)
+        for question in [
+            "cobalt since Monday", "cobalt from March 8, 2026 until now", "cobalt before March 8, 2026",
+            "what did I say between March 8 and March 12", "cobalt since March",
+        ] {
+            let query = parse(question)
+            #expect(query.range == nil && query.searchesEveryDate, "\(question)")
+        }
+        for question in ["cobalt", "cobalt on March 8, 2026", "cobalt on March 8", "the 2026-03-08 cobalt invoice"] {
+            #expect(!parse(question).searchesEveryDate, "\(question)")
+        }
+    }
+
+    @Test func aWordAfterAPlainDateDoesNotOpenIt() {
+        #expect(parse("what did I say to him yesterday").afterDay == "2026-12-06")
+        #expect(parse("what did I say yesterday to him").beforeDay == "2026-12-07")
+        #expect(parse("show my dictations from yesterday").beforeDay == "2026-12-07")
+        #expect(parse("show my dictations from March 8, 2026").beforeDay == "2026-03-09")
     }
 
     @Test func aWeekdayBesideADateIsPartOfIt() {

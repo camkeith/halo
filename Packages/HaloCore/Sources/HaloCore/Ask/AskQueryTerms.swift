@@ -29,6 +29,8 @@ public struct AskQuery: Equatable, Sendable {
     public var afterDay: String?
     /// SearchQuery's `before:` day (exclusive, `YYYY-MM-DD`) covering `range`.
     public var beforeDay: String?
+    /// The question named a longer time that Halo does not read, so no date limits the search.
+    public var searchesEveryDate = false
     public var includesEarlierVersions: Bool
     /// An As of request is independent of a window on when evidence was written or spoken.
     public var snapshot: Snapshot?
@@ -72,12 +74,22 @@ public enum AskQueryTerms {
         if found == nil, let day = takeDay(unquoted, months: months, now: now, calendar: calendar) {
             var rest = tokens(day.rest)
             _ = takeHistoryCues(&rest)
-            // The words of a longer time stay terms, unless there is nothing else to search for.
-            if !day.date.isOpen || !hasTerms(rest) { words = rest }
+            // The words of a longer time stay terms.
+            if !day.date.isOpen { words = rest }
             found = day.date
         }
-        // Reading one day of a longer time would hide the rest. With no words to search for, that day is all there is.
-        let range = found.flatMap { $0.isOpen && (hasTerms(words) || !phrases.isEmpty) ? nil : $0.range }
+        // Reading one day of a longer time would hide the rest.
+        var range = found.flatMap { $0.isOpen ? nil : $0.range }
+        var everyDate = range == nil && (found?.isOpen == true || namesLongerTime(unquoted, months: months))
+        if range == nil, phrases.isEmpty, snapshot == nil,
+            let dates = takeOnlyDates(unquoted, months: months, now: now, calendar: calendar)
+        {
+            words = []
+            range = wholeTime(dates, now: now, calendar: calendar)
+            everyDate = range == nil
+            // Nothing to search for and no time to read: the newest of everything.
+            if everyDate { range = DateInterval(start: beginning, end: tomorrow(now: now, calendar: calendar)) }
+        }
         var terms: [AskQuery.Term] = phrases.map { AskQuery.Term(text: $0, isPhrase: true) }
         for word in words where word.count >= minimumLetters && !stopWords.contains(word) {
             guard !terms.contains(where: { $0.text == word }) else { continue }
@@ -85,8 +97,9 @@ public enum AskQueryTerms {
         }
         var query = AskQuery(
             terms: terms, range: range, includesEarlierVersions: includesEarlierVersions, snapshot: snapshot)
-        if let range {
-            query.afterDay = day(range.start, calendar)
+        query.searchesEveryDate = everyDate
+        if let range, !everyDate {
+            if range.start > beginning { query.afterDay = day(range.start, calendar) }
             var end = calendar.startOfDay(for: range.end)
             if end < range.end { end = calendar.date(byAdding: .day, value: 1, to: end) ?? range.end }
             query.beforeDay = day(end, calendar)
@@ -227,6 +240,120 @@ public enum AskQueryTerms {
     private struct FoundDate {
         var range: DateInterval
         var isOpen: Bool
+        var reach = Reach.itself
+        var isWeekday = false
+    }
+
+    /// The time a date names together with the words around it.
+    private enum Reach { case itself, onward, through, before, unclear }
+
+    /// Earlier than anything a library holds.
+    private static let beginning = Date(timeIntervalSince1970: 0)
+
+    private static let onwardWords: Set<String> = ["later", "onward", "onwards", "forward", "after", "since"]
+    private static let throughWords: Set<String> = ["until", "till", "to", "through", "thru", "by", "au", "up"]
+    private static let nowWords: Set<String> = ["now", "today"]
+    /// Words that only say how a date limits the time, so they are nothing to search for.
+    private static let limitWords: Set<String> = ["prior", "older", "newer", "earlier", "except", "forward", "recent"]
+
+    private static func reach(before: ArraySlice<String>, after: ArraySlice<String>) -> Reach {
+        let lead = before.filter { !rangeFillers.contains($0) }.suffix(2)
+        let comparison = lead.count == 2 ? lead.first : nil
+        switch lead.last {
+        case "since", "after": return .onward
+        case "before": return .before
+        case "to" where comparison == "prior": return .before
+        case "than":
+            if ["older", "earlier"].contains(comparison) { return .before }
+            return ["later", "newer", "recent"].contains(comparison) ? .onward : .unclear
+        case let word? where throughWords.contains(word): return .through
+        case "not", "except": return .unclear
+        default: break
+        }
+        let next = after.first ?? ""
+        let rest = after.dropFirst().drop { $0 == "to" }
+        if onwardWords.contains(next) || (next == "on" && before.last == "from") { return .onward }
+        if next == "and" || next == "or", let other = rest.first {
+            if onwardWords.contains(other) || nowWords.contains(other) { return .onward }
+            if other == "earlier" || other == "before" { return .through }
+        }
+        if throughWords.contains(next), let end = rest.first, nowWords.contains(end) { return .onward }
+        return lead.last == "between" || (lead.last == "from" && throughWords.contains(next)) ? .unclear : .itself
+    }
+
+    /// The dates of a question that asks for nothing else, in order, or nil when it has words to search for.
+    private static func takeOnlyDates(
+        _ text: String, months: [String: Int], now: Date, calendar: Calendar
+    ) -> [FoundDate]? {
+        var rest = text
+        var dates: [FoundDate] = []
+        // From the end, so the text before each date is still there to read.
+        for (found, range) in fullDates(text, months: months, calendar: calendar).reversed() {
+            let after = text[found.upperBound...]
+            let reach =
+                startsWithDash(after)
+                ? .unclear
+                : reach(before: tokens(String(text[..<found.lowerBound]))[...], after: tokens(String(after))[...])
+            dates.insert(FoundDate(range: range, isOpen: reach != .itself, reach: reach), at: 0)
+            rest.replaceSubrange(found, with: " ")
+        }
+        let full = dates.count
+        var words = tokens(rest)
+        _ = takeHistoryCues(&words)
+        dates += takeDates(&words, now: now, calendar: calendar)
+        guard !hasTerms(words.filter { !limitWords.contains($0) }) else { return nil }
+        // "The March 8, 2026 invoice": a full date that no word introduces is not a time to read.
+        guard dates.count > 1 || (dates.first.map { full == 0 || $0.isOpen } ?? false)
+        else { return nil }
+        return dates
+    }
+
+    /// The time from the first date to the last one, or from or up to the only one. Nil when the words do not say.
+    private static func wholeTime(_ dates: [FoundDate], now: Date, calendar: Calendar) -> DateInterval? {
+        let end = tomorrow(now: now, calendar: calendar)
+        guard let first = dates.first, let last = dates.last else { return nil }
+        var start = first.range.start
+        var stop = last.range.end
+        if dates.count == 1 {
+            switch first.reach {
+            case .itself: break
+            case .onward: stop = end
+            case .through: start = beginning
+            case .before: (start, stop) = (beginning, first.range.start)
+            case .unclear: return nil
+            }
+        } else if last.range.start >= start {
+            if last.reach == .before { stop = last.range.start }
+        } else if first.isWeekday, last.isWeekday {
+            // Each is its own most recent day. "Monday to Friday" is the last such span that is over, or ends today.
+            if calendar.component(.weekday, from: last.range.start) == calendar.component(.weekday, from: now) {
+                stop = end
+            } else {
+                start = calendar.date(byAdding: .day, value: -7, to: start).map(calendar.startOfDay(for:)) ?? start
+            }
+        } else {
+            (start, stop) = (last.range.start, first.range.end)
+        }
+        stop = min(stop, end)
+        return start < stop ? DateInterval(start: start, end: stop) : nil
+    }
+
+    /// Whether the question names a time with two ends or an open one, also when Halo does not read its dates.
+    private static func namesLongerTime(_ text: String, months: [String: Int]) -> Bool {
+        let words = tokens(text)
+        return words.indices.contains { index in
+            let length: Int
+            if dateWords.contains(words[index]) || words[index].wholeMatch(of: /\d{4}/) != nil {
+                length = 1
+            } else if months[words[index]] != nil {
+                length = words[(index + 1)...].prefix(2).prefix { $0.first?.isNumber == true }.count + 1
+            } else if words[index] == "last", index + 1 < words.count, ["week", "month"].contains(words[index + 1]) {
+                length = 2
+            } else {
+                return false
+            }
+            return isOpen(before: words[..<index], after: words[(index + length)...])
+        }
     }
 
     /// Words that, beside a date, name a time that starts or ends there instead of that date.
@@ -273,37 +400,51 @@ public enum AskQueryTerms {
             with: "", options: [.regularExpression, .caseInsensitive])
     }
 
-    /// The one full date after "on", "during" or "from" (French "le"), and the text without it: `2026-03-08`,
-    /// `March 8, 2026` or `8 March 2026`, with month names in English or the calendar's language. Two dates, a date
-    /// without a year and a future day name no single day to search, so their words stay terms.
-    private static func takeDay(
-        _ text: String, months: [String: Int], now: Date, calendar: Calendar
-    ) -> (date: FoundDate, rest: String)? {
+    /// Every full date in `text` and its day: `2026-03-08`, `March 8, 2026` or `8 March 2026`, with month names in
+    /// English or the calendar's language.
+    private static func fullDates(
+        _ text: String, months: [String: Int], calendar: Calendar
+    ) -> [(found: Range<String.Index>, day: DateInterval)] {
         let name = months.keys.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
         let ordinal = "(?:st|nd|rd|th)?"
         let date =
             #"\b(?:(\d{4})-(\d{2})-(\d{2})|(\#(name)) (\d{1,2})\#(ordinal),? (\d{4})|(\d{1,2})\#(ordinal) (\#(name)) (\d{4}))\b(?!-\d)"#
-        guard let regex = try? NSRegularExpression(pattern: date, options: .caseInsensitive) else { return nil }
-        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        guard matches.count == 1, let match = matches.first, let found = Range(match.range, in: text),
+        guard let regex = try? NSRegularExpression(pattern: date, options: .caseInsensitive) else { return [] }
+        let gregorian = Calendar.gregorian(matching: calendar)
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            func part(_ group: Int) -> String? { Range(match.range(at: group), in: text).map { String(text[$0]) } }
+            let name = (part(4) ?? part(8)).flatMap { months[$0.lowercased(with: calendar.locale)] }
+            guard let found = Range(match.range, in: text),
+                let year = (part(1) ?? part(6) ?? part(9)).flatMap(Int.init),
+                let month = name ?? part(2).flatMap(Int.init),
+                let day = (part(3) ?? part(5) ?? part(7)).flatMap(Int.init)
+            else { return nil }
+            let parts = DateComponents(year: year, month: month, day: day)
+            guard parts.isValidDate(in: gregorian), let start = gregorian.date(from: parts),
+                let range = gregorian.dateInterval(of: .day, for: start)
+            else { return nil }
+            return (found, range)
+        }
+    }
+
+    private static func startsWithDash(_ text: Substring) -> Bool {
+        text.range(of: #"^\s*[-\u2013\u2014\u2192]"#, options: .regularExpression) != nil
+    }
+
+    /// The one full date after "on", "during" or "from" (French "le"), and the text without it. Two dates, a date
+    /// without a year and a future day name no single day to search, so their words stay terms.
+    private static func takeDay(
+        _ text: String, months: [String: Int], now: Date, calendar: Calendar
+    ) -> (date: FoundDate, rest: String)? {
+        let dates = fullDates(text, months: months, calendar: calendar)
+        guard dates.count == 1, let (found, range) = dates.first, range.start <= now,
             let cue = text[..<found.lowerBound].range(
                 of: #"\b(?:on|during|from|le)\s+$"#, options: [.regularExpression, .caseInsensitive])
         else { return nil }
-        func part(_ group: Int) -> String? { Range(match.range(at: group), in: text).map { String(text[$0]) } }
-        let month = (part(4) ?? part(8)).flatMap { months[$0.lowercased(with: calendar.locale)] }
-        guard let year = (part(1) ?? part(6) ?? part(9)).flatMap(Int.init),
-            let month = month ?? part(2).flatMap(Int.init),
-            let day = (part(3) ?? part(5) ?? part(7)).flatMap(Int.init)
-        else { return nil }
-        let gregorian = Calendar.gregorian(matching: calendar)
-        let parts = DateComponents(year: year, month: month, day: day)
-        guard parts.isValidDate(in: gregorian), let start = gregorian.date(from: parts), start <= now,
-            let range = gregorian.dateInterval(of: .day, for: start)
-        else { return nil }
         let after = text[found.upperBound...]
-        let dash = after.range(of: #"^\s*[-\u2013\u2014\u2192]"#, options: .regularExpression) != nil
         let open =
-            dash || isOpen(before: tokens(String(text[..<found.lowerBound]))[...], after: tokens(String(after))[...])
+            startsWithDash(after)
+            || isOpen(before: tokens(String(text[..<found.lowerBound]))[...], after: tokens(String(after))[...])
         return (
             FoundDate(range: range, isOpen: open),
             text.replacingCharacters(in: cue.lowerBound..<found.upperBound, with: " ")
@@ -312,7 +453,12 @@ public enum AskQueryTerms {
 
     /// Removes every relative date phrase from `words` and returns the first one. Two of them name no single time.
     private static func takeDate(_ words: inout [String], now: Date, calendar: Calendar) -> FoundDate? {
-        var found: FoundDate?
+        let dates = takeDates(&words, now: now, calendar: calendar)
+        return dates.first.map { FoundDate(range: $0.range, isOpen: $0.isOpen || dates.count > 1) }
+    }
+
+    private static func takeDates(_ words: inout [String], now: Date, calendar: Calendar) -> [FoundDate] {
+        var found: [FoundDate] = []
         var kept: [String] = []
         var index = 0
         while index < words.count {
@@ -349,7 +495,11 @@ public enum AskQueryTerms {
                     // The words that open it belong to the time, not to what to search for.
                     while let last = kept.last, rangeFillers.contains(last) { kept.removeLast() }
                 }
-                found = FoundDate(range: found?.range ?? range, isOpen: open || found != nil)
+                found.append(
+                    FoundDate(
+                        range: range, isOpen: open,
+                        reach: reach(before: words[..<index], after: words[(index + length)...]),
+                        isWeekday: weekdays[words[index + length - 1]] != nil))
                 index += length
             } else {
                 kept.append(word)
@@ -443,7 +593,8 @@ public enum AskQueryTerms {
         "about", "above", "after", "again", "against", "all", "also", "and", "any", "anything", "are", "around",
         "because", "been", "before", "being", "below", "between", "both", "but", "can", "chats", "could", "day",
         "days", "dictate", "dictated", "dictation", "dictations", "did", "does", "doing", "done", "down", "during",
-        "each", "else", "even", "ever", "every", "everything", "few", "find", "first", "for", "from", "further", "get",
+        "each", "earlier", "else", "even", "ever", "every", "everything", "few", "find", "first", "for", "from",
+        "further", "get",
         "give",
         "got", "had", "has", "have", "having", "her", "here", "hers", "herself", "him", "himself", "his", "how",
         "into", "its", "itself", "just", "know", "last", "later", "let", "list", "many", "meetings", "mention",

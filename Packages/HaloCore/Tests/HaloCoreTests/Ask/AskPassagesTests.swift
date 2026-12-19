@@ -112,7 +112,12 @@ import Testing
             line(1, other)
                 == "Nothing in your dictations from March 8, 2026 matched. Looked at other dates · "
                 + "1 passage in 1 dictation")
-        #expect(line(0, other) == "Nothing in your dictations matched, from March 8, 2026 or any other date.")
+        #expect(line(0, other) == "Nothing in your dictations matched, from March 8, 2026 or at any other date.")
+        let before = AskSearchedDates(first: nil, last: "2026-03-07")
+        #expect(line(1, before) == "Looked in your dictations up to March 7, 2026 · 1 passage in 1 dictation")
+        let every = AskSearchedDates(first: nil, last: nil)
+        #expect(line(1, every) == "Looked in your dictations at every date · 1 passage in 1 dictation")
+        #expect(AskSearchedDates(stored: before.stored) == before && AskSearchedDates(stored: every.stored) == every)
         let month = line(0, AskSearchedDates(first: "2026-11-01", last: "2026-11-30"))
         #expect(month.contains("November 1") && month.contains("30, 2026"))
         #expect(AskSearchedDates(stored: day.stored) == day && AskSearchedDates(stored: other.stored) == other)

@@ -350,11 +350,61 @@ import Testing
             "budget on March 8, 2026 or later", "budget from March 8, 2026 until today",
             "budget from last month until now", "budget since the beginning of last month", "budget up to last month",
             "our last month in the flat", "budget since Monday", "budget from Monday to Friday",
+            "budget from March 8, 2026 until now", "budget from March 8, 2026 to March 12", "budget since last month",
+            "budget until March 12", "budget between March 8 and March 12", "budget before last month",
+            "budget since March", "budget from December 20, 2025 to January 5, 2026",
+            "budget on March 8, 2026 and later", "budget on March 8, 2026 and after",
+            "budget from March 8, 2026 and March 9", "budget from March 8, 2026 \u{2014} March 12",
+            "budget from March 8, 2026 \u{2192} March 12", "budget between last month and now",
+            "budget through last month", "budget by last month", "budget not last month", "budget except last month",
+            "budget older than last month", "budget earlier than last month", "budget prior to last month",
+            "budget since yesterday", "budget before yesterday", "budget since last week",
         ] {
             let result = try await retriever.retrieve(
                 question, scope: dictations, now: try at(12, 18), calendar: calendar)
             #expect(!result.passages.isEmpty, "\(question)")
-            #expect(result.evidence.dates == nil, "\(question)")
+            // Only "our last month" names no time at all.
+            let every = question.hasPrefix("our") ? nil : AskSearchedDates(first: nil, last: nil)
+            #expect(result.evidence.dates == every, "\(question)")
+        }
+        let recent = try await retriever.retrieve(
+            "what did I say about the budget in the last month", scope: dictations, now: try at(12, 18),
+            calendar: calendar)
+        #expect(recent.passages.map(\.text) == ["The budget rose to 950 this week."])
+    }
+
+    /// The dates are the whole question, so the answer covers the whole time and the line names it.
+    @Test(arguments: [false, true]) func anOpenTimeAloneIsSearchedWhole(byMeaning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        // December 18 is a Friday.
+        for (month, day, text) in [
+            (3, 7, "Seventh."), (3, 8, "Eighth."), (12, 13, "Sunday."), (12, 14, "Monday."), (12, 15, "Tuesday."),
+            (12, 16, "Wednesday."), (12, 17, "Yesterday."), (12, 18, "Today."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        let week = ["Today.", "Yesterday.", "Wednesday.", "Tuesday.", "Monday."]
+        let until = ["Tuesday.", "Monday.", "Sunday.", "Eighth.", "Seventh."]
+        for (question, texts, first, last) in [
+            ("what did I say since yesterday", ["Today.", "Yesterday."], "2026-12-17", "2026-12-18"),
+            ("what did I say since Monday", week, "2026-12-14", "2026-12-18"),
+            ("what did I do until Tuesday", until, nil, "2026-12-15"),
+            ("everything before March 8, 2026", ["Seventh."], nil, "2026-03-07"),
+            ("what did I say from Monday to Friday", week, "2026-12-14", "2026-12-18"),
+            ("what did I say except yesterday", week + until.dropFirst(2), nil, nil),
+        ] as [(String, [String], String?, String?)] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
+            #expect(result.passages.map(\.text) == texts, "\(question)")
+            let dates = AskSearchedDates(first: first, last: last)
+            #expect(result.evidence.dates == dates, "\(question)")
+            let label = dates.label(calendar: calendar, locale: Locale(identifier: "en_US"))
+            #expect(result.evidenceLine.hasPrefix("Looked in your dictations \(label) · "), "\(question)")
         }
     }
 
@@ -383,7 +433,7 @@ import Testing
         #expect(silent.evidenceLine == "Nothing in your dictations from March 8, 2026 matched.")
         let missing = try await ask("zeppelin on March 8, 2026")
         #expect(missing.passages.isEmpty && missing.datesNote.isEmpty)
-        #expect(missing.evidenceLine == "Nothing in your dictations matched, from March 8, 2026 or any other date.")
+        #expect(missing.evidenceLine == "Nothing in your dictations matched, from March 8, 2026 or at any other date.")
     }
 
     @Test(arguments: [false, true]) func aPlainDateStaysNarrow(byMeaning: Bool) async throws {
