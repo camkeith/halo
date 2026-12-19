@@ -42,7 +42,7 @@ Early load first: it is small, it needs nothing else, and it helps plain Ask tod
 
 Reading the system text and tool list early as well was considered. Today that is a few hundred tokens, so it is not worth a rule. Look at it again when `agent-tools` ships its 700 to 1,800 token tool list: on a small Mac that could be several seconds.
 
-### D3. Two kept states per loaded model
+### D3. Two kept states
 Take the last version from `reference/prompt-reuse-uncommitted.patch`:
 
 - `last`: the state after the whole last prompt except its final token. The next step of a tool loop repeats all of it.
@@ -53,6 +53,10 @@ A kept state is used only if the new prompt starts with exactly its tokens. The 
 **Same tokens: measured, not guaranteed.** Continuing from a kept state changes where the 512-token steps begin and end. The arithmetic is then grouped differently, and rounding on the GPU can in principle turn a near tie the other way. The saved runs gave identical tokens in every scenario. The unit test, the bench (2.10) and the gate (2.11) check it, and a difference stops the slice.
 
 **The copy belongs to its step.** It is taken right after the step, inside the timed part, so `longestStepMs` counts it and the dictation wait it causes is measured. It submits no prompt work of its own. With the guard held, no further step starts.
+
+**Where the rules live (2026-12-19).** `PromptReuse` in `HaloCore` holds them without MLX, so they run in `make test-core`. It replaces the patch's `PromptPrefix`. Two differences: one object serves the whole `ModelManager` instead of one per loaded model, and each kept state names the load it belongs to, so a switched or reloaded model can never use it. And every clear also counts for a prompt that is still being read, which in the patch would have put its state back after a memory warning. The price: someone who alternates between two models in Ask gets no reuse.
+
+**Dictation does not drop kept states.** They take memory, not GPU time, and a question is often dictated into Ask, so dropping them would undo the gain where it is wanted. What dictation needs is that no step starts while the key is held, which the boundary check already ensures, and free memory, which D5 covers.
 
 ### D4. One correction to that version
 The saved comparison of the last version (`step2-vs-common2`, Qwen3.5-9B, 8 pairs) shows the first question after a turn got slower: 147 ms to 1,620 ms. Cause: `start` lets the prompt's last full 512-token step stand in as `common` only when no `common` exists. A stale one from an earlier, different prompt blocks it, so the next question finds nothing. Fix: let it stand in whenever nothing kept matches. Change
@@ -71,9 +75,15 @@ A copy costs the prompt's attention bytes (20,480 to 32,768 bytes per token) plu
 The embedding model needs this rule most. A question's search is admitted with no wait, so without it 250 MB of kept state could turn search by meaning into word search without anyone noticing. When the embedding model fits beside the kept states, they stay: it loads for many questions, and dropping them each time would undo the gain.
 
 ### D6. Privacy of kept states
-They hold what the owner asked and the passages it was given (web excerpts included, when the owner approved a web search), as token ids and numbers, in the service's memory. Halo never writes them to disk, logs them or sends them. macOS itself may swap memory, so the policy says what Halo does, not "never on disk". They are dropped five minutes after the last Ask reply, then MLX's buffer cache is cleared. Typing a draft does not restart the five minutes: only an Ask request that produces text does.
+They hold what the owner asked and the passages it was given (web excerpts included, when the owner approved a web search), as token ids and numbers, in the service's memory. Halo never writes them to disk, logs them or sends them. macOS itself may swap memory, so the policy says what Halo does, not "never on disk". They are dropped five minutes after the last Ask reply at the latest, then MLX's buffer cache is cleared. Typing a draft does not restart the five minutes: only an Ask request that produces text does.
 
-Decision: no message from the app to drop them when a chat, note or memory is deleted. They cannot be read back or shown, and they are gone within five minutes. A call from every delete path would be easy to miss somewhere and would promise more than it keeps. The Privacy Policy says five minutes. If the builder of `agent-memory` must promise that Forget is immediate, `LLMServiceClient.unload()` already exists and drops everything.
+**Erased text goes at once** (changed on 2026-12-19; the plan relied on the five minutes alone). Text that was forgotten or erased must not stay usable in a cache. The app counts erasures: Forget, Delete Now, Empty Trash, Redact, Remove from History, Delete All and retention. Moving to Trash and editing do not count, because the text is still in the library. Three things carry the count, so no order of messages can bring old text back:
+
+- The app sends the new count, and the service drops everything kept.
+- Each Ask request says how many erasures there had been when the app began to read the library for it. A request from before the last erasure, still queued or half read, runs whole and leaves nothing.
+- A request with a higher count than the service knows drops everything first. A lost message then only lasts until the next question, or the five minutes.
+
+Dropping frees the memory and clears MLX's buffer cache. It does not overwrite the freed memory. `LLMServiceClient.unload()` was rejected for this: the next question would wait for the whole model again.
 
 On-disk prompt caches were rejected for the same reason: private text in a new place, with its own deletion rules.
 
