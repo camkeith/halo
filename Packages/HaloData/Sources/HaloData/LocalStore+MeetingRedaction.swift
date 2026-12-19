@@ -21,7 +21,8 @@ private struct RedactionReplacement: Sendable {
     var filename: String { "\(id).haloaudio" }
 }
 
-/// What a redaction that threw left behind. After any other error nothing was erased.
+/// What a redaction that threw left behind. After any other error nothing was erased; `StoreError.conflict` then means
+/// that the transcript no longer holds the segment as it was shown.
 public enum MeetingRedactionFailure: Error, Equatable, Sendable {
     /// The write committed: the words are gone. An encrypted copy of the old audio waits for the next open.
     case cleanupLeft
@@ -109,7 +110,7 @@ extension LocalStore {
                     JOIN meeting m ON m.id = s.meeting_id
                     WHERE m.id = ? AND s.id = ? AND m.trashed_at IS NULL AND m.state NOT IN ('recording', 'paused')
                     """, arguments: [meeting, segment])
-        else { throw StoreError.invalidJournal }
+        else { throw StoreError.conflict }
         let start: Int = row["start_ms"]
         let endMs: Int = row["end_ms"]
         let limit = Int.max / (SpeechAudioFormat.sampleRate / 1_000)

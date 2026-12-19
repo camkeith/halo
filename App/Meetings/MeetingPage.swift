@@ -308,9 +308,20 @@ extension LocalStore: MeetingPageStore {}
 
     enum RedactFailure {
         case nothingErased
+        /// Nothing was erased: a new final transcript replaced the line.
+        case transcriptChanged
         /// The store committed the erasure, and an encrypted copy of the old audio is left.
         case cleanupLeft
         case unknown
+
+        init(_ error: any Error) {
+            self =
+                switch error as? MeetingRedactionFailure {
+                case .cleanupLeft: .cleanupLeft
+                case .unknown: .unknown
+                case nil: error as? StoreError == .conflict ? .transcriptChanged : .nothingErased
+                }
+        }
 
         var title: String {
             self == .cleanupLeft ? "The words are erased" : "Halo couldn\u{2019}t redact this."
@@ -318,6 +329,7 @@ extension LocalStore: MeetingPageStore {}
         var message: String {
             switch self {
             case .nothingErased: "Nothing was erased. Try again in a moment."
+            case .transcriptChanged: "The transcript changed and nothing was erased. Find the words again."
             case .cleanupLeft: "Halo finishes clearing the old audio the next time it opens."
             case .unknown: "Look at the transcript to see whether the words are still there."
             }
@@ -332,12 +344,7 @@ extension LocalStore: MeetingPageStore {}
             try await store.redactMeetingSegment(meetingID: id, segmentID: segmentID)
         } catch {
             HaloLog.app.notice("meeting redact failed")
-            redactFailure =
-                switch error as? MeetingRedactionFailure {
-                case .cleanupLeft: .cleanupLeft
-                case .unknown: .unknown
-                case nil: .nothingErased
-                }
+            redactFailure = RedactFailure(error)
         }
         context.onChanged()
     }

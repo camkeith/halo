@@ -153,6 +153,47 @@ import Testing
         #expect(output.buffers?.0.floatChannelData?[0][0] == 0 && output.buffers?.1.floatChannelData?[0][0] == 0)
     }
 
+    /// Every way a redaction can end says no more than the store knows.
+    @Test func aRedactionSaysOnlyWhatTheStoreKnows() {
+        typealias Failure = MeetingPageModel.RedactFailure
+        #expect(Failure(MeetingRedactionFailure.cleanupLeft) == .cleanupLeft)
+        #expect(Failure(MeetingRedactionFailure.unknown) == .unknown)
+        #expect(Failure(StoreError.conflict) == .transcriptChanged)
+        #expect(Failure(StoreError.fileSystem) == .nothingErased && Failure(CancellationError()) == .nothingErased)
+        for failure in [Failure.nothingErased, .transcriptChanged, .unknown] {
+            #expect(!failure.title.contains("erased"))
+        }
+    }
+
+    @Observable @MainActor final class ShownMeeting {
+        var state: MeetingViewState
+        init(_ state: MeetingViewState) { self.state = state }
+    }
+
+    /// A new final transcript takes the line away while Redact asks about it, so the question goes too.
+    @Test func theRedactSheetClosesWhenItsLineIsGone() async throws {
+        struct Page: View {
+            var shown: ShownMeeting
+            let line: String
+            var body: some View {
+                MeetingView(state: shown.state, actions: MeetingViewActions(), dialog: .redact(segmentID: line))
+            }
+        }
+        let shown = ShownMeeting(MeetingViewState.make(MeetingFixtures.input(.final)))
+        let line = try #require(
+            shown.state.items.lazy.compactMap { if case .row(let row) = $0 { row.id } else { nil } }.first)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: Page(shown: shown, line: line))
+        window.orderFront(nil)
+        defer { window.close() }
+        try #require(await eventually { window.attachedSheet != nil })
+        shown.state.items.removeAll { if case .row(let row) = $0 { row.id == line } else { false } }
+        #expect(await eventually { window.attachedSheet == nil })
+    }
+
     private func meetingWithAudio(_ store: LocalStore, at created: Date) async throws -> String {
         let id = try await store.createMeeting(
             createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
@@ -188,7 +229,7 @@ import Testing
         let segment = try #require(try await store.meetingSegments(id: id).first)
         let page = MeetingPageModel(id: id, context: context(store))
         await page.redact("nowhere")
-        #expect(page.redactFailure == .nothingErased)
+        #expect(page.redactFailure == .transcriptChanged)
         #expect(try await store.meeting(id: id)?.redactionGeneration == 0)
         page.redactFailure = nil
         await store.close()

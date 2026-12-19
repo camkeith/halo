@@ -243,6 +243,8 @@ public struct MeetingView: View {
                     actions.redact(segment)
                 })
         }
+        // A new final transcript may replace the line while the question is open.
+        .onChange(of: redactedLineIsGone) { _, isGone in if isGone { dialog = nil } }
     }
 
     @ViewBuilder private func summaryMenu(_ summary: MeetingSummaryViewState) -> some View {
@@ -266,6 +268,11 @@ public struct MeetingView: View {
             Button("Markdown\u{2026}") { actions.summary(.exportMarkdown) }
             Button("PDF\u{2026}") { actions.summary(.exportPDF) }
         }
+    }
+
+    private var redactedLineIsGone: Bool {
+        guard case .redact(let segment) = dialog else { return false }
+        return !state.items.contains { if case .row(let row) = $0 { row.id == segment } else { false } }
     }
 
     private var redacting: Binding<Bool> {

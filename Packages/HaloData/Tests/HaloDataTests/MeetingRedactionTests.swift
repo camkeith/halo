@@ -117,11 +117,52 @@ import Testing
         try await replace(
             store, meeting: id, track: .me, drafts: [.init(startMs: 50, endMs: 75, text: "Keep this secret")])
         #expect(try await store.meetingSegments(id: id).allSatisfy { $0.id != old.id })
-        await #expect(throws: StoreError.invalidJournal) {
+        await #expect(throws: StoreError.conflict) {
             try await store.redactMeetingSegment(meetingID: id, segmentID: old.id)
         }
         #expect(try await store.meetingSegments(id: id).map(\.text) == ["Keep this secret"])
         #expect(try await store.meeting(id: id)?.redactionGeneration == 0)
+        await store.close()
+    }
+
+    /// Something else reaches the meeting between the read and the write. A new transcript is a conflict. When the store
+    /// cannot say afterwards what became of the write, it says so and never claims success.
+    @Test(arguments: [true, false]) func aMeetingThatChangesBeforeTheWriteIsNeverCalledErased(isGone: Bool) async throws
+    {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Date())
+        try await replace(store, meeting: id, track: .me, drafts: [.init(startMs: 50, endMs: 75, text: "Keep this")])
+        let old = try #require(try await store.meetingSegments(id: id).first)
+        let peer = fixture.store()
+        try await peer.open()
+        // The store calls this right before its write. The main actor waits here, so the peer writes without it.
+        await store.setMeetingPlaybackInvalidationHandler { _ in
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                try? await peer.withWrite { db in
+                    try db.execute(
+                        sql: isGone
+                            ? "DELETE FROM meeting WHERE id=?" : "DELETE FROM transcript_segment WHERE meeting_id=?",
+                        arguments: [id])
+                }
+                done.signal()
+            }
+            #expect(done.wait(timeout: .now() + 20) == .success)
+        }
+        if isGone {
+            await #expect(throws: MeetingRedactionFailure.unknown) {
+                try await store.redactMeetingSegment(meetingID: id, segmentID: old.id)
+            }
+        } else {
+            await #expect(throws: StoreError.conflict) {
+                try await store.redactMeetingSegment(meetingID: id, segmentID: old.id)
+            }
+            #expect(try await store.meeting(id: id)?.redactionGeneration == 0)
+        }
+        await peer.close()
         await store.close()
     }
 
