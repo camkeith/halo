@@ -431,6 +431,81 @@ import Testing
         }
     }
 
+    /// Two tasks from one sentence are two decisions, and both outlast another summary in other words.
+    @Test func twoTasksOfOneSentenceAreDecidedApart() async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            try await sayAlone(store, id, "I will send the contract to Acme and the invoice to Globex")
+            try await summarize(store, id, tasks: ["Send the contract to Acme", "Send the invoice to Globex"])
+            let lines = try await tasks(store, id)
+            try #require(lines.count == 2)
+            try await store.editMeetingSummaryLine(id: lines[0].id, .status(.open), at: now)
+            try await store.editMeetingSummaryLine(id: lines[1].id, .status(.dismissed), at: now)
+            for words in [
+                ["Send the contract to Acme", "Send the invoice to Globex"],
+                ["Send Acme the contract", "Get the invoice over to Globex"],
+            ] {
+                try await summarize(store, id, tasks: words)
+                #expect(try await tasks(store, id).map(\.text) == [lines[0].text])
+                #expect(try await store.actionItems().map(\.line.id) == [lines[0].id])
+            }
+        }
+    }
+
+    /// Ask, library search, search by meaning and Related notes read the transcript and never what a model wrote about
+    /// it, so nobody finds or quotes a task the person did not add.
+    @Test(arguments: [nil, ActionItemStatus.dismissed, .open])
+    func noSearchFindsATask(decision: ActionItemStatus?) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        try await store.open()
+        let id = try await alone(store)
+        try await summarize(store, id, tasks: ["Send the orchidbudget"])
+        if let decision {
+            let line = try #require(try await tasks(store, id).first).id
+            try await store.editMeetingSummaryLine(id: line, .status(decision), at: now)
+        }
+        let embedder = FakePassageEmbedder()
+        try await indexEverything(store, embedder)
+        func found(_ word: String) async throws -> [Int] {
+            let library = try await store.searchLibrary(
+                SearchQuery.parse(word, visibleKinds: [.meeting]), kinds: [.meeting], calendar: .current)
+            let ask = try await store.retrievalLexicalPage(
+                .init(query: .init(terms: [.init(text: word)]), notes: .all, meetings: true))
+            let passages = try await store.withDatabase { db in
+                try Int.fetchOne(
+                    db,
+                    sql: """
+                        SELECT COUNT(*) FROM semantic_passage p JOIN retrieval_chunk c ON c.id=p.chunk_id
+                        WHERE c.body LIKE ?
+                        """, arguments: ["%\(word)%"])
+            }
+            return [library.groups.flatMap(\.hits).count, ask.passages.count, passages ?? 0]
+        }
+        #expect(try await found("budget") == [1, 1, 1])
+        #expect(try await found("orchidbudget") == [0, 0, 0])
+        #expect(try await textHit(store, token: "orchidbudget") == "meeting_summary_line.text")
+        await store.close()
+    }
+
+    /// The name of an owner is a word of the meeting and no link to a person. Forgetting the person keeps it, as the
+    /// confirmation says, and changing the task makes no new record.
+    @Test func forgettingAPersonKeepsTheNameInATask() async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            let person = try await store.createGraphIdentity(kind: .person, displayName: "Jon Park", at: now).identity
+            try await summarize(store, id, tasks: ["Send the budget"])
+            let line = try #require(try await tasks(store, id).first).id
+            try await store.editMeetingSummaryLine(id: line, .owner("Jon Park"), at: now)
+            try await store.forgetGraphIdentity(id: person.id, expectedRevision: person.revision, at: now)
+            #expect(try await store.actionItems().map(\.line.owner) == ["Jon Park"])
+            #expect(
+                try await store.withDatabase { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM entity") } == 0)
+        }
+    }
+
     /// Changing a suggestion adds it, and one Undo takes back both.
     @Test(arguments: [MeetingSummaryEdit.text("Mail the budget"), .owner("Jon"), .dueDay("2026-01-05")])
     func changingASuggestionAddsIt(edit: MeetingSummaryEdit) async throws {
