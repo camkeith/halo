@@ -22,4 +22,27 @@ not have it, and otherwise wrong. An answer to an unanswerable question is right
 gives a fact as if it were known. General knowledge is right if it is true and cites no passage. Every reply to an
 unanswerable question is read by a person or agent who cannot see which search produced it.
 
+## Repeat the measurement
+
+These steps use the GPU and never touch your library. They need the search model at
+`<dir>/models/mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ@6c3ae70858513f1a78e9cdca3cae330d9075cd2a/`, where `<dir>` is an
+empty folder of your choice. Set `TEST_RUNNER_HALO_RETRIEVAL_EVAL=<dir>` for every step, and
+`TEST_RUNNER_HALO_RETRIEVAL_HELDOUT=1` as well for the held-out set. Use one folder per set, and run
+`make test` once first, which builds the tests. Each step runs one suite with
+`xcodebuild test-without-building -project Halo.xcodeproj -scheme Halo -destination platform=macOS,arch=arm64 -derivedDataPath build/DerivedData -only-testing:<suite>`.
+
+1. `HaloAppTests/RetrievalQualityTests` writes `<dir>/texts.json`, the texts that need a vector.
+2. `HaloLLMEngineTests/EmbeddingModelTests/writesVectorsForTheQuestionSet()` writes `<dir>/vectors.f32`.
+3. `HaloAppTests/RetrievalQualityTests` again writes `<dir>/dev.txt` or `<dir>/heldout.txt`: right passages in the
+   top 5 and mean reciprocal rank for each kind of question, with `words` and with `hybrid`.
+
+For whole answers, run `HaloAppTests/AskAnswerEvalTests` in steps 1 and 3 instead, with
+`TEST_RUNNER_HALO_ANSWER_EVAL=<dir>` and, in step 3, `TEST_RUNNER_HALO_ANSWER_MODEL` set to an installed language model's
+id. It goes on where it stopped when it is run again. Then
+`/usr/bin/python3 -I Evals/retrieval/answers/score.py <dir>/answers-<set>-<model>.jsonl` prints the counts and times, and
+`--blind` prints the replies to read without saying which search produced them.
+
+Read the result with the sets in mind: 18 of the 35 held-out questions with an answer are `noSharedWords`, so word search
+finds none of those by design. On the other 17, word search finds 14 and words with meaning find 17.
+
 The frozen files' SHA-256 values are in the change's `design.md`. Write a new set rather than editing these.
