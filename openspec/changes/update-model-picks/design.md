@@ -44,7 +44,10 @@ Quick checks are kept per engine, so the update makes every installed model due 
 
 - The model a question waits for is checked first, then Ask's chosen model, then the main model, then the others.
 - Ask waits for the chosen model's check. It does not answer with another model that was checked sooner.
-- A check that a question waits for also runs in Low Power Mode and on a hot Mac. After an error that is not the model's fault, such as too little free memory, it is tried again after 30 s.
+- A check that a question waits for also runs in Low Power Mode and on a hot Mac.
+- With no model loaded, a check waits 15 s for memory and then ends with `notEnoughMemory`. The question ends with Ask's usual sentence instead of waiting without end, after at most two such waits (another model's check, then its own). The other models get their checks in the same pass, so the owner can choose one.
+- Too little memory is never a failed check. The refused check runs again by itself after a full 30 s pause, as often as needed, so a summary that waits for it is written once there is memory. Other errors still hold until the next question or launch.
+- Not changed: while another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and a question for the unchecked model waits as long.
 
 Nothing is deleted and nothing is selected for the owner. Qwen4 becomes the main model only through Use as Main Model.
 

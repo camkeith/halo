@@ -18,3 +18,4 @@
 - [ ] 3.3 Run the 32 GB pick on a 32 GB Mac beside dictation.
 - [x] 3.4 Update the model names in the website's demonstrations. Verify: `make site-check`.
 - [x] 3.5 Keep the chosen model through the engine update (D5). Verify: `LanguageModelCoordinatorTests`.
+- [x] 3.6 End a check that finds no memory, and run it again by itself (D5). Verify: `aCheckWithoutMemoryEndsTheQuestionAndRunsAgainByItself`, `aSummaryIsWrittenOnceTheRefusedCheckFindsMemory`, `aCheckWithoutMemoryEndsAfterItsWait`.

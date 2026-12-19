@@ -77,6 +77,9 @@ public actor ModelManager {
     public static let criticalDrain: Duration = .milliseconds(300)
     /// An interactive generation waits this long for memory (D6).
     public static let interactiveMemoryWait: Duration = .seconds(30)
+    /// A check waits this long for memory once nothing is loaded. Half of `interactiveMemoryWait`, because a question
+    /// can wait for another model's check first and then for its own.
+    static let checkMemoryWait: Duration = .seconds(15)
     static let memoryPoll: Duration = .seconds(1)
     /// Decode steps an interactive job runs before it yields to another waiting interactive job (add-ask D5).
     static let decodeQuantum = 16
@@ -1077,12 +1080,14 @@ public actor ModelManager {
     /// Makes `spec` resident for a check without ever borrowing the main slot (D12). A resident model is used as
     /// is. Otherwise it loads into `checking` when it fits beside the resident models or nothing is resident;
     /// else it waits, without the token, until the main slot has been idle for 5 minutes, then unloads the idle
-    /// main model (it loads again when needed). Holds the token.
+    /// main model (it loads again when needed). With nothing resident it waits `checkMemoryWait` for memory, then
+    /// throws `notEnoughMemory`. Holds the token.
     private func checkTarget(_ spec: ModelSpec, id: UUID) async throws -> Loaded {
         if let main, main.spec == spec { return main }
         if let second, second.spec == spec { return second }
         let needed = predictedBytes(spec, context: 0)
         var evicted = false
+        var deadline: ContinuousClock.Instant?
         while true {
             try Task.checkCancellation()
             let free = env.memory.freeBytes()
@@ -1098,9 +1103,16 @@ public actor ModelManager {
             }
             if main == nil, second == nil {
                 if fits { break }
+                // Waiting on would hold up a question and every other model's check; the app asks again later.
+                let end = deadline ?? env.now() + Self.checkMemoryWait
+                deadline = end
+                guard env.now() < end else {
+                    throw LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: free)
+                }
                 try await waitWithoutToken(Self.memoryPoll, id: id)
                 continue
             }
+            deadline = nil
             let budget = LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes)
             let residentBytes = [main, second].compactMap(\.self).reduce(Int64(0)) {
                 $0 + predictedBytes($1.spec, context: FitEstimator.notesContext)
