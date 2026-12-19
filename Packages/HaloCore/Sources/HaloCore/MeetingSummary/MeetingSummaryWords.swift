@@ -136,6 +136,26 @@ enum MeetingSummaryWords {
         Set(content(text).filter { $0.allSatisfy(\.isNumber) })
     }
 
+    /// The first word that carries meaning: the verb of a task.
+    static func verb(_ text: String) -> String? { tokens(text).lazy.compactMap(stem).first }
+
+    /// "Do not send it" and "cancel the booking" are the opposite of doing it.
+    static func isOpposed(_ text: String) -> Bool {
+        plain(text).contains(
+            /\b(not|never|no longer|without|instead of|stop(s|ped|ping)?|cancel(s|l?ed|l?ing|lation)?|hold(ing)? off|postpon(e|ed|ing)|skip(ped|ping)?|drop(ped|ping)?|scrap(ped|ping)?|avoid|against|abandon(ed)?|reject(s|ed)?|refus(e|es|ed)|declin(e|es|ed))\b|n't\b/
+        )
+    }
+
+    /// Each text has a name or a number that the other lacks, or only one of them says not to.
+    static func differ(_ first: String, _ second: String) -> Bool {
+        if isOpposed(first) != isOpposed(second) { return true }
+        func differ(_ a: Set<String>, _ b: Set<String>) -> Bool { !a.isSubset(of: b) && !b.isSubset(of: a) }
+        return differ(digits(first), digits(second)) || differ(names(first), names(second))
+    }
+
+    /// Lowercased, with straight apostrophes.
+    static func plain(_ text: String) -> String { text.replacing("\u{2019}", with: "'").lowercased() }
+
     /// Capitalized words that do not start the line: people, places and products. They must have been said.
     static func names(_ text: String) -> Set<String> {
         var result: Set<String> = []

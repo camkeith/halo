@@ -4,7 +4,8 @@ import GRDB
 import HaloCore
 
 extension LocalStore {
-    /// The previous version stays for Undo; older ones are deleted with the journal's copies of their words.
+    /// The previous versions stay for Undo; older ones are deleted with the journal's copies of their words, unless
+    /// they hold lines the person edited.
     static let keptSummaryVersions = 3
 
     /// The finished transcript of a meeting, or nil while it is recording, waiting for its final pass or in Trash.
@@ -20,18 +21,20 @@ extension LocalStore {
         }
     }
 
-    /// SHA-256 over the id, the words and the label of every segment. `retrieval_revision` would not do: live captions
+    /// SHA-256 over the name of the other side and the id, the words and the label of every segment. `retrieval_revision` would not do: live captions
     /// do not raise it, and Trash does without changing a word.
     private static func transcriptKey(_ db: Database, id: String) throws -> String {
         var hash = SHA256()
+        func add(_ text: String) {
+            let bytes = Data(text.utf8)
+            hash.update(data: Data("\(bytes.count):".utf8))
+            hash.update(data: bytes)
+        }
+        add(try String.fetchOne(db, sql: "SELECT speaker_others FROM meeting WHERE id=?", arguments: [id]) ?? "")
         let rows = try Row.fetchCursor(
             db, sql: "SELECT id,text,taint FROM transcript_segment WHERE meeting_id=? ORDER BY id", arguments: [id])
         while let row = try rows.next() {
-            for column in ["id", "text", "taint"] {
-                let bytes = Data((row[column] as String).utf8)
-                hash.update(data: Data("\(bytes.count):".utf8))
-                hash.update(data: bytes)
-            }
+            for column in ["id", "text", "taint"] { add(row[column]) }
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
@@ -77,6 +80,8 @@ extension LocalStore {
                     sql: """
                         DELETE FROM meeting_summary WHERE meeting_id=?1 AND is_current=0 AND id NOT IN (
                           SELECT id FROM meeting_summary WHERE meeting_id=?1 ORDER BY is_current DESC,rowid DESC LIMIT ?2)
+                          AND NOT EXISTS (
+                            SELECT 1 FROM meeting_summary_line l WHERE l.summary_id=meeting_summary.id AND l.touched=1)
                         """, arguments: [meeting, Self.keptSummaryVersions])
                 return set
             }
@@ -120,12 +125,12 @@ extension LocalStore {
         try db.execute(
             sql: """
                 INSERT INTO meeting_summary_line(id,summary_id,kind,heading,position,text,machine_text,owner,due_phrase,
-                  due_day,status,taint) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                  due_day,status,taint,written_in) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
             arguments: [
                 id, version, line.kind.rawValue, line.heading, position, line.text, line.text, line.owner,
                 line.duePhrase, line.dueDay, line.kind == .action ? ActionItemStatus.open.rawValue : nil,
-                taint.rawValue,
+                taint.rawValue, version,
             ])
         var ordinal = 0
         for segment in line.segmentIDs {
@@ -245,7 +250,7 @@ extension LocalStore {
             sql: """
                 SELECT l.*,s.meeting_id,m.title,m.speaker_others,COALESCE(m.started_at,m.created_at) AS meeting_date
                 FROM meeting_summary_line l JOIN meeting_summary s ON s.id=l.summary_id JOIN meeting m ON m.id=s.meeting_id
-                WHERE l.removed=0 AND \(filter)
+                WHERE l.removed=0 AND l.replaced_by IS NULL AND \(filter)
                 ORDER BY meeting_date DESC,m.id,l.position,l.rowid
                 """, arguments: arguments)
         var citations: [String: [TranscriptCitation]] = [:]
@@ -254,7 +259,7 @@ extension LocalStore {
             sql: """
                 SELECT e.line_id,e.block_id FROM meeting_summary_evidence e
                 JOIN meeting_summary_line l ON l.id=e.line_id JOIN meeting_summary s ON s.id=l.summary_id
-                JOIN meeting m ON m.id=s.meeting_id WHERE l.removed=0 AND \(filter) ORDER BY e.line_id,e.ordinal
+                JOIN meeting m ON m.id=s.meeting_id WHERE l.removed=0 AND l.replaced_by IS NULL AND \(filter) ORDER BY e.line_id,e.ordinal
                 """, arguments: arguments)
         for row in evidence {
             if let citation = try transcriptCitation(db, blockID: row["block_id"]) {

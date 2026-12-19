@@ -96,28 +96,76 @@ enum MeetingSummaryJournal {
         return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: recorded)
     }
 
-    /// Action items the person touched belong to the meeting, not to a version. They move to the version that becomes
-    /// current, and an untouched item there that cites the same words or says the same thing gives way to them.
+    /// Action items the person touched belong to the meeting, not to a version: they move to the version that becomes
+    /// current, and the copies written there give way to them.
     private static func makeCurrent(_ db: Database, meeting: String, version: String, previous: String?) throws {
         if let previous {
             try db.execute(sql: "UPDATE meeting_summary SET is_current=0 WHERE id=?", arguments: [previous])
             try db.execute(
-                sql: """
-                    DELETE FROM meeting_summary_line WHERE summary_id=?1 AND kind='action' AND touched=0 AND EXISTS (
-                      SELECT 1 FROM meeting_summary_line kept WHERE kept.summary_id=?2 AND kept.kind='action'
-                        AND kept.touched=1 AND (
-                          lower(kept.text)=lower(meeting_summary_line.text) OR EXISTS (
-                            SELECT 1 FROM meeting_summary_evidence a JOIN meeting_summary_evidence b
-                              ON a.block_id=b.block_id
-                            WHERE a.line_id=kept.id AND b.line_id=meeting_summary_line.id)))
-                    """, arguments: [version, previous])
-            try db.execute(
                 sql: "UPDATE meeting_summary_line SET summary_id=? WHERE summary_id=? AND kind='action' AND touched=1",
                 arguments: [version, previous])
+            try hideCopies(db, version: version)
         }
         try db.execute(
             sql: "UPDATE meeting_summary SET is_current=1 WHERE id=? AND meeting_id=?", arguments: [version, meeting])
         guard db.changesCount == 1 else { throw StoreError.invalidJournal }
+    }
+
+    private struct Action {
+        let id: String
+        let texts: [String]
+        let spans: [(track: String, start: Int, end: Int)]
+
+        init(_ db: Database, _ row: Row) throws {
+            id = row["id"]
+            texts = [row["text"], row["machine_text"]]
+            spans = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT b.track,b.start_ms,b.end_ms FROM meeting_summary_evidence e
+                    JOIN transcript_block b ON b.id=e.block_id WHERE e.line_id=?
+                    """, arguments: [id]
+            ).map { ($0["track"], $0["start_ms"], $0["end_ms"]) }
+        }
+
+        func likeness(_ other: Action) -> Double? {
+            let sameMoment = spans.contains { mine in
+                other.spans.contains { $0.track == mine.track && $0.start <= mine.end && mine.start <= $0.end }
+            }
+            return texts.compactMap {
+                MeetingTaskText.similarity($0, other.texts[1], sameMoment: sameMoment)
+            }.max()
+        }
+    }
+
+    /// Each touched action from another version hides at most one untouched copy of itself here, the most alike first.
+    /// A line stays hidden: what it gave way to always moves back with the current version.
+    private static func hideCopies(_ db: Database, version: String) throws {
+        let touched = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id,text,machine_text FROM meeting_summary_line l
+                WHERE summary_id=?1 AND kind='action' AND touched=1 AND written_in<>?1 AND NOT EXISTS (
+                  SELECT 1 FROM meeting_summary_line WHERE summary_id=?1 AND replaced_by=l.id)
+                ORDER BY position,rowid
+                """, arguments: [version]
+        ).map { try Action(db, $0) }
+        guard !touched.isEmpty else { return }
+        let copies = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id,text,machine_text FROM meeting_summary_line
+                WHERE summary_id=? AND kind='action' AND touched=0 AND replaced_by IS NULL ORDER BY position,rowid
+                """, arguments: [version]
+        ).map { try Action(db, $0) }
+        var pairs = touched.flatMap { item in
+            copies.compactMap { copy in item.likeness(copy).map { (item: item.id, copy: copy.id, likeness: $0) } }
+        }
+        while let best = pairs.max(by: { $0.likeness < $1.likeness }) {
+            try db.execute(
+                sql: "UPDATE meeting_summary_line SET replaced_by=? WHERE id=?", arguments: [best.item, best.copy])
+            pairs.removeAll { $0.item == best.item || $0.copy == best.copy }
+        }
     }
 
     private static func owner(_ db: Database, line: String) throws -> String {

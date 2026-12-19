@@ -31,12 +31,18 @@ CREATE TABLE meeting_summary_line (
   taint TEXT NOT NULL CHECK(taint IN ('first-party','mixed','third-party')),
   touched INTEGER NOT NULL DEFAULT 0 CHECK(touched IN (0,1)),
   removed INTEGER NOT NULL DEFAULT 0 CHECK(removed IN (0,1)),
+  -- The version this line was written in. An action the person touched moves with the current version.
+  written_in TEXT NOT NULL CHECK(length(written_in)>0),
+  -- The touched action this copy gave way to. The copy is hidden, not deleted, so Undo and Redo find it.
+  replaced_by TEXT REFERENCES meeting_summary_line(id) ON DELETE SET NULL CHECK(replaced_by<>id),
   CHECK((kind='action')=(status IS NOT NULL)),
   CHECK(kind='action' OR (owner IS NULL AND due_phrase IS NULL AND due_day IS NULL)),
   CHECK((kind='topic')=(heading IS NOT NULL))
 ) STRICT;
 CREATE INDEX meeting_summary_line_order ON meeting_summary_line(summary_id,position);
 CREATE INDEX meeting_summary_action ON meeting_summary_line(status,due_day) WHERE kind='action' AND removed=0;
+CREATE UNIQUE INDEX meeting_summary_replaced ON meeting_summary_line(replaced_by,summary_id)
+  WHERE replaced_by IS NOT NULL;
 
 -- The evidence is a stable transcript block. Redo keeps the block and remaps its parts; a block without parts
 -- cannot be verified any more and is shown as unavailable.

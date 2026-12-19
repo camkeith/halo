@@ -290,6 +290,135 @@ import Testing
         }
     }
 
+    /// Two or more tasks said in one breath cite one segment.
+    @discardableResult
+    private func summarize(
+        _ store: LocalStore, _ id: String, tasks: [String], topic: String? = nil
+    ) async throws -> String? {
+        let input = try #require(try await store.meetingSummaryInput(id: id))
+        let cited = try #require(input.segments.first).id
+        return try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: tasks.map { .init(kind: .action, text: $0, owner: "Me", segmentIDs: [cited]) }
+                    + (topic.map { [.init(kind: .topic, heading: "Plan", text: $0, segmentIDs: [cited])] } ?? [])),
+            for: input, at: now)
+    }
+
+    private func items(_ store: LocalStore) async throws -> [String] {
+        try await store.actionItems().map { "\($0.line.id) \($0.line.text) \($0.line.status?.rawValue ?? "")" }
+    }
+
+    private enum Touch: CaseIterable { case done, removed, reworded }
+
+    /// Only the new copy of the touched item gives way. Undo and Redo show exactly what was there, as often as asked.
+    @Test(arguments: Touch.allCases) private func aTouchedActionReplacesOnlyItsOwnCopy(touch: Touch) async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            try await sayAlone(store, id, "I will send the deck and book the venue")
+            try await summarize(store, id, tasks: ["Send the deck", "Book the venue"])
+            let deck = try #require(try await store.actionItems().first { $0.line.text == "Send the deck" }).id
+            let edit: MeetingSummaryEdit =
+                switch touch {
+                case .done: .status(.done)
+                case .removed: .remove
+                case .reworded: .text("Mail the slides to the board")
+                }
+            try await store.editMeetingSummaryLine(id: deck, edit, at: now)
+            let before = try await items(store)
+            #expect(before.count == (touch == .removed ? 1 : 2))
+            let set = try #require(try await summarize(store, id, tasks: ["Send the deck", "Book the venue"]))
+            let after = try await items(store)
+            #expect(after.count == before.count)
+            #expect(after.filter { $0.hasPrefix(deck) } == before.filter { $0.hasPrefix(deck) })
+            #expect(after.contains { $0.hasSuffix("Book the venue open") })
+            var next = set
+            for expected in [before, after, before, after] {
+                next = try #require(try await store.undoChangeSet(id: next, at: now).recordedChangeSetID)
+                #expect(try await items(store) == expected)
+            }
+        }
+    }
+
+    /// One edit may replace one item. Different names, numbers or a "do not" make another task.
+    @Test func lookalikeActionsStay() async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            let tasks = [
+                "Send the contract to Acme", "Send the contract to Globex", "Order 20 chairs", "Order 40 chairs",
+                "Book the venue", "Cancel the venue booking", "Send the notes", "Send the notes",
+            ]
+            try await summarize(store, id, tasks: tasks)
+            for text in ["Send the contract to Acme", "Order 20 chairs", "Book the venue", "Send the notes"] {
+                let item = try #require(try await store.actionItems().first { $0.line.text == text }).id
+                try await store.editMeetingSummaryLine(id: item, .status(.done), at: now)
+            }
+            try await summarize(store, id, tasks: tasks)
+            let shown = try await store.actionItems().map(\.line)
+            #expect(shown.map(\.text).sorted() == tasks.sorted())
+            #expect(shown.count { $0.status == .done } == 4)
+        }
+    }
+
+    /// What gave way is hidden, not gone, so both ways of erasing have to find it.
+    @Test(arguments: [true, false]) func hiddenActionsAreErasedToo(redact: Bool) async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            try await summarize(store, id, tasks: ["Send the budget"])
+            let item = try #require(try await store.actionItems().first).id
+            try await store.editMeetingSummaryLine(id: item, .text("Mail it"), at: now)
+            try await summarize(store, id, tasks: ["Send the budget"])
+            func count(_ sql: String) async throws -> Int? {
+                try await store.withDatabase { db in try Int.fetchOne(db, sql: sql) }
+            }
+            let hidden = "SELECT COUNT(*) FROM meeting_summary_line WHERE replaced_by IS NOT NULL"
+            #expect(try await count(hidden) == 1)
+            #expect(try await store.actionItems().count == 1)
+            if redact {
+                let segment = try #require(try await store.meetingSegments(id: id).first).id
+                try await store.redactMeetingSegment(meetingID: id, segmentID: segment)
+            } else {
+                try await store.trashMeeting(id: id, at: now)
+                try await store.deleteMeetingNow(id: id)
+            }
+            for table in ["meeting_summary", "meeting_summary_line", "meeting_summary_evidence"] {
+                #expect(try await count("SELECT COUNT(*) FROM \(table)") == 0)
+            }
+            let words = "SELECT COUNT(*) FROM change_field WHERE object_kind='summaryLine' AND after_value IS NOT NULL"
+            #expect(try await count(words) == 0)
+        }
+    }
+
+    @Test func aVersionWithTheOwnersEditsIsNeverThinnedOut() async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            try await summarize(store, id, tasks: [], topic: "The budget goes out")
+            let line = try #require(try await store.meetingSummary(meetingID: id)?.lines.first).id
+            try await store.editMeetingSummaryLine(id: line, .text("My own words"), at: now)
+            for _ in 0..<6 { try await summarize(store, id, tasks: [], topic: "The budget goes out") }
+            let kept = try await store.withDatabase { db in
+                try String.fetchAll(db, sql: "SELECT text FROM meeting_summary_line ORDER BY rowid")
+            }
+            #expect(kept == ["My own words"] + Array(repeating: "The budget goes out", count: 3))
+        }
+    }
+
+    /// The old name is in the lines and the owners.
+    @Test func aNewNameForTheOtherSideMarksTheSummaryOutOfDate() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            let late = try #require(try await store.meetingSummaryInput(id: id))
+            try await summarize(store, id)
+            let set = try #require(try await store.renameOthersSpeaker(id: id, label: "Jon", at: now))
+            #expect(try await store.meetingSummary(meetingID: id)?.isStale == true)
+            await #expect(throws: StoreError.conflict) {
+                try await store.saveMeetingSummary(try draft(late), for: late, at: now)
+            }
+            _ = try await store.undoChangeSet(id: set, at: now)
+            #expect(try await store.meetingSummary(meetingID: id)?.isStale == false)
+        }
+    }
+
     @Test func aTranscriptThatChangedRefusesALateSummary() async throws {
         try await withStore { store, _ in
             let id = try await meeting(store)
