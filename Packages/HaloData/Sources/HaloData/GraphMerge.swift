@@ -253,6 +253,12 @@ enum GraphBundleJournal {
             try db.execute(sql: "UPDATE change_set SET undo_state='tombstone' WHERE id=?", arguments: [set])
             return UndoResult(changeSetID: set, state: .tombstone, keptFields: [], recordedChangeSetID: nil)
         }
+        // Another window may have changed the record since the Separate, or hidden the survivor. Merging then could put
+        // two people inside each other, so nothing is merged.
+        if message == "graph.separate", try !sets.allSatisfy({ try GraphIdentityJournal.canMergeAgain(db, set: $0) }) {
+            try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])
+            return UndoResult(changeSetID: set, state: .undone, keptFields: ["state"], recordedChangeSetID: nil)
+        }
         var inverses: [String] = []
         var kept: [String] = []
         for id in sets.reversed() {

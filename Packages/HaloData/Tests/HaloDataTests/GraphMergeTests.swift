@@ -226,6 +226,133 @@ import Testing
         #expect(try await f.leftover("Quillfeather") == nil)
     }
 
+    enum LaterChange: CaseIterable { case redo, undoSeparate, circle, trash, renamed, elsewhere }
+
+    /// Two windows, each with its own Undo. The first takes a merge apart, the second merges or trashes the person it
+    /// went into, and then the first asks for its merge again. That would put each person inside the other, or inside
+    /// someone in Trash, where nobody finds them. Or the person was renamed or merged elsewhere, and only their names would
+    /// move. So nothing is merged, and the caller learns that a later change stays.
+    @Test(arguments: LaterChange.allCases) func mergingAgainLeavesALaterChange(_ change: LaterChange) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        var people: [String: GraphOwnerIdentity] = [:]
+        for name in ["Ann Reed", "Cat Rivera", "Dan Park"] {
+            people[name] =
+                try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+            _ = try await f.store.createNote(title: name, body: "Ask \(name).", at: f.start)
+        }
+        let (ann, cat, dan) = (
+            try #require(people["Ann Reed"]), try #require(people["Cat Rivera"]), try #require(people["Dan Park"])
+        )
+        func current(_ person: GraphOwnerIdentity) async throws -> GraphOwnerIdentity {
+            try #require(try await f.store.ownerGraphIdentity(id: person.id))
+        }
+        func state() async throws -> [String] {
+            try await f.index()
+            var rows: [String] = []
+            for person in try await f.store.ownerGraphDirectory(kind: .person).entries {
+                let merged = try await f.store.mergedGraphIdentities(into: person.id).map(\.displayName).sorted()
+                let names = try await f.store.graphAliases(for: [person.id], scope: f.scope, time: .during(nil))
+                let notes = try await f.linked(to: person.id).count
+                rows.append("\(person.displayName) \(merged) \(names.map(\.spelling).sorted()) \(notes)")
+            }
+            return rows.sorted()
+                + (try await f.store.trashedGraphIdentities()).map { "Trash \($0.identity.displayName)" }
+        }
+
+        let merge = try await f.store.mergeGraphIdentity(ann, into: dan, at: f.start)
+        let again: String
+        switch change {
+        case .redo, .circle, .renamed, .elsewhere:
+            again = try #require(try await f.store.undoChangeSet(id: merge, at: f.start).recordedChangeSetID)
+        case .undoSeparate, .trash:
+            again = try await f.store.separateGraphIdentity(ann.id, from: dan, at: f.start)
+        }
+        switch change {
+        case .redo, .undoSeparate:
+            _ = try await f.store.mergeGraphIdentity(current(dan), into: current(ann), at: f.start)
+        case .circle:
+            _ = try await f.store.mergeGraphIdentity(current(dan), into: cat, at: f.start)
+            _ = try await f.store.mergeGraphIdentity(cat, into: current(ann), at: f.start)
+        case .trash:
+            _ = try await f.store.trashGraphIdentity(
+                id: dan.id, expectedRevision: try await current(dan).revision, at: f.start)
+        case .renamed:
+            _ = try await f.store.renameGraphIdentity(
+                id: ann.id, expectedRevision: try await current(ann).revision, to: "Ann Reed-Lane", at: f.start)
+        case .elsewhere:
+            _ = try await f.store.mergeGraphIdentity(current(ann), into: cat, at: f.start)
+        }
+        let before = try await state()
+        #expect(
+            before
+                == [
+                    .redo: ["Ann Reed [\"Dan Park\"] [\"Dan Park\"] 2", "Cat Rivera [] [] 1"],
+                    .undoSeparate: ["Ann Reed [\"Dan Park\"] [\"Dan Park\"] 2", "Cat Rivera [] [] 1"],
+                    .circle: ["Ann Reed [\"Cat Rivera\"] [\"Cat Rivera\", \"Dan Park\"] 3"],
+                    .trash: ["Ann Reed [] [] 1", "Cat Rivera [] [] 1", "Trash Dan Park"],
+                    .renamed: ["Ann Reed-Lane [] [] 0", "Cat Rivera [] [] 1", "Dan Park [] [] 1"],
+                    .elsewhere: ["Cat Rivera [\"Ann Reed\"] [\"Ann Reed\"] 2", "Dan Park [] [] 1"],
+                ][change])
+
+        let result = try await f.store.undoChangeSet(id: again, at: f.start)
+        #expect(result.state == .undone)
+        #expect(result.keptFields == ["state"])
+        #expect(result.recordedChangeSetID == nil)
+        #expect(try await state() == before)
+    }
+
+    /// The same Redo still merges when nothing stands in its way: right away, after unrelated changes, and after the
+    /// other person was renamed in a second window.
+    @Test func mergingAgainStillWorksWhenBothAreShown() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func person(_ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+        }
+        let (ann, cat, dan) = (
+            try await person("Ann Reed"), try await person("Cat Rivera"), try await person("Dan Park")
+        )
+        func redo(_ set: String) async throws -> String {
+            let result = try await f.store.undoChangeSet(id: set, at: f.start)
+            #expect(result.keptFields.isEmpty)
+            #expect(try await f.store.mergedGraphIdentities(into: dan.id).map(\.id).contains(ann.id))
+            return try #require(result.recordedChangeSetID)
+        }
+        func undo(_ set: String) async throws -> String {
+            let result = try await f.store.undoChangeSet(id: set, at: f.start)
+            #expect(result.keptFields.isEmpty)
+            #expect(try await f.store.ownerGraphIdentity(id: ann.id) != nil)
+            return try #require(result.recordedChangeSetID)
+        }
+
+        var merge = try await f.store.mergeGraphIdentity(ann, into: dan, at: f.start)
+        for _ in 0..<3 { merge = try await redo(try await undo(merge)) }
+
+        // Someone else is added, renamed and merged into the person who stays.
+        var again = try await undo(merge)
+        _ = try await person("Jon Lane")
+        _ = try await f.store.renameGraphIdentity(
+            id: cat.id, expectedRevision: cat.revision, to: "Cat Lane", at: f.start)
+        let other = try #require(try await f.store.ownerGraphIdentity(id: cat.id))
+        _ = try await f.store.mergeGraphIdentity(other, into: dan, at: f.start)
+        merge = try await redo(again)
+
+        // The person who stays is renamed, and later moved to Trash and back.
+        again = try await undo(merge)
+        _ = try await f.store.renameGraphIdentity(
+            id: dan.id, expectedRevision: dan.revision, to: "Dan Stone", at: f.start)
+        merge = try await redo(again)
+        again = try await undo(merge)
+        let renamed = try #require(try await f.store.ownerGraphIdentity(id: dan.id))
+        let trash = try await f.store.trashGraphIdentity(
+            id: dan.id, expectedRevision: renamed.revision, at: f.start)
+        _ = try await f.store.undoChangeSet(id: trash.changeSetID, at: f.start)
+        merge = try await redo(again)
+        _ = try await undo(merge)
+        #expect(try await f.store.mergedGraphIdentities(into: dan.id).map(\.displayName) == ["Cat Lane"])
+    }
+
     enum Brought: CaseIterable { case name, workplace }
 
     /// What a merge brought is removed by hand, so the Separate cannot take it back. Undo of the removal brings it
