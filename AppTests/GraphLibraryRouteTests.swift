@@ -230,6 +230,29 @@ import Testing
         #expect(library.state.path == [origin])
     }
 
+    @Test func aCompanyInspectorShowsWhoWorksThere() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: start).identity
+        let acme = try await store.createGraphIdentity(kind: .company, displayName: "Acme", at: start).identity
+        _ = try await store.createWorksAt(
+            person: jon, company: acme, start: GraphRelationshipBound(instant: start, zone: "UTC", precision: .instant),
+            at: start)
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        library.state.ownedSections = [.people, .graph, .inbox]
+        await library.storeOpened()
+        let model = GraphSectionModel(store: store, reader: GraphStore(store: store))
+        let request = GraphSectionModel.Request(library.state, time: .during(nil), focus: .company(acme.id))
+        let read = Task { await model.observe(request) }
+        defer { read.cancel() }
+        try await waitUntil { if case .ready = model.phase(for: request) { true } else { false } }
+        guard case .ready(let result) = model.phase(for: request) else { return }
+        #expect(result.focusID == acme.id)
+        #expect(Set(result.nodes.map(\.id)) == [acme.id, jon.id])
+    }
+
     @Test func graphOwnsItsRootAndCitationWithoutPeople() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }
