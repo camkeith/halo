@@ -290,7 +290,7 @@ public enum LibraryShortcuts {
         add(KeyChord("1", .control), "Notes Tab", "add-meeting-notes", .reserved)
         add(KeyChord("2", .control), "Summary Tab", "add-meeting-notes", .reserved)
         add(KeyChord("3", .control), "Transcript Tab", "add-meeting-notes", .reserved)
-        add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Regenerate Summary", "add-meeting-notes", .reserved)
+        add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Summarize Again", "add-meeting-notes", .bound, .view)
 
         // Keys handled inside views, never menu items.
         add(KeyChord(KeyChord.upArrow, []), "Previous Row", owner, .bound, .view)

@@ -12,6 +12,9 @@ public struct MeetingViewActions: Sendable {
     /// The new call audio label; empty goes back to "Others".
     public var renameCallAudio: @MainActor @Sendable (String) -> Void
     public var delete: @MainActor @Sendable () -> Void
+    /// Erase what one transcript row says, with its audio and everything written from this meeting.
+    public var redact: @MainActor @Sendable (_ segmentID: String) -> Void
+    public var summary: @MainActor @Sendable (MeetingSummaryAction) -> Void
     /// Called as the lazy stack builds a row (the long-meeting test counts them).
     public var rowAppeared: (@MainActor @Sendable (String) -> Void)?
 
@@ -25,6 +28,8 @@ public struct MeetingViewActions: Sendable {
         perform: @escaping @MainActor @Sendable (MeetingNoteAction) -> Void = { _ in },
         renameCallAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         delete: @escaping @MainActor @Sendable () -> Void = {},
+        redact: @escaping @MainActor @Sendable (_ segmentID: String) -> Void = { _ in },
+        summary: @escaping @MainActor @Sendable (MeetingSummaryAction) -> Void = { _ in },
         rowAppeared: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.rename = rename
@@ -36,6 +41,8 @@ public struct MeetingViewActions: Sendable {
         self.perform = perform
         self.renameCallAudio = renameCallAudio
         self.delete = delete
+        self.redact = redact
+        self.summary = summary
         self.rowAppeared = rowAppeared
     }
 }
@@ -44,6 +51,19 @@ public struct MeetingViewActions: Sendable {
 public enum MeetingViewDialog: Sendable, Equatable {
     case renameCallAudio
     case delete
+    case redact(segmentID: String)
+}
+
+/// What a finished meeting's page shows under its header.
+public enum MeetingTab: String, Sendable, CaseIterable {
+    case summary, transcript
+
+    var title: String {
+        switch self {
+        case .summary: "Summary"
+        case .transcript: "Transcript"
+        }
+    }
 }
 
 /// The meeting page (add-meeting-capture D16, DESIGN.md Transcript): the header, the notes, the transcript as rows in
@@ -56,6 +76,11 @@ public struct MeetingView: View {
     private let state: MeetingViewState
     private let actions: MeetingViewActions
     private let citedSegmentID: String?
+    /// Nil until the meeting ended: then the page is the live transcript with no tabs.
+    private let summary: MeetingSummaryViewState?
+    @State private var tab: MeetingTab
+    /// The citation the person followed from the Summary tab.
+    @State private var followed: MeetingSummaryAnchor?
     @State private var dialog: MeetingViewDialog?
     @State private var atEnd = true
     @State private var width: CGFloat = 0
@@ -66,8 +91,10 @@ public struct MeetingView: View {
 
     public init(
         state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil,
-        citedSegmentID: String? = nil
+        citedSegmentID: String? = nil, summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil
     ) {
+        self.summary = summary
+        _tab = State(initialValue: tab ?? (citedSegmentID == nil ? .summary : .transcript))
         self.state = state
         self.actions = actions
         self.citedSegmentID = citedSegmentID
@@ -75,10 +102,21 @@ public struct MeetingView: View {
     }
 
     private var collapsed: Bool { width > 0 && width < HaloTokens.Layout.transcriptCollapseBelow }
+    private var showsSummary: Bool { summary != nil && tab == .summary }
+    private var citedSegments: Set<String> {
+        followed.map { Set($0.segmentIDs) } ?? Set([citedSegmentID].compactMap { $0 })
+    }
     private var citedRowID: String? {
-        guard let citedSegmentID else { return nil }
-        let id = "row:" + citedSegmentID
+        guard !showsSummary, let segment = followed?.segmentIDs.first ?? citedSegmentID else { return nil }
+        let id = "row:" + segment
         return state.items.contains { $0.id == id } ? id : nil
+    }
+
+    private func follow(_ anchor: MeetingSummaryAnchor) {
+        followed = anchor
+        tab = .transcript
+        transcriptFocused = true
+        actions.summary(.play(anchor))
     }
 
     public var body: some View {
@@ -100,8 +138,20 @@ public struct MeetingView: View {
                 if !state.notes.isEmpty || state.redoTitle != S.redo(in: nil) && state.redoEnabled {
                     MeetingNotes(state: state, actions: actions)
                 }
-                transcript
-                MeetingFooter(state: state)
+                if summary != nil {
+                    Picker("Show", selection: $tab) {
+                        ForEach(MeetingTab.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if showsSummary, let summary {
+                    MeetingSummaryView(state: summary, perform: actions.summary, cite: follow)
+                } else {
+                    transcript
+                    MeetingFooter(state: state)
+                }
             }
             .padding(.horizontal, HaloTokens.Spacing.xl3)
             .padding(.vertical, HaloTokens.Spacing.xl2)
@@ -157,6 +207,7 @@ public struct MeetingView: View {
                         .help(S.renameHint)
                     Button(state.redoTitle) { actions.perform(.redoFinalTranscript) }
                         .disabled(!state.redoEnabled)
+                    if let summary { summaryMenu(summary) }
                     Divider()
                     Button(S.deleteMeeting, role: .destructive) { dialog = .delete }
                         .disabled(!state.deleteEnabled)
@@ -182,6 +233,45 @@ public struct MeetingView: View {
                     actions.delete()
                 })
         }
+        .sheet(isPresented: redacting) {
+            HaloDestructiveConfirmation(
+                title: S.redactQuestion, message: S.redactMessage, confirmTitle: S.redactButton,
+                cancel: { dialog = nil },
+                confirm: {
+                    guard case .redact(let segment) = dialog else { return }
+                    dialog = nil
+                    actions.redact(segment)
+                })
+        }
+    }
+
+    @ViewBuilder private func summaryMenu(_ summary: MeetingSummaryViewState) -> some View {
+        Divider()
+        Button(summary.content == nil ? "Summarize" : "Summarize Again") {
+            tab = .summary
+            actions.summary(.summarize(template: summary.template))
+        }
+        .keyboardShortcut(.return, modifiers: [.shift, .command])
+        .disabled(!summary.canSummarize)
+        Menu("Summarize As") {
+            ForEach(summary.templates) { template in
+                Button(template.title) {
+                    tab = .summary
+                    actions.summary(.summarize(template: template.id))
+                }
+            }
+        }
+        .disabled(!summary.canSummarize)
+        Menu("Export") {
+            Button("Markdown\u{2026}") { actions.summary(.exportMarkdown) }
+            Button("PDF\u{2026}") { actions.summary(.exportPDF) }
+        }
+    }
+
+    private var redacting: Binding<Bool> {
+        Binding(
+            get: { if case .redact = dialog { true } else { false } },
+            set: { if !$0, case .redact = dialog { dialog = nil } })
     }
 
     private func presented(_ which: MeetingViewDialog) -> Binding<Bool> {
@@ -194,8 +284,12 @@ public struct MeetingView: View {
                 ForEach(state.items) { item in
                     switch item {
                     case .row(let row):
-                        MeetingRowView(row: row, collapsed: collapsed)
+                        MeetingRowView(row: row, collapsed: collapsed, cited: citedSegments.contains(row.id))
                             .id(item.id)
+                            .contextMenu {
+                                Button(S.redact, role: .destructive) { dialog = .redact(segmentID: row.id) }
+                                    .disabled(!state.redactEnabled)
+                            }
                             .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
                         MeetingGapView(gap: gap, collapsed: collapsed)
@@ -360,6 +454,8 @@ private struct MeetingNotes: View {
 private struct MeetingRowView: View {
     let row: MeetingRow
     let collapsed: Bool
+    /// The words behind a citation: gold-wash, and the time in ink so it stays readable on it.
+    let cited: Bool
 
     private static let speakerStyle = TypeStyle(
         face: .sfPro, size: 11, lineHeight: 14, weight: .semibold, wght: nil, wdth: nil, tracking: nil, textStyle: nil)
@@ -389,22 +485,30 @@ private struct MeetingRowView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if cited {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+                    .fill(HaloTokens.Color.goldWash.color)
+                    .padding(.horizontal, -HaloTokens.Spacing.sm)
+                    .padding(.vertical, -HaloTokens.Spacing.xs)
+            }
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.accessibilityLabel)
+        .accessibilityLabel(cited ? "Cited. \(row.accessibilityLabel)" : row.accessibilityLabel)
         .accessibilityHint(row.speakerHint ?? "")
     }
 
     private var time: some View {
         Text(row.time)
             .haloTextStyle(HaloTokens.Typography.monoMeta)
-            .foregroundStyle(HaloTokens.Color.ink3.color)
+            .foregroundStyle(cited ? HaloTokens.Color.ink.color : HaloTokens.Color.ink3.color)
             .monospacedDigit()
     }
 
     private var speaker: some View {
         Text(row.speakerName)
             .haloTextStyle(Self.speakerStyle)
-            .foregroundStyle(row.labelToken.color)
+            .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.labelToken.color)
             .lineLimit(1)
             .help(row.speakerHint ?? "")
     }
@@ -412,7 +516,7 @@ private struct MeetingRowView: View {
     private var text: some View {
         Text(row.text)
             .haloTextStyle(HaloTokens.Typography.readingHuman)
-            .foregroundStyle(row.textToken.color)
+            .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.textToken.color)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

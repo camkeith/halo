@@ -24,7 +24,7 @@ import Testing
         // no digit, and the live sidebar shows it only while it holds something.
         #expect(
             shipping.visibleSections
-                == [.home, .calendar, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
+                == [.home, .calendar, .ask, .notes, .meetings, .dictations, .actionItems, .folders, .tags, .trash])
         #expect(shipping.showsTrashActions)
         #expect(shipping.showsMoveToTrash)
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
@@ -40,7 +40,8 @@ import Testing
         #expect(shipping.section(forDigit: 4) == .notes)
         #expect(shipping.section(forDigit: 5) == .meetings)
         #expect(shipping.section(forDigit: 6) == .dictations)
-        for digit in 7...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(shipping.section(forDigit: 7) == .actionItems)
+        for digit in 8...9 { #expect(shipping.section(forDigit: digit) == nil) }
         #expect(LibrarySection.calendar.title == "Calendar")
         #expect(LibrarySection.calendar.systemImage == "calendar")
         #expect(LibrarySection.calendar.group == .primary)

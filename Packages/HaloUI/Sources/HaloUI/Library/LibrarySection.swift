@@ -150,10 +150,11 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home, Calendar (add-calendar-views D2), Ask, Notes, Meetings, Dictations, Folders, Tags and Trash.
+    /// This build: Home, Calendar (add-calendar-views D2), Ask, Notes, Meetings, Dictations, Action items
+    /// (add-meeting-notes), Folders, Tags and Trash.
     /// The live sidebar shows Trash while it holds deleted items.
     public static let shipping = LibrarySectionRegistry(
-        shipped: [.home, .calendar, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
+        shipped: [.home, .calendar, .ask, .notes, .meetings, .dictations, .actionItems, .folders, .tags, .trash])
 
     /// Item kinds whose section is shipped.
     public var visibleKinds: Set<ItemKind> {

@@ -73,8 +73,8 @@ import Testing
         #expect(
             titles == [
                 "Go to Home", "Go to Calendar", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations",
-                "View as Timeline", "View as List", "Search Library", "Record Meeting", "Show Trash", "New Folder…",
-                "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
+                "Go to Action items", "View as Timeline", "View as List", "Search Library", "Record Meeting", "Show Trash",
+                "New Folder…", "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
             ])
         // Trash ships with dictations (add-trash-everywhere D6), so Show Trash can always act.
         for forbidden in [
@@ -85,7 +85,8 @@ import Testing
         }
         #expect(
             state.rows.map(\.hint) == [
-                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌥⌘1", "⌥⌘2", "⇧⌘F", nil, nil, nil, "⌘,", nil, "⌥⌘N", nil,
+                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌥⌘1", "⌥⌘2", "⇧⌘F", nil, nil, nil, "⌘,", nil, "⌥⌘N",
+                nil,
             ])
         // A build without Notes offers no note command.
         let dictationsOnly = palette(LibraryTestSupport.dictationsOnly).rows.map(\.title)
