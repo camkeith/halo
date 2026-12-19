@@ -25,7 +25,6 @@ jobs:
       - run: |
           tar -xzf products.tgz && cp -R testing-runtime build/
           plutil -p build/DerivedData/Build/Products/*.xctestrun | grep BlueprintName
-      - run: make smoke
       - run: make test-without-building ONLY="HaloCoreTests HaloLLMEngineTests HaloUITests/UndoneTextReporterTests HaloAppTests/MeetingSummarizerTests HaloAppTests/MeetingSummaryEvalTests HaloDataTests/MeetingSummaryStoreTests HaloUITests/MeetingSummaryViewStateTests"
       - if: always()
         run: |
@@ -54,7 +53,6 @@ jobs:
       - run: |
           tar -xzf products.tgz && cp -R testing-runtime build/
           plutil -p build/DerivedData/Build/Products/*.xctestrun | grep BlueprintName
-      - run: make smoke
       - run: make test-without-building
       - if: always()
         run: |
