@@ -91,6 +91,8 @@ extension LocalStore {
     }
 }
 
+/// A graph read runs these statements once per proof, so each is compiled once per connection. `+?` keeps SQLite from
+/// compiling it again for every new value: a bare `?` is compared with the conditions of the partial indexes.
 enum GraphEvidenceReader {
     private struct Resolved {
         let source: GraphEvidenceLocation.Source
@@ -141,25 +143,25 @@ enum GraphEvidenceReader {
         let evidence =
             try hasLineage
             ? Row.fetchOne(
-                db,
-                sql: """
-                    SELECT ev.span_start, ev.span_end, ev.taint, ev.quote_hash, e.layer, e.status, e.scope_key,
-                           ev.episode_kind, e.id AS edge_id,e.dst_key,
-                           e.valid_from,e.valid_to,e.recorded_at,link.lineage_id,lineage.primary_member,
-                           CASE WHEN e.layer='B' AND e.type='MENTIONS' AND e.author='system'
-                               AND ev.episode_kind IN ('note','meeting') THEN EXISTS (
-                               SELECT 1 FROM mention t JOIN entity p ON p.id=t.entity_id
-                               JOIN graph_lineage owning ON owning.id=p.lineage_id
-                               JOIN graph_dependency d ON d.lineage_id=lineage.id AND d.member_id=owning.primary_member
-                               JOIN graph_membership m ON m.id=d.member_id
-                               WHERE t.lineage_id=lineage.id AND t.member_id=lineage.primary_member AND t.resolved=1
-                                 AND p.node_key=e.dst_key AND m.kind='owner' AND m.scope='owner'
-                           ) END AS mention_target_valid
-                    FROM edge_evidence ev JOIN edge e ON e.id=ev.edge_id
-                    JOIN graph_edge_lineage link ON link.evidence_id=ev.id
-                    JOIN graph_lineage lineage ON lineage.id=link.lineage_id
-                    WHERE ev.id=?
-                    """, arguments: [id])
+                db.cachedStatement(
+                    sql: """
+                        SELECT ev.span_start, ev.span_end, ev.taint, ev.quote_hash, e.layer, e.status, e.scope_key,
+                               ev.episode_kind, e.id AS edge_id,e.dst_key,
+                               e.valid_from,e.valid_to,e.recorded_at,link.lineage_id,lineage.primary_member,
+                               CASE WHEN e.layer='B' AND e.type='MENTIONS' AND e.author='system'
+                                   AND ev.episode_kind IN ('note','meeting') THEN EXISTS (
+                                   SELECT 1 FROM mention t JOIN entity p ON p.id=t.entity_id
+                                   JOIN graph_lineage owning ON owning.id=p.lineage_id
+                                   JOIN graph_dependency d ON d.lineage_id=lineage.id AND d.member_id=owning.primary_member
+                                   JOIN graph_membership m ON m.id=d.member_id
+                                   WHERE t.lineage_id=lineage.id AND t.member_id=lineage.primary_member AND t.resolved=1
+                                     AND p.node_key=e.dst_key AND m.kind='owner' AND m.scope='owner'
+                               ) END AS mention_target_valid
+                        FROM edge_evidence ev JOIN edge e ON e.id=ev.edge_id
+                        JOIN graph_edge_lineage link ON link.evidence_id=ev.id
+                        JOIN graph_lineage lineage ON lineage.id=link.lineage_id
+                        WHERE ev.id=+?
+                        """), arguments: [id])
             : nil
         guard let evidence else { return try authoredLocation(db, id: id, scope: scope, time: time) }
         if evidence["episode_kind"] as String == "owner_assertion" {
@@ -240,12 +242,12 @@ enum GraphEvidenceReader {
         _ db: Database, id: String, primary: String, scope: GraphEvidenceScope, time: GraphTimeFilter
     ) throws -> (Resolved, TaintLabel)? {
         let members = try Row.fetchAll(
-            db,
-            sql: """
-                WITH members(id) AS (
-                    SELECT ? UNION SELECT member_id FROM graph_dependency WHERE lineage_id=?
-                ) SELECT m.* FROM members JOIN graph_membership m ON m.id=members.id LIMIT 33
-                """, arguments: [primary, id])
+            db.cachedStatement(
+                sql: """
+                    WITH members(id) AS (
+                        SELECT ? UNION SELECT member_id FROM graph_dependency WHERE lineage_id=?
+                    ) SELECT m.* FROM members JOIN graph_membership m ON m.id=members.id LIMIT 33
+                    """), arguments: [primary, id])
         guard members.count <= 32 else { return nil }
 
         var taint = TaintLabel.firstParty
@@ -257,11 +259,11 @@ enum GraphEvidenceReader {
                 guard scope.ownerIdentities, member["scope"] as String? == "owner",
                     member["taint"] as String == "first-party",
                     let key = try String.fetchOne(
-                        db,
-                        sql: """
-                            SELECT e.node_key FROM entity e JOIN graph_lineage l ON e.lineage_id=l.id
-                            WHERE e.id=? AND l.primary_member=?
-                            """, arguments: [member["source_id"] as String, member["id"] as String]),
+                        db.cachedStatement(
+                            sql: """
+                                SELECT e.node_key FROM entity e JOIN graph_lineage l ON e.lineage_id=l.id
+                                WHERE e.id=? AND l.primary_member=?
+                                """), arguments: [member["source_id"] as String, member["id"] as String]),
                     try GraphIdentityJournal.visibleOwner(db, nodeKey: key, asOf: instant) != nil
                 else { return nil }
                 continue
@@ -280,14 +282,14 @@ enum GraphEvidenceReader {
     {
         guard
             let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT edge.dst_key,edge.dst_text_key,edge.scope_key,
-                           ev.episode_id,ev.span_start,ev.span_end,ev.taint,v.note_id
-                    FROM edge_evidence ev JOIN edge ON edge.id=ev.edge_id JOIN note_version v ON v.id=ev.episode_id
-                    WHERE ev.id=? AND ev.episode_kind='note_version' AND \(NoteGraph.authoredLink)
-                        AND edge.status='accepted' AND edge.src_key='note:' || v.note_id
-                    """, arguments: [id]),
+                db.cachedStatement(
+                    sql: """
+                        SELECT edge.dst_key,edge.dst_text_key,edge.scope_key,
+                               ev.episode_id,ev.span_start,ev.span_end,ev.taint,v.note_id
+                        FROM edge_evidence ev JOIN edge ON edge.id=ev.edge_id JOIN note_version v ON v.id=ev.episode_id
+                        WHERE ev.id=+? AND ev.episode_kind='note_version' AND \(NoteGraph.authoredLink)
+                            AND edge.status='accepted' AND edge.src_key='note:' || v.note_id
+                        """), arguments: [id]),
             let range = span(row, start: "span_start", end: "span_end"),
             let taint = TaintLabel(rawValue: row["taint"]),
             (row["scope_key"] as String?).map(scope.relationScopes.contains) != false,
@@ -307,7 +309,8 @@ enum GraphEvidenceReader {
             let noteID = String(destination.dropFirst("note:".count))
             guard scope.notes.contains(noteID),
                 let target = try Row.fetchOne(
-                    db, sql: "SELECT title,created_at FROM note WHERE id=? AND trashed_at IS NULL AND is_template=0",
+                    db.cachedStatement(
+                        sql: "SELECT title,created_at FROM note WHERE id=? AND trashed_at IS NULL AND is_template=0"),
                     arguments: [noteID]),
                 let created = graphDate(target["created_at"])
             else { return nil }
@@ -330,12 +333,12 @@ enum GraphEvidenceReader {
 
     private static func titleAt(_ db: Database, current: String?, noteID: String, at instant: Date) throws -> String? {
         let later = try Row.fetchOne(
-            db,
-            sql: """
-                SELECT f.before_value,c.undo_state FROM change_field f JOIN change_set c ON c.id=f.change_set_id
-                WHERE f.object_kind='note' AND f.object_id=? AND f.field_name='title' AND c.created_at>?
-                ORDER BY c.created_at,c.seq LIMIT 1
-                """, arguments: [noteID, StoreTime.string(from: instant)])
+            db.cachedStatement(
+                sql: """
+                    SELECT f.before_value,c.undo_state FROM change_field f JOIN change_set c ON c.id=f.change_set_id
+                    WHERE f.object_kind='note' AND f.object_id=+? AND f.field_name='title' AND c.created_at>+?
+                    ORDER BY c.created_at,c.seq LIMIT 1
+                    """), arguments: [noteID, StoreTime.string(from: instant)])
         guard let later else { return current }
         return (later["undo_state"] as String) == "tombstone" ? nil : later["before_value"]
     }
@@ -387,14 +390,14 @@ enum GraphEvidenceReader {
     ) throws -> Resolved? {
         guard
             let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT m.started_at,s.start_ms,s.end_ms,s.text,s.taint
-                    FROM transcript_segment s JOIN meeting m ON m.id=s.meeting_id
-                    \(RetrievalMeetingProjection.originalBlockJoin)
-                    WHERE m.id=? AND m.state='done' AND m.trashed_at IS NULL
-                      AND m.retrieval_revision=? AND s.pass='final' AND b.id=?
-                    """, arguments: [id, revision, block]),
+                db.cachedStatement(
+                    sql: """
+                        SELECT m.started_at,s.start_ms,s.end_ms,s.text,s.taint
+                        FROM transcript_segment s JOIN meeting m ON m.id=s.meeting_id
+                        \(RetrievalMeetingProjection.originalBlockJoin)
+                        WHERE m.id=? AND m.state='done' AND m.trashed_at IS NULL
+                          AND m.retrieval_revision=? AND s.pass='final' AND b.id=?
+                        """), arguments: [id, revision, block]),
             let stamp: String = row["started_at"], let meetingStart = StoreTime.date(from: stamp),
             let provenance = TaintLabel(rawValue: row["taint"]),
             let text: String = row["text"], let hash = quoteHash(text, range: range)

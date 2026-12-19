@@ -415,7 +415,7 @@ enum GraphIdentityJournal {
 
     private static func owner(_ db: Database, key: String) throws -> Owner? {
         guard try db.tableExists("entity"),
-            let row = try Row.fetchOne(db, sql: "\(ownerOrigins) AND e.node_key=?", arguments: [key]),
+            let row = try Row.fetchOne(db.cachedStatement(sql: "\(ownerOrigins) AND e.node_key=?"), arguments: [key]),
             let kind = GraphOwnerIdentity.Kind(rawValue: row["kind"])
         else { return nil }
         let id: String = row["id"]
@@ -430,16 +430,16 @@ enum GraphIdentityJournal {
 
     private static func stateRow(_ db: Database, id: String, lineage: String, before: String?) throws -> Row? {
         try Row.fetchOne(
-            db,
-            sql: """
-                SELECT c.created_at,c.undo_state,r.status,f.after_value
-                FROM graph_identity_revision r JOIN change_set c ON c.id=r.change_id
-                LEFT JOIN change_field f ON f.change_set_id=c.id AND f.object_id=r.entity_id
-                  AND f.object_kind=?1 AND f.field_name=?2
-                WHERE r.entity_id=?3 AND r.lineage_id=?4 AND r.operation='status'
-                  AND (?5 IS NULL OR c.created_at<=?5)
-                ORDER BY c.seq DESC LIMIT 1
-                """, arguments: [objectKind, fieldName, id, lineage, before])
+            db.cachedStatement(
+                sql: """
+                    SELECT c.created_at,c.undo_state,r.status,f.after_value
+                    FROM graph_identity_revision r JOIN change_set c ON c.id=r.change_id
+                    LEFT JOIN change_field f ON f.change_set_id=c.id AND f.object_id=r.entity_id
+                      AND f.object_kind=?1 AND f.field_name=?2
+                    WHERE r.entity_id=?3 AND r.lineage_id=?4 AND r.operation='status'
+                      AND (?5 IS NULL OR c.created_at<=?5)
+                    ORDER BY c.seq DESC LIMIT 1
+                    """), arguments: [objectKind, fieldName, id, lineage, before])
     }
 
     private static func state(_ row: Row, prefix: String = "") throws -> State? {

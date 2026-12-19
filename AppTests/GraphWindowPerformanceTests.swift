@@ -134,7 +134,7 @@
 
         // Two passes ensure even forward links resolve to retained notes. The hash covers the
         // logical corpus, excluding the store's random encryption, journal and version IDs.
-        private nonisolated static func seed(_ store: LocalStore, start: Date) async throws -> String {
+        fileprivate nonisolated static func seed(_ store: LocalStore, start: Date) async throws -> String {
             try await store.withWrite { db in
                 var hasher = SHA256()
                 let adapter = NoteIndexAdapter()
@@ -267,11 +267,44 @@
             try await Task.sleep(for: .milliseconds(250))
         }
 
-        private final class Resources: LanguageModelInstalls {
+        fileprivate final class Resources: LanguageModelInstalls {
             var readiness: [ModelSpec.ID: ModelReadiness] { [:] }
             var isGuardHeld: Bool { false }
             func register(_ specs: [ModelSpec]) {}
             func guardChanges() -> AsyncStream<Bool> { AsyncStream { _ in } }
+        }
+    }
+
+    /// Opt in with TEST_RUNNER_HALO_GRAPH_LOAD_PERF=1 and an optimized test host. It needs no window and no GPU.
+    @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["HALO_GRAPH_LOAD_PERF"] == "1"))
+    struct GraphLoadPerformanceTests {
+        /// Loading and layout without a window, so each part has its own time.
+        @Test(.timeLimit(.minutes(10)))
+        func loadAndLayout() async throws {
+            let fixture = try await LibraryTestStore()
+            defer { fixture.remove() }
+            let start = Date(timeIntervalSince1970: 1_767_225_600)
+            _ = try await GraphWindowPerformanceTests.seed(fixture.store, start: start)
+            print("graph-window seeded")
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            let range = DateInterval(start: start, duration: 180 * 86_400)
+            let gate = GraphCanvasAdmission(gate: NotesWorkGate(), resources: GraphWindowPerformanceTests.Resources())
+            let reader = GraphStore(store: fixture.store)
+            let scope = GraphEvidenceScope(
+                notes: .all, meetings: .all, relationScopes: ["owner"], ownerIdentities: true)
+            var began = CACurrentMediaTime()
+            let snapshot = try await reader.load(scope: scope, time: .during(range))
+            print("graph-window loadMS=\((CACurrentMediaTime() - began) * 1_000) edges=\(snapshot.edges.count)")
+            try #require(snapshot.nodes.count == 20_000 && snapshot.edges.count == 50_000)
+            for layout in [GraphCanvasScene.Layout.strata, .web] {
+                began = CACurrentMediaTime()
+                let scene = try await GraphCanvasScene.build(
+                    snapshot: snapshot, calendar: calendar, presentationID: UUID(), layout: layout,
+                    wait: gate.layoutWait)
+                print("graph-window layout=\(layout) layoutMS=\((CACurrentMediaTime() - began) * 1_000)")
+                #expect(scene.positions.count == 20_000)
+            }
         }
     }
 #endif
