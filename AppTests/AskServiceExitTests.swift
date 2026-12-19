@@ -370,13 +370,14 @@ import Testing
         #expect(session.draft == draft)
     }
 
-    /// A question that gave up on a model's check hears about the memory without numbers that would not explain it.
-    @Test func aQuestionThatGaveUpOnACheckNamesNoNumbers() async throws {
+    /// A question that gave up on a model's check names the memory, without numbers, only when that was the cause.
+    @Test(arguments: [false, true]) func aQuestionThatGaveUpOnACheckSaysWhy(memory: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let service = MemoryRefusal()
         let model = AskRunner.Model(id: HardwareModelTiers.qwen9B, contextTokens: 8_192) {
-            throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0)
+            if memory { throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) }
+            throw AskRunner.Model.StillChecking()
         }
         let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
         let session = AskSession(store: fixture.store, runner: runner, resolveModel: { model })
@@ -390,7 +391,11 @@ import Testing
         let details = try await fixture.store.replyDetails(conversationID: id)[version.id]
         let result = AskViewInputs.replyResult(version.reply, details: details, canRetry: true)
         #expect(result.notice?.recovery == .tryAgain)
-        #expect(result.notice?.message == "Not enough free memory for Qwen3.5-9B-4bit right now.")
+        #expect(
+            result.notice?.message
+                == (memory
+                    ? "Not enough free memory for Qwen3.5-9B-4bit right now."
+                    : "Halo is still checking Qwen3.5-9B-4bit. Try again in a moment."))
         #expect(await service.requests.isEmpty)
     }
 

@@ -36,7 +36,19 @@ With no model loaded, a quick or speed check SHALL wait at most 15 s for memory 
 - **THEN** the check passes at its next try and the summary is written
 
 ### Requirement: A question does not wait for a check without end
-A question SHALL wait at most 30 s for the check of an installed model, whatever holds that check, and then end with `notEnoughMemory`. A memory warning SHALL NOT pause a check that has loaded its own model.
+A question SHALL wait 30 s for the check of an installed model, and up to 2 minutes in all while the service lists that model as loading or loaded for the running check. It SHALL then end with the memory error when memory pressure keeps the check from running, and otherwise say that Halo is still checking the model. A memory warning SHALL NOT pause a check that has loaded its own model.
+
+#### Scenario: A slow, healthy check
+- **WHEN** the check of the model that a question waits for takes 60 s
+- **THEN** the same question is answered
+
+#### Scenario: A check that hangs
+- **WHEN** the check has not ended 2 minutes after the question began to wait for it
+- **THEN** the question says that Halo is still checking the model, and offers Try Again
+
+#### Scenario: Another model's check is ahead
+- **WHEN** another model's check is still running after 30 s
+- **THEN** the question says that Halo is still checking its model, and does not mention memory
 
 #### Scenario: A memory warning
 - **WHEN** the owner asks a question for an unchecked model while macOS reports a memory warning

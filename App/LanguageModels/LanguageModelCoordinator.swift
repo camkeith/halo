@@ -111,6 +111,10 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     static let pressureSettle: Duration = .seconds(10)
     /// A question waits this long for an installed model's check, as long as a checked model's answer waits for memory.
     static let questionCheckWait: Duration = .seconds(30)
+    /// The longest wait in all, for a check that the service is working on.
+    static let questionCheckLimit: Duration = .seconds(120)
+    /// How often a question looks whether the service still works on its check.
+    static let questionCheckPoll: Duration = .seconds(10)
     /// How often a check held by Low Power Mode or thermal state, or a switch queued for memory, looks again.
     static let conditionRetry: Duration = .seconds(30)
     static let queuedSwitchPoll: Duration = .seconds(2)
@@ -181,8 +185,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     @ObservationIgnored private var memoryRefusedChecks: Set<String> = []
     /// Why the check that a question waits for could not run, by model id, until the next question waits.
     private var awaitedErrors: [ModelSpec.ID: LLMServiceError] = [:]
-    /// Questions that waited `questionCheckWait`.
-    private var expiredQuestions: Set<UUID> = []
+    /// What a question that waited too long is told, by question.
+    private var questionErrors: [UUID: any Error] = [:]
     /// Questions waiting for a model's quick check, by model id.
     @ObservationIgnored private var askWaits: [ModelSpec.ID: Int] = [:]
 
@@ -384,34 +388,58 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         }
         awaitedErrors[id] = nil
         let question = UUID()
-        var deadline: Task<Void, Never>?
+        var timers: [Task<Void, Never>] = []
         defer {
-            deadline?.cancel()
-            expiredQuestions.remove(question)
+            for timer in timers { timer.cancel() }
+            questionErrors[question] = nil
         }
         runDueChecks()
-        for await (readiness, error, expired) in Observations({
-            (self.askReadiness(id), self.awaitedErrors[id], self.expiredQuestions.contains(question))
+        for await (readiness, error) in Observations({
+            (self.askReadiness(id), self.awaitedErrors[id] ?? self.questionErrors[question])
         }) {
             try Task.checkCancellation()
             if let error { throw error }
             switch readiness {
             case .pending:
-                // Whatever holds the check (memory pressure, another model or its place in line) is a lack of memory
-                // to the question. A download may take as long as it needs.
-                if expired { throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) }
-                guard deadline == nil, case .ready = installs.readiness[id] else { continue }
-                let sleep = sleep
-                deadline = Task { [weak self] in
-                    do { try await sleep(Self.questionCheckWait) } catch { return }
-                    self?.expiredQuestions.insert(question)
-                }
+                // A download may take as long as it needs; the time counts from the installed model.
+                guard timers.isEmpty, case .ready = installs.readiness[id] else { continue }
+                timers = questionTimers(question, for: id)
             case .ready: return true
             case .unavailable: return false
             case .checkFailed: throw LLMServiceError.quickCheckFailed("modelCheckFailed")
             }
         }
         return false
+    }
+
+    /// Ends the wait after `questionCheckWait` unless the service works on this model's check, and in any case after
+    /// `questionCheckLimit`. Two timers, because a service that hangs does not answer `status` either. The memory is
+    /// named only when pressure kept the check from running.
+    private func questionTimers(_ question: UUID, for id: ModelSpec.ID) -> [Task<Void, Never>] {
+        let sleep = sleep
+        let limit = Task { [weak self] in
+            do { try await sleep(Self.questionCheckLimit) } catch { return }
+            self?.questionErrors[question] = AskRunner.Model.StillChecking()
+        }
+        let wait = Task { [weak self] in
+            do {
+                try await sleep(Self.questionCheckWait)
+                while await self?.serviceWorksOnCheck(of: id) == true { try await sleep(Self.questionCheckPoll) }
+                try Task.checkCancellation()
+            } catch { return }
+            guard let self else { return }
+            questionErrors[question] =
+                pressureHeld
+                ? LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) : AskRunner.Model.StillChecking()
+        }
+        return [limit, wait]
+    }
+
+    /// Whether the service has the model of this check loading or loaded. A check that waits for memory, for another
+    /// model or for its turn is not listed. By id: a second model is listed in the same slot as a check's.
+    private func serviceWorksOnCheck(of id: ModelSpec.ID) async -> Bool {
+        guard case .quick(id) = runningCheck, let status = try? await client.status() else { return false }
+        return status.residency.contains { $0.modelID == id }
     }
 
     /// The LLM budget for the This Mac line; nil below 16 GiB or without a working set (D5). Never asks the service.
