@@ -193,6 +193,46 @@ import Testing
         }
     }
 
+    // MARK: Undo
+
+    /// Another window merged the same two people the other way round. Merging again would hide both, so nothing
+    /// happens, the owner is told, and no command is left behind that would do nothing.
+    @Test(arguments: [NoticeCatalog.LibraryOutcome.Revert.redo, .undo])
+    func mergingAgainSaysSoWhenALaterChangeStays(_ command: NoticeCatalog.LibraryOutcome.Revert) async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: now).identity
+        let other = try await store.createGraphIdentity(kind: .person, displayName: "J Rivera", at: now).identity
+        let (library, undo) = try await library(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        library.host.postOutcome = { outcomes.append($0) }
+        func shown(_ id: String) async -> GraphOwnerIdentity? { try? await store.ownerGraphIdentity(id: id) }
+
+        let merge = try await store.mergeGraphIdentity(other, into: jon, at: now)
+        if command == .redo {
+            library.registerGraphIdentityUndo(changeSetID: merge, name: "Merge People")
+            undo.undo()
+            try await waitUntil { await shown(other.id) != nil }
+        } else {
+            let separate = try await store.separateGraphIdentity(other.id, from: jon, at: now)
+            library.registerGraphIdentityUndo(changeSetID: separate, name: "Separate Records")
+        }
+        let second = try #require(await shown(other.id))
+        _ = try await store.mergeGraphIdentity(jon, into: second, at: Date())
+
+        if command == .redo { undo.redo() } else { undo.undo() }
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [.keptLaterChange(command)])
+        #expect(
+            outcomes.map(NoticeCatalog.library).first?.detail
+                == "It changed again afterward, so \(command.rawValue) left the newer version.")
+        #expect(try await store.ownerGraphDirectory(kind: .person).entries.map(\.id) == [other.id])
+        #expect(try await store.mergedGraphIdentities(into: other.id).map(\.id) == [jon.id])
+        #expect(!undo.canUndo)
+        #expect(!undo.canRedo)
+    }
+
     // MARK: Dictation first
 
     @Test func peopleWaitForADictationToFinish() async throws {
