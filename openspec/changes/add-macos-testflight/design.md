@@ -63,7 +63,7 @@ The sandbox grants the picked folder and refuses the one above it. `VaultRoot.va
 
 ### D10. No undocumented names
 
-This edition leaves out the window server's Secure Input holder key, the Globe key preference, the two screen lock notifications and the menu tracking notification. `make store-check` fails if one returns. What changes: Diagnostics says "An app" has secure input on, the Globe key row says "Not checked", onboarding starts with Control and Option, and the notch relies on sleep instead of lock.
+This edition leaves out the window server's Secure Input holder key, the Globe key preference, the two screen lock notifications and the menu tracking notification. `make store-check` fails if one returns. What changes: Diagnostics says "An app" has secure input on, the Globe key row says "Not checked", onboarding starts with Control and Option, someone who chooses Fn is told to press Fn and how to check the Globe key instead of being told it is set wrong, and the notch relies on sleep instead of lock.
 
 ### D11. Legal text
 

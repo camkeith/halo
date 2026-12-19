@@ -74,7 +74,7 @@ import Observation
     }
 
     /// The instructed key with the Globe key's current action (the library, the island, Diagnostics).
-    public var instructedKey: DictationKey { instructedKey(globeActs: globe() != .doNothing) }
+    public var instructedKey: DictationKey { instructedKey(globeActs: globe().acts) }
 
     /// The key to advertise. VoiceOver reserves Control and Option, including when it is the optional Fn fallback.
     /// The configured key remains unchanged and Fn still has its own route.
@@ -95,7 +95,7 @@ import Observation
     }
 
     /// The Control and Option chord also starts dictation. Without an explicit choice it is on when the Globe key
-    /// does something other than Do Nothing (then onboarding already leads with the chord), else off (D4). It
+    /// does something other than Do Nothing, or is not read (then onboarding already leads with the chord), else off (D4). It
     /// reads true while the key is Control and Option (add-onboarding-shortcuts D2); the setter still stores the
     /// explicit choice, which applies again when another key is chosen.
     public var controlOption: Bool {

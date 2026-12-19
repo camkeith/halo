@@ -69,6 +69,15 @@ struct DictationSettingsTests {
         #expect(settings(globe: globe).controlOption)
     }
 
+    /// The store edition cannot read the Globe key: the fallback chord stays on, but Fn is the key to press.
+    @Test func anUnreadGlobeKeyKeepsFnAsTheInstructedKey() {
+        let unread = settings(globe: .notRead)
+        unread.key = .fn
+        #expect(unread.controlOption)
+        #expect(unread.instructedKey == .fn)
+        #expect(settings(globe: .systemDefault).instructedKey == .controlOption)
+    }
+
     @Test func controlOptionOffForDoNothing() {
         #expect(!settings(globe: .doNothing).controlOption)
     }

@@ -1186,7 +1186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             environment: DictationsModel.Environment(
                 chord: { [weak monitor = healthMonitor] voiceOverRunning in
                     DictationsModel.chordName(
-                        key: settings.key, globeFree: (monitor?.report.globe ?? .doNothing) == .doNothing,
+                        key: settings.key, globeFree: monitor?.report.globe.acts != true,
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
@@ -1687,7 +1687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let dictation else { return nil }
         let globe = healthMonitor?.report.globe ?? .doNothing
         return ShortcutSheetInputs.make(
-            settings: dictation.settings, globeActs: globe != .doNothing, lookup: DictationShortcuts.live.lookup,
+            settings: dictation.settings, globeActs: globe.acts, lookup: DictationShortcuts.live.lookup,
             registry: .shipping, voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled,
             quickAskRegistered: quickAskShortcut?.isRegistered == true)
     }
