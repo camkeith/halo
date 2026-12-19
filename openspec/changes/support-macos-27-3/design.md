@@ -47,7 +47,16 @@ The `macos-26` image has only Xcode 26.0.1 to 26.6. The `xcode-27` image (202612
 - `NotchPresentingTests` split the main display in half and expected the panel centered exactly on a half. With the 1314 pt wide second display as the main one, a half was 657 pt and its center fell on a half point, while panels sit on whole points. The fixture now makes even halves; the assertions are unchanged.
 - `RetrievalMigrationTests` listed migrations only up to v25, and the store is at v36. It failed on the base commit too. The list is complete again.
 
+### D8. macOS 26 tests what Xcode 27.3 built
+
+`xcode-27-canary.yml` (named macOS 26) built and tested with Xcode 26.6. The pinned mlx-swift-lm no longer compiles there (`ChatSession.swift`: "pattern that the region-based isolation checker does not understand"), and the image has no newer Xcode. Now a job on `xcode-27` builds the app and the tests, and a job on `macos-26` runs the smoke check and the tests on those products. That is also closer to a release, which Xcode 27.3 builds and macOS 26 runs.
+
+- Test bundles for the Mac contain no test framework; they load the one of the Xcode that runs them. 26.6's Testing lacks `Testing.__SourceBounds`, which 27.3's macros call, so no bundle loaded. 27.3's Testing framework (minimum macOS 14) now lies beside the tests, where dyld looks first. XCTest is still 26.6's.
+- The framework goes to the second job through the Actions cache, not an artifact: anyone signed in can download the artifacts of a public repository.
+- The smoke check runs on a plain `make build` app. Building the tests puts their bundle, with its own fonts, into `Halo.app`, and check 8 rejects that.
+- Not used: patching mlx-swift-lm for this workflow (`mlx_sources.py` refuses changed sources, and the tests would cover other code than the release), and a compiler setting (26.6 lists none that turns off only this check).
+
 ## Risks
 
-- No CI job runs on macOS 26 any more, though it is the deployment target. The canary now builds with the pinned Xcode too, so it could take that role.
+- The macOS 26 run tests Debug products, not the signed release.
 - The `xcode-27` image runs macOS 27.0.1, not 27.3.
