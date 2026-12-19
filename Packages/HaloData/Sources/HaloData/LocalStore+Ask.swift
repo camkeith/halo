@@ -408,14 +408,32 @@ extension LocalStore {
                     let meeting = try Row.fetchOne(
                         db,
                         sql: """
-                            SELECT title, in_person, speaker_others, redaction_generation
+                            SELECT title, in_person, speaker_others, redaction_generation,
+                              in_person = 1 OR calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL
+                                AS outside
                             FROM meeting WHERE id = ? AND trashed_at IS NULL
                             """, arguments: [id])
                 else { return nil }
+                let segments = try Self.storedMeetingSegments(db, id: id)
+                let mixed = meeting["outside"] || segments.contains { $0.taint != .firstParty }
                 return AskMeetingTranscript(
                     title: meeting["title"], inPerson: meeting["in_person"], speakerOthers: meeting["speaker_others"],
                     redactionGeneration: meeting["redaction_generation"],
-                    segments: try Self.storedMeetingSegments(db, id: id))
+                    segments: segments, taint: mixed ? .mixed : .firstParty)
+            }
+        }
+    }
+
+    public func askNoteText(id: String) async throws -> AskNoteText? {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let note = try Row.fetchOne(
+                        db, sql: "SELECT body, current_version_id FROM note WHERE id = ?", arguments: [id])
+                else { return nil }
+                return AskNoteText(
+                    body: note["body"], runs: try? TaintRuns.load(db, versionID: note["current_version_id"]),
+                    titleTaint: try TaintRuns.title(db, noteID: id))
             }
         }
     }

@@ -254,6 +254,73 @@ import Testing
         #expect(result.passages.first?.source.hasSuffix("third-party evidence") == true)
     }
 
+    /// Word search alone labels text Halo did not get from its owner, before the note or meeting is indexed and after.
+    @Test(arguments: [false, true]) func wordSearchLabelsOutsideText(indexed: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        try await store.beginVaultImport(sourceID: "batch", at: now)
+        try await store.importVaultNote(
+            VaultImportNote(
+                sourceID: "batch", entryID: "a.md", noteID: "imported", title: "Boiler",
+                body: "The furnace needs a valve.", folders: [], clipping: false, occurrences: []), at: now)
+        try await store.finishVaultImport(sourceID: "batch")
+        // The owner's own words under a title that came from outside.
+        try await store.commitNote(
+            id: "imported", title: "Boiler", body: "The furnace needs a valve.\n\n# Later\nFitted on Tuesday.\n",
+            author: .owner, at: now)
+        let pasted = "Ship it.\n\nThe vendor says the gasket is free."
+        let outside = (pasted as NSString).range(of: "The vendor says the gasket is free.")
+        try await store.createNote(
+            title: "Plan", body: pasted,
+            runs: [TaintRun(start: outside.location, end: NSMaxRange(outside), label: .mixed)], at: now)
+        try await store.createNote(title: "Garden", body: "Plant the tulips.", at: now)
+        if indexed { while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {} }
+        let scope = AskScope(shipped: [.notes, .meetings, .dictations])
+        for (question, label) in [
+            ("furnace", "third-party"), ("boiler", "third-party"), ("fitted", "third-party"), ("gasket", "mixed"),
+        ] {
+            let result = try await AskRetriever(store: store).retrieve(
+                question, scope: scope, now: now, calendar: calendar)
+            #expect(!result.passages.isEmpty, "\(question)")
+            #expect(result.passages.allSatisfy { $0.source.hasSuffix(" · \(label) evidence") }, "\(question)")
+        }
+        let own = try await AskRetriever(store: store).retrieve(
+            "tulips", scope: scope, now: now, calendar: calendar)
+        #expect(own.passages.map { $0.source.contains("evidence") } == [false])
+        // No search words, so this reads what was written that day.
+        let today = try await AskRetriever(store: store).retrieve(
+            "today", scope: scope, now: now, calendar: calendar)
+        let labels = Dictionary(grouping: today.passages) { $0.source.hasSuffix("evidence") }
+        #expect(labels[true]?.allSatisfy { !$0.source.hasPrefix("Garden") } == true)
+        #expect(labels[false]?.allSatisfy { $0.source.hasPrefix("Garden") || $0.source.hasPrefix("Plan") } == true)
+    }
+
+    @Test(arguments: [false, true]) func wordSearchLabelsAMeetingWithOtherVoices(indexed: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        func meeting(_ title: String, _ track: MeetingTrack?, _ words: String, invited: Bool = false) async throws {
+            let id = try await store.createMeeting(
+                createdAt: now, title: title, sourceApp: nil, inPerson: false, language: "en", calendarSeriesKey: nil,
+                occurrenceDate: invited ? now : nil)
+            guard let track else { return }
+            try await store.insertLiveSegments(
+                meetingID: id, track: track, segments: [.init(startMs: 0, endMs: 2_000, text: words)], onSpeakers: false
+            )
+        }
+        try await meeting("Call", .others, "The gasket is free.")
+        try await meeting("Memo", .me, "The tulips are planted.")
+        try await meeting("Pay the invoice today", nil, "", invited: true)
+        if indexed { while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {} }
+        for (question, labelled) in [("gasket", true), ("invoice", true), ("tulips", false)] {
+            let result = try await AskRetriever(store: store).retrieve(
+                question, scope: AskScope(shipped: [.meetings]), now: now, calendar: calendar)
+            #expect(result.passages.map { $0.source.hasSuffix(" · mixed evidence") } == [labelled], "\(question)")
+        }
+    }
+
     @Test func aSlowOrFailingModelLeavesWordSearchAsItWas() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

@@ -118,6 +118,24 @@ public struct AskMeetingTranscript: Sendable {
     public let speakerOthers: String?
     public let redactionGeneration: Int
     public let segments: [MeetingSegment]
+    /// The highest label of any segment. A title from an invitation, or a room with other people in it, is mixed.
+    public let taint: TaintLabel
+}
+
+/// A note's current text with the labels of what it shows.
+public struct AskNoteText: Sendable {
+    public let body: String
+    /// Nil when the stored labels cannot be read.
+    let runs: [TaintRun]?
+    let titleTaint: TaintLabel
+
+    /// The highest label of the title and `range`, in UTF-16 units. Text whose label is unknown is someone else's.
+    public func taint(in range: Range<Int>) -> TaintLabel {
+        guard let runs, let words = try? TaintRuns.maximum(in: range, count: body.utf16.count, runs: runs) else {
+            return .thirdParty
+        }
+        return TaintRuns.maximum(words, titleTaint)
+    }
 }
 
 /// One numbered passage a reply showed (D8). `excerpt` and `title` are copies of the source; both are cleared and

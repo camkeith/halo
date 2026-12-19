@@ -92,7 +92,11 @@ public struct RetrievalPassage: Sendable {
     let validUntil: Date?
     public let text: String
     public let taint: TaintLabel
+    let titleTaint: TaintLabel
     let anchors: [Anchor]
+
+    /// The label for showing the text under its title. A meeting passage is shown without one.
+    public var taintWithTitle: TaintLabel { kind == .note ? TaintRuns.maximum(taint, titleTaint) : taint }
 
     public var observedAt: Date {
         switch anchors.first?.time {
@@ -122,7 +126,7 @@ public struct RetrievalPassage: Sendable {
         return RetrievalPassage(
             citation: token, kind: kind, sourceID: sourceID, version: version, meetingGeneration: meetingGeneration,
             title: title, validFrom: validFrom, validUntil: validUntil, text: String(text[indices]), taint: taint,
-            anchors: selected)
+            titleTaint: titleTaint, anchors: selected)
     }
 
     public func askSource(number: Int) -> AskSourceRecord {
@@ -419,7 +423,8 @@ struct RetrievalLexicalPlan: Sendable {
             kind: kind, sourceID: sourceID, version: revision,
             meetingGeneration: kind == .meeting ? (row["generation"] as Int) : nil, title: row["title"],
             validFrom: validFrom, validUntil: validUntil,
-            text: text, taint: taint, anchors: anchors)
+            text: text, taint: taint,
+            titleTaint: kind == .note ? try TaintRuns.title(db, noteID: sourceID) : .firstParty, anchors: anchors)
     }
 
     private static func location(_ span: Row) throws -> RetrievalPassage.Anchor.Location {

@@ -204,7 +204,7 @@ nonisolated struct AskRetriever: Sendable {
             }) {
                 entries[same].meaningRank = index + 1
                 // A note that word search found by its title comes without a trust label; this copy has it.
-                if let excerpt = hit.passage, excerpt.taint != .firstParty {
+                if let excerpt = hit.passage, excerpt.taintWithTitle != .firstParty {
                     entries[same].passage = found.passage
                     entries[same].source = found.source
                 }
@@ -249,12 +249,17 @@ nonisolated struct AskRetriever: Sendable {
         _ excerpt: RetrievalPassage, time: AskTimeFormat, now: Date, number: Int = 0
     ) -> (passage: AskPrompt.Passage, source: AskSourceRecord) {
         let label = excerpt.kind == .meeting ? "Meeting" : (excerpt.title ?? "Note")
-        let provenance = excerpt.taint == .firstParty ? "" : " · \(excerpt.taint.rawValue) evidence"
         let source = excerpt.askSource(number: number)
         let dateLabel =
             source.earlierVersionDate.map { "Earlier version, \(time.long($0))" }
             ?? time.time(excerpt.observedAt, now: now)
-        return (.init(source: "\(label) · \(dateLabel)\(provenance)", text: excerpt.text), source)
+        return (
+            .init(source: "\(label) · \(dateLabel)\(Self.suffix(excerpt.taintWithTitle))", text: excerpt.text), source
+        )
+    }
+
+    private static func suffix(_ taint: TaintLabel) -> String {
+        taint == .firstParty ? "" : " · \(taint.rawValue) evidence"
     }
 
     private func indexedQuery(_ query: AskQuery, scope: AskScope) -> RetrievalLexicalQuery? {
@@ -318,6 +323,8 @@ nonisolated struct AskRetriever: Sendable {
             let label: String
             var meetingGeneration: Int?
             var title = hit.title
+            // Dictations and the owner's chat messages are the owner's words.
+            var taint: (Range<Int>) -> TaintLabel = { _ in .firstParty }
             switch hit.kind {
             case .dictation:
                 text = dictations[hit.id]
@@ -328,12 +335,15 @@ nonisolated struct AskRetriever: Sendable {
                 text = try await store.askOwnMessage(conversationID: hit.id, versionID: versionID)
                 label = "You in Ask"
             case .note:
-                text = try await store.noteBody(id: hit.id)
+                guard let note = try await store.askNoteText(id: hit.id) else { continue }
+                text = note.body
+                taint = note.taint
                 label = hit.title
             case .meeting:
                 guard let snapshot = try await store.askMeetingTranscript(id: hit.id) else { continue }
                 text = Self.meetingText(snapshot)
                 meetingGeneration = snapshot.redactionGeneration
+                taint = { _ in snapshot.taint }
                 label = "Meeting"
                 title =
                     snapshot.title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
@@ -348,7 +358,9 @@ nonisolated struct AskRetriever: Sendable {
             for window in windows.prefix(passageLimit - result.passages.count) where !window.text.isEmpty {
                 items.insert(Item(kind: hit.kind, id: hit.id))
                 result.passages.append(
-                    .init(source: "\(label) · \(time.time(hit.createdAt, now: now))", text: window.text))
+                    .init(
+                        source: "\(label) · \(time.time(hit.createdAt, now: now))\(Self.suffix(taint(window.range)))",
+                        text: window.text))
                 result.sources.append(
                     AskSourceRecord(
                         number: result.passages.count, kind: hit.kind.rawValue, itemID: hit.id,
