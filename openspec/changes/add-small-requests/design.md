@@ -31,7 +31,9 @@ The plus button sits first in the note's toolbar and Insert… is in the Edit me
 
 Before anything is typed, it lists up to five items that share words with the note's title, then recent ones. Typing searches the library's full text. Up, Down, Return and Escape work from the field.
 
-A note inserts `[[Title]]`. A meeting inserts `[Title](halo://meeting/<id>)`. A dictation inserts its words. A file becomes the same encrypted attachment a paste makes. Each insert is one Undo. A meeting's title can come from an invitation, so it keeps the mark for text from outside Halo.
+A note inserts `[[Title]]` when that reads back as one link to exactly that title. Titles are unrestricted, and an imported note keeps its file's name, so a title with brackets, `|`, `#` or a `.md` ending, an empty one, or one another note also holds inserts `[Title](halo://note/<id>)` with the title escaped. That link opens the right note and survives a rename, and it is not listed as a backlink. A meeting inserts `[Title](halo://meeting/<id>)`. A dictation inserts its words. A file becomes the same encrypted attachment a paste makes. Each insert is one Undo. A meeting's title can come from an invitation, so it keeps the mark for text from outside Halo.
+
+A note's link carries the note's label, read when it is inserted: from outside Halo when the note was imported, when its current version holds text from outside, or when the label cannot be read. Dictated words carry no mark, as when Halo dictates into a note or the owner pastes Copy Last Transcript (add-notes-editor D8). Cleanup and recovery do not change that: the words are the owner's speech.
 
 A `halo://` link opens inside Halo without a question. Imported notes keep their rule that links do not act.
 

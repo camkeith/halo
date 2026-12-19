@@ -3,8 +3,8 @@ import HaloNotes
 import Observation
 import SwiftUI
 
-/// Something the note's plus button can insert (add-small-requests D3): a note as `[[Title]]`, a meeting as a link
-/// that opens it in Halo, a dictation as its words.
+/// Something the note's plus button can insert (add-small-requests D3): a note as `[[Title]]` or as a link to its id,
+/// a meeting as a link that opens it in Halo, a dictation as its words.
 public struct InsertItem: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable, CaseIterable {
         case note, meeting, dictation
@@ -41,17 +41,34 @@ public struct InsertItem: Identifiable, Equatable, Sendable {
         self.detail = detail
     }
 
-    /// The Markdown link a note or meeting inserts. A meeting's title is escaped, so a bracket in it cannot end the
-    /// link; a note's title never holds one (`TitleKey`).
-    public static func link(kind: Kind, title: String, url: String?) -> String {
-        let line = title.split(whereSeparator: \.isNewline).joined(separator: " ")
-        guard kind == .meeting, let url else { return "[[\(line)]]" }
+    /// `[[Title]]` when that reads back as one link to exactly this title. Titles are unrestricted (an import keeps
+    /// the file's name), and one with `[`, `]`, `|` or `#`, a `.md` ending or no words would end early or name another
+    /// note, so those link to the note itself with `link(title:url:)`.
+    public static func noteLink(title: String, url: String) -> String {
+        let text = "[[\(oneLine(title))]]"
+        let links = HaloMarkdown.parse(text).links
+        guard links.count == 1, let link = links.first, link.kind == .link, link.syntax == .wikilink,
+            link.range == NSRange(location: 0, length: text.utf16.count), link.anchor == nil, link.display == nil,
+            link.targetKey == TitleKey.make(title),
+            // A backtick can pair with one elsewhere on the line.
+            !title.contains("`")
+        else { return self.link(title: title, url: url) }
+        return text
+    }
+
+    /// `[Title](url)` on one line, with the title escaped so nothing in it can end the link.
+    public static func link(title: String, url: String) -> String {
+        let line = oneLine(title)
         var text = ""
         for character in line {
             if "\\[]`*_<".contains(character) { text.append("\\") }
             text.append(character)
         }
-        return "[\(text)](\(url))"
+        return "[\(text.isEmpty ? "Untitled" : text)](\(url))"
+    }
+
+    private static func oneLine(_ title: String) -> String {
+        title.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 }
 

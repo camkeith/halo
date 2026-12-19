@@ -128,29 +128,39 @@ extension NoteEditorHost {
     }
 
     /// Inserts the chosen row at the caret as one Undo. A meeting's title can come from an invitation, so it keeps the
-    /// mark for text from outside Halo; note titles and dictated words are the owner's.
+    /// mark for text from outside Halo. A note's title keeps the note's own label, read now; one that cannot be read
+    /// counts as from outside. Dictated words are the owner's, cleaned up or not, as in a paste of them (D8).
     func insert(_ item: InsertItem) async {
         insertPicker = nil
         let view = editor.sourceView
         switch item.kind {
         case .note:
-            place(InsertItem.link(kind: .note, title: item.title, url: nil), in: view)
+            let url = LocalStore.noteLink(item.itemID)
+            let target = try? await store.noteLinkTarget(id: item.itemID)
+            let title = target?.title ?? item.title
+            place(
+                target?.holdsTitle == true
+                    ? InsertItem.noteLink(title: title, url: url) : InsertItem.link(title: title, url: url),
+                in: view, label: target?.label == .firstParty ? .firstParty : .thirdParty)
         case .meeting:
-            let link = InsertItem.link(kind: .meeting, title: item.title, url: LocalStore.meetingLink(item.itemID))
-            place(link, in: view, runs: [EditorTaintRun(start: 0, end: link.utf16.count, label: .thirdParty)])
+            place(
+                InsertItem.link(title: item.title, url: LocalStore.meetingLink(item.itemID)), in: view,
+                label: .thirdParty)
         case .dictation:
             do {
                 guard let words = try await store.dictationTexts(ids: [item.itemID])[item.itemID] else { return }
-                place(words, in: view)
+                place(words, in: view, label: .firstParty)
             } catch {
                 HaloLog.notes.notice("notes insert failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
         }
     }
 
-    private func place(_ text: String, in view: HaloTextView, runs: [EditorTaintRun] = []) {
+    private func place(_ text: String, in view: HaloTextView, label: EditorTaint) {
         view.window?.makeFirstResponder(view)
-        view.insert(text, runs: runs, actionName: InsertPicker.title)
+        view.insert(
+            text, runs: [EditorTaintRun(start: 0, end: text.utf16.count, label: label)],
+            actionName: InsertPicker.title)
     }
 
     /// Choose Image or PDF…: the same encrypted attachment a paste makes.

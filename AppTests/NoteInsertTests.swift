@@ -14,6 +14,7 @@ import Testing
         let rig = try await NoteViewRig()
         defer { rig.close() }
         let id = try await rig.store.createNote(title: "Plan", body: "Start  end", at: rig.notes.instant)
+        let list = try await rig.store.createNote(title: "Reading list", body: "Books", at: rig.notes.instant)
         let meeting = try await rig.store.insertMeeting(title: "Budget [Q1]", createdAt: rig.notes.instant)
         let words = try await rig.store.insertDictation(
             rawText: "Ask Jon about seats.", cleanedText: nil, bundleID: nil, createdAt: rig.notes.instant)
@@ -21,7 +22,7 @@ import Testing
         let view = host.editor.sourceView
 
         let expected: [(InsertItem.Kind, String, String, String)] = [
-            (.note, "n", "Reading list", "[[Reading list]]"),
+            (.note, list, "Reading list", "[[Reading list]]"),
             (.meeting, meeting, "Budget [Q1]", "[Budget \\[Q1\\]](halo://meeting/\(meeting))"),
             (.dictation, words, "Ask Jon", "Ask Jon about seats."),
         ]
@@ -37,6 +38,69 @@ import Testing
             rig.undo.undo()
             #expect(view.string == "Start  end")
         }
+    }
+
+    /// A link's title is text too: it carries the label of the note it came from, read when it is inserted.
+    @Test func aNoteLinkCarriesTheNotesLabel() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        try await rig.store.beginVaultImport(sourceID: "vault", at: at)
+        for (id, trusted) in [("outside", false), ("trusted", true)] {
+            try await rig.store.importVaultNote(
+                VaultImportNote(
+                    sourceID: "vault", entryID: id, noteID: id, title: "Plan \(id)", body: "Seats", folders: [],
+                    clipping: false, trustedText: trusted, occurrences: []), at: at)
+        }
+        let own = try await rig.store.createNote(title: "Own", body: "Mine", at: at)
+        let pasted = try await rig.store.createNote(title: "Pasted", body: "", at: at)
+        _ = try await rig.store.commitNote(
+            id: pasted, title: "Pasted", body: "Theirs, mine", author: .owner,
+            runs: [TaintRun(start: 0, end: 6, label: .thirdParty)], at: at)
+        let host = try await rig.open(try await rig.store.createNote(title: "Into", body: "", at: at))
+        let view = host.editor.sourceView
+        let expected = [
+            ("outside", "Plan outside", true), ("trusted", "Plan trusted", true), (own, "Own", false),
+            (pasted, "Pasted", true), ("no such note", "Gone", true),
+        ]
+        for (id, title, isThirdParty) in expected {
+            view.selectAll(nil)
+            await host.insert(InsertItem(kind: .note, itemID: id, title: title, detail: ""))
+            let whole = EditorTaintRun(start: 0, end: view.string.utf16.count, label: .thirdParty)
+            #expect(!view.string.isEmpty)
+            #expect(view.taintRuns == (isThirdParty ? [whole] : []), "\(id)")
+        }
+    }
+
+    /// No title ends its link early or leads to another note.
+    @Test(arguments: [
+        "a]] [x](https://example.com) [[b", "a|b", "a#b", "a\nb", "a#^b", "[a]", "`a` <b> *c*", "a\\", "a/b [c]",
+        "a.md", "![[a]]", "", "Meeting notes",
+    ])
+    func anyTitleLeadsBackToItsNote(_ title: String) async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        // The note a cut-short title would lead to.
+        _ = try await rig.store.createNote(title: "a", body: "", at: at)
+        let target = try await rig.store.createNote(title: title, body: "Text", at: at)
+        let into = try await rig.store.createNote(title: "Into", body: "Start  end `code`", at: at)
+        let host = try await rig.open(into)
+        var opened: [String] = []
+        rig.context.openNote = { opened.append($0) }
+        rig.context.links.openInHalo = { opened.append($0.lastPathComponent) }
+        rig.context.links.openInBrowser = { opened.append($0.absoluteString) }
+        let view = host.editor.sourceView
+        view.setSelectedRange(NSRange(location: 6, length: 0))
+        await host.insert(InsertItem(kind: .note, itemID: target, title: title, detail: ""))
+        let links = HaloMarkdown.parse(view.string).links
+        #expect(links.count == 1)
+        let link = try #require(links.first)
+        #expect(link.range == NSRange(location: 6, length: view.string.utf16.count - "Start  end `code`".utf16.count))
+        await host.follow(link)?.value
+        #expect(opened == [target])
+        let written = (view.string as NSString).substring(with: link.range)
+        if ["a\nb", "Meeting notes"].contains(title) { #expect(written.hasPrefix("[[")) }
     }
 
     @Test func thePickerOffersRelatedThenRecentAndNeverTheNoteItself() async throws {

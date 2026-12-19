@@ -41,6 +41,8 @@ import Testing
         ] {
             #expect(LocalStore.meetingID(link: try #require(URL(string: other))) == nil, "\(other)")
         }
+        #expect(LocalStore.noteID(link: try #require(URL(string: LocalStore.noteLink(id)))) == id)
+        #expect(LocalStore.noteID(link: try #require(URL(string: LocalStore.meetingLink(id)))) == nil)
     }
 
     @Test func notesThatLinkToTheMeetingAreListedOnceAndTrashIsLeftOut() async throws {

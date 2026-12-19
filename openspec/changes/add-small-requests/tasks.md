@@ -16,7 +16,8 @@
 
 - [x] 3.1 Offer related, recent and searched notes, meetings and dictations, and insert the chosen one as one Undo (`InsertPickerTests`, `NoteInsertTests`).
 - [x] 3.2 Open `halo://` links inside Halo without a question (`RemotePolicyTests`, `CalendarLinksTests`).
-- [x] 3.3 Review `notes-insert-picker`, `-search` and `-empty` in light and dark.
+- [x] 3.3 Insert a link that leads back to the note for any title, with the note's label (`NoteInsertTests`, `InsertPickerTests`).
+- [x] 3.4 Review `notes-insert-picker`, `-search` and `-empty` in light and dark.
 
 ## 4. Export one note (D4)
 

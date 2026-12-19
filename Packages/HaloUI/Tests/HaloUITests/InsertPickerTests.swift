@@ -10,9 +10,11 @@ import Testing
     }
 
     @Test func aLinkKeepsItsTitleReadable() {
-        #expect(InsertItem.link(kind: .note, title: "Q1 planning", url: nil) == "[[Q1 planning]]")
+        #expect(InsertItem.noteLink(title: "Q1 planning", url: "halo://note/1") == "[[Q1 planning]]")
+        #expect(InsertItem.noteLink(title: "a|b", url: "halo://note/1") == "[a|b](halo://note/1)")
+        #expect(InsertItem.noteLink(title: "", url: "halo://note/1") == "[Untitled](halo://note/1)")
         #expect(
-            InsertItem.link(kind: .meeting, title: "Plan [draft]\nwith Jon", url: "halo://meeting/1")
+            InsertItem.link(title: "Plan [draft]\nwith Jon", url: "halo://meeting/1")
                 == "[Plan \\[draft\\] with Jon](halo://meeting/1)")
     }
 

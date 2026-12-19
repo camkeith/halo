@@ -7,7 +7,7 @@ public struct LinkOpener {
     public var openInBrowser: @MainActor (URL) -> Void
     /// Opens a `mailto:` URL in Mail.
     public var openInMail: @MainActor (URL) -> Void
-    /// Opens one of Halo's own `halo:` links, such as a meeting (add-small-requests D3).
+    /// Opens one of Halo's own `halo:` links, a meeting or a note (add-small-requests D3).
     public var openInHalo: @MainActor (URL) -> Void
     /// Opens any other URL (a file, an app, another scheme) after the owner agreed.
     public var openOutside: @MainActor (URL) -> Void

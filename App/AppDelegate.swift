@@ -802,8 +802,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         context.openNote = { [weak self] id in self?.libraryModel.state.open(.item(.note, id)) }
         context.links.openInHalo = { [weak self] url in
-            guard let id = LocalStore.meetingID(link: url) else { return }
-            self?.libraryModel.showMeeting(id)
+            if let id = LocalStore.meetingID(link: url) {
+                self?.libraryModel.showMeeting(id)
+            } else if let id = LocalStore.noteID(link: url) {
+                self?.libraryModel.state.open(.item(.note, id))
+            }
         }
         context.isOpenInWindow = { [weak self] id in
             self?.libraryModel.state.path.contains(.item(.note, id)) ?? false

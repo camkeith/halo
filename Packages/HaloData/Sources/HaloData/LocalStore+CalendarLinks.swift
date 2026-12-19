@@ -46,12 +46,19 @@ extension LocalStore {
     /// The address a note uses to link to a meeting; `calendarLinks` finds notes by it.
     public static func meetingLink(_ id: String) -> String { "halo://meeting/\(id)" }
 
+    /// The address of a note whose title cannot be a wikilink (add-small-requests D3).
+    public static func noteLink(_ id: String) -> String { "halo://note/\(id)" }
+
     /// The meeting a `halo:` link names, or nil for any other link.
-    public static func meetingID(link: URL) -> String? {
-        guard link.scheme?.lowercased() == "halo", link.host()?.lowercased() == "meeting",
-            UUID(uuidString: link.lastPathComponent) != nil, meetingLink(link.lastPathComponent) == link.absoluteString
-        else { return nil }
-        return link.lastPathComponent
+    public static func meetingID(link: URL) -> String? { itemID(link, address: meetingLink) }
+
+    /// The note a `halo:` link names, or nil for any other link.
+    public static func noteID(link: URL) -> String? { itemID(link, address: noteLink) }
+
+    private static func itemID(_ link: URL, address: (String) -> String) -> String? {
+        let id = link.lastPathComponent
+        guard UUID(uuidString: id) != nil, address(id) == link.absoluteString else { return nil }
+        return id
     }
 
     /// The meetings linked to a calendar event and the notes that link to them, Trash excluded. `occurrence` is the

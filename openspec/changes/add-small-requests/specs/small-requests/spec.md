@@ -36,6 +36,13 @@ A note's toolbar SHALL have a plus button that opens a picker of notes, meetings
 - **WHEN** the owner presses the plus button, types part of a meeting's title and presses Return
 - **THEN** the note holds a link with the meeting's title, and following it opens the meeting
 
+### Requirement: An inserted note link is safe
+A link inserted for a note SHALL open that note, whatever characters its title holds, and SHALL NOT end early. It SHALL carry the mark for text from outside Halo when the note was imported, holds such text, or cannot be read.
+
+#### Scenario: An imported title with brackets
+- **WHEN** the owner inserts an imported note titled `a]] [x](https://example.com) [[b`
+- **THEN** the note holds one link, marked as text from outside Halo, and following it opens the imported note
+
 ### Requirement: Export one note
 A note's More menu SHALL export that note as Markdown and then show it in Finder. The save panel SHALL say the copy is not encrypted before anything is written. An export SHALL NOT replace a folder.
 
