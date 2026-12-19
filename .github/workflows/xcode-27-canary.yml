@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  probe-build:
+  frameworks:
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -17,69 +17,32 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          sw_vers; xcodebuild -version
-          Scripts/install-xcodegen.sh
-          cd Probe26 && ../.tools/xcodegen/bin/xcodegen generate --spec project.yml
-          xcodebuild build-for-testing -quiet -project Probe.xcodeproj -scheme Probe -destination 'platform=macOS,arch=arm64' -derivedDataPath dd
-      - run: |
-          cd Packages/HaloCore
-          xcodebuild -list
-          xcodebuild build-for-testing -quiet -scheme HaloCore -destination 'platform=macOS,arch=arm64' -derivedDataPath "$GITHUB_WORKSPACE/Probe26/core"
-      - run: tar -czf probe.tgz Probe26/dd/Build/Products Probe26/core/Build/Products && ls -lh probe.tgz
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: probe, path: probe.tgz, retention-days: 1, compression-level: 0}
+          P=$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer
+          mkdir -p testing-runtime
+          cp -R "$P"/Library/Frameworks/Testing.framework "$P"/Library/Frameworks/_Testing_*.framework "$P"/usr/lib/lib_TestingInterop.dylib testing-runtime/
+          du -sh testing-runtime
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: testing-runtime
+          key: testing-runtime-27.3-27C47
 
   probe-test:
-    needs: probe-build
+    needs: frameworks
     runs-on: macos-26
     timeout-minutes: 20
+    permissions: {contents: read, actions: read}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: xcrun swiftc -frontend -help-hidden | grep -iE -A1 'region|isolation' || true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: {path: testing-runtime, key: testing-runtime-27.3-27C47, fail-on-cache-miss: true}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: {name: probe}
-      - run: |
-          sw_vers; xcodebuild -version; ls -d /Applications/Xcode*
-          tar -xzf probe.tgz
-      - name: Symbols 26.6 lacks
-        if: always()
-        run: |
-          F=$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer
-          for f in "$F"/Library/Frameworks/*.framework "$F"/usr/lib/*.dylib; do
-            b=$f; [ -d "$f" ] && b="$f/$(basename "$f" .framework)"; nm -gUj "$b" 2>/dev/null; done | sort -u > have.txt
-          wc -l have.txt
-          find Probe26 -path '*.xctest/Contents/MacOS/*' -type f | while read -r b; do
-            echo "== $b"; otool -L "$b" | grep -iE 'test'
-            nm -m -u "$b" | grep -E 'from (_?Testing|XCTest|libXCTest|_Testing)' | awk '{for(i=1;i<=NF;i++) if($i=="external") print $(i+1)}' | sort -u > want.txt
-            wc -l < want.txt; comm -23 want.txt have.txt | xcrun swift-demangle
-          done
-      - name: Hosted app tests
-        if: always()
-        run: TEST_RUNNER_PROBE=yes xcodebuild test-without-building -xctestrun Probe26/dd/Build/Products/*.xctestrun -destination 'platform=macOS,arch=arm64' -resultBundlePath probe.xcresult
-      - name: HaloCore package tests
-        if: always()
-        run: xcodebuild test-without-building -xctestrun Probe26/core/Build/Products/*.xctestrun -destination 'platform=macOS,arch=arm64' -resultBundlePath core.xcresult
-
-  build:
-    runs-on: xcode-27
-    timeout-minutes: 90
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: sudo xcode-select -s "$DEVELOPER_DIR"
-      - run: make bootstrap
-      - run: |
-          /usr/bin/python3 -I -B Scripts/prepare-mlx-build.py build-for-testing Debug build/DerivedData -project Halo.xcodeproj -scheme Halo -configuration Debug \
-            -destination platform=macOS,arch=arm64 -derivedDataPath build/DerivedData -packageAuthorizationProvider netrc \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual COMPILER_INDEX_STORE_ENABLE=NO
-      - run: |
-          du -sh build/DerivedData/Build/Products; du -sh build/DerivedData/Build/Products/Debug/* | sort -h | tail -25; ls build/DerivedData/Build/Products
-          tar -cf - --exclude '*.o' --exclude '*.swiftmodule' build/DerivedData/Build/Products | gzip -1 > products.tgz; ls -lh products.tgz
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: products, path: products.tgz, retention-days: 1, compression-level: 0}
+        with: {name: probe, run-id: 50532199700, github-token: "${{ github.token }}"}
+      - run: tar -xzf probe.tgz && cp -R testing-runtime/* Probe26/dd/Build/Products/Debug/
+      - run: TEST_RUNNER_PROBE=yes xcodebuild test-without-building -xctestrun Probe26/dd/Build/Products/*.xctestrun -destination 'platform=macOS,arch=arm64' -resultBundlePath probe.xcresult
+      - if: always()
+        run: xcrun xcresulttool get test-results summary --path probe.xcresult
