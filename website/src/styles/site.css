@@ -1067,7 +1067,7 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
   .any-tabs { grid-template-rows: auto auto; }
   .any-tab { display: contents; }
   .any-tab::before { content: none; }
-  .any-tab h3 { position: relative; grid-row: 1; border-top: 1px solid var(--border); padding-top: 2px; color: var(--ink-2); transition: color var(--t-press); }
+  .any-tab h3 { position: relative; grid-row: 1; min-height: 47px; border-top: 1px solid var(--border); padding-top: 2px; color: var(--ink-2); transition: color var(--t-press); }
   .any-tab h3::before { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: 0 0; transition: transform var(--t-open); }
   .any-tab.is-on h3 { color: var(--ink); }
   .any-tab.is-on h3::before { transform: none; }
