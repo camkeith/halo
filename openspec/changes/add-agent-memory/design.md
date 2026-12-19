@@ -313,7 +313,7 @@ The store reports the commit before the cleanup that can still fail, as `deleteD
 
 `copyReply` copies named columns, so it must also copy `ask_reply_memory` and `erased_for`. A branch copies a message's marks before `copyReply` runs, because marks are refused once a reply exists.
 
-Forget gets the question back and checks it in the same transaction: the answers, the dictations, and with the box ticked also the other facts and the learned words. If anything changed while it was open, nothing is written and Halo asks again.
+Forget gets the question back and checks it in the same transaction: the versions, the messages, the answers, the dictations, and with the box ticked also the other facts and the learned words. If anything changed while it was open, nothing is written and Halo asks again. Every edit also names the version its window showed. When that is no longer the current one, nothing is written and the window says "This memory changed. Check it again."
 
 The commit also stops a reply being written from the memory, and its report clears the composer's recall, open cards, loaded chats and Last Transcript in RAM, also when the box is not ticked. Each model run has its own cache (`MLXStepRunner`), so the service keeps nothing.
 

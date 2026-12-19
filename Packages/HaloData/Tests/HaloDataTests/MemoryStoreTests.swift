@@ -332,6 +332,57 @@ import Testing
         #expect(version(from: MemoryDate(instant, in: memoryZone)).standing(on: "2026-11-11") == .certain)
     }
 
+    // MARK: Two windows
+
+    /// A window acts only on the words it shows (review M6).
+    @Test(arguments: ["change", "correct", "switch", "end", "forget"])
+    func aWindowThatShowsOldWordsWritesNothing(action: String) async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads Harbor")
+            let shown = try await store.openVersion(id)
+            let question = try await store.memoryForgetQuestion(id: id)
+            let (other, late) = ("Cameron leads Harbor", "Jon leads Harbour")
+            func act() async throws {
+                switch action {
+                case "change":
+                    try await store.changeMemory(version: shown, to: late, marks: typed(late), on: nil, at: askEpoch)
+                case "correct":
+                    try await store.correctMemory(version: shown, to: late, marks: typed(late), at: askEpoch)
+                case "switch": try await store.setMemoryKind(version: shown, .preference, at: askEpoch)
+                case "end": try await store.endMemory(version: shown, on: on("2026-12-30"), at: askEpoch)
+                default: try await store.forgetMemory(question, eraseDictation: true)
+                }
+            }
+            // The other window.
+            let edit = try await store.correctMemory(version: shown, to: other, marks: typed(other), at: askEpoch)
+            let history = try await store.memoryHistory(id: id)
+            await #expect(throws: MemoryError.changed) { try await act() }
+            #expect(try await store.memoryHistory(id: id) == history)
+            // Undo brings back the words that the first window still shows.
+            _ = try await store.undoChangeSet(id: edit, at: askEpoch)
+            try await act()
+            #expect(try await store.memories().first?.id != shown)
+            await #expect(throws: (any Error).self) { try await act() }
+        }
+    }
+
+    /// The same words said again bring another message and dictation, which the question did not name.
+    @Test func forgetAsksAgainWhenItWasToldAgain() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads Harbor")
+            for dictated in [false, true] {
+                let question = try await store.memoryForgetQuestion(id: id)
+                let dictation = try await store.insertDictation(
+                    rawText: "Remember that Jon leads Harbor", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+                #expect(try await store.tell("Jon leads Harbor", dictation: dictated ? dictation : nil) == id)
+                await #expect(throws: MemoryError.changed) {
+                    try await store.forgetMemory(question, eraseDictation: true)
+                }
+            }
+            #expect(try await store.memories().count == 1)
+        }
+    }
+
     // MARK: Limits, Undo and the journal
 
     @Test func limitsRefuseInsteadOfDropping() async throws {

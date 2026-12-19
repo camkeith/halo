@@ -105,7 +105,11 @@ No model SHALL save, change, merge, close or rewrite a memory. A fact that a mod
 - **THEN** no memory exists, and no later answer cites that reply
 
 ### Requirement: Changes keep the past
-A change SHALL add a version and end the old one on the day given. The end day SHALL NOT count as a day on which the old words were true. A correction SHALL replace the old words for the same period and keep them in history as corrected. A saved version SHALL NOT be edited in place, and a memory SHALL have at most one open version.
+A change SHALL add a version and end the old one on the day given. The end day SHALL NOT count as a day on which the old words were true. A correction SHALL replace the old words for the same period and keep them in history as corrected. A saved version SHALL NOT be edited in place, and a memory SHALL have at most one open version. An edit, an end and Forget SHALL apply only to the version that the window showed. When another one is current, they SHALL write nothing, and Halo SHALL say that the memory changed.
+
+#### Scenario: Two windows
+- **WHEN** two windows show "Jon leads Harbor", one corrects it, and the other then corrects, ends or forgets it
+- **THEN** the second writes nothing and says "This memory changed. Check it again."
 
 #### Scenario: What was true in October
 - **WHEN** "Cameron leads Harbor" is true since August 1, was changed on November 2 to "Jon leads Harbor", and the owner asks who led it in October

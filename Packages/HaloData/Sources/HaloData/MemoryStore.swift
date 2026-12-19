@@ -71,12 +71,10 @@ enum MemoryStore {
           ELSE 0 END
         """
 
-    static func open(_ db: Database, memoryID: String) throws -> MemoryVersion {
-        guard
-            let version = try versions(
-                db, where: "memory_id = ? AND expired_at IS NULL AND valid_to IS NULL", [memoryID]
-            ).first
-        else { throw MemoryError.notFound }
+    /// The version a window showed, while it is the current one.
+    static func open(_ db: Database, _ id: String) throws -> MemoryVersion {
+        guard let version = try versions(db, where: "memory.id = ?", [id]).first else { throw MemoryError.notFound }
+        guard version.isOpen else { throw MemoryError.changed }
         return version
     }
 

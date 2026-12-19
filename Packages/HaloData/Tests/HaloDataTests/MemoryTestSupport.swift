@@ -96,7 +96,38 @@ extension LocalStore {
 
     /// The open version's id.
     func openVersion(_ id: String) async throws -> String {
-        try requireValue(try await memories().first { $0.memoryID == id }).id
+        guard let open = try await memories().first(where: { $0.memoryID == id }) else { throw MemoryError.notFound }
+        return open.id
+    }
+
+    // Edits as a window that shows the current version would make them.
+
+    @discardableResult
+    func changeMemory(
+        id: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], on day: MemoryDate?,
+        timeZone: TimeZone = .current, at time: Date
+    ) async throws -> String {
+        try await changeMemory(
+            version: try await openVersion(id), to: words, kind: kind, marks: marks, on: day, timeZone: timeZone,
+            at: time)
+    }
+
+    @discardableResult
+    func correctMemory(id: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], at time: Date)
+        async throws -> String
+    {
+        try await correctMemory(
+            version: try await openVersion(id), to: words, kind: kind, marks: marks, at: time)
+    }
+
+    @discardableResult
+    func setMemoryKind(id: String, _ kind: MemoryKind, at time: Date) async throws -> String {
+        try await setMemoryKind(version: try await openVersion(id), kind, at: time)
+    }
+
+    @discardableResult
+    func endMemory(id: String, on day: MemoryDate, at time: Date) async throws -> String {
+        try await endMemory(version: try await openVersion(id), on: day, at: time)
     }
 
     /// Adds a question whose finished answer read `memories`, after `parent` or in a new chat. `cites` quotes the words

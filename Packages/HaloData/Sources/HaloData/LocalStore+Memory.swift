@@ -65,18 +65,19 @@ extension LocalStore {
         }
     }
 
-    /// It changed: the old words end on `day`, and the new ones start there. Nil is "I don't know when". Returns the
-    /// change set. `marks` says where the new words came from, and a part from outside makes them a fact from outside.
+    /// It changed: the old words end on `day`, and the new ones start there. Nil is "I don't know when". `version` is the
+    /// one the window showed, here and in every edit below: one that is no longer current throws `changed`, with nothing
+    /// written. Returns the change set. `marks` says where the new words came from, and a part from outside makes them a fact from outside.
     @discardableResult
     public func changeMemory(
-        id: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], on day: MemoryDate?,
+        version: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], on day: MemoryDate?,
         timeZone: TimeZone = .current, at time: Date
     ) async throws -> String {
         let end = day ?? MemoryDate(time, .by, in: timeZone)
-        return try await revise(id: id, key: "changed-memory", at: time) { db, old, stamp in
+        return try await revise(version, key: "changed-memory", at: time) { db, old, stamp in
             let next = try MemoryStore.edited(
                 old, words: try MemoryStore.checked(words), kind: kind, marks: marks, from: end)
-            try MemoryStore.requireRoom(db, for: next, replacing: id)
+            try MemoryStore.requireRoom(db, for: next, replacing: old.memoryID)
             try MemoryStore.expire(db, old.id, at: stamp)
             let closed = try MemoryStore.close(db, old, on: end, at: stamp)
             let added = try MemoryStore.insert(db, next, at: stamp)
@@ -88,12 +89,12 @@ extension LocalStore {
     /// It was wrong: the new words take over the old dates, and the old ones stay in the history as corrected.
     @discardableResult
     public func correctMemory(
-        id: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], at time: Date
+        version: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], at time: Date
     ) async throws -> String {
-        try await revise(id: id, key: "corrected-memory", at: time) { db, old, stamp in
+        try await revise(version, key: "corrected-memory", at: time) { db, old, stamp in
             let next = try MemoryStore.edited(
                 old, words: try MemoryStore.checked(words), kind: kind, marks: marks, from: old.from)
-            try MemoryStore.requireRoom(db, for: next, replacing: id)
+            try MemoryStore.requireRoom(db, for: next, replacing: old.memoryID)
             try MemoryStore.expire(db, old.id, at: stamp)
             let added = try MemoryStore.insert(db, next, at: stamp)
             if old.made == .taken { try MemoryStore.copySources(db, from: old.id, to: added) }
@@ -103,13 +104,13 @@ extension LocalStore {
 
     /// Fact or How Halo answers, with the same words, dates and sources.
     @discardableResult
-    public func setMemoryKind(id: String, _ kind: MemoryKind, at time: Date) async throws -> String {
-        try await revise(id: id, key: "switched-memory", at: time) { db, old, stamp in
+    public func setMemoryKind(version: String, _ kind: MemoryKind, at time: Date) async throws -> String {
+        try await revise(version, key: "switched-memory", at: time) { db, old, stamp in
             guard kind == .fact || old.made != .taken else { throw MemoryError.notOwnWords }
             let next = MemoryStore.Draft(
-                memoryID: id, kind: kind, words: old.words, made: old.made, taint: old.taint, from: old.from,
+                memoryID: old.memoryID, kind: kind, words: old.words, made: old.made, taint: old.taint, from: old.from,
                 sources: [])
-            try MemoryStore.requireRoom(db, for: next, replacing: id)
+            try MemoryStore.requireRoom(db, for: next, replacing: old.memoryID)
             try MemoryStore.expire(db, old.id, at: stamp)
             let added = try MemoryStore.insert(db, next, at: stamp)
             try MemoryStore.copySources(db, from: old.id, to: added)
@@ -119,25 +120,25 @@ extension LocalStore {
 
     /// No longer true from `day` on. The words still answer questions about earlier days.
     @discardableResult
-    public func endMemory(id: String, on day: MemoryDate, at time: Date) async throws -> String {
-        try await revise(id: id, key: "ended-memory", at: time) { db, old, stamp in
+    public func endMemory(version: String, on day: MemoryDate, at time: Date) async throws -> String {
+        try await revise(version, key: "ended-memory", at: time) { db, old, stamp in
             try MemoryStore.expire(db, old.id, at: stamp)
             return [try MemoryStore.close(db, old, on: day, at: stamp)]
         }
     }
 
-    /// Runs one change of a memory's open version, which `change` expires, and journals the versions it added.
+    /// Runs one change of an open version, which `change` expires, and journals the versions it added.
     private func revise(
-        id: String, key: String, at time: Date,
+        _ version: String, key: String, at time: Date,
         _ change: @escaping @Sendable (Database, MemoryVersion, String) throws -> [String]
     ) async throws -> String {
         let stamp = StoreTime.retrievalStamp(from: time)
         return try await exclusive {
             try await self.write { db in
-                let old = try MemoryStore.open(db, memoryID: id)
+                let old = try MemoryStore.open(db, version)
                 let added = try change(db, old, stamp)
                 return try MemoryJournal.record(
-                    db, memoryID: id, key: key, expired: [old.id], added: added,
+                    db, memoryID: old.memoryID, key: key, expired: [old.id], added: added,
                     createdAt: StoreTime.string(from: time))
             }
         }

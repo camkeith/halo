@@ -49,6 +49,9 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public let alsoIn: [Place]
     /// Other memories with the same main words. Each has its own Forget.
     public let similar: [MemoryVersion]
+    /// The versions and the messages it was asked about, so Forget never takes words that were not shown.
+    let versions: Set<String>
+    let requests: Set<String>
 }
 
 /// What Forget erased, reported after its commit and before the cleanup that can still fail.
@@ -88,7 +91,8 @@ extension LocalStore {
                             db, where: "memory.id IN (SELECT value FROM json_each(?))",
                             [try MemoryEraser.list(scope.taken.versions)]), learnedWords: scope.learnedWords),
                     alsoIn: try mentions.places(db, except: Set(scope.plan.requests + scope.plan.dictations)),
-                    similar: others.filter { mentions.matches($0.words) })
+                    similar: others.filter { mentions.matches($0.words) },
+                    versions: Set(scope.plan.versions), requests: Set(scope.plan.requests))
             }
         }
     }
@@ -216,7 +220,9 @@ private struct ForgetScope {
     }
 
     func matches(_ question: MemoryForgetQuestion, eraseDictation: Bool) -> Bool {
-        guard plan.answers == question.answers, Set(dictations) == Set(question.dictationIDs) else { return false }
+        guard Set(plan.versions) == question.versions, Set(plan.requests) == question.requests,
+            plan.answers == question.answers, Set(dictations) == Set(question.dictationIDs)
+        else { return false }
         guard eraseDictation else { return true }
         let shown = question.withDictations
         return answersWithDictations == shown.answers && learnedWords == shown.learnedWords
