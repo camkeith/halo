@@ -767,7 +767,9 @@ private struct MainWindowHost: View {
 
     private func protectedTrash(_ content: AnyView) -> AnyView {
         guard let graphTrashFence else { return content }
-        return AnyView(GraphProtectedPresentation(fence: graphTrashFence, content: { content }))
+        return AnyView(
+            GraphProtectedPresentation(fence: graphTrashFence, content: { content })
+                .background { ColumnGround() })
     }
 
     private func submitSearch() {

@@ -947,7 +947,7 @@ extension GraphFocus {
         switch self {
         case .note(let id): "note:\(id)"
         case .meeting(let id): "meeting:\(id)"
-        case .person(let id): id
+        case .person(let id), .company(let id): id
         }
     }
 
@@ -956,11 +956,12 @@ extension GraphFocus {
         case .note: .note
         case .meeting: .meeting
         case .person: .person
+        case .company: .organization
         }
     }
 }
 
-/// Note, Meeting and Person inspectors mount the same depth-one projection used by their full Graph route.
+/// Note, Meeting, Person and Company inspectors mount the same depth-one projection used by their full Graph route.
 @MainActor
 struct GraphLocalInspector: View {
     let library: LibraryWindowModel

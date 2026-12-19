@@ -51,7 +51,7 @@ struct GraphOwnerIdentityView: View {
     let store: LocalStore
     let library: LibraryWindowModel
     let settings: GraphWindowSettings
-    var graphInspector: ((GraphTimeFilter?) -> AnyView?)? = nil
+    var graphInspector: ((GraphOwnerIdentity.Kind, GraphTimeFilter?) -> AnyView?)? = nil
 
     @Environment(\.graphPresentationAccess) private var access
     private enum Record {
@@ -100,10 +100,10 @@ struct GraphOwnerIdentityView: View {
                                     guard access?.isCurrent != false else { return }
                                     workplacePerson = identity
                                 }
-                                if graphInspector?(nil) != nil {
-                                    Button("Graph") { showingGraph.toggle() }
-                                        .help("Show the person’s Graph inspector")
-                                }
+                            }
+                            if graphInspector?(identity.kind, nil) != nil {
+                                Button("Graph") { showingGraph.toggle() }
+                                    .help("Show what connects to this record")
                             }
                             Menu("More") {
                                 Button("Merge…") { present { merging = identity } }
@@ -137,7 +137,7 @@ struct GraphOwnerIdentityView: View {
                 }
                 .inspector(isPresented: $showingGraph) {
                     let time = settings.relationshipDates.flatMap { $0.identity == id ? $0.filter : nil }
-                    graphInspector?(time)
+                    graphInspector?(identity.kind, time)
                         .inspectorColumnWidth(
                             min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
                             max: HaloTokens.Layout.inspectorMax)

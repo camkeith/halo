@@ -88,8 +88,8 @@ enum LibraryOwnerViews {
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
                 return protected(graphStore, ref: ref, admission: graphAdmission) {
                     GraphOwnerIdentityView(id: id, store: graphStore, library: library, settings: graphSettings) {
-                        time in
-                        graphInspector(.person(id), time)
+                        kind, time in
+                        graphInspector(kind == .person ? .person(id) : .company(id), time)
                     }
                 }
             case .graphCitation(let evidenceID, let scope, let time):
@@ -146,7 +146,7 @@ enum LibraryOwnerViews {
         }
     }
 
-    private static func protected<Content: View>(
+    static func protected<Content: View>(
         _ store: LocalStore, ref: LibraryItemRef, admission: GraphCanvasAdmission?,
         @ViewBuilder content: @escaping () -> Content
     ) -> AnyView {
@@ -154,6 +154,8 @@ enum LibraryOwnerViews {
             GraphProtectedPresentation(fence: store.graphPresentationFence) {
                 AnyView(content().environment(\.graphAdmission, admission))
             }
+            // The host starts below the toolbar, so the ground under the toolbar and the sidebar is drawn here.
+            .background { ColumnGround() }
             .id(ref))
     }
 

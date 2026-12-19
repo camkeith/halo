@@ -102,6 +102,8 @@ Pre-merge reserve quiet M4 Max, run real shipping renderer/layout under `graph-l
 | V3 | Dates entered as whole days show no time, and an interval whose ends print the same shows one date. |
 | V4 | An empty Graph shows the names waiting to be added, not a blank canvas. |
 | V5 | People is ⌘7, Graph ⌘8 and Inbox ⌘9. ⌘1 to ⌘6 keep their sections. A later primary section moves the ones after it. |
+| V6 | Graph, People, Inbox and Trash sit in a native host that starts below the toolbar, so `ColumnGround` (Calendar's empty ground scroll view) is drawn behind the host and `MainWindowView` names the pushed pages. `MainWindowChromeTests` covers People and Inbox. Their own scroll views stop at the toolbar edge. |
+| V7 | A company page has the same Graph inspector as a person page (`GraphFocus.company`), and the Graph says Company, not Organization. |
 
 ## Integration
 

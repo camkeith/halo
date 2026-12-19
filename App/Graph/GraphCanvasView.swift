@@ -783,7 +783,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
         guard interactive else { return [] }
-        let kinds = Set(indices.map { renderer.scene.nodes[$0].kind.rawValue.capitalized })
+        let kinds = Set(indices.map { renderer.scene.nodes[$0].kind.title })
         return kinds.sorted().map { NSAccessibilityCustomRotor(label: $0, itemSearchDelegate: self) }
     }
 
@@ -1450,7 +1450,7 @@ struct GraphBrowser: View {
                             HStack {
                                 Text(node.title)
                                 Spacer()
-                                Text(node.kind.rawValue.capitalized)
+                                Text(node.kind.title)
                             }
                             .contentShape(Rectangle())
                         }
@@ -1594,7 +1594,7 @@ struct GraphBrowser: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                                     Text(node.title).haloTextStyle(HaloTokens.Typography.body)
-                                    Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
+                                    Text(node.kind.title).foregroundStyle(HaloTokens.Color.ink2.color)
                                 }
                                 Spacer()
                                 if neighbors?.contains(node.id) == true {
@@ -1604,6 +1604,7 @@ struct GraphBrowser: View {
                             }
                             .tag(node.id)
                         }
+                        .scrollContentBackground(.hidden)
                         .accessibilityLabel("Graph as list")
                         .onChange(of: findSelection?.action, initial: true) { _, _ in
                             guard let id = findSelection?.id, id == selectedID else { return }
@@ -1720,7 +1721,7 @@ nonisolated private final class GraphNodeElement: NSAccessibilityElement, NSAcce
     nonisolated override func accessibilityLabel() -> String? {
         MainActor.assumeIsolated { [canvas, index] in
             guard let node = canvas?.node(for: index) else { return nil }
-            return node.title + ", " + node.kind.rawValue.capitalized
+            return node.title + ", " + node.kind.title
         }
     }
 
@@ -1764,7 +1765,7 @@ extension GraphCanvasView: @preconcurrency NSAccessibilityCustomRotorItemSearchD
         -> NSAccessibilityCustomRotor.ItemResult?
     {
         let targets = (accessibilityChildren() as? [GraphNodeElement] ?? []).filter {
-            guard let node = node(for: $0.index), node.kind.rawValue.capitalized == rotor.label else { return false }
+            guard let node = node(for: $0.index), node.kind.title == rotor.label else { return false }
             return parameters.filterString.isEmpty
                 || node.title.localizedCaseInsensitiveContains(parameters.filterString)
         }
@@ -1773,4 +1774,9 @@ extension GraphCanvasView: @preconcurrency NSAccessibilityCustomRotorItemSearchD
         guard targets.indices.contains(next) else { return nil }
         return NSAccessibilityCustomRotor.ItemResult(targetElement: targets[next])
     }
+}
+
+extension GraphNodeSummary.Kind {
+    /// The word the rest of the app uses.
+    var title: String { self == .organization ? "Company" : rawValue.capitalized }
 }

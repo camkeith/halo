@@ -6,12 +6,13 @@ public enum GraphFocus: Hashable, Sendable {
     case note(String)
     case meeting(String)
     case person(String)
+    case company(String)
 
     public var origin: LibraryRoute {
         switch self {
         case .note(let id): .item(.note, id)
         case .meeting(let id): .item(.meeting, id)
-        case .person(let id): .graphIdentity(id)
+        case .person(let id), .company(let id): .graphIdentity(id)
         }
     }
 }
