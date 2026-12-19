@@ -20,6 +20,15 @@ import Testing
             parameters: #"{"type":"object","properties":{"item":{"type":"integer"}},"required":["item"]}"#),
     ]
 
+    /// Writes the calls of earlier replies as the installed templates do: ">" stands right after each name.
+    static let earlierCallTemplate = """
+        {%- for message in messages %}{{- message.content }}{%- for call in message.tool_calls or [] %}\
+        {{- '<tool_call>\\n<function=' + call.function.name + '>\\n' }}\
+        {%- for name, value in call.function.arguments|items %}\
+        {{- '<parameter=' + name + '>\\n' }}{{- value|string }}{{- '\\n</parameter>\\n' }}{%- endfor %}\
+        {{- '</function>\\n</tool_call>' }}{%- endfor %}{%- endfor %}
+        """
+
     static func call(_ name: String, _ arguments: [(String, String)]) -> String {
         let parameters = arguments.map { "<parameter=\($0.0)>\n\($0.1)\n</parameter>\n" }.joined()
         return "<tool_call>\n<function=\(name)>\n\(parameters)</function>\n</tool_call>"
@@ -138,14 +147,7 @@ import Testing
 
     /// The template writes the marks around a call that Halo read, in Qwen's form, so reading it again gives the same.
     @Test func theTemplateWritesAnEarlierCall() async throws {
-        let template = """
-            {%- for message in messages %}{{- message.content }}{%- for call in message.tool_calls or [] %}\
-            {{- '<tool_call>\\n<function=' + call.function.name + '>\\n' }}\
-            {%- for name, value in call.function.arguments|items %}\
-            {{- '<parameter=' + name + '>\\n' }}{{- value|string }}{{- '\\n</parameter>\\n' }}{%- endfor %}\
-            {{- '</function>\\n</tool_call>' }}{%- endfor %}{%- endfor %}
-            """
-        let folder = try QuickCheckTests.folder(template: template)
+        let folder = try QuickCheckTests.folder(template: Self.earlierCallTemplate)
         defer { try? FileManager.default.removeItem(at: folder) }
         let tokenizer = try await TokenizerBridge.load(from: folder)
         let calls = [
