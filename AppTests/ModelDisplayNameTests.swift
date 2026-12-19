@@ -41,7 +41,7 @@ import Testing
             settings: DictationSettings(defaults: defaults, globe: { .doNothing }), speech: nil, coordinator: nil,
             chip: "Apple M4 Max", memoryBytes: 64 * HardwareModelTiers.gibibyte, freeBytes: 500_000_000_000,
             choice: choice)
-        let listed = Set((state.speechRows + state.cleanupRows).map(\.id))
+        let listed = Set((state.speechRows + state.cleanupRows + state.searchRows).map(\.id))
         #expect(listed == Set(ModelRegistry.all.map(\.id)))
         for spec in ModelRegistry.meetings {
             #expect(!listed.contains(spec.id))

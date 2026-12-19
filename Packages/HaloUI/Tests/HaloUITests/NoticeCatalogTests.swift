@@ -27,7 +27,9 @@ enum NoticeFixtures {
             NoticeCatalog.m4(modelID: "parakeet-ultra", modelName: model, neededGB: 1.2, freeGB: 0.4),
             NoticeCatalog.m5(modelID: "parakeet-ultra", modelName: model),
             NoticeCatalog.m2(modelID: "parakeet-ultra", modelName: model), NoticeCatalog.m6(count: 2),
-            NoticeCatalog.library(.dictationCleanupIncomplete), NoticeCatalog.c2(),
+            NoticeCatalog.library(.dictationCleanupIncomplete), NoticeCatalog.library(.forgetRefused),
+            NoticeCatalog.library(.forgetIncomplete), NoticeCatalog.library(.erasureIncomplete(.trash)),
+            NoticeCatalog.c2(),
             NoticeCatalog.personal(id: UUID(), confirmation: true, actionable: true),
         ]
     }
@@ -38,6 +40,12 @@ enum NoticeFixtures {
 
     @Test func everyRowHasAFactory() {
         #expect(Set(all.map(\.row)) == Set(HaloNotice.Row.allCases))
+    }
+
+    @Test func anUnfinishedErasureSaysWhatIsLeftInTheToast() {
+        #expect(
+            NoticeCatalog.library(.erasureIncomplete(.trash)).accessibilityDetail
+                == "Some items may already be erased. Anything left is still in Trash. Halo will finish cleaning up.")
     }
 
     @Test func everySymbolExistsOnThisMac() {

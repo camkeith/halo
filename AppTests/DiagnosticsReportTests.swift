@@ -90,6 +90,7 @@ import Testing
         #expect(row(inputs)?.status == .problem)
         #expect(row(inputs)?.words == "Couldn't start")
         #expect(row(inputs)?.consequence == "Dictation uses rules.")
+        #expect(row(inputs)?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
         inputs.speech?.cleanup = .loading
         #expect(row(inputs)?.status == .pending)
         #expect(row(inputs)?.words == "Starting")
@@ -107,6 +108,7 @@ import Testing
         let typing = rows.first { $0.id == "typing" }
         #expect(typing?.words == "Clipboard only · Accessibility")
         #expect(typing?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .open(.typing))
+        #expect(typing?.fix?.title == "Open Accessibility Settings")
         let failed = rows.first { $0.id == "model.s1-mini-q4km" }
         #expect(failed?.consequence == "Couldn't save the model.")
         #expect(failed?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .install(ModelRegistry.s1MiniQ4KM.id))
@@ -117,6 +119,15 @@ import Testing
         inputs.stale = [.typing]
         let typing = DiagnosticsInputs.makeState(inputs).sections.flatMap(\.rows).first { $0.id == "typing" }
         #expect(typing?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
+    }
+
+    /// A speech model that could not start, with or without a fallback, always has a way out.
+    @Test func speechThatCouldNotStartOffersQuitAndReopen() {
+        var inputs = Self.inputs
+        inputs.speech?.engines[.ultra] = .failed(description: "load")
+        #expect(Self.row("speech", inputs)?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
+        inputs.speech?.engines[.ultra] = .loading
+        #expect(Self.row("speech", inputs)?.fix == nil)
     }
 
     static func row(_ id: String, _ inputs: DiagnosticsInputs) -> DiagnosticsViewState.Row? {
@@ -230,7 +241,7 @@ import Testing
         var inputs = Self.inputs
         inputs.copied = true
         #expect(DiagnosticsInputs.makeState(inputs).copyReportTitle == "Copied")
-        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + waitLimit(.seconds(3))
         while diagnostics.reportCopied && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }

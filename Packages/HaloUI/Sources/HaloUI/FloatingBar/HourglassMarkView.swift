@@ -89,6 +89,13 @@ final class HourglassMarkView: NSView {
     private let streakHost = CALayer()
     private let streakMask = CAShapeLayer()
     private(set) var streaks: [CAShapeLayer] = []
+    /// The hover trace: the centerline in ink, clipped by the ribbon. Empty except while it draws.
+    let trace = CAShapeLayer()
+    private let traceMask = CAShapeLayer()
+    /// The last trace asked for, so a SwiftUI update never replays one.
+    var traceCount = 0 {
+        didSet { if traceCount > oldValue { playTrace() } }
+    }
     nonisolated(unsafe) private var link: CADisplayLink?
     #if DEBUG
         var hasRunningDisplayLink: Bool { link?.isPaused == false }
@@ -180,6 +187,7 @@ final class HourglassMarkView: NSView {
             }
             return
         }
+        trace.removeAnimation(forKey: "trace")
         switch model.kind {
         case .listening:
             if let warmingSince {
@@ -339,8 +347,10 @@ final class HourglassMarkView: NSView {
     // MARK: Layers
 
     private var allLayers: [CALayer] {
-        [host, turn, ghost, ghostMask, ink, goldWindow, levelMask, goldTurn, gold, goldMask, streakHost, streakMask]
-            + streaks
+        [
+            host, turn, ghost, ghostMask, ink, goldWindow, levelMask, goldTurn, gold, goldMask, streakHost, streakMask,
+            trace, traceMask,
+        ] + streaks
     }
 
     private func build() {
@@ -377,6 +387,14 @@ final class HourglassMarkView: NSView {
         streakHost.mask = streakMask
         streakHost.isHidden = true
         turn.addSublayer(streakHost)
+        traceMask.fillColor = NSColor.black.cgColor
+        trace.mask = traceMask
+        trace.fillColor = nil
+        trace.lineCap = .round
+        trace.lineJoin = .round
+        trace.shadowOpacity = 0
+        trace.opacity = 0
+        host.addSublayer(trace)
         syncStreakLayers(3)
         applyGeometry()
         applyColors(gold: true)
@@ -395,12 +413,13 @@ final class HourglassMarkView: NSView {
         let line = HourglassPath.centerline().copy(using: &scale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for shape in [ghostMask, ink, goldMask, streakMask] {
+        for shape in [ghostMask, ink, goldMask, streakMask, traceMask] {
             shape.path = ribbon
         }
-        for shape in streaks {
+        for shape in streaks + [trace] {
             shape.path = line
         }
+        trace.lineWidth = FloatingBarMotion.streakWidths.0 * scaleFactor
         CATransaction.commit()
     }
 
@@ -417,6 +436,7 @@ final class HourglassMarkView: NSView {
         place(host, in: box)
         for sub in [
             turn, ghost, ghostMask, ink, goldWindow, levelMask, goldTurn, gold, goldMask, streakHost, streakMask,
+            trace, traceMask,
         ] + streaks {
             place(sub, in: local)
         }
@@ -561,6 +581,30 @@ final class HourglassMarkView: NSView {
         return anim
     }
 
+    /// Draws the ribbon on along its path in ink, then fades back to the state underneath. One pass, no loop.
+    private func playTrace() {
+        guard kind?.tracesOnHover == true, !reduced else { return }
+        let draw = CABasicAnimation(keyPath: "strokeEnd")
+        draw.fromValue = 0
+        draw.toValue = 1
+        draw.duration = FloatingBarMotion.hoverTrace
+        draw.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        draw.fillMode = .forwards
+        let total = FloatingBarMotion.hoverTrace + HaloTokens.Motion.hoverOut
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [1, 1, 0]
+        fade.keyTimes = [0, NSNumber(value: FloatingBarMotion.hoverTrace / total), 1]
+        fade.duration = total
+        let pass = CAAnimationGroup()
+        pass.animations = [draw, fade]
+        pass.duration = total
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trace.strokeColor = resolve(HaloTokens.Color.ink)
+        CATransaction.commit()
+        trace.add(pass, forKey: "trace")
+    }
+
     private func resetTurn() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -688,6 +732,9 @@ final class HourglassMarkView: NSView {
         guard link == nil, !holdingFill else { return }
         // The view's display link does not fire while the view is hidden or off any display.
         let link = displayLink(target: self, selector: #selector(tick(_:)))
+        // Each recording starts a link, so this reads the mode as it is now.
+        link.preferredFrameRateRange = FloatingBarMotion.meterRate(
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         link.add(to: .main, forMode: .common)
         self.link = link
         meterActivity?.onWake = { [weak self] in

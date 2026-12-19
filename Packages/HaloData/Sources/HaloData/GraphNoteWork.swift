@@ -40,6 +40,22 @@ public protocol GraphNoteMentionIndexing: Sendable {
     /// Returns nonoverlapping matches in UTF-16 source order.
     func matches(in snapshot: GraphNoteMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
         -> [GraphNoteMentionMatch]
+    /// Names the note's own words hold, known or not, for suggestions the owner reviews.
+    func detectedNames(in snapshot: GraphNoteMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphDetectedName]
+}
+
+extension GraphNoteMentionIndexing {
+    public func detectedNames(in snapshot: GraphNoteMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphDetectedName]
+    { [] }
+}
+
+/// Reading a long text for names takes seconds. It runs here, off the store, so a dictation can save meanwhile.
+/// What it finds is checked against the live text again before anything is written.
+@concurrent func readingNames<T: Sendable>(_ body: @Sendable () throws -> T) async throws -> T {
+    try Task.checkCancellation()
+    return try body()
 }
 
 extension LocalStore {
@@ -47,9 +63,13 @@ extension LocalStore {
         indexer: any GraphNoteMentionIndexing, mayProceed: @escaping @Sendable () -> Bool
     ) async throws -> RetrievalBackfillStep {
         do {
-            if try await seedGraphNoteWork(mayProceed: mayProceed) { return .projected }
             let session = vaultExportSession
-            guard let work = try await read({ db in try GraphNoteWork.next(db) }) else { return .idle }
+            var work = try await read { db in try GraphNoteWork.next(db, waiting: true) }
+            if work == nil {
+                if try await seedGraphNoteWork(mayProceed: mayProceed) { return .projected }
+                work = try await read { db in try GraphNoteWork.next(db) }
+            }
+            guard let work else { return .idle }
             guard session == vaultExportSession else { return .stale }
             let onlyCurrent = try await graphNoteSnapshot(id: work.id, includeTies: true, mayProceed: mayProceed)
             guard session == vaultExportSession else { return .stale }
@@ -58,11 +78,23 @@ extension LocalStore {
                 return .projected
             }
             guard snapshot.versionID == work.version else { return .stale }
-            let matches = try indexer.matches(in: snapshot, mayProceed: mayProceed)
-                .filter { $0.range.lowerBound >= work.offset }
+            let matches = try await readingNames {
+                try indexer.matches(in: snapshot, mayProceed: mayProceed).filter { $0.range.lowerBound >= work.offset }
+            }
             let page = Array(matches.prefix(64))
             try await publishGraphNoteMentions(snapshot, matches: page, mayProceed: mayProceed)
             let next = matches.count > page.count ? page.last?.range.upperBound : nil
+            let source = NoteGraph.noteKey(work.id)
+            if next == nil, try await needsGraphNameScan(source: source, revision: work.version) {
+                let names = try await readingNames {
+                    GraphSuggestionJournal.group(
+                        try indexer.detectedNames(in: snapshot, mayProceed: mayProceed), in: snapshot.body)
+                }
+                try await publishGraphNames(
+                    names, in: .note(id: work.id, version: work.version, range: 0..<0), text: snapshot.body,
+                    mayProceed: mayProceed)
+                try await finishGraphNameScan(source: source, revision: work.version, mayProceed: mayProceed)
+            }
             try await finishGraphNoteWork(work, session: session, through: next, mayProceed: mayProceed)
             return .projected
         } catch StoreError.conflict {
@@ -102,11 +134,13 @@ private struct GraphNoteWork: Sendable {
     let generation: Int
     let offset: Int
 
-    static func next(_ db: Database) throws -> GraphNoteWork? {
+    static func next(_ db: Database, waiting: Bool = false) throws -> GraphNoteWork? {
         try Row.fetchOne(
             db,
-            sql:
-                "SELECT source_id,revision,generation,cursor FROM graph_work WHERE kind='note' ORDER BY source_id LIMIT 1"
+            sql: """
+                SELECT source_id,revision,generation,cursor FROM graph_work
+                WHERE kind='note' AND priority>=? ORDER BY priority DESC,source_id LIMIT 1
+                """, arguments: [waiting ? 1 : 0]
         ).map {
             GraphNoteWork(
                 id: $0["source_id"], version: $0["revision"], generation: $0["generation"], offset: $0["cursor"])

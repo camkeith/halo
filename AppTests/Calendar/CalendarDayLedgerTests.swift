@@ -284,7 +284,7 @@ import Testing
 
         func hold() {
             entered.withLock { $0 = true }
-            _ = release.wait(timeout: .now() + 10)
+            _ = release.wait(timeout: .now() + waitLimit(.seconds(10)) / .seconds(1))
         }
     }
 }

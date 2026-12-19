@@ -230,11 +230,13 @@ extension LocalStore {
                 try AskStore.requireMeetingInputs(id, db)
                 try db.execute(
                     sql: """
-                        UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?
+                        UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?,
+                          evidence_dates = ?
                         WHERE id = ?
                         """,
                     arguments: [
-                        evidence.kinds.joined(separator: ","), evidence.passages, evidence.items, id,
+                        evidence.kinds.joined(separator: ","), evidence.passages, evidence.items,
+                        evidence.dates?.stored, id,
                     ])
             }
         }
@@ -342,12 +344,13 @@ extension LocalStore {
                         UPDATE ask_reply
                         SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?,
                             evidence_kinds = COALESCE(?, evidence_kinds), evidence_passages = COALESCE(?, evidence_passages),
-                            evidence_items = COALESCE(?, evidence_items)
+                            evidence_items = COALESCE(?, evidence_items), evidence_dates = COALESCE(?, evidence_dates)
                         WHERE id = ? AND state IN ('waiting', 'writing')
                         """,
                     arguments: [
                         text, state.rawValue, stamp, modelID, durationMs, storedFailure,
-                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items, id,
+                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items,
+                        evidence?.dates?.stored, id,
                     ]
                 )
                 guard db.changesCount == 1 else { throw StoreError.invalidChat }
@@ -408,14 +411,32 @@ extension LocalStore {
                     let meeting = try Row.fetchOne(
                         db,
                         sql: """
-                            SELECT title, in_person, speaker_others, redaction_generation
+                            SELECT title, in_person, speaker_others, redaction_generation,
+                              in_person = 1 OR calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL
+                                AS outside
                             FROM meeting WHERE id = ? AND trashed_at IS NULL
                             """, arguments: [id])
                 else { return nil }
+                let segments = try Self.storedMeetingSegments(db, id: id)
+                let mixed = meeting["outside"] || segments.contains { $0.taint != .firstParty }
                 return AskMeetingTranscript(
                     title: meeting["title"], inPerson: meeting["in_person"], speakerOthers: meeting["speaker_others"],
                     redactionGeneration: meeting["redaction_generation"],
-                    segments: try Self.storedMeetingSegments(db, id: id))
+                    segments: segments, taint: mixed ? .mixed : .firstParty)
+            }
+        }
+    }
+
+    public func askNoteText(id: String) async throws -> AskNoteText? {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let note = try Row.fetchOne(
+                        db, sql: "SELECT body, current_version_id FROM note WHERE id = ?", arguments: [id])
+                else { return nil }
+                return AskNoteText(
+                    body: note["body"], runs: try? TaintRuns.load(db, versionID: note["current_version_id"]),
+                    titleTaint: try TaintRuns.title(db, noteID: id))
             }
         }
     }
@@ -880,7 +901,7 @@ extension LocalStore {
         rows: @escaping @Sendable (Database) throws -> Int
     ) async throws {
         let (pending, lease) = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
-        defer { try? lease?.close() }
+        defer { lease.map(AskAttachmentCleanup.release) }
         let created = StoreTime.string(from: version.sentAt)
         let replyID = startsReply ? Self.newID() : nil
         let commitAttempted = Mutex(false)
@@ -962,7 +983,7 @@ extension LocalStore {
             }
         } catch {
             try? removePurgedAskAttachments(pending.map(\.relativePath), parent: lease)
-            try? lease.close()
+            AskAttachmentCleanup.release(lease)
             throw error
         }
         return (pending, lease)
@@ -999,7 +1020,7 @@ extension LocalStore {
     func sweepAttachments() async throws {
         askDeleteCleanupPending = true
         guard let lease = try attachmentSweepLease() else { return }
-        defer { try? lease.close() }
+        defer { AskAttachmentCleanup.release(lease) }
         let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
         let candidates =
             try AskAttachmentCleanup.withDirectory(parent: lease) { directory in
@@ -1248,11 +1269,11 @@ enum AskStore {
             sql: """
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, failure, meeting_inputs_erased)
+                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased)
                 SELECT ?, ?, text,
                   CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
                   started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
-                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items,
+                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items, evidence_dates,
                   CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END,
                   meeting_inputs_erased
                 FROM ask_reply WHERE id = ?
@@ -1454,7 +1475,7 @@ enum AskStore {
             db,
             sql: """
                 SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
-                  evidence_items
+                  evidence_items, evidence_dates
                 FROM ask_reply
                 JOIN ask_version ON ask_version.id = ask_reply.version_id
                 JOIN ask_turn ON ask_turn.id = ask_version.turn_id
@@ -1469,7 +1490,8 @@ enum AskStore {
             let items: Int? = row["evidence_items"]
             let evidence = kinds.map { text in
                 AskEvidenceRecord(
-                    kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0)
+                    kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0,
+                    dates: (row["evidence_dates"] as String?).flatMap(AskSearchedDates.init(stored:)))
             }
             let storedFailure: String? = row["failure"]
             let memoryRefusal = AskMemoryRefusal(storedFailure: storedFailure)

@@ -634,9 +634,9 @@ import Testing
         let meetingIDs = Set(ModelRegistry.meetings.map(\.id))
         #expect(meetingIDs == ["silero-vad-coreml", "localvqe-coreml"])
         let ledger = harness.model.state.ledger.map(\.id)
-        // First run also leaves out the word boosting model (add-personalization D6).
-        let boosting = ModelRegistry.parakeetCtc110m.id
-        #expect(ledger == ModelRegistry.all.map(\.id).filter { $0 != boosting })
+        // First run also leaves out the models only Settings offers (add-personalization D6, add-context-retrieval D8).
+        let settingsOnly = [ModelRegistry.parakeetCtc110m.id, ModelRegistry.qwen3Embedding.id]
+        #expect(ledger == ModelRegistry.all.map(\.id).filter { !settingsOnly.contains($0) })
         #expect(meetingIDs.isDisjoint(with: ledger))
         let choice = DownloadChoice(progress: harness.progress, memoryBytes: 64 * HardwareModelTiers.gibibyte)
         #expect(meetingIDs.isDisjoint(with: choice.recommended))
@@ -697,7 +697,7 @@ import Testing
         defer { harness.cleanUp() }
         let boosting = ModelRegistry.parakeetCtc110m.id
         #expect(!harness.model.state.ledger.contains { $0.id == boosting })
-        #expect(harness.model.state.ledger.map(\.id) == ModelRegistry.all.map(\.id).filter { $0 != boosting })
+        #expect(harness.model.state.ledger.map(\.id) == DownloadChoice.firstRunModels.map(\.id))
         #expect(!DownloadChoice.firstRunModels.contains { $0.id == boosting })
         let choice = DownloadChoice(progress: harness.progress, memoryBytes: 64 * HardwareModelTiers.gibibyte)
         #expect(!choice.recommended.contains(boosting))

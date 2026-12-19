@@ -1,0 +1,199 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloNotes
+import HaloUI
+import UniformTypeIdentifiers
+
+/// What the note's plus button offers, read from the library (add-small-requests D3): related items and recent ones
+/// before anything is typed, then full-text results. Nothing typed or shown here is logged.
+@MainActor struct NoteInsertSource {
+    static let related = "Related to This Note"
+    static let recent = "Recent"
+    static let results = "Results"
+    private static let recentLimit = 20
+    private static let relatedLimit = 5
+
+    let store: LocalStore
+    /// The note being edited: never offered, and its title finds the related items.
+    let noteID: String
+    let title: String
+    let calendar: Calendar
+    let now: Date
+
+    func sections(query: String, kinds: Set<InsertItem.Kind>) async -> [InsertSection] {
+        do {
+            guard query.isEmpty else {
+                return [InsertSection(title: Self.results, items: try await search(query, kinds: kinds).map(item))]
+            }
+            let related = try await relatedHits(kinds: kinds)
+            let shown = Set(related.map(\.id))
+            let recent = try await recentItems(kinds: kinds).filter { !shown.contains($0.itemID) }
+            return [
+                InsertSection(title: Self.related, items: related.map(item)),
+                InsertSection(title: Self.recent, items: Array(recent.prefix(Self.recentLimit))),
+            ]
+        } catch {
+            HaloLog.notes.notice("notes insert list failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return []
+        }
+    }
+
+    private func search(_ text: String, kinds: Set<InsertItem.Kind>, limit: Int = 30) async throws -> [SearchHit] {
+        let scopes = Set(kinds.map(Self.scope))
+        let query = SearchQuery.parse(text, visibleKinds: scopes)
+        let found = try await store.searchLibrary(query, kinds: scopes, calendar: calendar, limit: limit)
+        return found.groups.flatMap(\.hits).filter { $0.id != noteID }
+    }
+
+    /// The items that share the most words with this note's title, newest first among equals.
+    private func relatedHits(kinds: Set<InsertItem.Kind>) async throws -> [SearchHit] {
+        var counts: [String: (hit: SearchHit, words: Int)] = [:]
+        for word in Self.searchWords(title) {
+            for hit in try await search(word, kinds: kinds, limit: 10) {
+                counts["\(hit.kind):\(hit.id)", default: (hit, 0)].words += 1
+            }
+        }
+        return counts.values.sorted { ($0.words, $0.hit.createdAt) > ($1.words, $1.hit.createdAt) }
+            .prefix(Self.relatedLimit).map(\.hit)
+    }
+
+    /// Up to four words of a title worth looking up. A new note's "Untitled" has none.
+    static func searchWords(_ title: String) -> [String] {
+        var seen: Set<String> = []
+        return title.lowercased().split { !$0.isLetter }.map(String.init)
+            .filter { $0.count >= 4 && $0 != "untitled" && seen.insert($0).inserted }
+            .prefix(4).map { $0 }
+    }
+
+    private func recentItems(kinds: Set<InsertItem.Kind>) async throws -> [InsertItem] {
+        var items: [(InsertItem, Date)] = []
+        if kinds.contains(.note) {
+            items += try await store.libraryRows(.note).prefix(Self.recentLimit + 1).filter { $0.id != noteID }
+                .map { (item(.note, id: $0.id, title: $0.title, at: $0.createdAt), $0.createdAt) }
+        }
+        if kinds.contains(.meeting) {
+            items += try await store.libraryRows(.meeting).prefix(Self.recentLimit)
+                .map { (item(.meeting, id: $0.id, title: $0.title, at: $0.createdAt), $0.createdAt) }
+        }
+        if kinds.contains(.dictation) {
+            items += try await store.dictationSummaries(before: nil, limit: Self.recentLimit)
+                .filter { $0.hasCopyText }
+                .map { (item(.dictation, id: $0.id, title: $0.preview, at: $0.createdAt), $0.createdAt) }
+        }
+        return items.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    private func item(_ hit: SearchHit) -> InsertItem {
+        item(Self.kind(hit.kind), id: hit.id, title: hit.title, at: hit.createdAt)
+    }
+
+    private func item(_ kind: InsertItem.Kind, id: String, title: String, at date: Date) -> InsertItem {
+        InsertItem(
+            kind: kind, itemID: id, title: title,
+            detail: LibraryFormat.rowDate(date, calendar: calendar, now: now) + " \u{00B7} "
+                + LibraryFormat.time(date, calendar: calendar))
+    }
+
+    private static func scope(_ kind: InsertItem.Kind) -> SearchScope {
+        switch kind {
+        case .note: .note
+        case .meeting: .meeting
+        case .dictation: .dictation
+        }
+    }
+
+    private static func kind(_ scope: SearchScope) -> InsertItem.Kind {
+        switch scope {
+        case .meeting: .meeting
+        case .dictation: .dictation
+        case .note, .chat: .note
+        }
+    }
+}
+
+extension NoteEditorHost {
+    /// Toolbar plus and Edit › Insert…: the popover, over the source view's caret.
+    var canInsert: Bool { isLoaded && canEdit && diff == nil && asOf == nil }
+
+    func showInsert() {
+        guard canInsert else { return }
+        showSource()
+        insertPicker = InsertPickerModel { [weak self] query, kinds in
+            guard let self else { return [] }
+            return await NoteInsertSource(
+                store: store, noteID: noteID, title: storedTitle, calendar: clock.calendar, now: clock.now
+            ).sections(query: query, kinds: kinds)
+        }
+    }
+
+    /// Inserts the chosen row at the caret as one Undo. A meeting's title can come from an invitation, so it keeps the
+    /// mark for text from outside Halo. A note's title keeps the note's own label, read now; one that cannot be read
+    /// counts as from outside. Dictated words are the owner's, cleaned up or not, as in a paste of them (D8).
+    func insert(_ item: InsertItem) async {
+        insertPicker = nil
+        let view = editor.sourceView
+        switch item.kind {
+        case .note:
+            let url = LocalStore.noteLink(item.itemID)
+            let target = try? await store.noteLinkTarget(id: item.itemID)
+            let title = target?.title ?? item.title
+            placeLink(
+                target?.holdsTitle == true
+                    ? InsertItem.noteLink(title: title, url: url) : InsertItem.link(title: title, url: url),
+                in: view, label: target?.label == .firstParty ? .firstParty : .thirdParty)
+        case .meeting:
+            placeLink(
+                InsertItem.link(title: item.title, url: LocalStore.meetingLink(item.itemID)), in: view,
+                label: .thirdParty)
+        case .dictation:
+            do {
+                guard let words = try await store.dictationTexts(ids: [item.itemID])[item.itemID] else { return }
+                place(words, in: view, label: .firstParty)
+            } catch {
+                HaloLog.notes.notice("notes insert failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Inserts a link so that it reads as one where it lands. A `!` or `\` before the caret, or a `(` after it, would
+    /// make it an embed, plain text or part of another link, so a space goes between them. Where nothing is a link, as
+    /// in code, it goes in as it is.
+    private func placeLink(_ link: String, in view: HaloTextView, label: EditorTaint) {
+        let selection = view.selectedRange()
+        let length = link.utf16.count
+        for (before, after) in [("", ""), (" ", ""), ("", " "), (" ", " ")] {
+            let text = before + link + after
+            let landed = (view.string as NSString).replacingCharacters(in: selection, with: text)
+            let range = NSRange(location: selection.location + before.utf16.count, length: length)
+            if HaloMarkdown.parse(landed).links.contains(where: { $0.kind == .link && $0.range == range }) {
+                return place(text, linkAt: before.utf16.count, length: length, in: view, label: label)
+            }
+        }
+        place(link, in: view, label: label)
+    }
+
+    private func place(
+        _ text: String, linkAt start: Int = 0, length: Int? = nil, in view: HaloTextView, label: EditorTaint
+    ) {
+        view.window?.makeFirstResponder(view)
+        view.insert(
+            text, runs: [EditorTaintRun(start: start, end: start + (length ?? text.utf16.count), label: label)],
+            actionName: InsertPicker.title)
+    }
+
+    /// Choose Image or PDF…: the same encrypted attachment a paste makes.
+    func chooseAttachment() {
+        insertPicker = nil
+        guard let window = editor.window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = LocalStore.attachmentContentTypes.compactMap { UTType(mimeType: $0) }
+        panel.message = "Halo keeps an encrypted copy in this note. The file you choose stays where it is."
+        panel.prompt = InsertPicker.title
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            window.makeFirstResponder(editor.sourceView)
+            context.paste.attachments.add(url, into: editor.sourceView)
+        }
+    }
+}

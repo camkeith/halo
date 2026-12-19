@@ -4,6 +4,14 @@ import Testing
 @testable import HaloData
 
 @Suite struct SearchQueryTests {
+    @Test func onlyPlainWordsAreSearchedByMeaning() {
+        func words(_ text: String) -> String? { SearchQuery.parse(text, visibleKinds: [.note, .dictation]).plainWords }
+        #expect(words(" roof repair cost ") == "roof repair cost")
+        for text in ["", "\"roof repair\"", "roof -tiles", "roof OR gutter", "file:roof", "roof type:note"] {
+            #expect(words(text) == nil)
+        }
+    }
+
     let all: Set<SearchScope> = [.note, .meeting, .dictation]
     let shipping: Set<SearchScope> = [.dictation]
 
@@ -148,13 +156,17 @@ import Testing
 
     @Test func tagAndFileWithOnlyDictations() {
         let tag = SearchQuery.parse("budget tag:work", visibleKinds: shipping)
-        #expect(tag.problems == ["Ignored tag: and path:, which only apply to notes."])
+        #expect(tag.problems == ["Ignored tag:, which only applies to notes."])
         #expect(tag.filters.isEmpty)
         #expect(tag.plan(for: .dictation)?.match == "\"budget\"")
 
         let path = SearchQuery.parse("path:Work", visibleKinds: shipping)
-        #expect(path.problems == [SearchQuery.notesProblem])
+        #expect(path.problems == ["Ignored path:, which only applies to notes."])
         #expect(path.isEmpty)
+
+        // Each operator once, in the order typed, in one sentence.
+        let both = SearchQuery.parse("path:Work tag:a tag:b", visibleKinds: shipping)
+        #expect(both.problems == ["Ignored path: and tag:, which only apply to notes."])
 
         let file = SearchQuery.parse("file:x", visibleKinds: shipping)
         #expect(file.problems == ["Dictations have no title. Try content:."])

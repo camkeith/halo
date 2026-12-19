@@ -63,9 +63,9 @@ if (!release.href) throw new Error(`site.ts: the ${channel} channel has no addre
 // Scripts/site-check.py fails if a label is missing or left behind. The sorted list of what works today,
 // what is built but switched off and what is planned is in redesign-website design.md D20.
 export const next = {
-  people: true, // People and companies: built, switched off in standard builds
-  graph: true, // Graph: built, switched off in standard builds
-  meaning: true, // search by meaning: planned
+  people: false, // People and companies: ships in 0.0.2
+  graph: false, // Graph: ships in 0.0.2
+  meaning: false, // Search by meaning: ships in 0.0.2
   summaries: true, // meeting summaries and action items: planned
   speakers: true, // telling speakers apart on a call: planned
   tools: true, // an agent that edits and uses tools, with Undo: planned

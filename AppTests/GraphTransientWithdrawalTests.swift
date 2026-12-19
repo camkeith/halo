@@ -63,7 +63,10 @@ import Testing
             let confirm = try #require(button(action.title, in: [childID, identifier]))
             let after = calendar.startOfDay(for: Date())
             try #require(AXUIElementPerformAction(confirm, kAXPressAction as CFString) == .success)
-            let completionLabel = action == .end ? "Ended" : "No matching relationships."
+            let completionLabel =
+                action == .end
+                ? "Ended"
+                : "Nothing links here yet. Notes and finished meetings that use this name appear with their dates."
             try await waitUntil {
                 owner.attachedSheet == nil
                     && AXFrames.read(windowIdentifier: identifier).contains {
@@ -203,7 +206,7 @@ import Testing
             }
 
             let addingAlias = panel == .alias || panel == .aliasUndo
-            try await press(addingAlias ? "Add Alias…" : (panel == .rename ? "Rename…" : "Graph dates"))
+            try await press(addingAlias ? "Add Name…" : (panel == .rename ? "Rename…" : "Graph dates"))
             func transient() -> NSWindow? {
                 NSApp.windows.first { window in
                     guard window !== owner, window.isVisible, let view = window.contentView else { return false }
@@ -250,21 +253,21 @@ import Testing
                     try await press(label)
                     try await waitUntil { undo.undoActionName == actionName }
                 }
-                try await pressInUndoGroup("Save", actionName: "Add Alias")
+                try await pressInUndoGroup("Save", actionName: "Add Name")
                 try await waitUntil { !child.isVisible }
                 try #require(try await aliases() == ["Morgan"], "Saving through the sheet must commit the alias")
-                try await pressInUndoGroup("Remove alias Morgan", actionName: "Remove Alias")
+                try await pressInUndoGroup("Remove the name Morgan", actionName: "Remove Name")
                 try #require(try await aliases().isEmpty, "The Remove action must erase the current alias")
                 undo.undo()
                 try await waitUntil { (try? await aliases()) == ["Morgan"] }
-                _ = try await node("Remove alias Morgan")
-                try await waitUntil { undo.undoActionName == "Add Alias" }
+                _ = try await node("Remove the name Morgan")
+                try await waitUntil { undo.undoActionName == "Add Name" }
                 undo.undo()
                 try await waitUntil {
                     let nodes = AXFrames.read(windowIdentifier: identifier)
-                    return nodes.contains { $0.label == "Add Alias…" }
-                        && !nodes.contains { $0.label == "Remove alias Morgan" }
-                        && undo.redoActionName == "Add Alias"
+                    return nodes.contains { $0.label == "Add Name…" }
+                        && !nodes.contains { $0.label == "Remove the name Morgan" }
+                        && undo.redoActionName == "Add Name"
                 }
                 #expect(try await aliases().isEmpty)
                 return

@@ -27,7 +27,7 @@ enum TaintRuns {
         guard let versionID else { return [] }
         guard
             let json = try String.fetchOne(
-                db, sql: "SELECT taint_runs FROM note_version WHERE id = ?", arguments: [versionID])
+                db.cachedStatement(sql: "SELECT taint_runs FROM note_version WHERE id = ?"), arguments: [versionID])
         else { throw StoreError.invalidJournal }
         return try decode(json)
     }
@@ -112,6 +112,15 @@ enum TaintRuns {
 
     static func checkStored(_ json: String, utf16Count: Int) throws {
         _ = try labelValues(count: utf16Count, runs: try decode(json))
+    }
+
+    /// A title has no label of its own. An imported note's title came with its text.
+    static func title(_ db: Database, noteID: String) throws -> TaintLabel {
+        let provenance = try Data.fetchAll(
+            db, sql: "SELECT provenance FROM source_version WHERE note_id = ?", arguments: [noteID])
+        return provenance.reduce(.firstParty) { result, stored in
+            maximum(result, TaintLabel(rawValue: String(decoding: stored, as: UTF8.self)) ?? .thirdParty)
+        }
     }
 
     static func maximum(_ left: TaintLabel, _ right: TaintLabel) -> TaintLabel {

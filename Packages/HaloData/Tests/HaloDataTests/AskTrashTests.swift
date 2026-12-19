@@ -321,6 +321,66 @@ import Testing
         await store.close()
     }
 
+    /// Retention purges a chat after 30 days in Trash and then cannot truncate the WAL. The next sweep of the same
+    /// run of Halo finishes the job; it does not wait for the next launch.
+    @Test func theNextRetentionRemovesFilesOfAPurgeWhoseCheckpointFailed() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let peer = fixture.store()
+        try await peer.open()
+        let chat = try await askChat(store, text: "Erase me", drafts: [(askDraft("erased"), "Erase.txt")])
+        try await store.trashConversation(id: chat.id, at: askEpoch)
+        let (snapshot, ready) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let reading = Task {
+            defer { ready.finish() }
+            try await peer.withDatabase { db in
+                _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ask_conversation")
+                ready.finish()
+                guard release.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+            }
+        }
+        defer { release.signal() }
+        for await _ in snapshot {}
+        let due = askEpoch.addingTimeInterval(31 * 86_400)
+        await #expect(throws: StoreError.checkpointIncomplete) { try await store.runRetention(at: due) }
+        // The chat and the file's key are deleted. Only the encrypted file waits.
+        #expect(try await askCount(store, "ask_conversation") == 0)
+        #expect(try await askCount(store, "ask_blob") == 0)
+        #expect(attachmentFiles(fixture).count == 1)
+        release.signal()
+        try await reading.value
+        try await store.runRetention(at: due)
+        #expect(attachmentFiles(fixture).isEmpty)
+        #expect(!(await store.askDeleteCleanupPending))
+        await peer.close()
+        await store.close()
+    }
+
+    /// Empty Trash fails on a later step. The chats it erased leave no file that only the next launch would remove.
+    @Test func emptyTrashThatFailsOnWordsLeavesNoForgottenFile() async throws {
+        try await withAskStore { store, fixture in
+            let chat = try await askChat(store, text: "Erase me", drafts: [(askDraft("erased"), "Erase.txt")])
+            try await store.trashConversation(id: chat.id, at: askEpoch)
+            _ = try await store.addWord(term: "Siobhan")
+            _ = try await store.deleteAllWords()
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER keep_words BEFORE DELETE ON dictionary_entry BEGIN
+                          SELECT RAISE(ABORT, 'refused');
+                        END
+                        """)
+            }
+            await #expect(throws: DatabaseError.self) { try await store.emptyTrash() }
+            try await store.runRetention(at: askEpoch)
+            let chats = try await askCount(store, "ask_conversation")
+            #expect(attachmentFiles(fixture).count == chats)
+        }
+    }
+
     @MainActor final class ReportedChats {
         var ids: [String] = []
     }

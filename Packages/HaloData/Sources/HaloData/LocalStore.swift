@@ -200,6 +200,8 @@ public actor LocalStore {
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
     var vaultAssetStages: Set<String> = []
+    /// Settings › Privacy › Suggest people and companies. While off, no text is read for names nobody added.
+    var findsGraphNames = true
     var pool: DatabasePool?
     private(set) var vaultExportSession = UUID()
     private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?
@@ -242,6 +244,10 @@ public actor LocalStore {
     var audioKey: Data?
     /// Open dictation journals by lowercased dictation id. Key bytes are wiped when one ends.
     var openJournals: [String: OpenJournal] = [:]
+    /// Dictations that reached their own window since the library opened. Their rows are gone like deleted ones, and
+    /// learning from them still needs the difference; it happens within minutes, so memory is enough
+    /// (add-small-requests D2).
+    var expiredDictations: Set<String> = []
     /// Writes one sealed journal frame to its file. Tests inject a full disk's partial write and `ENOSPC`.
     var journalFrameWriter: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     /// The last journal file failure, `diskFull` or `fileSystem`; tests read it.
@@ -622,10 +628,12 @@ public actor LocalStore {
         }
     }
 
-    /// Purges the note and its versions now. An agent pin does not keep them.
-    public func deleteNoteNow(id: String) async throws {
+    /// Purges the note and its versions now. An agent pin does not keep them. `onErase` runs once the purge commits,
+    /// before the cleanup that can still throw.
+    public func deleteNoteNow(id: String, onErase: (@MainActor @Sendable () -> Void)? = nil) async throws {
         try await exclusiveWithGraphWithdrawal {
             try await self.purgeNoteNow(id: id)
+            await onErase?()
             try await self.requireFullTruncate()
             try await self.sweepAttachmentFiles()
         }
@@ -665,10 +673,12 @@ public actor LocalStore {
     /// `deleteConversation` (add-ask), so it returns false here, as a restored or already purged item does. A
     /// dictation's audio is crypto-shredded with it.
     @discardableResult
-    public func deleteTrashedItem(id: String, kind: TrashKind) async throws -> Bool {
+    public func deleteTrashedItem(
+        id: String, kind: TrashKind, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws -> Bool {
         if kind == .dictation {
             return try await exclusive {
-                try await self.eraseTrashedDictationsNow(only: id) > 0
+                try await self.eraseTrashedDictationsNow(only: id, onErase: onErase) > 0
             }
         }
         let handlers = derivedHandlers
@@ -700,6 +710,7 @@ public actor LocalStore {
                 }
             }
             guard deleted else { return false }
+            await onErase?()
             try await self.requireFullTruncate()
             if kind == .meeting { try await self.finishMeetingPurgesAfterTruncate() }
             // A purged note's attachment files go at once (add-notes-editor D12); Ask's files are never candidates.
@@ -791,11 +802,13 @@ public actor LocalStore {
     /// defers the chats' files to the sweep, as for Delete Immediately; with non-chat items in Trash a
     /// failed truncate still throws. Returns the purged chat ids, so windows can let go of them. `onChatsPurged` gets
     /// them as soon as that purge commits, before anything after it can throw. A supplied graph revision map limits
-    /// the owner erasure to the rows reviewed in the window, including an empty map when it showed none.
+    /// the owner erasure to the rows reviewed in the window, including an empty map when it showed none. `onErase` runs
+    /// after each purge that erased something, so a caller can tell a refusal from an erase that stopped partway.
     @discardableResult
     public func emptyTrash(
         confirmingGraphIdentities graphRevisions: [String: String]? = nil,
-        onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil
+        onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil,
+        onErase: (@MainActor @Sendable () -> Void)? = nil
     ) async throws -> [String] {
         let handlers = derivedHandlers
         return try await exclusiveWithGraphWithdrawal {
@@ -814,6 +827,7 @@ public actor LocalStore {
                 try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
                 return (ids, identities)
             }
+            if identities > 0 || !ids.isEmpty { await onErase?() }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
             let trashedMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL"
@@ -825,10 +839,17 @@ public actor LocalStore {
                 }
                 return meetings
             }
+            if !meetings.isEmpty { await onErase?() }
             let dictations = try await self.write { db -> (paths: [String], count: Int) in
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE trashed_at IS NOT NULL")
                 return (try Self.deleteDictationRows(db, ids: ids), ids.count)
             }
+            if dictations.count > 0 { await onErase?() }
+            let personalization = try await self.write { db in
+                try PersonalizationTrash.purgeAll(db, cutoff: nil)
+            }
+            if personalization > 0 { await onErase?() }
+            // The chats go last, so no other purge can fail between erasing them and removing their files.
             var chats: [String] = []
             var paths: [String] = []
             if self.includesAsk {
@@ -837,10 +858,10 @@ public actor LocalStore {
                         db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL")
                     return (chats, try AskStore.purge(db, conversationIDs: chats))
                 }
-                if !chats.isEmpty { await onChatsPurged?(chats) }
-            }
-            let personalization = try await self.write { db in
-                try PersonalizationTrash.purgeAll(db, cutoff: nil)
+                if !chats.isEmpty {
+                    await onErase?()
+                    await onChatsPurged?(chats)
+                }
             }
             if identities > 0 || !ids.isEmpty || !meetings.isEmpty || dictations.count > 0 || personalization > 0 {
                 // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
@@ -1575,6 +1596,8 @@ public actor LocalStore {
                     """,
                 arguments: [id, includingRecording, id]
             )
+            try LearnedSources.willDelete(
+                db, dictationIDs: [id], erasing: true, at: StoreTime.string(from: Date()))
             let ids = try String.fetchAll(
                 db, sql: "DELETE FROM dictation WHERE id = ? AND (? OR state != 'recording') RETURNING id",
                 arguments: [id, includingRecording])
@@ -1584,7 +1607,9 @@ public actor LocalStore {
 
     /// Erases trashed dictations (one, or all with nil) with their audio: one transaction, a full WAL truncate, then
     /// the files. Returns how many it erased; with none it writes nothing.
-    func eraseTrashedDictationsNow(only id: String?) async throws -> Int {
+    func eraseTrashedDictationsNow(
+        only id: String?, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws -> Int {
         try await reconcileDictationJournals(ids: id.map { [$0] })
         let filter = id == nil ? "" : " AND id = ?"
         let arguments: StatementArguments = id.map { [$0] } ?? []
@@ -1595,6 +1620,7 @@ public actor LocalStore {
             return (try Self.deleteDictationRows(db, ids: ids), ids.count)
         }
         guard count > 0 else { return 0 }
+        await onErase?()
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
@@ -1604,8 +1630,9 @@ public actor LocalStore {
 
     /// Deletes the dictations and their recording rows (the wrapped keys) inside the caller's transaction and returns
     /// the audio files to unlink after the full truncate. The replacement log cascades; the delete trigger tombstones
-    /// their change sets.
+    /// their change sets. What a dictation taught goes with it only when it was in Trash (`LearnedSources`).
     static func deleteDictationRows(_ db: Database, ids: [String]) throws -> [String] {
+        try LearnedSources.willDelete(db, dictationIDs: ids, erasing: false, at: StoreTime.string(from: Date()))
         var paths: [String] = []
         var start = 0
         while start < ids.count {
@@ -1979,7 +2006,7 @@ public actor LocalStore {
         let cutoff = instant.addingTimeInterval(-StoreTime.retentionSeconds)
         let trashCutoff = StoreTime.string(from: cutoff)
         let (purgesGraphSources, expiredIdentities) = try await read { db in
-            let expired = try GraphIdentityJournal.trash(db).filter { $0.trashedAt <= cutoff }.map(\.identity)
+            let expired = try GraphIdentityJournal.expired(db, cutoff: cutoff)
             let sourcesDue =
                 try Bool.fetchOne(
                     db,
@@ -2017,7 +2044,8 @@ public actor LocalStore {
         let expiredMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?"
         try await invalidateMeetingPlayback(
             sql: "\(expiredMeetings) UNION SELECT subject_id \(meetingAudio)", arguments: [trashCutoff, stamp, stamp])
-        let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
+        let (paths, askPaths, deleted, shredded, expired) = try await write {
+            db -> ([String], [String], Int, Int, Set<String>) in
             _ = try GraphIdentityJournal.purgeTrash(db, expired: expiredIdentities)
             // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
             // row still expires with its window (#176).
@@ -2032,6 +2060,9 @@ public actor LocalStore {
                       )
                     """,
                 arguments: StatementArguments(live) + [stamp, trashCutoff])
+            let expired = try String.fetchSet(
+                db, sql: "SELECT id FROM dictation WHERE \(notLive) AND expires_at <= ? AND trashed_at IS NULL",
+                arguments: StatementArguments(live) + [stamp])
             var paths: [String] = []
             if !dictationIDs.isEmpty {
                 paths += try Self.deleteDictationRows(db, ids: dictationIDs)
@@ -2079,8 +2110,11 @@ public actor LocalStore {
             }
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
             _ = try PersonalizationTrash.purgeAll(db, cutoff: trashCutoff)
-            return (paths, askPaths, dictationIDs.count, dictationAudio.count)
+            return (paths, askPaths, dictationIDs.count, dictationAudio.count, expired)
         }
+        expiredDictations.formUnion(expired)
+        // The chats are erased. If a step below fails, the next retention sweeps their files.
+        if !askPaths.isEmpty { askDeleteCleanupPending = true }
         try await requireFullTruncate()
         try await finishMeetingPurgesAfterTruncate()
         for path in paths {
@@ -2344,6 +2378,9 @@ public actor LocalStore {
         let graphSources = try migrationSQL(name: "v33-graph-sources")
         let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
         let graphInboxSeed = try migrationSQL(name: "v36-graph-inbox-seed")
+        let graphNameReview = try migrationSQL(name: "v37-graph-name-review")
+        let semanticIndex = try migrationSQL(name: "v41-semantic-index")
+        let learnedSources = try migrationSQL(name: "v43-learned-sources")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
@@ -2362,6 +2399,8 @@ public actor LocalStore {
         let blocks = try migrationSQL(name: "v14-meeting-notes")
         let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
+        let semanticIndexDigest = SHA256.hash(data: Data(semanticIndex.utf8)).map { String(format: "%02x", $0) }
+            .joined()
         let publicationDigest = SHA256.hash(data: Data(publication.utf8)).map { String(format: "%02x", $0) }.joined()
         let calendarGraphGrantDigest = SHA256.hash(data: Data(calendarGraphGrant.utf8))
             .map { String(format: "%02x", $0) }.joined()
@@ -2400,6 +2439,7 @@ public actor LocalStore {
         let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
+            semanticIndexDigest == "f1f8e7cf1ec60937471520889949e2e05b76256bd7c4a246e90f9a3a8ac82963",
             publicationDigest == "bd22eaa25fb442fabfa37be9d3ee4dba81bb0f71135b429c2c154efa3bd94ead",
             calendarGraphGrantDigest == "6866f0d335d6d80de8461b9869aac2b74fdd46f1aba6621340fb13e35475c332",
             aliasHistoryDigest == "9e8e84d97cae11dd3424044bf6ccdb8e8d5582ce0bbe4aa87a1ca9fe043a63f8",
@@ -2596,6 +2636,15 @@ public actor LocalStore {
             }
             migrator.registerMigration("v36-graph-inbox-seed") { db in
                 try db.execute(sql: graphInboxSeed)
+            }
+            migrator.registerMigration("v37-graph-name-review") { db in
+                try db.execute(sql: graphNameReview)
+            }
+            migrator.registerMigration("v41-semantic-index") { db in
+                try db.execute(sql: semanticIndex)
+            }
+            migrator.registerMigration("v43-learned-sources") { db in
+                try db.execute(sql: learnedSources)
             }
         }
         return migrator

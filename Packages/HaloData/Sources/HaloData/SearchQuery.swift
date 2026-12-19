@@ -6,7 +6,10 @@ import HaloCore
 public struct SearchQuery: Equatable, Sendable {
     public static let filterPlacementProblem = "Filters work outside parentheses and OR."
     public static let minusPlacementProblem = "Minus works outside parentheses and OR."
-    public static let notesProblem = "Ignored tag: and path:, which only apply to notes."
+    /// Names only the note operators that were typed ("tag", "path").
+    static func notesProblem(_ names: [String]) -> String {
+        "Ignored \(names.map { $0 + ":" }.joined(separator: " and ")), which only \(names.count == 1 ? "applies" : "apply") to notes."
+    }
     public static let titleProblem = "Dictations have no title. Try content:."
     public static let personProblem = "person: arrives with People."
     public static let audioProblem = "has: takes audio."
@@ -21,6 +24,21 @@ public struct SearchQuery: Equatable, Sendable {
 
     /// True when the query asks for nothing, so search runs no statement.
     public var isEmpty: Bool { positive == nil && negations.isEmpty && filters.isEmpty && !matchesNothing }
+
+    /// The query as typed when it is only words. Filters, quotes, minus and OR ask for exact matches.
+    public var plainWords: String? {
+        func isPlain(_ node: Node) -> Bool {
+            switch node {
+            case .text(_, let column, _): column == nil
+            case .and(let children): children.allSatisfy(isPlain)
+            case .or: false
+            }
+        }
+        guard let positive, isPlain(positive), negations.isEmpty, filters.isEmpty, !matchesNothing,
+            !text.contains("\"")
+        else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     public static func parse(_ text: String, visibleKinds: Set<SearchScope>) -> SearchQuery {
         var resolver = Resolver(visibleKinds: visibleKinds)
@@ -402,6 +420,7 @@ private struct Resolver {
 
     let visibleKinds: Set<SearchScope>
     var problems: [String] = []
+    private var ignoredNoteFilters: [String] = []
     var positive: SearchQuery.Node?
     var negations: [SearchQuery.Node] = []
     var filters: [SearchQuery.Filter] = []
@@ -476,7 +495,11 @@ private struct Resolver {
     private mutating func filter(name: String, value: String, negated: Bool) {
         if name == "tag" || name == "path" {
             guard visibleKinds.contains(.note) else {
-                add(SearchQuery.notesProblem)
+                guard !ignoredNoteFilters.contains(name) else { return }
+                let earlier = problems.firstIndex(of: SearchQuery.notesProblem(ignoredNoteFilters))
+                ignoredNoteFilters.append(name)
+                let problem = SearchQuery.notesProblem(ignoredNoteFilters)
+                if let earlier { problems[earlier] = problem } else { add(problem) }
                 return
             }
             if name == "tag" {

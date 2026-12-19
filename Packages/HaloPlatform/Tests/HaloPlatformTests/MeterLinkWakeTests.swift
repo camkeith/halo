@@ -17,7 +17,7 @@ import Testing
             resume.signal()
         }
         wake?.signal()
-        try #require(started.wait(timeout: .now() + 2) == .success)
+        try #require(started.wait(timeout: .now() + waitLimit(.seconds(2)) / .seconds(1)) == .success)
 
         wake = nil
         #expect(observed() == nil)
@@ -33,7 +33,8 @@ import Testing
         try? await Task.sleep(nanoseconds: 20_000_000)
         let t0 = ContinuousClock.now
         wake.signal()
-        for _ in 0..<40 {
+        let deadline = t0 + waitLimit(.seconds(1))
+        while ContinuousClock.now < deadline {
             if box.fired { break }
             try? await Task.sleep(nanoseconds: 1_000_000)
         }

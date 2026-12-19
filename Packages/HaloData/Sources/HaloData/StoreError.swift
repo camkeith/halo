@@ -22,7 +22,8 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidText
     /// A note not in Trash already has this title under `TitleKey`.
     case titleTaken
-    /// A note moved past the version a multi-note write expected; nothing was written.
+    /// A note moved past the version a multi-note write expected, or the library keeps another search model's
+    /// vectors; nothing was written.
     case conflict
     /// A note not in Trash is already the daily note for that date.
     case dailyNoteExists

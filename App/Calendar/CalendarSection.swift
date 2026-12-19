@@ -852,7 +852,7 @@ struct CalendarSectionView: View {
             }
             .background(HaloTokens.Color.ground.color)
         }
-        .background { CalendarGround() }
+        .background { ColumnGround() }
         .onAppear { section.viewAppeared(mount) }
         .onDisappear { section.viewDisappeared(mount) }
         .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
@@ -963,10 +963,11 @@ struct CalendarSectionView: View {
     }
 }
 
-/// The section's ground: an empty scroll view that fills the column, so ground runs under the sidebar and the toolbar
+/// A column's ground: an empty scroll view that fills the column, so ground runs under the sidebar and the toolbar
 /// in every view (fix-main-window-chrome D3). Day's grid and ledger share the column and Month's weeks are laid out to
-/// fit it, so neither has a scroll view of its own that reaches the window's top.
-private struct CalendarGround: View {
+/// fit it, so neither has a scroll view of its own that reaches the window's top. The graph pages start below the
+/// toolbar in a native host of their own.
+struct ColumnGround: View {
     var body: some View {
         ScrollView(.vertical) { Color.clear.frame(height: 0) }
             .scrollDisabled(true)

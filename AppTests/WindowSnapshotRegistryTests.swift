@@ -27,7 +27,9 @@ import Testing
     @Test(arguments: ["CLAUDE.md", "README.md"])
     func countMatchesTheDocs(file: String) throws {
         let stated = try Self.statedCount(in: file)
-        #expect(stated.entries == WindowSnapshot.windows.count, "\(file) states \(stated.entries)")
+        #expect(
+            stated.entries == WindowSnapshot.windows.count,
+            "\(file) states \(stated.entries), not \(WindowSnapshot.windows.count)")
         #expect(stated.pngs == 2 * stated.entries)
     }
 
@@ -36,7 +38,7 @@ import Testing
         #expect(
             Set(entries.map(\.name)) == [
                 "library-vault-review", "library-vault-importing", "library-vault-interrupted",
-                "library-vault-changed", "library-vault-locked",
+                "library-vault-changed", "library-vault-locked", "library-vault-sources",
             ])
         let locked = try #require(entries.first { $0.name == "library-vault-locked" })
         #expect(locked.afterShow != nil && locked.opensChild)

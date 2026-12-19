@@ -37,7 +37,10 @@ import Testing
             _ = try await store.advanceGraphNoteWork(indexer: Indexer(), mayProceed: { true })
         }
         let scope = GraphEvidenceScope(notes: .only([note]), meetings: .all, ownerIdentities: true)
-        #expect(try await store.graphInbox(scope: scope).count == 2)
+        // One question per note: an answer covers every time the name appears there.
+        let items = try await store.graphInbox(scope: scope)
+        #expect(items.map(\.name) == ["Jose Li"])
+        #expect(items.first?.sourceTitle == "Plan")
     }
 
     @Test func workerQueuesTiesWithoutLinksAndPurgesExactOccurrences() async throws {
@@ -55,50 +58,53 @@ import Testing
             _ = try await store.advanceGraphNoteWork(indexer: Indexer(), mayProceed: { true })
         }
         let items = try await store.graphInbox(scope: scope)
-        #expect(items.map(\.range) == [3..<10, 12..<19])
-        #expect(items.first?.candidates == [first.identity, second.identity].sorted { $0.id < $1.id })
-        #expect(try await store.graphInbox(scope: scope, limit: 1).count == 1)
+        let issue = try #require(items.first)
+        #expect(items.count == 1)
+        guard case .note(note, _, 3..<10) = issue.source else {
+            Issue.record("the first place the name appears")
+            return
+        }
+        #expect(issue.candidates == [first.identity, second.identity].sorted { $0.id < $1.id })
+        #expect(issue.observedAt == start)
         #expect(try await store.graphInbox(scope: .init(notes: .all, meetings: .all)).isEmpty)
         #expect(
             try await store.graphInbox(scope: .init(notes: .only([]), meetings: .all, ownerIdentities: true)).isEmpty)
-        let snapshot = try #require(
-            try await store.graphNoteSnapshot(id: note, includeTies: true, mayProceed: { true }))
-        let matches = try Indexer().matches(in: snapshot, mayProceed: { true })
-        try await store.publishGraphNoteMentions(snapshot, matches: matches)
-        #expect(try await store.graphInbox(scope: scope) == items)
         let links = try await store.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM mention") }
         #expect(links == 0)
-        let issue = try #require(items.first)
-        #expect(issue.observedAt == start)
         let excluded = GraphTimeFilter.during(DateInterval(start: start.addingTimeInterval(-1), end: start))
         #expect(try await store.graphInbox(scope: scope, time: excluded).isEmpty)
         await #expect(throws: StoreError.conflict) {
-            try await store.ignoreGraphInboxItem(
-                issue, scope: .init(notes: .only([]), meetings: .all, ownerIdentities: true), at: start)
+            try await store.answerGraphInboxItem(
+                issue, with: nil, scope: .init(notes: .only([]), meetings: .all, ownerIdentities: true), at: start)
         }
-        let decision = try await store.ignoreGraphInboxItem(issue, scope: scope, at: start)
-        #expect(try await store.graphInbox(scope: scope) == Array(items.dropFirst()))
-        let undo = try await store.undoChangeSet(id: decision, at: start)
-        #expect(try await store.graphInbox(scope: scope).map(\.id) == items.map(\.id))
-        await #expect(throws: StoreError.conflict) {
-            try await store.ignoreGraphInboxItem(issue, scope: scope, at: start)
-        }
-        let redoID = try #require(undo.recordedChangeSetID)
-        let redo = try await store.undoChangeSet(id: redoID, at: start)
-        #expect(try await store.graphInbox(scope: scope) == Array(items.dropFirst()))
-        let inverse = try #require(redo.recordedChangeSetID)
-        let secondIssue = try #require(items.last)
-        _ = try await store.createGraphIdentity(kind: .person, displayName: "Jose Li", at: start.addingTimeInterval(1))
+
+        // Leave it unlinked, undo, redo.
+        let decision = try await store.answerGraphInboxItem(issue, with: nil, scope: scope, at: start)
         #expect(try await store.graphInbox(scope: scope).isEmpty)
+        let undo = try await store.undoChangeSet(id: decision, at: start)
+        #expect(try await store.graphInbox(scope: scope) == items)
+        let redo = try await store.undoChangeSet(id: try #require(undo.recordedChangeSetID), at: start)
+        #expect(try await store.graphInbox(scope: scope).isEmpty)
+        let inverse = try #require(redo.recordedChangeSetID)
+
+        // A third person with the name makes it a new question.
+        _ = try await store.createGraphIdentity(kind: .person, displayName: "Jose Li", at: start.addingTimeInterval(1))
         await #expect(throws: StoreError.conflict) {
-            try await store.publishGraphNoteMentions(snapshot, matches: matches)
+            try await store.answerGraphInboxItem(issue, with: nil, scope: scope, at: start.addingTimeInterval(2))
         }
-        await #expect(throws: StoreError.conflict) {
-            try await store.ignoreGraphInboxItem(secondIssue, scope: scope, at: start.addingTimeInterval(2))
-        }
+        _ = try await store.advanceGraphNoteWork(indexer: Indexer(), mayProceed: { true })
+        #expect(try await store.graphInbox(scope: scope).first?.candidates.count == 3)
+
         try await store.deleteNoteNow(id: note)
-        let reviews = try await store.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM graph_review") }
-        #expect(reviews == 0)
+        let left = try await store.read { db in
+            try Int.fetchOne(
+                db,
+                sql: """
+                    SELECT (SELECT COUNT(*) FROM graph_review)+(SELECT COUNT(*) FROM graph_name_choice)
+                        +(SELECT COUNT(*) FROM change_field WHERE object_kind='graphInbox')
+                    """)
+        }
+        #expect(left == 0)
         let purged = try await store.undoChangeSet(id: inverse, at: start.addingTimeInterval(3))
         #expect(purged.state == .tombstone)
         #expect(purged.recordedChangeSetID == nil)

@@ -6,9 +6,10 @@ import Observation
 /// so a cleared model stays cleared on the next launch.
 @MainActor @Observable final class DownloadChoice {
     /// The models first run offers: every pinned model except the word boosting model, which the Dictionary pane
-    /// and Settings › Models offer once there is a dictionary (add-personalization D6).
+    /// and Settings › Models offer once there is a dictionary (add-personalization D6), and the search model, which
+    /// only Settings › Models offers (add-context-retrieval D8).
     static let firstRunModels = ModelRegistry.all.filter { spec in
-        !ModelRegistry.personalization.contains { $0.id == spec.id }
+        !(ModelRegistry.personalization + ModelRegistry.retrieval).contains { $0.id == spec.id }
     }
 
     private let progress: OnboardingProgress

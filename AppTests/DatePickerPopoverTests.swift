@@ -1252,7 +1252,7 @@ private enum PickerKeyRoute: String {
     /// again until the window is key.
     static func activate(_ window: NSWindow) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(20))
+        let deadline = clock.now.advanced(by: waitLimit(.seconds(20)))
         while clock.now < deadline {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -1578,7 +1578,7 @@ private enum PickerKeyRoute: String {
         try await click(at: point(key), in: window)
         guard opening else { return }
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
+        let deadline = clock.now.advanced(by: waitLimit(.seconds(2)))
         while pickerWindow == nil, clock.now < deadline {
             try clickPaired(at: point(key), in: window)
             try await Task.sleep(for: .milliseconds(150))
@@ -1797,9 +1797,7 @@ private enum PickerKeyRoute: String {
     _ condition: () -> Bool
 ) async throws {
     let clock = ContinuousClock()
-    // CI multiplies timingBudget by 1000, so an unmet condition would hold the
-    // runner until the job timeout. Ten seconds still fails a click that never lands.
-    let deadline = clock.now.advanced(by: min(timingBudget(.seconds(5)), .seconds(10)))
+    let deadline = clock.now.advanced(by: waitLimit(.seconds(5)))
     while !condition(), clock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }

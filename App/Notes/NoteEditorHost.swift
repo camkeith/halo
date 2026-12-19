@@ -51,6 +51,8 @@ import Observation
     var savingVersion = false
     var choosingAsOf = false
     var confirmingRemoveHistory = false
+    /// The plus button's popover while it shows (add-small-requests D3).
+    var insertPicker: InsertPickerModel?
     /// Bumped to focus the title field with its text selected (a new note, D7).
     private(set) var focusTitleRequest = 0
     /// This view started the dictation that is listening (D18).
@@ -263,6 +265,9 @@ import Observation
         }
         items.append(
             NSMenuItem(
+                title: NoteExport.title, action: #selector(MainWindowController.exportNote(_:)), keyEquivalent: ""))
+        items.append(
+            NSMenuItem(
                 title: NoteInspectorCopy.openAsOf, action: #selector(MainWindowController.openNoteAsOf(_:)),
                 keyEquivalent: ""))
         items.append(.separator())
@@ -402,7 +407,27 @@ import Observation
                 }
             }
         }
-        return LinksPanelState(backlinks: groups, outgoing: outgoing, unresolved: unresolved, mentions: mentions)
+        var related: [RelatedNote] = []
+        if instant == nil {
+            let linked = Set(groups.map(\.id))
+            var near: [SemanticHit] = []
+            do {
+                near = try await store.semanticNeighbors(
+                    of: .note, id: noteID, notes: true, meetings: false, dictations: false,
+                    floor: SemanticSearch.relatedFloor, limit: 12)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("related notes failed reason=\(reason, privacy: .public)")
+            }
+            related =
+                near.filter { !linked.contains($0.id) && !outgoing.contains($0.title ?? "") }
+                .prefix(5)
+                .map { RelatedNote(id: $0.id, title: $0.title ?? "", line: SemanticSearch.firstLine($0.text)) }
+        }
+        return LinksPanelState(
+            backlinks: groups, outgoing: outgoing, unresolved: unresolved, mentions: mentions, related: related)
     }
 
     /// The line of `text` holding the UTF-16 span, and the span within that line.

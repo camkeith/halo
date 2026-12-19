@@ -144,7 +144,7 @@ private actor GateKeyStore: KeyStore {
     func removeAudioKey() async throws { await memory.removeAudioKey() }
 }
 
-private final class ReadHold: @unchecked Sendable {
+final class ReadHold: @unchecked Sendable {
     private let entered = DispatchSemaphore(value: 0)
     private let release = DispatchSemaphore(value: 0)
 

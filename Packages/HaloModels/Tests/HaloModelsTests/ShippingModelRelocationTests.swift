@@ -363,7 +363,7 @@ import Testing
         let input = ChildInput(base: fixture.base, parent: getpid(), child: process.processIdentifier, phase: phase)
         try pipe.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(input))
         try pipe.fileHandleForWriting.close()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        let deadline = ContinuousClock.now.advanced(by: waitLimit(.seconds(10)))
         while process.isRunning, ContinuousClock.now < deadline,
             !FileManager.default.fileExists(atPath: marker.path)
         {

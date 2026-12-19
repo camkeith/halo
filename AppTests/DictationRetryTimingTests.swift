@@ -82,7 +82,8 @@ extension DictationRetryTests {
         while speech.state.withLock({ $0.events }) != ["begin", "finishing"] { await Task.yield() }
         timing.cancel()
         _ = await timing.value
-        for _ in 0..<1_000 where !speech.state.withLock({ $0.events.contains("cancel") }) {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while !speech.state.withLock({ $0.events.contains("cancel") }), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(2))
         }
         #expect(speech.state.withLock { $0.events.contains("cancel") })

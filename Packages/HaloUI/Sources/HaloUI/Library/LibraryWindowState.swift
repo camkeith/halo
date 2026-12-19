@@ -6,12 +6,13 @@ public enum GraphFocus: Hashable, Sendable {
     case note(String)
     case meeting(String)
     case person(String)
+    case company(String)
 
     public var origin: LibraryRoute {
         switch self {
         case .note(let id): .item(.note, id)
         case .meeting(let id): .item(.meeting, id)
-        case .person(let id): .graphIdentity(id)
+        case .person(let id), .company(let id): .graphIdentity(id)
         }
     }
 }
@@ -60,7 +61,6 @@ public enum LibraryRoute: Hashable, Sendable {
     case localGraph(LocalGraphRoute)
     case localGraphCitation(LocalGraphCitation)
     case graphIdentity(String)
-    case graphInboxEvidence(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
@@ -73,7 +73,6 @@ public enum LibraryItemRef: Hashable, Sendable {
     case localGraph(LocalGraphRoute)
     case localGraphCitation(LocalGraphCitation)
     case graphIdentity(String)
-    case graphInboxEvidence(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
 }
@@ -328,6 +327,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var trash: [LibraryTrashItem]
     /// Number of Ask chats writing or waiting, supplied by the Ask owner.
     public var askWorkingCount = 0
+    /// Names in notes and meetings that could mean two people and wait in the Inbox, supplied by its owner.
+    public var inboxCount = 0
     public var load: LibraryLoadState
     /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
     public var outOfSpace = false
@@ -609,11 +610,6 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .graphIdentity = route, !ownedSections.contains(.people) { return }
-        if case .graphInboxEvidence = route,
-            destination != .section(.inbox) || !ownedSections.contains(.inbox) || !path.isEmpty
-        {
-            return
-        }
         if case .localGraph(let local) = route,
             !ownedSections.contains(.graph) || path.last != local.focus.origin
         {
@@ -628,7 +624,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             switch route {
             case .item(let kind, _): kind.section
             case .graphIdentity: .people
-            case .askChatList, .askCitation, .graphCitation, .localGraph, .localGraphCitation, .graphInboxEvidence: nil
+            case .askChatList, .askCitation, .graphCitation, .localGraph, .localGraphCitation: nil
             }
         if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {
             // The rail position the view recorded before opening survives the section change (D2).
@@ -1014,9 +1010,11 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var visibleRowIDs: [String] {
         if isSearching {
             guard let search else { return [] }
-            return mode == .timeline
+            let found =
+                mode == .timeline
                 ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
                 : search.groups.flatMap { $0.rows.map(\.id) }
+            return found + search.similar.map(\.id)
         }
         switch mode {
         case .list: return listRows.map(\.id)

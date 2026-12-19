@@ -276,33 +276,39 @@ struct LibraryTimelineView: View {
     /// period alone ended too early when that pass came late, and so did a cap of 100 polls that also counted the
     /// polls before the page arrived; either left a one-row jump (issue #219).
     static func keepPagingAnchor(
-        rowTop: CGFloat, measure: () -> CGFloat?, measured: () -> Bool, scrollBy: (CGFloat) -> Void
+        rowTop: CGFloat, now: () -> ContinuousClock.Instant = { ContinuousClock.now }, measure: () -> CGFloat?,
+        measured: () -> Bool, scrollBy: (CGFloat) -> Void
     ) async {
-        let clock = ContinuousClock()
         var rowTop = rowTop
         var steady = 0
         // The page can take seconds to reach the table on a slow Mac (about 2 s on the canary's VM). Once it has, the
         // loop gives up a while after the last move, so a list that never settles (a hidden window) still ends paging.
-        var deadline = clock.now + pageWait
+        var patience = pageWait
+        var last = now()
         var holdsPage = false
-        while steady < 15, clock.now < deadline {
+        while patience > .zero, steady < 15 {
             do {
                 try await Task.sleep(for: .milliseconds(4))
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
+            // A busy main thread (opening a large library) lays out the table no sooner than it runs this loop, so a
+            // late read spends one frame of patience, not the whole wait.
+            let read = now()
+            patience -= min(read - last, pagingFrame)
+            last = read
             guard var top = measure() else { continue }
             if !holdsPage {
                 holdsPage = true
-                deadline = clock.now + pagingPatience
+                patience = pagingPatience
             }
             guard abs(top - rowTop) > 0.5 else {
                 steady = measured() ? steady + 1 : 0
                 continue
             }
             steady = 0
-            deadline = clock.now + pagingPatience
+            patience = pagingPatience
             var corrections = 0
             while abs(top - rowTop) > 0.5, corrections < 4, !Task.isCancelled {
                 scrollBy(top - rowTop)
@@ -318,6 +324,8 @@ struct LibraryTimelineView: View {
     static let pageWait: Duration = .seconds(10)
     /// How long paging keeps correcting after the anchor last moved while the rows on screen stay unmeasured.
     static let pagingPatience: Duration = .seconds(2)
+    /// The most patience one read spends.
+    static let pagingFrame: Duration = .milliseconds(16)
 
     /// A rebuild (an arrival, a reload, the clock): while the now line is on screen it stays where it was, the way a
     /// log follows its tail (D2); off screen, nothing moves. The rows the user has now seen do not draw in on the

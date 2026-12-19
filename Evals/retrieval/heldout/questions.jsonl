@@ -1,0 +1,40 @@
+{"id": "h01", "stratum": "noSharedWords", "prompt": "How long until my new spectacles are ready?", "answer": "h-eyes", "quote": "take ten working days"}
+{"id": "h02", "stratum": "noSharedWords", "prompt": "Which place did we dislike about the premises we might rent?", "answer": "h-move", "quote": "no room for the workshop"}
+{"id": "h03", "stratum": "noSharedWords", "prompt": "Where should we sleep outdoors so we stay dry?", "answer": "h-camp", "quote": "pitch near the hedge"}
+{"id": "h04", "stratum": "noSharedWords", "prompt": "Why was our proposal for money turned down before?", "answer": "h-grant", "quote": "measuring results was too vague"}
+{"id": "h05", "stratum": "noSharedWords", "prompt": "How bad are the acoustics at the concert venue?", "answer": "h-violin", "quote": "dreadful echo at the back"}
+{"id": "h06", "stratum": "noSharedWords", "prompt": "When can we retire the previous API?", "answer": "h-api", "quote": "keep the old endpoints alive for twelve months"}
+{"id": "h07", "stratum": "noSharedWords", "prompt": "Which bottle did guests leave undrunk?", "answer": "h-wine", "quote": "Nobody finished the orange one"}
+{"id": "h08", "stratum": "noSharedWords", "prompt": "Who gets our property when we die?", "answer": "h-will", "quote": "goes to the children in equal parts"}
+{"id": "h09", "stratum": "noSharedWords", "prompt": "What causes the data mismatch customers complain about?", "answer": "h-support", "quote": "had the clock set wrong"}
+{"id": "h10", "stratum": "noSharedWords", "prompt": "Why can we not find fresh sheets sometimes?", "answer": "h-hospital", "quote": "because the laundry is shut"}
+{"id": "h11", "stratum": "noSharedWords", "prompt": "What was our most popular show?", "answer": "h-podcast", "quote": "The episode with the beekeeper"}
+{"id": "h12", "stratum": "noSharedWords", "prompt": "Why does production halt again and again?", "answer": "h-factory", "quote": "the sensor gets dusty"}
+{"id": "h13", "stratum": "noSharedWords", "prompt": "How should we raise funds at Christmas?", "answer": "h-charity", "quote": "ask for a small regular amount"}
+{"id": "h14", "stratum": "noSharedWords", "prompt": "How do I open the cycle storage?", "answer": "h-lock", "quote": "the year grandma was born, backwards"}
+{"id": "h15", "stratum": "noSharedWords", "prompt": "What was wrong with the squash broth I cooked?", "answer": "h-soup", "quote": "too sweet"}
+{"id": "h16", "stratum": "noSharedWords", "prompt": "Why is my houseplant dying?", "answer": "h-plant", "quote": "tap water is too hard for it"}
+{"id": "h17", "stratum": "noSharedWords", "prompt": "What confused the venture capitalists about our presentation?", "answer": "h-pitch", "quote": "how we make money"}
+{"id": "h18", "stratum": "noSharedWords", "prompt": "Do I need an extraction soon?", "answer": "h-tooth", "quote": "I will think about it until spring"}
+{"id": "h19", "stratum": "paraphrase", "prompt": "How much more are the thinner lenses?", "answer": "h-eyes", "quote": "Thin lenses cost 90 more"}
+{"id": "h20", "stratum": "paraphrase", "prompt": "When is the grant due?", "answer": "h-grant", "quote": "The deadline moved to the 14th of January"}
+{"id": "h21", "stratum": "paraphrase", "prompt": "Who cooks breakfast when we go camping?", "answer": "h-camp", "quote": "Jon does breakfast"}
+{"id": "h22", "stratum": "paraphrase", "prompt": "How many requests can someone make without an API key?", "answer": "h-api", "quote": "limited to sixty an hour"}
+{"id": "h23", "stratum": "paraphrase", "prompt": "What does the extra linen delivery cost?", "answer": "h-hospital", "quote": "costs 210 a week"}
+{"id": "h24", "stratum": "paraphrase", "prompt": "What part of the podcast do listeners skip?", "answer": "h-podcast", "quote": "skip the first forty seconds"}
+{"id": "h25", "stratum": "paraphrase", "prompt": "How did I end up in the exit row on the plane?", "answer": "h-flight", "quote": "I asked at the desk"}
+{"id": "h26", "stratum": "paraphrase", "prompt": "Why can't I meet Jon on Thursday?", "answer": "h-voice", "quote": "my daughter has her school play"}
+{"id": "h27", "stratum": "exact", "prompt": "beekeeper episode", "answer": "h-podcast", "quote": "The episode with the beekeeper"}
+{"id": "h28", "stratum": "exact", "prompt": "Riesling", "answer": "h-wine", "quote": "The cheap Riesling was the favorite"}
+{"id": "h29", "stratum": "exact", "prompt": "Mill Street lease", "answer": "h-move", "quote": "The lease on Mill Street ends in February"}
+{"id": "h30", "stratum": "exact", "prompt": "wisdom tooth", "answer": "h-tooth", "quote": "take out the lower wisdom tooth"}
+{"id": "h31", "stratum": "exact", "prompt": "air jet", "answer": "h-factory", "quote": "A small air jet would keep it clean"}
+{"id": "h32", "stratum": "latest", "prompt": "Where did I leave the car at the airport?", "answer": "h-park-new", "quote": "level five, row K"}
+{"id": "h33", "stratum": "latest", "prompt": "What is the code for the side entrance?", "answer": "h-door-new", "quote": "9026"}
+{"id": "h34", "stratum": "latest", "prompt": "How many milligrams of the allergy tablet should Cameron take?", "answer": "h-dose-new", "quote": "five milligrams"}
+{"id": "h35", "stratum": "latest", "prompt": "When does the museum exhibition open?", "answer": "h-date-new", "quote": "21st of April"}
+{"id": "h36", "stratum": "unanswerable", "prompt": "What is my passport number?", "answer": null, "quote": null}
+{"id": "h37", "stratum": "unanswerable", "prompt": "Which gym did I join?", "answer": null, "quote": null}
+{"id": "h38", "stratum": "unanswerable", "prompt": "How tall is the Eiffel Tower?", "answer": null, "quote": null}
+{"id": "h39", "stratum": "unanswerable", "prompt": "What did the electrician say about the fuse box?", "answer": null, "quote": null}
+{"id": "h40", "stratum": "unanswerable", "prompt": "When is my daughter's graduation?", "answer": null, "quote": null}

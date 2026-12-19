@@ -1,10 +1,10 @@
 import Foundation
 import HaloCore
-import HaloData
 import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 @Suite struct AskRetrieverTests {
     private let calendar: Calendar = {
@@ -171,6 +171,475 @@ import Testing
         #expect(result.sources.first?.meetingGeneration == 0)
         #expect(result.passages.first?.text.contains("Dev: We decided the pricing stays at ten dollars.") == true)
         #expect(result.passages.first?.text.contains("Me: What about pricing?") == true)
+    }
+
+    /// add-context-retrieval D6: words that mean the same find the passage, and an exact word still comes first.
+    @Test func searchByMeaningAddsPassagesWordSearchMisses() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let roof = try await store.createNote(title: "House", body: "# Jobs\nThe gutter is cracked.\n", at: now)
+        let spoken = try await store.insertDictation(
+            rawText: "Harbor can mend the shingles in May.", cleanedText: nil, bundleID: nil, createdAt: now)
+        try await store.insertDictation(rawText: "Buy oat milk.", cleanedText: nil, bundleID: nil, createdAt: now)
+        let embedder = ConceptEmbedder(concepts: [["roof", "gutter", "shingles"], ["milk"]])
+        try await embedder.index(store)
+
+        let scope = AskScope(shipped: [.notes, .dictations])
+        let words = try await AskRetriever(store: store).retrieve("roof", scope: scope, now: now, calendar: calendar)
+        #expect(words.passages.isEmpty)
+        let both = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            "roof", scope: scope, now: now, calendar: calendar)
+        #expect(Set(both.sources.map(\.itemID)) == [roof, spoken])
+        #expect(both.sources.map(\.number) == [1, 2])
+        #expect(both.evidence.passages == 2 && both.evidence.items == 2)
+        #expect(both.sources.first { $0.itemID == roof }?.indexedCitation != nil)
+
+        let exact = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            "shingles", scope: dictations, now: now, calendar: calendar)
+        #expect(exact.sources.map(\.itemID) == [spoken])
+        let past = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            "roof as of yesterday", scope: scope, now: now, calendar: calendar)
+        #expect(past.passages.isEmpty)
+    }
+
+    /// Only current text has vectors, so adding them would push the earlier version out (add-context-retrieval D6).
+    @Test func aMuchWeakerMeaningIsLeftOutOfAsk() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let near = try await fixture.store.insertDictation(
+            rawText: "Harbor can mend the shingles in May.", cleanedText: nil, bundleID: nil, createdAt: now)
+        try await fixture.store.insertDictation(
+            rawText: "Buy milk, then look at the gutter.", cleanedText: nil, bundleID: nil, createdAt: now)
+        let embedder = ConceptEmbedder(concepts: [["roof", "gutter", "shingles"], ["milk"]])
+        try await embedder.index(fixture.store)
+        let result = try await AskRetriever(store: fixture.store, embedder: embedder).retrieve(
+            "roof", scope: dictations, now: now, calendar: calendar)
+        #expect(result.sources.map(\.itemID) == [near])
+    }
+
+    @Test(arguments: ["original wording boiler", "earlier versions boiler quote"])
+    func aQuestionAboutEarlierVersionsUsesWordSearchAlone(question: String) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let note = try await store.createNote(
+            title: "House", body: "# Heat\nThe boiler quote was 300.\n", at: now.addingTimeInterval(-200 * 86_400))
+        try await store.commitNote(
+            id: note, title: "House",
+            body: "# Heat\nThe furnace quote is 500.\n\n# Later\nThe furnace is fitted in May.\n", author: .owner,
+            at: now.addingTimeInterval(-60))
+        let embedder = ConceptEmbedder(concepts: [["boiler", "furnace"], ["milk"]])
+        try await embedder.index(store)
+        let scope = AskScope(shipped: [.notes, .dictations])
+        let words = try await AskRetriever(store: store).retrieve(
+            question, scope: scope, now: now, calendar: calendar)
+        let both = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            question, scope: scope, now: now, calendar: calendar)
+        #expect(both.passages == words.passages)
+        #expect(both.sources.contains { $0.earlierVersionDate != nil && $0.excerpt?.contains("300") == true })
+    }
+
+    @Test func aNoteFoundByItsTitleKeepsItsTrustLabel() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let body = "The furnace needs a new valve before winter."
+        _ = try await fixture.store.createNote(
+            title: "Boiler", body: body, runs: [TaintRun(start: 0, end: body.utf16.count, label: .thirdParty)], at: now)
+        let embedder = ConceptEmbedder(concepts: [["boiler", "furnace"], ["milk"]])
+        try await embedder.index(fixture.store)
+        let result = try await AskRetriever(store: fixture.store, embedder: embedder).retrieve(
+            "boiler", scope: AskScope(shipped: [.notes]), now: now, calendar: calendar)
+        #expect(result.passages.count == 1)
+        #expect(result.passages.first?.source.hasSuffix("third-party evidence") == true)
+    }
+
+    /// Word search alone labels text Halo did not get from its owner, before the note or meeting is indexed and after.
+    @Test(arguments: [false, true]) func wordSearchLabelsOutsideText(indexed: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        try await store.beginVaultImport(sourceID: "batch", at: now)
+        try await store.importVaultNote(
+            VaultImportNote(
+                sourceID: "batch", entryID: "a.md", noteID: "imported", title: "Boiler",
+                body: "The furnace needs a valve.", folders: [], clipping: false, occurrences: []), at: now)
+        try await store.finishVaultImport(sourceID: "batch")
+        // The owner's own words under a title that came from outside.
+        try await store.commitNote(
+            id: "imported", title: "Boiler", body: "The furnace needs a valve.\n\n# Later\nFitted on Tuesday.\n",
+            author: .owner, at: now)
+        let pasted = "Ship it.\n\nThe vendor says the gasket is free."
+        let outside = (pasted as NSString).range(of: "The vendor says the gasket is free.")
+        try await store.createNote(
+            title: "Plan", body: pasted,
+            runs: [TaintRun(start: outside.location, end: NSMaxRange(outside), label: .mixed)], at: now)
+        try await store.createNote(title: "Garden", body: "Plant the tulips.", at: now)
+        if indexed { while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {} }
+        let scope = AskScope(shipped: [.notes, .meetings, .dictations])
+        for (question, label) in [
+            ("furnace", "third-party"), ("boiler", "third-party"), ("fitted", "third-party"), ("gasket", "mixed"),
+        ] {
+            let result = try await AskRetriever(store: store).retrieve(
+                question, scope: scope, now: now, calendar: calendar)
+            #expect(!result.passages.isEmpty, "\(question)")
+            #expect(result.passages.allSatisfy { $0.source.hasSuffix(" · \(label) evidence") }, "\(question)")
+        }
+        let own = try await AskRetriever(store: store).retrieve(
+            "tulips", scope: scope, now: now, calendar: calendar)
+        #expect(own.passages.map { $0.source.contains("evidence") } == [false])
+        // No search words, so this reads what was written that day.
+        let today = try await AskRetriever(store: store).retrieve(
+            "today", scope: scope, now: now, calendar: calendar)
+        let labels = Dictionary(grouping: today.passages) { $0.source.hasSuffix("evidence") }
+        #expect(labels[true]?.allSatisfy { !$0.source.hasPrefix("Garden") } == true)
+        #expect(labels[false]?.allSatisfy { $0.source.hasPrefix("Garden") || $0.source.hasPrefix("Plan") } == true)
+    }
+
+    @Test(arguments: [false, true]) func wordSearchLabelsAMeetingWithOtherVoices(indexed: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        func meeting(_ title: String, _ track: MeetingTrack?, _ words: String, invited: Bool = false) async throws {
+            let id = try await store.createMeeting(
+                createdAt: now, title: title, sourceApp: nil, inPerson: false, language: "en", calendarSeriesKey: nil,
+                occurrenceDate: invited ? now : nil)
+            guard let track else { return }
+            try await store.insertLiveSegments(
+                meetingID: id, track: track, segments: [.init(startMs: 0, endMs: 2_000, text: words)], onSpeakers: false
+            )
+        }
+        try await meeting("Call", .others, "The gasket is free.")
+        try await meeting("Memo", .me, "The tulips are planted.")
+        try await meeting("Pay the invoice today", nil, "", invited: true)
+        if indexed { while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {} }
+        for (question, labelled) in [("gasket", true), ("invoice", true), ("tulips", false)] {
+            let result = try await AskRetriever(store: store).retrieve(
+                question, scope: AskScope(shipped: [.meetings]), now: now, calendar: calendar)
+            #expect(result.passages.map { $0.source.hasSuffix(" · mixed evidence") } == [labelled], "\(question)")
+        }
+    }
+
+    /// Everything here was said on another day than the one the question names, or over a longer time.
+    private func datedStore() async throws -> TemporaryStore {
+        let fixture = try await TemporaryStore()
+        for (month, day, text) in [
+            (2, 10, "We decided to move the launch to March 8, 2026."), (3, 11, "The budget is now 900."),
+            (5, 4, "Our cat hated the flat, so we moved out."), (12, 15, "The budget rose to 950 this week."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        return fixture
+    }
+
+    private func at(_ month: Int, _ day: Int) throws -> Date {
+        try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 10)))
+    }
+
+    private let datedConcepts = ConceptEmbedder(concepts: [["launch"], ["budget"], ["flat"]])
+
+    @Test(arguments: [false, true]) func aDateNeverHidesTheAnswer(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        for question in [
+            "budget from March 8, 2026, until now", "budget from March 8, 2026 up to now",
+            "budget on March 8, 2026 or later", "budget from March 8, 2026 until today",
+            "budget from last month until now", "budget since the beginning of last month", "budget up to last month",
+            "our last month in the flat", "budget since Monday", "budget from Monday to Friday",
+            "budget from March 8, 2026 until now", "budget from March 8, 2026 to March 12", "budget since last month",
+            "budget until March 12", "budget between March 8 and March 12", "budget before last month",
+            "budget since March", "budget from December 20, 2025 to January 5, 2026",
+            "budget on March 8, 2026 and later", "budget on March 8, 2026 and after",
+            "budget from March 8, 2026 and March 9", "budget from March 8, 2026 \u{2014} March 12",
+            "budget from March 8, 2026 \u{2192} March 12", "budget between last month and now",
+            "budget through last month", "budget by last month", "budget not last month", "budget except last month",
+            "budget older than last month", "budget earlier than last month", "budget prior to last month",
+            "budget since yesterday", "budget before yesterday", "budget since last week",
+            "what have we decided about the budget since the meeting on March 8, 2026",
+            "what is the budget after the call on March 8, 2026", "how has the budget moved since we met on Monday",
+            "what is the budget in March", "what is the budget apart from yesterday",
+        ] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(!result.passages.isEmpty, "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil), "\(question)")
+        }
+        let recent = try await retriever.retrieve(
+            "what did I say about the budget in the last month", scope: dictations, now: try at(12, 18),
+            calendar: calendar)
+        #expect(recent.passages.map(\.text) == ["The budget rose to 950 this week."])
+    }
+
+    /// The dates are the whole question, so the answer covers the whole time and the line names it.
+    @Test(arguments: [false, true]) func anOpenTimeAloneIsSearchedWhole(byMeaning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        // December 18 is a Friday.
+        for (month, day, text) in [
+            (3, 7, "Seventh."), (3, 8, "Eighth."), (12, 13, "Sunday."), (12, 14, "Monday."), (12, 15, "Tuesday."),
+            (12, 16, "Wednesday."), (12, 17, "Yesterday."), (12, 18, "Today."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        let week = ["Today.", "Yesterday.", "Wednesday.", "Tuesday.", "Monday."]
+        let until = ["Tuesday.", "Monday.", "Sunday.", "Eighth.", "Seventh."]
+        for (question, texts, first, last) in [
+            ("what did I say since yesterday", ["Today.", "Yesterday."], "2026-12-17", "2026-12-18"),
+            ("what did I say yesterday evening", ["Yesterday."], "2026-12-17", "2026-12-17"),
+            ("what did I say since Monday", week, "2026-12-14", "2026-12-18"),
+            ("what did I do until Tuesday", until, nil, "2026-12-15"),
+            ("everything before March 8, 2026", ["Seventh."], nil, "2026-03-07"),
+            ("what did I say from Monday to Friday", week, "2026-12-14", "2026-12-18"),
+            (
+                "what did I say on Wednesday and Monday", ["Wednesday.", "Tuesday.", "Monday."], "2026-12-14",
+                "2026-12-16"
+            ),
+            ("what did I say since December 14", week, "2026-12-14", "2026-12-18"),
+            ("what did I say from March 7 to March 8", ["Eighth.", "Seventh."], "2026-03-07", "2026-03-08"),
+            ("what was I up to yesterday", ["Yesterday."], "2026-12-17", "2026-12-17"),
+            ("what did I say except yesterday", week + until.dropFirst(2), nil, nil),
+        ] as [(String, [String], String?, String?)] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
+            #expect(result.passages.map(\.text) == texts, "\(question)")
+            let dates = AskSearchedDates(first: first, last: last)
+            #expect(result.evidence.dates == dates, "\(question)")
+            let label = dates.label(calendar: calendar, locale: Locale(identifier: "en_US"))
+            #expect(result.evidenceLine.hasPrefix("Looked in your dictations \(label) · "), "\(question)")
+        }
+    }
+
+    /// No dictation here says "working", "new" or "think". The day is the question, with or without the search model.
+    @Test(arguments: [false, true]) func anOpenQuestionReadsItsDayAndATopicIsSearched(byMeaning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        // December 14 is the Monday before December 18.
+        for (day, text) in [
+            (14, "Lunch with Jon."), (14, "The boiler is loud."), (17, "Cut the grass."), (18, "Rain."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(12, day))
+        }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        let monday: Set = ["Lunch with Jon.", "The boiler is loud."]
+        for (question, texts) in [
+            ("What was I working on this Monday?", monday), ("what happened on Monday", monday),
+            ("what did I talk about on December 14", monday), ("What's new today?", ["Rain."]),
+            ("what did I get done today", ["Rain."]), ("what did I think about yesterday", ["Cut the grass."]),
+            ("what was I trying to finish yesterday", ["Cut the grass."]),
+            ("Bring me up to speed on yesterday", ["Cut the grass."]), ("run me through Monday", monday),
+            ("what have I been working on since yesterday", ["Cut the grass.", "Rain."]),
+        ] as [(String, Set<String>)] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == texts, "\(question)")
+            #expect(result.evidence.dates?.widened == false, "\(question)")
+        }
+        for question in ["What have I been working on lately?", "what did I talk about recently", "What's new?"] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == monday.union(["Cut the grass.", "Rain."]), "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil), "\(question)")
+        }
+        // The stand-in for the search model finds these unrelated words alike, so topics are checked by word alone.
+        if byMeaning { return }
+        let boiler = try await retriever.retrieve(
+            "what did I think about the boiler on Monday", scope: dictations, now: try at(12, 18), calendar: calendar)
+        #expect(boiler.passages.map(\.text) == ["The boiler is loud."])
+        // A topic that finds nothing is not answered with the rest of its day.
+        for question in [
+            "what did I say about work yesterday", "did I finish the zeppelin yesterday",
+            "what did I say about the zeppelin lately", "help",
+        ] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(result.passages.isEmpty, "\(question)")
+            #expect(result.evidenceLine.hasPrefix("Nothing in your dictations matched"), "\(question)")
+        }
+        // A plan for today was often made before today.
+        try await fixture.store.insertDictation(
+            rawText: "The plan is to call the bank and finish the deck.", cleanedText: nil, bundleID: nil,
+            createdAt: try at(12, 17))
+        for question in ["what's the plan for today", "what did I plan for today", "what do I have to finish today"] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(result.passages.map(\.text) == ["The plan is to call the bank and finish the deck."], "\(question)")
+            #expect(result.evidence.dates?.widened == true, "\(question)")
+        }
+    }
+
+    @Test(arguments: [false, true]) func aDatedSearchThatFindsNothingLooksAtOtherDates(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        func ask(_ question: String) async throws -> AskRetriever.Result {
+            try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
+        }
+        let launch = try await ask("what did we decide about the launch on March 8, 2026")
+        #expect(launch.passages.map(\.text) == ["We decided to move the launch to March 8, 2026."])
+        #expect(
+            launch.evidenceLine
+                == "Nothing in your dictations from March 8, 2026 matched. Looked at other dates · "
+                + "1 passage in 1 dictation")
+        #expect(launch.datesNote.contains("Nothing from March 8, 2026 matched"))
+
+        let month = try await ask("budget last month")
+        #expect(month.passages.count == 2 && month.evidence.dates?.widened == true)
+        let silent = try await ask("what did I dictate on March 8, 2026")
+        #expect(silent.passages.isEmpty && silent.datesNote.isEmpty)
+        #expect(silent.evidenceLine == "Nothing in your dictations from March 8, 2026 matched.")
+        let missing = try await ask("zeppelin on March 8, 2026")
+        #expect(missing.passages.isEmpty && missing.datesNote.isEmpty)
+        #expect(missing.evidenceLine == "Nothing in your dictations matched, from March 8, 2026 or at any other date.")
+    }
+
+    /// A busy time holds more than a prompt does. The line says so, and notes keep their places.
+    @Test func aBusyTimeSaysThatOnlyTheNewestWasRead() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        for number in 0..<12 {
+            try await fixture.store.insertDictation(
+                rawText: "Remark \(number).", cleanedText: nil, bundleID: nil,
+                createdAt: try at(12, 17).addingTimeInterval(Double(number)))
+        }
+        _ = try await fixture.store.createNote(title: "Plan", body: "Paint the fence.", at: try at(12, 16))
+        let retriever = AskRetriever(store: fixture.store)
+        func ask(_ question: String, _ scope: AskScope) async throws -> AskRetriever.Result {
+            try await retriever.retrieve(
+                question, scope: scope, now: try at(12, 18), calendar: calendar, locale: Locale(identifier: "en_US"))
+        }
+        let all = try await ask("what did I say since yesterday", dictations)
+        #expect(all.passages.count == 12 && all.evidence.dates?.newestOnly == false && all.datesNote.isEmpty)
+        let cut = try await ask("what did I say since Monday", AskScope(shipped: [.notes, .dictations]))
+        #expect(cut.passages.count == 12 && cut.evidence.dates?.newestOnly == true)
+        #expect(cut.passages.contains { $0.text.contains("Paint the fence.") })
+        #expect(cut.passages.contains { $0.text == "Remark 11." } && !cut.passages.contains { $0.text == "Remark 0." })
+        #expect(cut.evidenceLine.hasSuffix(" · the newest 12 passages in 12 items, not everything"))
+        #expect(cut.datesNote == AskPrompt.newestOnlyText)
+        let new = try await ask("What's new?", AskScope(shipped: [.notes, .dictations]))
+        #expect(new.evidenceLine.hasSuffix(" · the newest 12 passages in 12 items, not everything"))
+        #expect(new.datesNote == AskPrompt.newestOnlyText)
+        #expect(new.passages.contains { $0.text.contains("Paint the fence.") })
+    }
+
+    /// Reading every date has neither words nor a first day, and still reads the owner's messages in other chats.
+    @Test(arguments: ["What's new?", "what did I say except yesterday"])
+    func aQuestionThatReadsEveryDateReadsOtherChats(question: String) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let scope = AskScope(shipped: [.dictations, .chats])
+        var ids: [String: String] = [:]
+        for (text, day) in [("Older chat words.", 3), ("Trashed chat words.", 16), ("Current chat words.", 18)] {
+            let sentAt = try at(12, day)
+            let chat = AskThread.start(text: text, lookIn: scope, at: sentAt)
+            let version = try #require(chat.selectedPath().first)
+            try await fixture.store.createConversation(
+                id: chat.id, firstVersion: version, attachments: [], at: sentAt)
+            ids[text] = chat.id
+        }
+        try await fixture.store.trashConversation(id: try #require(ids["Trashed chat words."]), at: try at(12, 17))
+        try await fixture.store.insertDictation(
+            rawText: "Rain.", cleanedText: nil, bundleID: nil, createdAt: try at(12, 17))
+        let current = try #require(ids["Current chat words."])
+        let result = try await AskRetriever(store: fixture.store).retrieve(
+            question, scope: scope, excluding: current, now: try at(12, 18), calendar: calendar)
+        #expect(Set(result.passages.map(\.text)) == ["Older chat words.", "Rain."])
+        #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil))
+    }
+
+    /// Something always lies a little near in meaning. It must not pass for the answer when another day has it, and it
+    /// may be the answer, so the model gets both.
+    @Test func aWeakMatchInsideTheDatesDoesNotHideTheAnswer() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        for (month, day, text) in [(12, 8, "Lunch with the neighbours."), (11, 3, "The splitter is old.")] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        // "internet" means the same as "splitter" and shares one of three meanings with "lunch".
+        let embedder = ConceptEmbedder(
+            concepts: [["internet", "splitter", "lunch"], ["internet", "splitter"], ["internet", "splitter"]])
+        try await embedder.index(fixture.store)
+        let retriever = AskRetriever(store: fixture.store, embedder: embedder)
+        func ask(_ question: String) async throws -> AskRetriever.Result {
+            try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
+        }
+        let weak = try await ask("internet last week")
+        #expect(weak.passages.map(\.text) == ["Lunch with the neighbours.", "The splitter is old."])
+        #expect(weak.sources.map(\.number) == [1, 2])
+        #expect(weak.passages[0].source.contains("Dec 8") && weak.passages[1].source.contains("Nov 3"))
+        let dates = try #require(weak.evidence.dates)
+        #expect(!dates.widened && AskSearchedDates(stored: dates.stored) == dates)
+        let label = dates.label(calendar: calendar, locale: Locale(identifier: "en_US"))
+        #expect(
+            weak.evidenceLine
+                == "Only weak matches in your dictations \(label). Included other dates · 2 passages in 2 dictations")
+        #expect(weak.datesNote.contains("\(label) match only weakly"))
+        #expect(!weak.datesNote.contains("Nothing"))
+
+        // Many weak matches leave a place for the close one.
+        for number in 0..<14 {
+            try await fixture.store.insertDictation(
+                rawText: "Lunch number \(number).", cleanedText: nil, bundleID: nil, createdAt: try at(12, 9))
+        }
+        try await embedder.index(fixture.store)
+        let crowded = try await ask("internet last week")
+        #expect(crowded.passages.count == 12 && crowded.passages.last?.text == "The splitter is old.")
+        #expect(crowded.passages.dropLast().allSatisfy { $0.text.hasPrefix("Lunch") })
+        let right = try await ask("internet on November 3, 2026")
+        #expect(right.passages.map(\.text) == ["The splitter is old."])
+        #expect(right.evidence.dates?.widened == false)
+    }
+
+    @Test(arguments: [false, true]) func aPlainDateStaysNarrow(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        for (month, day, text) in [
+            (3, 8, "Budget on the eighth."), (12, 17, "Budget a day ago."), (12, 8, "Budget a week ago."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        for (question, text) in [
+            ("budget on March 8, 2026", "Budget on the eighth."),
+            ("budget on Sunday, March 8, 2026", "Budget on the eighth."),
+            ("budget yesterday", "Budget a day ago."), ("budget last week", "Budget a week ago."),
+        ] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(result.passages.map(\.text) == [text], "\(question)")
+            #expect(result.evidence.dates?.widened == false, "\(question)")
+            #expect(result.datesNote.isEmpty)
+        }
+    }
+
+    @Test func aSlowOrFailingModelLeavesWordSearchAsItWas() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        try await fixture.store.insertDictation(
+            rawText: "The puffin report is late.", cleanedText: nil, bundleID: nil, createdAt: now)
+        for delay in [Duration.zero, .seconds(60)] {
+            let embedder = ConceptEmbedder(concepts: [["puffin"]], delay: delay, fails: delay == .zero)
+            let result = try await AskRetriever(store: fixture.store, embedder: embedder).retrieve(
+                "puffin", scope: dictations, now: now, calendar: calendar)
+            #expect(result.passages.map(\.text) == ["The puffin report is late."])
+        }
     }
 
     @Test func attachmentChunksShareOneBudgetAndPreferMatches() async throws {

@@ -52,6 +52,57 @@ public struct MLXModelLoader: ModelLoading {
     }
 }
 
+extension MLXModelLoader {
+    public func loadEmbedder(
+        spec: ModelSpec, directory: URL, initiator: LoadInitiator, isolation: isolated (any Actor)?
+    ) async throws -> any ResidentEmbedder {
+        let options: LoaderOptions = initiator == .owner ? .ownerInitiated : .background
+        let loaded = try await HaloLoader(options: options, gate: gate).load(spec: spec, from: directory)
+        guard let model = loaded.model as? Qwen3Model else { throw LLMServiceError.unsupportedRole }
+        do {
+            return QwenEmbedder(model: model, tokenizer: try await TokenizerBridge.load(from: directory))
+        } catch { throw LLMServiceError.loadFailed("tokenizer.json") }
+    }
+}
+
+/// Qwen3-Embedding: the text model without its output head. The vector is the last token's final state, where the
+/// last token is the end-of-text mark.
+final class QwenEmbedder: ResidentEmbedder {
+    /// Enough for a 600-character passage in any script.
+    static let window = 640
+    private static let endOfText = 151_643
+    private static let instruction =
+        "Instruct: Given a question, retrieve passages from personal notes that answer it\nQuery:"
+
+    private let model: Qwen3Model
+    private let tokenizer: TokenizerBridge
+
+    init(model: Qwen3Model, tokenizer: TokenizerBridge) {
+        self.model = model
+        self.tokenizer = tokenizer
+    }
+
+    func tokens(_ text: String, purpose: EmbeddingPurpose) -> [Int] {
+        let input = purpose == .query ? Self.instruction + text : text
+        return tokenizer.encode(text: input, addSpecialTokens: false).prefix(Self.window - 1) + [Self.endOfText]
+    }
+
+    func embed(_ inputs: [[Int]], dimensions: Int) throws -> [[Float]] {
+        let length = inputs.map(\.count).max() ?? 0
+        // Attention looks back only, so padding on the right does not change any earlier token.
+        let padded = inputs.flatMap { $0.map(Int32.init) + [Int32](repeating: 0, count: length - $0.count) }
+        return try withError {
+            let states = model.model(MLXArray(padded, [inputs.count, length]))
+            guard states.dim(-1) >= dimensions else { throw LLMServiceError.unsupportedRole }
+            let last = stacked(inputs.indices.map { states[$0, inputs[$0].count - 1, 0..<dimensions] })
+                .asType(.float32)
+            let unit = last / maximum(sqrt((last * last).sum(axis: -1, keepDims: true)), MLXArray(Float(1e-12)))
+            let values = unit.asArray(Float.self)
+            return inputs.indices.map { Array(values[($0 * dimensions)..<(($0 + 1) * dimensions)]) }
+        }
+    }
+}
+
 /// KV cache bytes per token from `config.json` (D5): two float16 tensors per attention layer of
 /// `num_key_value_heads x head_dim`. Hybrid models (Qwen3.5) keep a KV cache only on every
 /// `full_attention_interval`-th layer.

@@ -316,6 +316,8 @@ public struct PersonalizationCounts: Sendable, Equatable {
 /// The last verified insertion, kept in memory for learning from the same field at the next dictation (D12): never
 /// written to disk or logged.
 struct InsertionRecord {
+    /// The dictation that inserted the text, which anything learned from it came from.
+    var dictationID: UUID
     var pid: pid_t
     var token: ElementToken
     var text: LearnRecord

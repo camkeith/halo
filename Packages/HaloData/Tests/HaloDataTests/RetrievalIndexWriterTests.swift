@@ -18,16 +18,16 @@ import Testing
                 #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_chunk") == 8)
                 try db.execute(
                     sql: """
-                        INSERT INTO retrieval_vector
-                        SELECT id, 'model', 'r', 'v', 1, 'p', zeroblob(4)
-                        FROM retrieval_chunk WHERE ordinal = 0
+                        INSERT INTO semantic_space VALUES (1, 'm', 4);
+                        INSERT INTO semantic_passage(chunk_id, start_offset, utf16_length, embedding)
+                        SELECT id, 0, 1, zeroblob(4) FROM retrieval_chunk WHERE ordinal = 0
                         """)
             }
             #expect(try await store.publishRetrievalPage(snapshot) == .published(next: 8))
             #expect(try await store.publishRetrievalPage(snapshot, offset: 8) == .published(next: nil))
             try await store.withDatabase { db throws in
                 #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_chunk") == 10)
-                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_vector") == 1)
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM semantic_passage") == 1)
                 let row = try #require(
                     try Row.fetchOne(
                         db, sql: "SELECT * FROM retrieval_span WHERE section_ordinal = 1"))

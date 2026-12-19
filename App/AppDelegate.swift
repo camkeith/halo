@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var resourceCoordinator: ResourceCoordinator?
     private var retrievalBackfill: RetrievalBackfillRunner?
     private var retrievalBackfillTask: Task<Void, Never>?
+    private var semanticLibrary: SemanticLibrary?
+    private var nameSuggestionsTask: Task<Void, Never>?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
@@ -272,8 +274,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
                 defaults: .standard)
             let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
+            let semantic = SemanticLibrary(
+                client: llmClient, resources: coordinator,
+                isRecording: { [weak self] in
+                    switch self?.meetings?.activity {
+                    case .recording, .paused: true
+                    case .idle, .processing, nil: false
+                    }
+                },
+                wasRemoved: { [progress] in progress.removedModels.contains(SemanticSearch.model.id) })
+            semanticLibrary = semantic
             configureLibrary(
-                service: llmClient, tier: tier, languageModels: llm,
+                service: llmClient, tier: tier, embedder: semantic.embedder, languageModels: llm,
                 quickAskRegistration: DictationShortcuts.live.quickAskRegistration,
                 quickAskLookup: DictationShortcuts.live.lookup)
             if asksEnabled {
@@ -313,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return selfTests.preferredEngine(pin: pin)
                 })
             dictation = wiring
+            wiring.vocabulary.history = history
             // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
             // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
             let selfTests = ModelSelfTests(
@@ -441,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated
     /// store and a fake service to this same launch path, without starting onboarding or the capture pipeline.
     func configureLibrary(
-        service: any AskStreamingService, tier: HardwareTier,
+        service: any AskStreamingService, tier: HardwareTier, embedder: (any PassageEmbedder)? = nil,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
         quickAskRegistration: QuickAskRegistration? = nil, quickAskLookup: ShortcutLookup = .fixed(),
         askVisibility: (() -> AskNotices.Visibility)? = nil,
@@ -468,7 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let configuredSearch = makeWebSearch?(policy)
         let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
         let runner = AskRunner(
-            store: store, service: service, tier: tier, webSearch: webSearch,
+            store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
             replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
         askRunner = runner
@@ -487,6 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         askQuit = AskQuit(runner: runner)
         libraryModel.askRunner = runner
+        libraryModel.embedder = embedder
         libraryModel.askNotices = notices
         askSession = AskSession(
             store: store, runner: runner, liveWebConfiguration: liveWebConfiguration,
@@ -735,6 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startRetrievalBackfill(_ store: LocalStore) {
+        semanticLibrary?.open(store)
         guard retrievalBackfillTask == nil, let resources = resourceCoordinator else { return }
         let mentionIndexer = GraphMentionAdapter()
         let runner = RetrievalBackfillRunner(
@@ -747,12 +762,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return VaultExchange.historyPowerAndIdleReady()
                 }
             },
+            mayRunForOwner: { [weak self] in
+                guard let self, !GraphSectionModel.isReading else { return false }
+                switch meetings?.activity {
+                case .recording, .paused: return false
+                case .idle, .processing, nil: return true
+                }
+            },
             shouldPause: resources.shouldPause, graphNoteIndexer: mentionIndexer, graphMeetingIndexer: mentionIndexer,
             onError: { error in
                 let reason = DictationHistory.reason(error)
                 HaloLog.store.notice("library projection failed reason=\(reason, privacy: .public)")
             })
         retrievalBackfill = runner
+        notesSettings.suggestsNamesChanged = { [weak self] in self?.applyNameSuggestions(store) }
+        applyNameSuggestions(store)
+        libraryModel.readNames = { [weak self] in self?.retrievalBackfill?.ownerIsWaiting(steps: $0) }
         retrievalBackfillTask = Task(priority: .background) { [weak self] in
             await runner.run()
             guard let self, retrievalBackfill === runner else { return }
@@ -761,7 +786,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func applyNameSuggestions(_ store: LocalStore) {
+        let on = notesSettings.suggestsNames
+        let previous = nameSuggestionsTask
+        nameSuggestionsTask = Task {
+            await previous?.value
+            do {
+                try await store.setFindsGraphNames(on)
+            } catch {
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("name suggestions failed reason=\(reason, privacy: .public)")
+            }
+        }
+    }
+
     private func stopRetrievalBackfill() {
+        semanticLibrary?.close()
         retrievalBackfillTask?.cancel()
         retrievalBackfillTask = nil
         retrievalBackfill = nil
@@ -803,6 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.modelEgressSettings.isOffline ?? false
         }
         context.openNote = { [weak self] id in self?.libraryModel.state.open(.item(.note, id)) }
+        context.links.openInHalo = { [weak self] in self?.libraryModel.openHaloLink($0) ?? false }
         context.isOpenInWindow = { [weak self] id in
             self?.libraryModel.state.path.contains(.item(.note, id)) ?? false
         }
@@ -1025,6 +1066,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Before the meeting's microphone opens, so none of the take is in it (add-word-calibration D18).
             self?.wordCalibration?.meetingStarted()
             self?.retrievalBackfill?.captureWillStart()
+            self?.semanticLibrary?.captureWillStart()
             playback?.pause()
             self?.player?.pause()
         }
@@ -1263,6 +1305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await personal.rebuild()
             observeBoostingModel()
         }
+        if let history { Task { await personal.follow(history.changes()) } }
     }
 
     /// Set once the person closed Home's offer, saved words or finished a session (add-word-calibration D15).
@@ -1327,7 +1370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 save: { [weak self] in
                     guard let store = self?.personalizationStore else { throw StoreError.notOpen }
-                    return try await store.teachWords($0)
+                    return try await store.teachWords($0, known: $1)
                 },
                 undo: { [weak self] in await self?.personalizationStore?.undoTeachWords($0, words: $1) ?? false },
                 boostingMissing: { [weak self] in
@@ -1532,9 +1575,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let chatsTrashedToast = "ask.chats-trashed"
 
     private func makeLibraryModel() -> LibraryWindowModel {
-        let base: LibrarySectionRegistry =
-            asksEnabled && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
-        let registry = vaultImports == nil ? base : LibrarySectionRegistry(shipped: base.shipped.union([.sources]))
+        var sections = LibrarySectionRegistry.shipping.shipped
+        if localStore == nil { sections = LibraryOwnerViews.liveRegistry.shipped }
+        if !asksEnabled { sections.remove(.ask) }
+        if vaultImports == nil { sections.remove(.sources) }
+        let registry = LibrarySectionRegistry(shipped: sections)
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
         model.observeCalendar()
         model.host = LibraryWindowModel.Host(
@@ -1657,9 +1702,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
         private func seedStoreIfRequested(_ store: LocalStore) async throws {
             let arguments = ProcessInfo.processInfo.arguments
-            guard let index = arguments.firstIndex(of: "-HaloSeedStore"), arguments.indices.contains(index + 1),
-                arguments[index + 1] == "YES"
+            guard let index = arguments.firstIndex(of: "-HaloSeedStore"), arguments.indices.contains(index + 1)
             else { return }
+            // A number adds that many short dictations, to watch background work over a larger library.
+            if let count = Int(arguments[index + 1]) {
+                for number in 0..<count {
+                    _ = try await store.insertDictation(
+                        rawText: "halo-seed-marker \(number)", cleanedText: nil, bundleID: nil, createdAt: Date())
+                }
+                HaloLog.store.notice("store seeded")
+                return
+            }
+            guard arguments[index + 1] == "YES" else { return }
             let id = try await store.insertDictation(
                 rawText: "halo-seed-marker", cleanedText: nil, bundleID: nil, createdAt: Date())
             _ = try await store.writeRecording(
@@ -1923,6 +1977,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 selfTests: selfTests,
                 languageModels: languageModels,
+                semanticLibrary: semanticLibrary,
                 onboardingInstalls: onboardingInstalls,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
@@ -2642,6 +2697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             service: service,
             period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
             haloSources: dictationSource.map { [$0] } ?? [])
+        model.readEventLinks = localStore.map(CalendarEventLinks.reader)
         let section = CalendarSection(
             model: model, settingsStore: settingsStore, clock: clock,
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),

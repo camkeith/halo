@@ -19,7 +19,7 @@ import Testing
                 #expect(
                     try String.fetchOne(db, sql: "SELECT valid_until FROM retrieval_chunk")
                         == StoreTime.string(from: second))
-                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_vector") == 0)
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM semantic_passage") == 0)
                 #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_work WHERE kind = 'note'") == 0)
                 #expect(
                     try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_fts WHERE retrieval_fts MATCH 'juniper'")
@@ -112,8 +112,13 @@ import Testing
                       (kind, source_id, revision, generation, ordinal, note_id, body, taint, observed_at, valid_from)
                     VALUES ('note', ?, ?, ?, 0, ?, ?, ?, ?, ?)
                     """, arguments: args)
+            let chunk = db.lastInsertedRowID
+            try db.execute(sql: "INSERT OR IGNORE INTO semantic_space VALUES (1, 'm', 4)")
             try db.execute(
-                sql: "INSERT INTO retrieval_vector VALUES (last_insert_rowid(), 'm', 'r', 'v', 1, 'p', zeroblob(4))")
+                sql: """
+                    INSERT INTO semantic_passage(chunk_id, start_offset, utf16_length, embedding)
+                    VALUES (?, 0, 1, zeroblob(4))
+                    """, arguments: [chunk])
         }
         try await seedWork(store, projection: projection, kind: "note")
     }

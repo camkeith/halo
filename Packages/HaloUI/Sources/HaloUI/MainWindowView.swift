@@ -178,26 +178,29 @@ public struct MainWindowView: View {
             } else {
                 Ground()
             }
-        case .graphInboxEvidence(let id):
-            if let owned = ownerView(.graphInboxEvidence(id)) { owned } else { Ground() }
         case .graphIdentity(let id):
-            if let owned = ownerView(.graphIdentity(id)) { owned } else { Ground() }
+            graphView(.graphIdentity(id))
         case .localGraph(let local):
-            if let owned = ownerView(.localGraph(local)) { owned } else { Ground() }
+            graphView(.localGraph(local))
         case .localGraphCitation(let citation):
-            if let owned = ownerView(.localGraphCitation(citation)) { owned } else { Ground() }
+            graphView(.localGraphCitation(citation))
         case .graphCitation(let evidenceID, let scope, let time):
-            if let owned = ownerView(.graphCitation(evidenceID: evidenceID, scope: scope, time: time)) {
-                owned
-            } else {
-                Ground()
-            }
+            graphView(.graphCitation(evidenceID: evidenceID, scope: scope, time: time))
         case .askCitation(let replyID, let number):
             if let owned = ownerView(.askCitation(replyID: replyID, number: number)) { owned } else { Ground() }
         case .askChatList:
             // The Ask owner draws this route inside its own stack.
             Ground()
         }
+    }
+
+    /// These pages sit in their own native host, which a title does not cross, so the section names them here.
+    private func graphView(_ ref: LibraryItemRef) -> some View {
+        Group {
+            if let owned = ownerView(ref) { owned } else { Ground() }
+        }
+        .navigationTitle(state.title)
+        .navigationSubtitle("")
     }
 
     @ViewBuilder private var overlay: some View {
@@ -318,8 +321,9 @@ private struct LibraryDetailRoot: View {
             }
             .toolbar {
                 // The section title leads the toolbar; the view-mode picker follows it with the trailing items, as
-                // in Finder, Mail and Notes (owner 2026-12-13).
-                if !state.isSearching && state.availableModes.count > 1 && hasCollection {
+                // in Finder, Mail and Notes (owner 2026-12-13). It stays while searching, where it still chooses days or
+                // kinds, so the search field never changes width under the pointer.
+                if state.availableModes.count > 1 && hasCollection {
                     ToolbarItem(placement: .primaryAction) {
                         ViewModePicker(state: $state)
                     }

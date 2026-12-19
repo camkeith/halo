@@ -353,6 +353,8 @@ actor GraphStore {
     }
 
     private let store: LocalStore
+    /// Awaited before each page, so a long read stops while someone dictates.
+    private let wait: @Sendable () async throws -> Void
     private var revision = UUID()
     private var resident: (key: Key, id: UUID, snapshot: GraphSnapshot)?
     private var flights: [Flight] = []
@@ -361,8 +363,9 @@ actor GraphStore {
     private var observationWaiters: [CheckedContinuation<Void, Error>] = []
     private var snapshotListeners: [UUID: AsyncThrowingStream<Void, Error>.Continuation] = [:]
 
-    init(store: LocalStore) {
+    init(store: LocalStore, wait: @escaping @Sendable () async throws -> Void = {}) {
         self.store = store
+        self.wait = wait
     }
 
     deinit {
@@ -514,9 +517,9 @@ actor GraphStore {
         _ key: Key, revision request: UUID, beforeValidation: (@Sendable () async throws -> Void)?
     ) -> Flight {
         let id = UUID()
-        let task = Task.detached(priority: .utility) { [weak self, store] in
+        let task = Task.detached(priority: .utility) { [weak self, store, wait] in
             do {
-                let snapshot = try await Self.build(store: store, key: key)
+                let snapshot = try await Self.build(store: store, key: key, wait: wait)
                 try await beforeValidation?()
                 guard let self else { throw CancellationError() }
                 try await self.publish(snapshot, key: key, id: id, revision: request)
@@ -544,8 +547,11 @@ actor GraphStore {
         flights.removeAll { $0.id == id }
     }
 
-    private nonisolated static func build(store: LocalStore, key: Key) async throws -> GraphSnapshot {
+    private nonisolated static func build(
+        store: LocalStore, key: Key, wait: @Sendable () async throws -> Void
+    ) async throws -> GraphSnapshot {
         var builder = GraphSnapshot.Builder()
+        try await wait()
         var page = try await store.graphViewProjection(scope: key.scope, time: key.time)
         let generation = page.generation
         while true {
@@ -553,6 +559,7 @@ actor GraphStore {
             guard page.generation == generation else { throw StoreError.conflict }
             builder.append(page.rows)
             guard let next = page.next else { break }
+            try await wait()
             page = try await store.graphViewProjection(scope: key.scope, time: key.time, after: next)
         }
         return try builder.finish(generation: generation, time: key.time)

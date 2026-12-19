@@ -106,6 +106,13 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     /// Writing Tools, Look Up, Translate and Services in Halo's own text (add-notes-editor D19); off by default.
     public var textServicesAllowed = false
 
+    /// Names found in notes and finished meetings, offered in People, Graph and Inbox (add-knowledge-graph).
+    public var suggestsNames = true
+
+    public static let suggestsNamesTitle = "Suggest people and companies"
+    public static let suggestsNamesLine =
+        "Halo looks for names in your notes and finished meetings, on this Mac. Nothing is added until you choose it. "
+        + "Turning this off erases the suggestions and keeps everyone you added."
     public static let textServicesTitle = "Allow Writing Tools, Look Up, Translate and Services in Halo's text"
     public static let textServicesLine =
         "Apple's text services can send text to Apple. Halo turns them off in its own text unless you allow them."
@@ -120,7 +127,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let offlineDetail =
         "Stops model downloads and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
-        "Model downloads. Halo downloads speech, cleanup, word boosting and meeting models from huggingface.co when "
+        "Model downloads. Halo downloads speech, cleanup, word boosting, search and meeting models from huggingface.co when "
         + "you choose Download or Re-download."
     public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
@@ -337,6 +344,7 @@ public struct PrivacySettingsActions: Sendable {
     /// Undo of the last Move to Trash from this pane.
     public var undoDeleteAll: @MainActor @Sendable () -> Void
     public var setTextServices: @MainActor @Sendable (Bool) -> Void
+    public var setSuggestsNames: @MainActor @Sendable (Bool) -> Void
     /// Asks for a Keep my meeting audio window by id; the App applies it, or asks first when it would erase audio.
     public var setMeetingAudio: @MainActor @Sendable (String) -> Void
     /// The same for Keep call audio.
@@ -359,6 +367,7 @@ public struct PrivacySettingsActions: Sendable {
         eraseAllDictations: @escaping @MainActor @Sendable () -> Void = {},
         undoDeleteAll: @escaping @MainActor @Sendable () -> Void = {},
         setTextServices: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setSuggestsNames: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setOthersMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         confirmMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
@@ -378,6 +387,7 @@ public struct PrivacySettingsActions: Sendable {
         self.eraseAllDictations = eraseAllDictations
         self.undoDeleteAll = undoDeleteAll
         self.setTextServices = setTextServices
+        self.setSuggestsNames = setSuggestsNames
         self.setMeetingAudio = setMeetingAudio
         self.setOthersMeetingAudio = setOthersMeetingAudio
         self.confirmMeetingChange = confirmMeetingChange
@@ -475,7 +485,7 @@ public struct PrivacySettingsView: View {
                 SettingsLine(text: S.leavesDetail)
                 Toggle(isOn: binding(state.textServicesAllowed, actions.setTextServices)) {
                     Text(S.textServicesTitle)
-                    Text(S.textServicesLine)
+                    Text(S.textServicesLine).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
                 if askWebAvailable {
                     SettingsLine(text: "Ask web search sends the public query you approve to your chosen provider.")
@@ -484,6 +494,10 @@ public struct PrivacySettingsView: View {
                 Text(S.leavesTitle)
             }
             Section {
+                Toggle(isOn: binding(state.suggestsNames, actions.setSuggestsNames)) {
+                    Text(S.suggestsNamesTitle)
+                    Text(S.suggestsNamesLine)
+                }
                 SettingsLine(text: S.personalizationLine)
                 Button(S.policyTitle) { actions.openPolicy() }
                 Button(S.termsTitle) { actions.openTerms() }

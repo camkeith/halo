@@ -253,7 +253,7 @@ enum AskViewInputs {
                 ?? details?.evidence.map {
                     AskPassages.evidenceLine(
                         kinds: $0.kinds.compactMap(AskScope.Kind.init(rawValue:)), passages: $0.passages,
-                        items: $0.items)
+                        items: $0.items, dates: $0.dates, calendar: format.calendar, locale: format.locale)
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
