@@ -624,6 +624,35 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(coordinator.pressureHeld)
     }
 
+    /// The service ends the check under the warning, and no retry starts before the warning is over: the question ends
+    /// then, not at its 2 minutes.
+    @Test func aCheckThatEndsUnderAWarningEndsItsQuestion() async throws {
+        service.state.withLock { $0.held = [Self.model36] }
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        coordinator.start()
+        installs.install(Self.model36)
+        let wait = try #require(coordinator.askModel()?.waitUntilReady)
+        let ended = Mutex(false)
+        let question = Task {
+            defer { ended.withLock { $0 = true } }
+            return try await wait()
+        }
+        await pass(.seconds(20))
+        pressure.continuation.yield(.warning)
+        #expect(await eventually { coordinator.pressureHeld })
+        await pass(.seconds(20))
+        #expect(!ended.withLock { $0 })
+        service.state.withLock {
+            $0.ended = [Self.model36]
+            $0.held = []
+        }
+        #expect(await eventually { ended.withLock { $0 } })
+        question.cancel()
+        await #expect(throws: LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0)) {
+            try await question.value
+        }
+    }
+
     /// Memory pressure that begins after the 30 s, behind another model's check, ends the question at once.
     @Test func aLateMemoryWarningEndsTheQuestion() async throws {
         service.state.withLock { $0.held = [Self.model4B] }
