@@ -770,7 +770,7 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
 @media (max-width: 599px) and (scripting: enabled) { .hold-note { min-height: 54px; } }
 @media (min-width: 960px) {
   .hero-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto auto 1fr auto; min-height: min(calc(100svh - var(--nav-h) - 2 * clamp(28px, 4.5svh, 56px)), 800px); }
-  .hero h1 { grid-column: 1 / -1; font-size: min(4.9vw, 71px); }
+  .hero h1 { grid-column: 1 / -1; font-size: min(4.7vw, 68px); }
   .hero :is(.lede, .hero-act) { grid-column: 1 / span 7; }
   .hero .lede { max-width: 38ch; margin-top: var(--space-md); font-size: 20px; line-height: 29px; }
   .hero h1 { margin-top: clamp(0px, 3svh, 32px); }
@@ -966,6 +966,8 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
   .menu[open]:not(.is-closing) i::after { transform: translateY(-3.25px) rotate(-45deg); }
 }
 
+@media (max-width: 359px) { .site-nav .button { display: none; } } /* the hero has the same button */
+
 /* In any app: one desktop, and the three ways Halo is there (D23). */
 .any-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 var(--gutter); margin-bottom: var(--space-2xl); }
 .any-tab { position: relative; padding-top: var(--space-lg); border-top: 1px solid var(--border); }
@@ -1064,6 +1066,7 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
 @media (max-width: 719px) and (scripting: enabled) {
   .any-tabs { grid-template-rows: auto auto; }
   .any-tab { display: contents; }
+  .any-tab::before { content: none; }
   .any-tab h3 { position: relative; grid-row: 1; border-top: 1px solid var(--border); padding-top: 2px; color: var(--ink-2); transition: color var(--t-press); }
   .any-tab h3::before { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: 0 0; transition: transform var(--t-open); }
   .any-tab.is-on h3 { color: var(--ink); }
@@ -1236,11 +1239,11 @@ html:has(.sheet[open]) { overflow: hidden; }
 .faq details:last-child { border-bottom: 1px solid var(--border); }
 .faq details::details-content { content-visibility: hidden; transition: content-visibility var(--t-open) allow-discrete; }
 .faq details[open]::details-content { content-visibility: visible; }
-.answer { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--t-open), opacity var(--t-open); }
-.faq details[open]:not(.is-closing) .answer { grid-template-rows: 1fr; opacity: 1; }
-@starting-style { .faq details[open]:not(.is-closing) .answer { grid-template-rows: 0fr; opacity: 0; } }
-.answer > div { min-height: 0; overflow: hidden; }
-.answer p { max-width: var(--reading-measure); padding: 0 40px 20px 0; }
+.reply { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--t-open), opacity var(--t-open); }
+.faq details[open]:not(.is-closing) .reply { grid-template-rows: 1fr; opacity: 1; }
+@starting-style { .faq details[open]:not(.is-closing) .reply { grid-template-rows: 0fr; opacity: 0; } }
+.reply > div { min-height: 0; overflow: hidden; }
+.reply p { max-width: var(--reading-measure); padding: 0 40px 20px 0; }
 .faq summary { position: relative; padding: 16px 40px 16px 0; font: 600 17px / 24px var(--font-ui); color: var(--ink); cursor: pointer; list-style: none; }
 .faq summary::-webkit-details-marker { display: none; }
 .faq summary::before, .faq summary::after { content: ""; position: absolute; right: 6px; top: 27px; width: 14px; height: 1.5px; background: var(--ink-2); transition: transform var(--t-open), background-color var(--t-press); }
@@ -1275,5 +1278,6 @@ html:has(.sheet[open]) { overflow: hidden; }
   .band { padding-block: var(--space-3xl); }
   .plate, .win { break-inside: avoid; }
   .faq details::details-content { content-visibility: visible; }
-  .answer { grid-template-rows: 1fr; opacity: 1; }
+  .reply { grid-template-rows: 1fr; opacity: 1; }
+  .isl { background: var(--surface); } /* paper is light, and so is its ink */
 }
