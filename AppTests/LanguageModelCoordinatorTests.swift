@@ -28,6 +28,8 @@ private final class FakeLanguageModelService: LanguageModelService {
         var outcome: SwitchOutcome = .selected
         /// Models whose quick check finds too little memory.
         var tooLarge: Set<String> = []
+        /// Models whose quick check the service holds until the test lets it go.
+        var held: Set<String> = []
     }
 
     static let refusal = LLMServiceError.notEnoughMemory(neededBytes: 22_000_000_000, freeBytes: 9_000_000_000)
@@ -56,6 +58,7 @@ private final class FakeLanguageModelService: LanguageModelService {
 
     func quickCheck(_ spec: ModelSpec) async throws -> QuickCheckResult {
         record(.quickCheck(spec.id))
+        while state.withLock({ $0.held.contains(spec.id) }) { try await Task.sleep(for: .milliseconds(1)) }
         if state.withLock({ $0.tooLarge.contains(spec.id) }) { throw Self.refusal }
         return state.withLock { $0.quickCheck }
     }
@@ -555,6 +558,78 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(await eventually { coordinator.summaryModel == .ready(ModelRegistry.qwen36_35BA3B) })
         await summarizer.settle()
         #expect(try await temporary.store.meetingSummary(meetingID: id) != nil)
+    }
+
+    /// Runs `wait` as a question does and advances the clock to just before and then to its deadline.
+    private func expectTheQuestionEndsInTime(_ wait: @escaping @Sendable () async throws -> Bool) async {
+        let ended = Mutex(false)
+        let question = Task {
+            defer { ended.withLock { $0 = true } }
+            return try await wait()
+        }
+        await settle()
+        clock.advance(by: LanguageModelCoordinator.questionCheckWait - .seconds(1))
+        await settle()
+        #expect(!ended.withLock { $0 })
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { ended.withLock { $0 } })
+        question.cancel()
+        await #expect(throws: LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0)) {
+            try await question.value
+        }
+    }
+
+    /// Under a memory warning no check starts. The question hears it, and the checks run once the warning is over.
+    @Test func aQuestionUnderAMemoryWarningEnds() async throws {
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        coordinator.start()
+        pressure.continuation.yield(.warning)
+        #expect(await eventually { coordinator.pressureHeld })
+        installs.install(Self.model36)
+        await expectTheQuestionEndsInTime(try #require(coordinator.askModel()?.waitUntilReady))
+        #expect(service.calls.isEmpty)
+
+        pressure.continuation.yield(.normal)
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: LanguageModelCoordinator.pressureSettle)
+        #expect(await eventually { coordinator.summaryModel == .ready(ModelRegistry.qwen36_35BA3B) })
+        // A checked model answers during a warning too: nothing to wait for.
+        pressure.continuation.yield(.warning)
+        #expect(await eventually { coordinator.pressureHeld })
+        #expect(coordinator.askModel()?.waitUntilReady == nil)
+    }
+
+    /// The service holds the check, its own or another model's: the question ends all the same, the check goes on.
+    @Test(arguments: [ModelRegistry.qwen36_35BA3B.id, ModelRegistry.qwen35_4B.id]) func aQuestionBehindAHeldCheckEnds(
+        held: String
+    ) async throws {
+        service.state.withLock { $0.held = [held] }
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        coordinator.start()
+        installs.install(held)
+        #expect(await eventually { service.calls == [.quickCheck(held)] })
+        installs.install(Self.model36)
+        let wait = try #require(coordinator.askModel(preferred: Self.model36)?.waitUntilReady)
+        await expectTheQuestionEndsInTime(wait)
+        #expect(service.calls == [.quickCheck(held)])
+
+        service.state.withLock { $0.held = [] }
+        #expect(await eventually { coordinator.quickChecks[Self.model36]?.passed == true })
+    }
+
+    /// Only the wait for the check is limited, not the download before it.
+    @Test func aQuestionWaitsForADownloadAsLongAsItTakes() async throws {
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        coordinator.start()
+        installs.readiness[Self.model36] = .downloading(completedBytes: 1, totalBytes: 2)
+        let wait = try #require(coordinator.askModel()?.waitUntilReady)
+        let question = Task { try await wait() }
+        await settle()
+        clock.advance(by: LanguageModelCoordinator.questionCheckWait * 10)
+        await settle()
+        installs.install(Self.model36)
+        #expect(try await question.value)
+        #expect(await eventually { clock.sleepers == 0 })
     }
 
     @Test func theBudgetNeverAsksTheService() {

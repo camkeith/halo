@@ -109,6 +109,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     static let statusPollInterval: Duration = .seconds(2)
     /// Checks wait this long after a `.normal` notice that follows `.warning` or `.critical` (D10).
     static let pressureSettle: Duration = .seconds(10)
+    /// A question waits this long for an installed model's check, as long as a checked model's answer waits for memory.
+    static let questionCheckWait: Duration = .seconds(30)
     /// How often a check held by Low Power Mode or thermal state, or a switch queued for memory, looks again.
     static let conditionRetry: Duration = .seconds(30)
     static let queuedSwitchPoll: Duration = .seconds(2)
@@ -179,6 +181,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     @ObservationIgnored private var memoryRefusedChecks: Set<String> = []
     /// Why the check that a question waits for could not run, by model id, until the next question waits.
     private var awaitedErrors: [ModelSpec.ID: LLMServiceError] = [:]
+    /// Questions that waited `questionCheckWait`.
+    private var expiredQuestions: Set<UUID> = []
     /// Questions waiting for a model's quick check, by model id.
     @ObservationIgnored private var askWaits: [ModelSpec.ID: Int] = [:]
 
@@ -379,12 +383,29 @@ private nonisolated final class PressureSource: @unchecked Sendable {
             memoryRefusedChecks.remove("quick|\(Self.checkKey(spec))")
         }
         awaitedErrors[id] = nil
+        let question = UUID()
+        var deadline: Task<Void, Never>?
+        defer {
+            deadline?.cancel()
+            expiredQuestions.remove(question)
+        }
         runDueChecks()
-        for await (readiness, error) in Observations({ (self.askReadiness(id), self.awaitedErrors[id]) }) {
+        for await (readiness, error, expired) in Observations({
+            (self.askReadiness(id), self.awaitedErrors[id], self.expiredQuestions.contains(question))
+        }) {
             try Task.checkCancellation()
             if let error { throw error }
             switch readiness {
-            case .pending: continue
+            case .pending:
+                // Whatever holds the check (memory pressure, another model or its place in line) is a lack of memory
+                // to the question. A download may take as long as it needs.
+                if expired { throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) }
+                guard deadline == nil, case .ready = installs.readiness[id] else { continue }
+                let sleep = sleep
+                deadline = Task { [weak self] in
+                    do { try await sleep(Self.questionCheckWait) } catch { return }
+                    self?.expiredQuestions.insert(question)
+                }
             case .ready: return true
             case .unavailable: return false
             case .checkFailed: throw LLMServiceError.quickCheckFailed("modelCheckFailed")

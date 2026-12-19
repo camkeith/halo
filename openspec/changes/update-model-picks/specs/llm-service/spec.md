@@ -34,3 +34,21 @@ With no model loaded, a quick or speed check SHALL wait at most 15 s for memory 
 #### Scenario: Memory comes back
 - **WHEN** a meeting summary waits for the refused check and the memory is free again
 - **THEN** the check passes at its next try and the summary is written
+
+### Requirement: A question does not wait for a check without end
+A question SHALL wait at most 30 s for the check of an installed model, whatever holds that check, and then end with `notEnoughMemory`. A memory warning SHALL NOT pause a check that has loaded its own model.
+
+#### Scenario: A memory warning
+- **WHEN** the owner asks a question for an unchecked model while macOS reports a memory warning
+- **THEN** the question says after 30 s that there is not enough memory, and the check runs by itself after the warning
+
+#### Scenario: The check's own load brings the warning
+- **WHEN** a memory warning comes while a check runs on the model it loaded
+- **THEN** the check finishes and its model is unloaded, while other background work waits
+
+### Requirement: A check gives way to another load
+Before the service loads a main or second model, it SHALL end a running check that loaded its own model, wait until that model is released, and test the free memory again. When the model no longer fits, an activation SHALL be answered as queued and SHALL NOT unload the main model for it. A check that waits for memory SHALL use its model when that model is loaded meanwhile.
+
+#### Scenario: A summary during a check
+- **WHEN** a meeting summary asks for its model while a check still reads another model's weights
+- **THEN** the check ends, only one of the two models is in memory at any time, and the check is due again

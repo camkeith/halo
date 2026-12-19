@@ -51,7 +51,11 @@ Quick checks are kept per engine, so the update makes every installed model due 
 - A check that a question waits for also runs in Low Power Mode and on a hot Mac.
 - With no model loaded, a check waits 15 s for memory and then ends with `notEnoughMemory`. The question ends with Ask's usual sentence instead of waiting without end, after at most two such waits (another model's check, then its own). The other models get their checks in the same pass, so the owner can choose one.
 - Too little memory is never a failed check. The refused check runs again by itself after a full 30 s pause, as often as needed, so a summary that waits for it is written once there is memory. Other errors still hold until the next question or launch.
-- Not changed: while another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and a question for the unchecked model waits as long.
+- A question waits at most 30 s for an installed model's check, whatever holds the check: a memory warning, another model, or its place in line. It then ends with the same sentence, without numbers, and the check goes on. The time of a download does not count. This also ends a question whose check is slow for another reason, for example a load that takes longer than 30 s; by then the check is nearly done and asking again works.
+- A memory warning does not pause a check that has loaded its own model. It finishes and gives the memory back; paused, it would keep up the warning that paused it. Critical pressure still ends it.
+- A check never shares the memory with another load. Whoever loads a main or second model ends the check, waits until its model is gone, and only then decides whether the new model fits. If it does not, the request is queued and nothing was unloaded for it. The app runs the check again later.
+- A check that waits uses its model when something else loads it meanwhile.
+- Not changed: while another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and the other checks wait behind it.
 
 Nothing is deleted and nothing is selected for the owner. Qwen4 becomes the main model only through Use as Main Model.
 

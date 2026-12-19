@@ -1080,7 +1080,10 @@ actor AskRunner: AskQuitWork {
             case .notEnoughMemory(let neededBytes, let freeBytes):
                 failure = .notEnoughMemory
                 modelID = run.model?.id
-                memoryRefusal = AskMemoryRefusal(neededBytes: neededBytes, freeBytes: freeBytes)
+                // Numbers only when they explain the refusal; a wait for a check ends without any.
+                if neededBytes > freeBytes {
+                    memoryRefusal = AskMemoryRefusal(neededBytes: neededBytes, freeBytes: freeBytes)
+                }
             case .cancelled: failure = .serviceQuit
             default: failure = .other
             }
