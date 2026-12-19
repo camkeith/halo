@@ -32,8 +32,14 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
 
     func embed(_ texts: [String], purpose: EmbeddingPurpose) async throws -> [[Float]] {
         guard await isAvailable() else { throw CancellationError() }
-        return try await client.embed(
-            EmbeddingRequest(spec: SemanticSearch.model, texts: texts, purpose: purpose, dimensions: space.dimensions))
+        do {
+            return try await client.embed(
+                EmbeddingRequest(
+                    spec: SemanticSearch.model, texts: texts, purpose: purpose, dimensions: space.dimensions))
+        } catch LLMServiceError.cancelled {
+            // A language model needed the memory. That is a pause, not a failure.
+            throw CancellationError()
+        }
     }
 }
 

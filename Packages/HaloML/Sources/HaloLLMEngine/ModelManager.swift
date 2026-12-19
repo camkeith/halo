@@ -487,7 +487,7 @@ public actor ModelManager {
             throw LLMServiceError.loadFailed("model changed")
         }
         let memoryBytes = env.memory.memoryBytes
-        let free = env.memory.freeBytes() - outstandingReservations(excluding: nil)
+        let free = env.memory.freeBytes() + embedderBytes - outstandingReservations(excluding: nil)
         let mainBytes = main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0
         let secondBytes = predictedBytes(spec, context: FitEstimator.agentContext)
         let plan = ResidencyPlanner.plan(
@@ -569,6 +569,7 @@ public actor ModelManager {
                 }
                 return
             }
+            if await evictEmbedder() { continue }
             if interactive, env.now() >= deadline {
                 throw LLMServiceError.notEnoughMemory(neededBytes: peak, freeBytes: free)
             }
@@ -693,6 +694,19 @@ public actor ModelManager {
         HaloLog.llm.notice("llm unloaded slot=embedding")
     }
 
+    /// What the embedding model gives back when a language model needs it.
+    private var embedderBytes: Int64 { embedder?.spec.totalBytes ?? 0 }
+
+    /// Unloads the embedding model for a language model that does not fit beside it. Holds the token, so each job
+    /// using it waits for a turn and ends here, which frees the weights. True when there was one to unload.
+    private func evictEmbedder() async -> Bool {
+        guard let epoch = embedder?.epoch else { return false }
+        cancelJobs(boundTo: epoch)
+        while jobs.values.contains(where: { $0.epoch == epoch }) { await Task.yield() }
+        unloadEmbedder(epoch)
+        return true
+    }
+
     // MARK: The switch transaction
 
     /// Chooses the main model or a second model (D6).
@@ -703,7 +717,7 @@ public actor ModelManager {
         if let modelType = await env.loader.unsupportedArchitecture(spec: spec, directory: directory) {
             return .refused(.unsupportedArchitecture(modelType))
         }
-        let free = env.memory.freeBytes()
+        let free = env.memory.freeBytes() + embedderBytes
         let memoryBytes = env.memory.memoryBytes
         let needed = predictedBytes(spec, context: 0)
 
@@ -879,6 +893,10 @@ public actor ModelManager {
     private func load(_ spec: ModelSpec, slot: ModelSlot, initiator: LoadInitiator) async throws -> Loaded {
         loadingID = (spec.id, slot)
         defer { loadingID = nil }
+        let fits = Admission.admits(
+            freeBytes: env.memory.freeBytes(), peakBytes: predictedBytes(spec, context: 0),
+            memoryBytes: env.memory.memoryBytes)
+        if !fits { _ = await evictEmbedder() }
         let directory = try await env.verifier.verifiedDirectory(for: spec)
         let signposter = HaloLog.signposter
         let start = env.now()
@@ -1047,6 +1065,7 @@ public actor ModelManager {
             let free = env.memory.freeBytes()
             let memoryBytes = env.memory.memoryBytes
             let fits = Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: memoryBytes)
+            if !fits, await evictEmbedder() { continue }
             if main == nil, second == nil {
                 if fits { break }
                 try await waitWithoutToken(Self.memoryPoll, id: id)

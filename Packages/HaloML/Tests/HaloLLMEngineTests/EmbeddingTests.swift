@@ -118,6 +118,82 @@ import Testing
         #expect(h.loader.embedSteps.all == [[1], [3]])
     }
 
+    /// A 16 GB Mac where `main` fits only once the search model has given its memory back.
+    private func tightHarness(_ clock: ManualClock) async throws -> Harness {
+        let h = try await Harness(gibibytes: 16, clock: clock)
+        h.memory.free.withLock { $0 = 4_000_000_000 }
+        return h
+    }
+
+    /// Runs `body` while the fake memory returns to 4 GB as soon as the manager clears the cache after `clears`.
+    private func whileFreeing<T: Sendable>(
+        _ h: Harness, _ clock: ManualClock, _ body: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        h.memory.free.withLock { $0 = 3_650_000_000 }
+        let clears = h.cacheClears.all.count
+        let done = Mutex(false)
+        let task = Task {
+            defer { done.withLock { $0 = true } }
+            return try await body()
+        }
+        for _ in 0..<500 where !done.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(10))
+            if h.cacheClears.all.count > clears { h.memory.free.withLock { $0 = 4_000_000_000 } }
+            if clock.sleeperCount > 0 { clock.advance(by: .seconds(1)) }
+        }
+        return try await task.value
+    }
+
+    @Test func aLanguageModelThatNeedsTheMemoryLoadsAfterAQuestion() async throws {
+        let clock = ManualClock()
+        let h = try await tightHarness(clock)
+        let main = fakeSpec("main", bytes: 2_700_000_000)
+        _ = await h.manager.activate(ActivateRequest(spec: main, loadNow: false))
+        _ = try await h.manager.embed(request(["q"], .query))
+        let manager = h.manager
+        _ = try await whileFreeing(h, clock) {
+            try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
+        }
+        #expect(await h.residency() == [main.id: .main])
+    }
+
+    @Test(arguments: [ModelSlot.main, .second]) func choosingAModelIsNotRefusedForTheSearchModelsMemory(
+        slot: ModelSlot
+    ) async throws {
+        let clock = ManualClock()
+        let h = try await tightHarness(clock)
+        _ = try await h.manager.embed(request(["q"], .query))
+        let manager = h.manager
+        let spec = fakeSpec("chosen", bytes: 2_700_000_000)
+        let outcome = try await whileFreeing(h, clock) {
+            await manager.activate(ActivateRequest(spec: spec, slot: slot, loadNow: true))
+        }
+        guard case .ready = outcome else {
+            Issue.record("\(outcome)")
+            return
+        }
+        #expect(await h.residency() == [spec.id: slot])
+        #expect(h.cacheClears.all.count >= 1)
+    }
+
+    /// Passages that wait for their turn hold the weights until they end, so they end when the memory is needed.
+    @Test func passagesWaitingForTheirTurnGiveTheMemoryBack() async throws {
+        let clock = ManualClock()
+        let h = try await tightHarness(clock)
+        let main = fakeSpec("main", bytes: 2_700_000_000)
+        _ = await h.manager.activate(ActivateRequest(spec: main, loadNow: false))
+        h.loader.willEmbedStep.withLock { $0 = { Thread.sleep(forTimeInterval: 0.005) } }
+        let manager = h.manager
+        let passages = request([String](repeating: String(repeating: "p", count: 300), count: 60))
+        let indexing = Task { try await manager.embed(passages) }
+        await eventually { !h.loader.embedSteps.all.isEmpty }
+        _ = try await whileFreeing(h, clock) {
+            try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
+        }
+        await #expect(throws: LLMServiceError.cancelled) { try await indexing.value }
+        #expect(h.loader.embedSteps.all.count < 60)
+    }
+
     @Test func theServiceStaysOpenWhileTheEmbedderIsLoaded() async throws {
         let h = try await Harness()
         _ = try await h.manager.embed(request(["a"]))
