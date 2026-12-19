@@ -25,6 +25,13 @@ public struct MeetingSummaryTurn: Equatable, Sendable {
     }
 }
 
+/// What a sentence cannot stand without: the one it points back to, and the next one when it goes on about the same
+/// thing and may change it.
+struct MeetingSummaryPart: Equatable, Sendable {
+    var after: String?
+    var before: String?
+}
+
 /// A checked line on its way into the store. `segmentIDs` are segments of the input the summary was written from.
 public struct MeetingSummaryLineDraft: Equatable, Sendable {
     public var kind: MeetingSummaryLineKind
@@ -35,6 +42,8 @@ public struct MeetingSummaryLineDraft: Equatable, Sendable {
     /// `yyyy-MM-dd` in the meeting's calendar; nil when the phrase names no single day.
     public var dueDay: String?
     public var segmentIDs: [String]
+    /// Set for one sentence of an opening that had several.
+    var part: MeetingSummaryPart?
 
     public init(
         kind: MeetingSummaryLineKind, heading: String? = nil, text: String, owner: String? = nil,
