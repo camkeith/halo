@@ -121,12 +121,30 @@ One-sided paired-bootstrap 95% upper bound on loaded/idle end-to-insert p50 rati
 | Decision | Disposition |
 |---|---|
 | O1 | 2026-12-17: Separate Calendar history and Contacts opt-ins approved. Reuse Vault recovery verification at offer, admission and commit. Use a 12-month Calendar window, Contacts names only within the system grant, owner-run refresh, and purge on Forget, scope removal or consent revocation. Quarantine on transient provider failure. |
-| O2 | Pending: resolver fallback and review/G5 contract. |
-| O3 | Pending: export field and consent contract. |
-| O4 | Pending: actual landing order, assigned migration and evidence owners/slots. |
-| O5 | Pending: tier qualification and default conditioning. |
+| O2 | 2026-12-18: Review before linking. Names are suggested, never linked, until the owner adds them; a shared name is asked once per source; a lone first name links only as a confirmed name (S1 to S5 below). The G5 score against a labelled set is still to run. |
+| O3 | 2026-12-18: People, companies and the Graph are left out of every export in 0.0.2, and the Privacy Policy says so. A field contract comes with task 4.3. |
+| O4 | 2026-12-18: Landed on the release-002 candidate after v36. This change owns v37 and v38 and used `v37-graph-name-review` only; v39 to v42 belong to meeting summaries and search. |
+| O5 | 2026-12-18: No relation from a language model is accepted or shown in 0.0.2, so no tier needs qualifying yet. Ask is not conditioned on the graph. |
 
 Task 1.1 records independent review and verified integrated implementation SHAs/API evidence for 15a, 15b, 16, 16a, 17 and 18, actual migration identifier/resource/registration order and scoped writer assignments. Replace pending dispositions with owner decisions in `YYYY-MM-DD: <disposition>` form as they arrive. Branch pins above and this revision are not those receipts.
+
+### Shipping decisions (2026-12-18)
+
+The owner asked for sensible choices without questions. These are the choices made when the sections were switched on.
+
+| ID | Decision and reason |
+|---|---|
+| S1 | Suggestions come from macOS `NLTagger` on the background worker, on this Mac. A one-word name needs two sightings. Code, links, front matter and HTML are skipped. The store keeps a place and a hash, never the text. |
+| S2 | Adding a person found by first name only confirms that first name as another name, because a first name links nothing on its own. Company names link only with the same capitals ("Apple", not "apple"). |
+| S3 | A name shared by two records is one question per note or meeting, not one per mention, so the Inbox stays short. The sidebar count shows only these questions; suggestions can wait and are not counted. |
+| S4 | The separate evidence page is gone. Each Inbox row shows the sentence, and opens the note or meeting at that place. Two records with one name show what tells them apart (workplace, another name, or where they were mentioned). |
+| S5 | Dictations stay out of the graph. They hold words typed into other apps, and the owner did not ask for them to be mined. |
+| S6 | Merge keeps the open page and folds the other record in; Separate takes it out again later. Split makes a second record with the same name and sends the shared mentions to the Inbox. Both have Undo. |
+| S7 | Forget asks, then erases at once with no Undo: the record, merged records, names, workplaces, answers, pins and journal rows. Notes and meetings keep their words, so the name can be suggested again; the question says so. |
+| S8 | The worker reads names on battery while People, Graph or Inbox is open, so a new library fills in seconds. It still stops for a recording, a dictation and a graph read. |
+| S9 | People, Inbox and every other read here wait on the dictation gate that the canvas already used. |
+| S10 | Settings › Privacy has one switch, Suggest people and companies, on by default. Off erases what was found (dismissals too) and keeps added people. Calendar History and Contacts are managed in Sources, beside their Forget, not twice. |
+| S11 | Contact names are a list with Add Person. Adding makes the owner's own record, which stays when Contacts is forgotten. |
 
 ## Dependency pins
 
