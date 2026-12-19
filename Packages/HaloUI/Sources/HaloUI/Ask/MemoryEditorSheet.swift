@@ -36,7 +36,7 @@ public struct MemoryEditorSheet: View {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                 AskComposerField(
                     text: $text, origins: $origins, placeholder: "One sentence for Halo to keep", maxLines: 8,
-                    isLongPaste: { _ in false },
+                    comparesUTF8Bytes: true, isLongPaste: { _ in false },
                     actions: .init(onReturn: commit, onCommandReturn: commit, onEscape: close)
                 )
                 .padding(HaloTokens.Spacing.sm)

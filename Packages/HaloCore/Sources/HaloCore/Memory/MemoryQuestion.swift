@@ -6,12 +6,16 @@ import Foundation
 public struct MemoryQuestion: Sendable {
     private var terms: [AskQuery.Term]
     private let names: Set<String>
+    /// April, May, June and Jan are also people. The memory must hold such a name, and it does not count as a shared word,
+    /// so it can only take a match away.
+    private let people: Set<String>
     /// About another day, or about a change. Only such a question reads memories that ended.
     public let isAboutPast: Bool
 
     public init(_ question: String, query: AskQuery) {
         // A time, and a word that only asks for a change, are not what a memory is about.
         terms = query.terms.filter { $0.isPhrase || !Self.isTime($0.text) && !Self.changeWords.contains($0.text) }
+        people = Self.peopleNamedLikeMonths(question)
         var names: Set<String> = []
         // A capital at the start of a sentence says nothing.
         for match in question.matches(of: /\b\p{Lu}[\p{L}\p{N}'\u{2019}]*/) {
@@ -45,7 +49,7 @@ public struct MemoryQuestion: Sendable {
             let (text, prefix) = (Self.folded(term.text), term.prefix.map(Self.folded))
             return held.contains { $0 == text || prefix.map($0.hasPrefix) == true }
         }
-        guard !found.isEmpty, names.isSubset(of: found.map(\.text)) else { return nil }
+        guard !found.isEmpty, names.isSubset(of: found.map(\.text)), people.isSubset(of: held) else { return nil }
         return found.count == terms.count || found.count >= 2 ? found.count : nil
     }
 
@@ -58,6 +62,25 @@ public struct MemoryQuestion: Sendable {
 
     private static func isTime(_ word: String) -> Bool {
         months.contains(word) || AskQueryTerms.dateWords.contains(word) || word.wholeMatch(of: /(19|20)\d\d/) != nil
+    }
+
+    /// "June" in "Does June like tea?", and not in "in June", "since May", "June 3" or "June 2026". "May I" is a verb.
+    private static func peopleNamedLikeMonths(_ question: String) -> Set<String> {
+        var people: Set<String> = []
+        for match in question.matches(of: /\b\p{Lu}\p{L}+(['\u{2019}]s)?/) {
+            guard let word = AskQueryTerms.tokens(String(match.0)).first, months.contains(word) else { continue }
+            let before = question[..<match.range.lowerBound]
+            let after = question[match.range.upperBound...]
+            let isDate =
+                before.contains(
+                    /(?i)(\b(in|on|since|until|till|during|last|next|this|early|late|mid)|\d(st|nd|rd|th)?( of)?)[\s\-]+$/
+                )
+                || after.contains(/^\.?,?\s+\d/)
+            let isVerb = word == "may" && !before.contains(where: { !$0.isWhitespace })
+            // "in June's office" names a person.
+            if match.1 != nil || !isDate && !isVerb { people.insert(word) }
+        }
+        return people
     }
 
     private static func folded(_ word: String) -> String {

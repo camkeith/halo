@@ -52,7 +52,7 @@ import Testing
         for corrected in ["Jon still leads \(token)", "Jon led \(token)"] {
             try await store.correctMemory(id: id, to: corrected, marks: typed(corrected), at: askEpoch)
         }
-        try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
+        try await store.endMemory(id: id, on: on("2026-11-29"), at: askEpoch)
         _ = try await store.renameConversation(id: chat, title: "About \(token)", at: askEpoch)
         _ = try await store.renameConversation(id: chat, title: "Plans", at: askEpoch)
 
@@ -749,7 +749,7 @@ import Testing
             #expect(try await store.applyAskRetention(keepDays: 30, at: later.addingTimeInterval(40 * 86_400)) == 1)
             let words = "Jon leads Harbor now"
             try await store.changeMemory(id: id, to: words, marks: typed(words), on: nil, at: later)
-            try await store.endMemory(id: id, on: on("2027-12-30"), at: later)
+            try await store.endMemory(id: id, on: on("2027-01-05"), at: later)
             #expect(try await store.memories(includingPast: true).count == 2)
         }
     }
@@ -877,6 +877,90 @@ import Testing
             let places = try await store.memoryForgetQuestion(id: id).alsoIn
             #expect(Set(places.map(\.id)) == [sent.version.id, named.version.id, note, dictation, call])
             #expect(places.count == 5 && places.allSatisfy(\.isInTrash))
+        }
+    }
+
+    /// What was sent or spoken to make a memory is not searched beside it, also when its words were corrected since, and
+    /// also without its chat. Only Undo of the save and Forget make it an ordinary text again.
+    @Test(arguments: ["Remember that Jon leads Harbor", "Jon leads Harbor"])
+    func theRequestOfACorrectedMemoryIsNotSearched(spoken: String) async throws {
+        try await withAskStore { store, _ in
+            func dictated() async throws -> String {
+                try await store.insertDictation(
+                    rawText: spoken, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            }
+            let dictation = try await dictated()
+            let sent = try await store.ask(toRemember: "Jon leads Harbor", origin: .dictated, dictation: dictation)
+            func hidden(_ ids: [String]) async throws -> [Bool] {
+                let messages = try await store.memoryMessages()
+                return ids.map(messages.isRequest)
+            }
+            let both = [sent.version.id, dictation]
+            #expect(try await hidden(both) == [false, false])
+            guard
+                case .saved(let id, let save) = try await store.saveMemory(
+                    "Jon leads Harbor", kind: .fact, from: .asked(versionID: sent.version.id, range: sent.words),
+                    confirmed: false, at: askEpoch)
+            else { throw MemoryError.notFound }
+            #expect(try await hidden(both) == [true, true])
+
+            let words = "Cameron leads Harbor"
+            let correction = try await store.correctMemory(id: id, to: words, marks: typed(words), at: askEpoch)
+            #expect(try await hidden(both) == [true, true], "the wrong words answer nothing")
+            _ = try await store.undoChangeSet(id: correction, at: askEpoch)
+            #expect(try await hidden(both) == [true, true])
+            _ = try await store.undoChangeSet(id: save, at: askEpoch)
+            #expect(try await hidden(both) == [false, false], "no memory is left beside them")
+
+            // Corrected again, then Trash and Put Back, then the chat deleted for good.
+            let again = try await store.save(
+                "Jon leads Harbor", from: .asked(versionID: sent.version.id, range: sent.words))
+            try await store.correctMemory(id: again, to: words, marks: typed(words), at: askEpoch)
+            let chat = try await store.chat(of: sent.version)
+            _ = try await store.trashConversation(id: chat, at: askEpoch)
+            _ = try await store.restoreConversation(id: chat, at: askEpoch)
+            _ = try await store.trashDictations(ids: [dictation], at: askEpoch)
+            _ = try await store.restoreDictations(ids: [dictation], at: askEpoch)
+            #expect(try await hidden(both) == [true, true], "put back, and the memory is still there")
+            _ = try await store.trashConversation(id: chat, at: askEpoch)
+            try await store.deleteConversationNow(id: chat)
+            #expect(try await hidden([dictation]) == [true], "its chat is gone and the memory is not")
+            try await store.forget(again, eraseDictation: false)
+            #expect(try await hidden([dictation]) == [false], "the owner kept the dictation, as the question said")
+        }
+    }
+
+    /// A wish is forgotten while an answer that read it is written. The answer may repeat it only at its end, so it stops.
+    @Test func anAnswerBeingWrittenCannotBringAForgottenWishBack() async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Answer in \(token) words"
+            let wish = try await store.save(words, kind: .preference, from: .typed(typed(words)))
+            let read = try await store.openVersion(wish)
+            let done = try await store.answer("Cameron does.", reading: [read])
+            var running: [String] = []
+            for text in ["", "You asked me to"] {
+                let version = AskVersion(
+                    turnID: UUID().uuidString, ordinal: 1, text: "Who?", sentAt: askEpoch, lookIn: askScope())
+                try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+                let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+                try await store.registerAskMeetingInputs(
+                    replyID: reply, sources: [], previousReplies: [], memories: [read])
+                if !text.isEmpty { try await store.updateReplyText(id: reply, text: text) }
+                running.append(reply)
+            }
+            #expect(try await store.memoryForgetQuestion(id: wish).answers == 2)
+            try await store.forget(wish)
+            for reply in running {
+                await #expect(throws: (any Error).self) {
+                    try await store.finishReply(
+                        id: reply, state: .done, text: "You asked me to answer in \(token) words.", modelID: nil,
+                        durationMs: 1, sources: [], at: askEpoch)
+                }
+                #expect(try await store.replyText(reply) == "")
+            }
+            #expect(try await store.replyText(done.replyID) == "Cameron does.", "style alone clears no answer")
+            #expect(try await remains(of: token, store, fixture) == [])
         }
     }
 

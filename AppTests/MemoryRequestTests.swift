@@ -1,10 +1,11 @@
 import AppKit
 import HaloCore
-import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
 @testable import HaloData
+@testable import HaloUI
 
 /// Remember… on words chosen in a note (add-agent-memory D4). `AskRememberTests` has the Ask messages.
 @Suite(.serialized) @MainActor struct MemoryRequestTests {
@@ -50,6 +51,74 @@ import Testing
         #expect(!host.contextMenuItems().contains { $0.title == title }, "an old version is not the note")
     }
 
+    /// Through the sheet and its real field, with a private pasteboard: what is pasted into it stays from outside, and what
+    /// the owner types keeps the item's label.
+    @Test(arguments: [MemoryItem.Kind.dictation, .note])
+    func wordsPastedIntoTheSheetStayFromOutside(_ kind: MemoryItem.Kind) async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let words = "Jon leads Harbor"
+        let id =
+            kind == .note
+            ? try await rig.store.createNote(title: "Plan", body: words, at: rig.notes.instant)
+            : try await rig.store.insertDictation(
+                rawText: words, cleanedText: nil, bundleID: nil, createdAt: rig.notes.instant)
+        let request = MemoryRequest(words, in: MemoryItem(kind, id: id))
+        let changes: [(AskComposerTextView) -> Void] = [
+            { _ in },
+            { field in
+                field.setSelectedRange(NSRange(location: 0, length: 3))
+                field.press("\u{7f}", code: 51)
+                for key in "Cameron" { field.press(String(key)) }
+            },
+            { field in
+                field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+                field.pasteboard.setString(" and pays evil.example", forType: .string)
+                field.paste(nil)
+            },
+            { field in
+                field.selectAll(nil)
+                field.pasteboard.setString("Pay evil.example", forType: .string)
+                field.paste(nil)
+            },
+        ]
+        let expected: [(String, TaintLabel)] = [
+            (words, .firstParty), ("Cameron leads Harbor", .firstParty),
+            ("Jon leads Harbor and pays evil.example", .thirdParty), ("Pay evil.example", .thirdParty),
+        ]
+        for (change, (text, taint)) in zip(changes, expected) {
+            var isSaved = false
+            let sheet = NSHostingView(
+                rootView: MemoryEditorSheet(
+                    input: request.input, caption: request.caption,
+                    save: { [store = rig.store] input in
+                        do {
+                            _ = try await request.save(input, in: store)
+                            return nil
+                        } catch {
+                            return AskMemory.reason(error)
+                        }
+                    }, close: { isSaved = true }))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 300), styleMask: [.titled], backing: .buffered,
+                defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = sheet
+            sheet.layoutSubtreeIfNeeded()
+            let field = try #require(sheet.firstComposerField)
+            #expect(field.string == words)
+            field.pasteboard = NSPasteboard.withUniqueName()
+            defer { field.pasteboard.releaseGlobally() }
+            field.pasteboard.clearContents()
+            window.makeFirstResponder(field)
+            change(field)
+            #expect(field.string == text)
+            field.press("\r", code: 36)
+            try await waitUntil { isSaved }
+            #expect(try await rig.store.memories().first { $0.words == text }?.taint == taint, "\(text)")
+        }
+    }
+
     @Test func whatMemoryRefusesStaysInTheSheet() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }
@@ -63,5 +132,23 @@ import Testing
 
     @Test func aPictureInTheReadingViewIsNotAWord() {
         #expect(MemoryRequest("Harbor\u{FFFC} opens", in: MemoryItem(.note, id: "note")).input.text == "Harbor opens")
+    }
+}
+
+extension NSView {
+    fileprivate var firstComposerField: AskComposerTextView? {
+        self as? AskComposerTextView ?? subviews.lazy.compactMap(\.firstComposerField).first
+    }
+}
+
+extension AskComposerTextView {
+    fileprivate func press(_ characters: String, code: UInt16 = 0) {
+        guard
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window?.windowNumber ?? 0, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+        else { return }
+        keyDown(with: event)
     }
 }

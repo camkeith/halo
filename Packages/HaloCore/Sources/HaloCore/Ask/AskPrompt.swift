@@ -61,6 +61,10 @@ public enum AskPrompt {
             self.isOnTop = isOnTop
         }
 
+        /// How much longer memory may make a prompt below 48 GB when the passages cannot make room: 150 for the preferences
+        /// with their rules, and 100 for facts as the prompt holds them.
+        public static let growthTokens = 250
+
         /// Every prompt says it, whatever the memories are.
         public static let cannotSave =
             "You cannot save, change or forget anything in Memory. Only the owner can, so never say you did."
@@ -153,9 +157,8 @@ public enum AskPrompt {
     /// Builds the messages as `build` does, then adds memory without dropping a passage it does not pay for (D5).
     ///
     /// On top, memory may cost an earlier turn and no passage: facts that still do not fit are left out. Otherwise the
-    /// lowest passages make room until the prompt is no longer than without memory. The best passage always stays, and a
-    /// fact that the passages cannot pay for is left out. Only the preferences and the rule about saving then stay without
-    /// being paid for: at most about 150 tokens, on a prompt that has next to no passages.
+    /// lowest passages make room until the prompt is no longer than without memory, and the best passage always stays.
+    /// When the passages cannot pay, they all stay and the prompt grows, by at most `Memory.growthTokens`.
     public static func build(
         system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
         memory: Memory, contextTokens: Int
@@ -177,19 +180,20 @@ public enum AskPrompt {
             let room = size(plain)
             var parts = plain
             parts.system = system
-            for facts in stride(from: memory.facts.count, through: 0, by: -1) {
-                for kept in stride(from: plain.passages.count, through: 1, by: -1) {
-                    parts.passages = Array(plain.passages.prefix(kept) + memory.facts.prefix(facts))
-                    if size(parts) <= room { return ready(parts, facts: facts, hasPreferences: hasPreferences) }
+            for kept in stride(from: plain.passages.count, through: 1, by: -1) {
+                parts.passages = plain.passages.prefix(kept) + memory.facts
+                if size(parts) <= room {
+                    return ready(parts, facts: memory.facts.count, hasPreferences: hasPreferences)
                 }
             }
         }
-        for facts in stride(from: memory.isOnTop ? memory.facts.count : 0, through: 0, by: -1) {
+        for facts in stride(from: memory.facts.count, through: 0, by: -1) {
             let all = plain.passages + memory.facts.prefix(facts)
             if let parts = fit(
                 system: system, turns: plain.turns, message: message, attachments: plain.attachments, passages: all,
                 contextTokens: contextTokens), parts.passages.count == all.count,
-                parts.attachments.count == plain.attachments.count
+                parts.attachments.count == plain.attachments.count,
+                memory.isOnTop || size(parts) - size(plain) <= Memory.growthTokens
             {
                 return ready(parts, facts: facts, hasPreferences: hasPreferences)
             }
@@ -311,14 +315,17 @@ public enum AskPrompt {
                 "<attachment name=\"\(attribute(chunk.name))\" origin=\"\(origin)\">\n\(body(chunk.text))\n</attachment>"
             )
         }
-        if !prompt.passages.isEmpty {
-            let blocks = prompt.passages.enumerated().map { index, passage in
-                "<passage n=\"\(index + 1)\" source=\"\(attribute(passage.source))\">\n\(body(passage.text))\n</passage>"
-            }
-            parts.append("<passages>\n" + blocks.joined(separator: "\n") + "\n</passages>")
-        }
+        if !prompt.passages.isEmpty { parts.append(block(prompt.passages)) }
         messages.append(LLMMessage(role: .user, content: parts.joined(separator: "\n\n")))
         return messages
+    }
+
+    /// The passages as the prompt holds them.
+    public static func block(_ passages: [Passage]) -> String {
+        let blocks = passages.enumerated().map { index, passage in
+            "<passage n=\"\(index + 1)\" source=\"\(attribute(passage.source))\">\n\(body(passage.text))\n</passage>"
+        }
+        return "<passages>\n" + blocks.joined(separator: "\n") + "\n</passages>"
     }
 
     /// Text inside a block: any `<` that would start one of the prompt's own tags becomes `&lt;`, so the text cannot

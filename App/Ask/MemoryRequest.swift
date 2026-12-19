@@ -17,7 +17,10 @@ struct MemoryRequest {
     /// Words from a note, a dictation or a transcript line. They can only become a fact.
     init(_ words: String, in item: MemoryItem) {
         // A picture in a note's reading view is one such character.
-        input = AskInput(words.replacing("\u{FFFC}", with: ""))
+        let words = words.replacing("\u{FFFC}", with: "")
+        // In the sheet, these marks only say that the owner brought nothing in from outside. The store reads the item's own
+        // trust label, and whether the item says the words.
+        input = AskInput(words, origins: [AskInputSpan(0..<words.utf16.count, .typed)])
         source = .item(item)
         kind = .fact
     }
@@ -41,12 +44,12 @@ struct MemoryRequest {
 
     func save(_ edited: AskInput, in store: LocalStore) async throws -> MemorySaveResult {
         let trimmed = edited.trimmed
+        // A part of the words is that part, with its own marks. Anything else was changed in the sheet.
+        let part = Range((input.text as NSString).range(of: trimmed.text, options: .literal))
         let origin: MemoryOrigin
         switch source {
-        case .item(let item): origin = .taken(item)
+        case .item(let item): origin = .taken(item, edited: part == nil ? trimmed.origins : nil)
         case .message(let version, let range):
-            // A part of the message is that part, with its own marks. Anything else was changed in the sheet.
-            let part = Range((input.text as NSString).range(of: trimmed.text, options: .literal))
             origin = .asked(
                 versionID: version.id,
                 range: part.map { range.lowerBound + $0.lowerBound..<range.lowerBound + $0.upperBound } ?? range,

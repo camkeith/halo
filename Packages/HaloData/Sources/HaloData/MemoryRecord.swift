@@ -179,8 +179,10 @@ public enum MemoryOrigin: Sendable {
     case asked(versionID: String, range: Range<Int>, edited: [AskInputSpan]? = nil)
     /// Typed, dictated or pasted in Memory's editor.
     case typed([AskInputSpan])
-    /// Chosen in an item. It can only become a fact, and goes when its last item is deleted.
-    case taken(MemoryItem)
+    /// Chosen in an item. It can only become a fact, and goes when its last item is deleted. `edited` holds the marks of
+    /// the words when the owner changed them: a part from outside makes the fact one from outside. Without it the words
+    /// must be in the item, or they count as from outside.
+    case taken(MemoryItem, edited: [AskInputSpan]? = nil)
 }
 
 /// A place in the library that a fact was taken from.
@@ -202,6 +204,23 @@ public struct MemoryItem: Hashable, Sendable {
         self.blockID = blockID
         self.range = range
         self.revision = revision
+    }
+}
+
+/// What was sent or spoken to make memories, so that search does not offer it beside them.
+public struct MemoryMessages: Sendable {
+    var texts: [String: String] = [:]
+    /// Dictations that say the words of their memory and nothing else.
+    var spokenWords: Set<String> = []
+
+    public init() {}
+
+    public var count: Int { texts.count }
+    public var isEmpty: Bool { texts.isEmpty }
+
+    /// The whole message or dictation is the request, or only its words. One that says more stays evidence.
+    public func isRequest(_ id: String) -> Bool {
+        spokenWords.contains(id) || texts[id].flatMap { MemoryPlan.read(AskInput($0)) }?.isWholeMessage == true
     }
 }
 
@@ -237,6 +256,8 @@ public enum MemoryError: Error, Equatable {
     case tooManyPreferences
     /// The memory has a known start after the given end.
     case endsBeforeStart
+    /// A start, a change or an end after today. Halo would answer as if that day had come.
+    case inFuture
     /// No current memory with that id.
     case notFound
     /// Something changed since the owner was shown it: "This memory changed. Check it again."

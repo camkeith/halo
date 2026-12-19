@@ -95,18 +95,22 @@ nonisolated enum AskMemory {
             ($0.count, $0.versions[0].recordedAt, $0.versions[0].id)
                 > ($1.count, $1.versions[0].recordedAt, $1.versions[0].id)
         }
-        var room = recalled.memory.isOnTop ? 300 : 100
+        let room = recalled.memory.isOnTop ? 300 : 100
         for version in matched.flatMap(\.versions) where recalled.sources.count < factLimit {
-            let origin = origin(of: version, locale: locale)
+            let (who, day) = origin(of: version)
+            let origin = "\(who) on \(said(day, locale))"
             var dates = dates(of: version, locale: locale)
             if let days, !days.contains(where: { version.standing(on: $0) == .certain }) {
                 dates += ", unknown for the time asked about"
             }
+            // "True by November 12" already says the day it was told.
+            let isSameDay = version.from.precision == .by && version.from.day == day.day
             let taint = version.taint == .firstParty ? "" : " · \(version.taint.rawValue) evidence"
-            let fact = AskPrompt.Passage(source: "Memory · \(dates) · \(origin)\(taint)", text: version.words)
-            let cost = AskPrompt.tokens(fact.source) + AskPrompt.tokens(fact.text)
-            guard cost <= room else { continue }
-            room -= cost
+            let fact = AskPrompt.Passage(
+                source: "Memory · \(dates) · \(isSameDay ? who : origin)\(taint)", text: version.words)
+            // Counted as the prompt holds them. The best fact always goes in, and one long fact then goes alone.
+            let facts = recalled.memory.facts + [fact]
+            guard facts.count == 1 || AskPrompt.tokens(AskPrompt.block(facts)) <= room else { continue }
             recalled.memory.facts.append(fact)
             recalled.sources.append(
                 AskSourceRecord(
@@ -116,19 +120,20 @@ nonisolated enum AskMemory {
         return recalled
     }
 
-    /// "You told Halo on November 12, 2026".
-    private static func origin(of version: MemoryVersion, locale: Locale) -> String {
+    /// "You told Halo", and the day.
+    private static func origin(of version: MemoryVersion) -> (who: String, day: MemoryDate) {
         let source = version.sources.first
         let day = MemoryDate(source?.observedAt ?? version.recordedAt)
-        let date = said(day, locale)
-        return switch (version.made, source?.kind) {
-        case (.told, _): "You told Halo on \(date)"
-        case (.typed, _): "You wrote it on \(date)"
-        case (.taken, .note): "From a note on \(date)"
-        case (.taken, .meeting): "From a meeting on \(date)"
-        case (.taken, .dictation): "From a dictation on \(date)"
-        case (.taken, _): "Saved on \(date)"
-        }
+        let who =
+            switch (version.made, source?.kind) {
+            case (.told, _): "You told Halo"
+            case (.typed, _): "You wrote it"
+            case (.taken, .note): "From a note"
+            case (.taken, .meeting): "From a meeting"
+            case (.taken, .dictation): "From a dictation"
+            case (.taken, _): "Saved"
+            }
+        return (who, day)
     }
 
     /// "true since March 2024", or "true from March 2024, no longer true from November 12, 2026". "By" a day means that
@@ -173,6 +178,7 @@ nonisolated enum AskMemory {
         case .tooManyPreferences: "Not saved. There is no more room for how Halo answers. Forget one to save another."
         case .notOwnWords: "Not saved. Only words you typed or dictated can change how Halo answers."
         case .stillSaving: "Not saved. Its dictation is still being saved. Try again in a moment."
+        case .inFuture: "Not saved. Choose today or an earlier day. Memory cannot hold a day that has not come yet."
         case .needsSave: needsSave
         case nil where (error as? StoreError) == .invalidText:
             "Not saved. A memory holds at most \(MemoryLimits.characters) characters."

@@ -33,10 +33,11 @@ extension LocalStore {
         timeZone: TimeZone = .current, at time: Date
     ) async throws -> MemorySaveResult {
         let words = try MemoryStore.checked(words)
+        try MemoryStore.requirePast(since, at: time)
         let stamp = StoreTime.retrievalStamp(from: time)
         return try await exclusive {
             // A fact follows its dictation through the library, so one that cannot leave the journal yet is refused.
-            if case .taken(let item) = origin, item.kind == .dictation {
+            if case .taken(let item, _) = origin, item.kind == .dictation {
                 try await self.reconcileDictationJournals(ids: [item.id])
                 if try await self.isJournaled(item.id) { throw MemoryError.stillSaving }
             }
@@ -72,27 +73,35 @@ extension LocalStore {
         }
     }
 
-    /// The sent messages that memories came from, with their copies, and the dictations that spoke them: each id with its
-    /// words. A memory that ended counts, and a forgotten or corrected one does not.
-    public func memoryMessages() async throws -> [String: String] {
+    /// The sent messages that memories came from, with their copies, and the dictations that spoke them. One counts while
+    /// any version of its memory does: after "It was wrong", its words must not answer again beside the corrected ones.
+    public func memoryMessages() async throws -> MemoryMessages {
         try await exclusive {
             try await self.read { db in
                 let rows = try Row.fetchAll(
                     db,
                     sql: """
-                        WITH asked AS (
-                          SELECT version_id, COALESCE(copied_from, ask_version.id) AS root FROM memory_source
-                          JOIN memory ON memory.id = version_id JOIN ask_version ON ask_version.id = source_id
-                          WHERE memory_source.kind = 'ask' AND expired_at IS NULL
+                        WITH used AS (
+                          SELECT memory_source.kind, source_id, made, words FROM memory_source
+                          JOIN memory ON memory.id = version_id
+                          WHERE memory_id IN (SELECT memory_id FROM memory WHERE expired_at IS NULL)
+                        ), asked AS (
+                          SELECT COALESCE(copied_from, ask_version.id) AS root FROM used
+                          JOIN ask_version ON ask_version.id = source_id WHERE kind = 'ask'
                         )
-                        SELECT id, text AS words FROM ask_version
+                        SELECT id, text, NULL AS words FROM ask_version
                         WHERE id IN (SELECT root FROM asked) OR copied_from IN (SELECT root FROM asked)
                         UNION
-                        SELECT dictation.id, \(LibrarySearch.copyTextSQL("dictation")) FROM dictation
-                        JOIN memory_source ON memory_source.kind = 'dictation' AND source_id = dictation.id
-                        WHERE version_id IN (SELECT version_id FROM asked)
+                        SELECT dictation.id, \(LibrarySearch.copyTextSQL("dictation")), used.words FROM dictation
+                        JOIN used ON used.kind = 'dictation' AND source_id = dictation.id AND made != 'taken'
                         """)
-                return Dictionary(rows.map { ($0["id"], $0["words"] ?? "") }, uniquingKeysWith: { first, _ in first })
+                return rows.reduce(into: MemoryMessages()) { messages, row in
+                    let text: String = row["text"]
+                    messages.texts[row["id"]] = text
+                    if let words: String = row["words"], MemoryStore.key(text) == MemoryStore.key(words) {
+                        messages.spokenWords.insert(row["id"])
+                    }
+                }
             }
         }
     }
@@ -126,6 +135,7 @@ extension LocalStore {
         version: String, to words: String, kind: MemoryKind? = nil, marks: [AskInputSpan], on day: MemoryDate?,
         timeZone: TimeZone = .current, at time: Date
     ) async throws -> String {
+        try MemoryStore.requirePast(day, at: time)
         let end = day ?? MemoryDate(time, .by, in: timeZone)
         return try await revise(version, key: "changed-memory", at: time) { db, old, stamp in
             let next = try MemoryStore.edited(
@@ -174,7 +184,8 @@ extension LocalStore {
     /// No longer true from `day` on. The words still answer questions about earlier days.
     @discardableResult
     public func endMemory(version: String, on day: MemoryDate, at time: Date) async throws -> String {
-        try await revise(version, key: "ended-memory", at: time) { db, old, stamp in
+        try MemoryStore.requirePast(day, at: time)
+        return try await revise(version, key: "ended-memory", at: time) { db, old, stamp in
             try MemoryStore.expire(db, old.id, at: stamp)
             return [try MemoryStore.close(db, old, on: day, at: stamp)]
         }

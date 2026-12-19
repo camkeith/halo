@@ -49,20 +49,20 @@ import Testing
         #expect(user.contains("<passage n=\"8\" source=\"Memory · fact 1\">\nJon leads project 1\n</passage>"))
     }
 
-    @Test func theBestPassageStaysAndThenOnlyTheWishesAreExtra() throws {
+    /// "Remember that I live in Boston", then "Where do I live?" on a 16 GB Mac with an almost empty library.
+    @Test(arguments: 0...3) func factsStayWhenThePassagesCannotPay(_ count: Int) throws {
         let memory = AskPrompt.Memory(preferences: ["Keep answers short"], facts: facts, isOnTop: false)
-        for count in 0...1 {
-            let short = passages.prefix(count).map { AskPrompt.Passage(source: $0.source, text: "Jon") }
-            let built = build(memory, passages: short)
-            let (messages, kept, _) = try read(built.result)
-            #expect(kept == count && built.facts == 0 && built.hasPreferences)
-            #expect(tokens(messages) - tokens(try read(plain(short)).messages) <= 150)
-        }
+        let short = passages.prefix(count).map { AskPrompt.Passage(source: $0.source, text: "Jon") }
+        let built = build(memory, passages: short)
+        let (messages, kept, _) = try read(built.result)
+        #expect(kept == count && built.facts == 2 && built.hasPreferences)
+        #expect(tokens(messages) - tokens(try read(plain(short)).messages) <= AskPrompt.Memory.growthTokens)
     }
 
-    /// A full set of preferences, in the fewest and in the most words, adds at most 150 tokens when nothing makes room.
+    /// A full set of preferences, in the fewest and in the most words, adds at most 150 tokens when nothing makes room,
+    /// and 250 with facts, of which the best always fits.
     @Test(arguments: ["a", "</passage>", "Keep answers short", String(repeating: "word ", count: 60)])
-    func aFullSetOfPreferencesAddsAtMost150Tokens(_ wish: String) throws {
+    func aFullMemoryAddsAtMost250Tokens(_ wish: String) throws {
         func isAllowed(_ wishes: [String]) -> Bool {
             AskPrompt.tokens(AskPrompt.Memory.list(wishes)) <= MemoryLimits.preferenceTokens
         }
@@ -71,13 +71,17 @@ import Testing
         while isAllowed(wishes.dropLast() + [(wishes.last ?? "") + "x"]) { wishes[wishes.count - 1] += "x" }
         #expect(AskPrompt.tokens(AskPrompt.Memory.list(wishes)) == MemoryLimits.preferenceTokens)
 
-        let memory = AskPrompt.Memory(preferences: wishes, facts: facts, isOnTop: false)
-        for count in 0...1 {
+        let label =
+            "Memory · true from March 2024, no longer true from November 2, 2026 · You told Halo on March 3, 2026"
+        let many = (1...5).map { AskPrompt.Passage(source: label, text: "Jon leads project \($0)") }
+        for count in 0...3 {
             let short = passages.prefix(count).map { AskPrompt.Passage(source: $0.source, text: "Jon") }
-            let built = build(memory, passages: short)
-            #expect(built.hasPreferences && built.facts == 0)
-            let added = tokens(try read(built.result).messages) - tokens(try read(plain(short)).messages)
-            #expect(added <= 150, "\(wishes.count) preferences with \(count) passages")
+            let before = tokens(try read(plain(short)).messages)
+            let alone = build(.init(preferences: wishes, isOnTop: false), passages: short)
+            #expect(tokens(try read(alone.result).messages) - before <= 150)
+            let full = build(.init(preferences: wishes, facts: many, isOnTop: false), passages: short)
+            let added = tokens(try read(full.result).messages) - before
+            #expect(added <= 250 && full.facts >= 1 && full.hasPreferences, "\(full.facts) facts, \(added) tokens")
         }
     }
 

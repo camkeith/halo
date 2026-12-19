@@ -124,6 +124,13 @@ enum MemoryStore {
         return words
     }
 
+    /// Halo answers as if every stored day had come, so a later one is refused for now (D3).
+    static func requirePast(_ day: MemoryDate?, at time: Date) throws {
+        guard let day else { return }
+        let today = MemoryDate.day(of: time, in: TimeZone(identifier: day.zone) ?? .current)
+        guard day.day <= today else { throw MemoryError.inFuture }
+    }
+
     /// The owner's health is kept only in the owner's own words.
     static func requireOwnHealth(_ words: String, _ made: MemoryMade) throws {
         guard made != .taken || !MemoryRefusal.isOwnHealth(words) else {
@@ -252,9 +259,12 @@ enum MemoryStore {
             let own = typed.taint == .firstParty
             return Provenance(
                 made: own ? .typed : .taken, taint: typed.taint, sources: [typed] + dictations(spans))
-        case .taken(let item):
-            let source = try itemSource(db, item)
-            return Provenance(made: .taken, taint: source.taint, sources: [source])
+        case .taken(let item, let edited):
+            let (source, texts) = try itemSource(db, item)
+            let said =
+                try edited.map { try typedSource($0, words: words).taint }
+                ?? (texts.contains { plain($0).contains(plain(words)) } ? .firstParty : .thirdParty)
+            return Provenance(made: .taken, taint: TaintRuns.maximum(source.taint, said), sources: [source])
         }
     }
 
@@ -301,16 +311,30 @@ enum MemoryStore {
         return ids.map { SourceDraft(kind: .dictation, id: $0, taint: .firstParty) }
     }
 
-    /// The item's own trust label. An imported note counts as text from outside, also when the owner marked the import
-    /// as own writing (D2).
-    private static func itemSource(_ db: Database, _ item: MemoryItem) throws -> SourceDraft {
+    /// Letters and numbers only, so words chosen in a reading view are found in their Markdown.
+    private static func plain(_ text: String) -> String {
+        text.replacing(/\]\([^)\s]*\)/, with: " ").replacing(/\[\[[^\]|]*\|/, with: " ").lowercased()
+            .split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    /// The item as a source, and the texts that its words must be in. Its trust label is the item's own. An imported
+    /// note counts as text from outside, also when the owner marked the import as own writing (D2).
+    private static func itemSource(_ db: Database, _ item: MemoryItem) throws -> (source: SourceDraft, texts: [String])
+    {
+        var texts: [String] = []
         var source = SourceDraft(
             kind: .dictation, id: item.id, blockID: item.blockID, range: item.range, taint: .firstParty)
         switch item.kind {
         case .dictation:
-            let kept = try Bool.fetchOne(
-                db, sql: "SELECT trashed_at IS NULL FROM dictation WHERE id = ?", arguments: [item.id])
-            guard kept == true else { throw StoreError.conflict }
+            guard
+                let dictation = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT raw_text, cleaned_text, corrected_text FROM dictation
+                        WHERE id = ? AND trashed_at IS NULL
+                        """, arguments: [item.id])
+            else { throw StoreError.conflict }
+            texts = [dictation[0] as String?, dictation[1], dictation[2]].compactMap { $0 }
         case .note:
             guard
                 let note = try Row.fetchOne(
@@ -324,7 +348,9 @@ enum MemoryStore {
                 try Bool.fetchOne(
                     db, sql: "SELECT EXISTS (SELECT 1 FROM source_item WHERE note_id = ?)", arguments: [item.id])
                 == true
-            let count = (note["body"] as String).utf16.count
+            let body: String = note["body"]
+            texts = [source.range.map { Range(NSRange($0), in: body).map { String(body[$0]) } ?? "" } ?? body]
+            let count = body.utf16.count
             let runs = try TaintRuns.load(db, versionID: source.revision)
             source.taint =
                 imported
@@ -347,8 +373,11 @@ enum MemoryStore {
             source.kind = .meeting
             source.revision = String(meeting["redaction_generation"] as Int)
             source.taint = meeting["mixed"] ? .mixed : .firstParty
+            // A line of the transcript joins what one side said in a row.
+            let segments = try LocalStore.storedMeetingSegments(db, id: item.id)
+            texts = Dictionary(grouping: segments, by: \.track).values.map { $0.map(\.text).joined(separator: " ") }
         }
-        return source
+        return (source, texts)
     }
 }
 

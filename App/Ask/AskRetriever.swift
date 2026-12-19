@@ -14,15 +14,9 @@ nonisolated struct AskRetriever: Sendable {
         var snapshot: AskQuery.Snapshot?
         /// Added to the system text when the passages are not from the question's dates.
         var datesNote = ""
-        /// Messages and dictations that memories came from, with their words.
-        fileprivate var remembered: [String: String] = [:]
+        fileprivate var remembered = MemoryMessages()
         /// Notes, meetings or messages that matched had no place left.
         fileprivate var leftOut = false
-
-        /// The whole message or dictation is a request whose memory exists. One that says more stays evidence.
-        fileprivate func isRequest(_ id: String) -> Bool {
-            remembered[id].flatMap { MemoryPlan.read(AskInput($0)) }?.isWholeMessage == true
-        }
     }
 
     let store: LocalStore
@@ -138,7 +132,7 @@ nonisolated struct AskRetriever: Sendable {
                     return try await store.semanticPassages(
                         near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
                         limit: limit
-                    ).filter { !result.isRequest($0.id) }
+                    ).filter { !result.remembered.isRequest($0.id) }
                 }
                 let found = try await near(query, limit: Self.searchLimit)
                 let best = found.first?.score ?? 0
@@ -421,7 +415,7 @@ nonisolated struct AskRetriever: Sendable {
                 break
             }
             try Task.checkCancellation()
-            guard !result.isRequest(hit.versionID ?? hit.id) else { continue }
+            guard !result.remembered.isRequest(hit.versionID ?? hit.id) else { continue }
             let text: String?
             let label: String
             var meetingGeneration: Int?

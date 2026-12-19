@@ -81,6 +81,21 @@ import Testing
         #expect(rig.marks == "ttotooooo")
     }
 
+    /// A restored draft, an edited message and the Remember sheet set the text as a whole.
+    @Test func typingInsideATextThatWasSetKeepsTheRest() {
+        let rig = Rig()
+        rig.field.replaceAll(with: "Jon leads", origins: [AskInputSpan(0..<3, .typed), AskInputSpan(4..<9, .outside)])
+        rig.field.setSelectedRange(NSRange(location: 0, length: 0))
+        rig.type("Ca")
+        #expect(rig.field.string == "CaJon leads" && rig.marks == "ttttt?ooooo")
+        rig.field.setSelectedRange(NSRange(location: 2, length: 5))
+        rig.type("ea")
+        #expect(rig.field.string == "Caeaeads" && rig.marks == "ttttoooo")
+        rig.field.setSelectedRange(NSRange(location: 0, length: 1))
+        rig.paste("X")
+        #expect(rig.field.string == "Xaeaeads" && rig.marks.first == "o")
+    }
+
     @Test func aServiceAndADropAreFromOutside() {
         let rig = Rig()
         rig.field.pasteboard.clearContents()

@@ -18,6 +18,19 @@ import Testing
             ("Who led the Willow project in June?", "Jon leads the Willow project", 2),
             ("Which dentist did I go to in February 2025?", "My dentist is at Mill Square", 1),
             ("How did the rent change, and when?", "The rent is 900", 1),
+            ("Who led the Willow project since May?", "Jon leads the Willow project", 2),
+            ("Who led the Willow project on June 3?", "Jon leads the Willow project", 2),
+            ("Who led the Willow project last April?", "Jon leads the Willow project", 2),
+            ("May I park at the Willow project?", "The Willow project has a gate", 2),
+            // People are named like months too.
+            ("What does April order for Harbor?", "April orders paint for Harbor", 2),
+            ("What does April order for Harbor?", "Jon orders paint for Harbor", nil),
+            ("Does June like the garden shed?", "Cameron likes the garden shed", nil),
+            ("Where is Jan's desk on the second floor?", "Jon has a desk on the second floor", nil),
+            ("What hangs in June\u{2019}s office at Harbor?", "A map hangs in the office at Harbor", nil),
+            ("April leads which Harbor project?", "Jon leads the Harbor project", nil),
+            // Such a name takes a match away and never makes one.
+            ("Does June run the gate at Harbor?", "June likes Harbor", nil),
             // No clear match.
             ("Which day does Cameron clean the garden shed?", "Jon cleans the shed on Fridays", nil),
             ("What is the budget for the garden shed?", "Jon likes the garden", nil),

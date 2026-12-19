@@ -399,6 +399,15 @@ public final class AskComposerTextView: NSTextView {
         case .typed(new) where !whole.isEmpty: return [AskInputSpan(whole, .typed)]
         case .typed, .unknown:
             let before = (previous as NSString).substring(with: NSRange(old))
+            // In a text that was set as a whole, AppKit can report the unchanged rest together with the key's character.
+            if case .typed(let key) = source, !key.isEmpty, new.hasPrefix(key) {
+                let count = key.utf16.count
+                let rest = (new as NSString).substring(from: count)
+                if before.hasSuffix(rest) {
+                    let kept = origins.part(old.upperBound - rest.utf16.count..<old.upperBound)
+                    return [AskInputSpan(0..<count, .typed)] + kept.shifted(by: count)
+                }
+            }
             return Self.isRestyled(before, new) ? origins.lowest(in: old, count: whole.count) : []
         }
     }

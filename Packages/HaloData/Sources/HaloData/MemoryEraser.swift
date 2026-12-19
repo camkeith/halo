@@ -27,7 +27,7 @@ enum MemoryEraser {
     }
 
     /// A fact can have shaped every answer that read it and every answer after that one. A wish about style cannot, so
-    /// only the answers that repeat it go.
+    /// only the answers that repeat it go, and those still being written, which can repeat it at their end.
     ///
     /// `message` instead of versions is a sent message that Halo refused to remember, with its copies. An edit or a retry
     /// of it goes too, unless a memory came from it.
@@ -82,6 +82,14 @@ enum MemoryEraser {
                         SELECT id FROM ask_reply WHERE version_id IN (SELECT id FROM after)
                         """, arguments: [ids, requests, try list(citing)]))
         }
+        replies.formUnion(
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT id FROM ask_reply JOIN ask_reply_memory ON reply_id = ask_reply.id
+                    WHERE state IN ('waiting', 'writing')
+                      AND ask_reply_memory.version_id IN (SELECT value FROM json_each(?))
+                    """, arguments: [ids]))
         plan.replies = Array(replies)
         plan.answers = try answers(db, of: [plan])
         let cleared = try list(plan.replies)

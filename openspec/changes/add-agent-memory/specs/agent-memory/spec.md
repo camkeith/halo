@@ -63,6 +63,10 @@ Halo SHALL store where each part of a sent Ask message came from, and SHALL keep
 - **WHEN** the owner opens a saved preference, pastes other words over it and saves
 - **THEN** it can be saved only as a fact from outside
 
+#### Scenario: Paste into the Remember sheet
+- **WHEN** the owner opens Remember… on a note or a dictation, pastes other words into it and saves
+- **THEN** the fact counts as one from outside
+
 #### Scenario: Keys that are not typing
 - **WHEN** words arrive by Command-V, Redo of a paste, Control-Y or Paste Last Transcript
 - **THEN** they do not count as typed
@@ -123,6 +127,10 @@ A change SHALL add a version and end the old one on the day given. The end day S
 - **WHEN** a memory is true "since March 2024" and the owner asks about March 10, 2024
 - **THEN** Halo gives the month and does not claim that day
 
+#### Scenario: A day that has not come
+- **WHEN** the owner gives a start, a change or an end after today
+- **THEN** nothing is saved, and Halo asks for today or an earlier day
+
 #### Scenario: Two facts that may both be true
 - **WHEN** a new memory is close to an open one
 - **THEN** Halo offers Replace and Keep Both, and both stay open until the owner chooses
@@ -135,15 +143,19 @@ An edit, an end and Forget SHALL apply only to the version that the window showe
 - **THEN** the second writes nothing and says "This memory changed. Check it again."
 
 ### Requirement: Memories are used in a bounded, cited way
-Ask SHALL read at most 100 tokens of preferences, and facts only on a clear match: at most 100 tokens below 48 GB, 300 from 48 GB. Below 48 GB, memory SHALL take its room from the lowest passages, never the best one. From 48 GB it SHALL NOT remove a passage. A fact SHALL be quoted material with its dates and SHALL be cited like a passage. Reading memories SHALL NOT call a model, and saving or reading them SHALL NOT run on the dictation path.
+Ask SHALL read at most 100 tokens of preferences, and facts only on a clear match: at most 100 tokens below 48 GB, 300 from 48 GB. Below 48 GB, memory SHALL take its room from the lowest passages, never the best, or lengthen a prompt by at most 250 tokens. From 48 GB it SHALL NOT remove a passage. A fact SHALL be quoted material with its dates and SHALL be cited like a passage. Reading memories SHALL NOT call a model, and saving or reading them SHALL NOT run on the dictation path.
 
 #### Scenario: The passages make room
 - **WHEN** a Mac below 48 GB answers with passages and a matching fact
 - **THEN** the lowest passages are left out until the prompt is no longer than without memory
 
 #### Scenario: No passage can make room
-- **WHEN** a Mac below 48 GB answers with at most one passage and the owner has preferences
-- **THEN** facts that do not fit are left out, the preferences stay, and the prompt is longer by at most 150 tokens
+- **WHEN** the owner sent "Remember that I live in Boston" on a Mac below 48 GB with an empty library, and asks "Where do I live?"
+- **THEN** the prompt holds the fact and the preferences, and is longer by at most 250 tokens
+
+#### Scenario: The request after a correction
+- **WHEN** the owner corrects a fact that came from "Remember that …" and asks about it
+- **THEN** the old request is not offered as a passage beside the corrected fact
 
 #### Scenario: No clear match
 - **WHEN** the owner asks an ordinary question and no memory clearly matches it
@@ -172,7 +184,7 @@ When the request was spoken, Forget SHALL offer to erase that whole dictation an
 - **THEN** the question counted both and the answers that used that fact, and they go too. With the box not ticked they stay
 
 ### Requirement: Forget erases the memory and what Halo made from it
-Forget SHALL erase every version and source row, the request message in every copy, and a chat title made from it, also where Rename kept it. For a fact it SHALL clear every reply that read it, or that had the request or such a reply as history. The fact rule SHALL hold when any version was ever a fact. Otherwise it SHALL clear only replies that repeat the words. It SHALL leave no words or hash behind.
+Forget SHALL erase every version and source row, the request message in every copy, and a chat title made from it, also where Rename kept it. For a fact it SHALL clear every reply that read it, or that had the request or such a reply as history. The fact rule SHALL hold when any version was ever a fact. Otherwise it SHALL clear replies that repeat the words and those still being written. It SHALL leave no words or hash behind.
 
 #### Scenario: Nothing is left in the files
 - **WHEN** a spoken memory with a unique word was corrected, cited, used without a citation, and carried into a renamed chat and a branch, and the owner forgets it with its dictation and reopens the library

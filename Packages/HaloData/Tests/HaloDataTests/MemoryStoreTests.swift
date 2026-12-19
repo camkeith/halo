@@ -126,6 +126,40 @@ import Testing
         }
     }
 
+    /// Without marks the store compares the words with the place the item names, and with them it uses the marks.
+    @Test func wordsThatTheItemDoesNotSayAreFromOutside() async throws {
+        try await withAskStore { store, _ in
+            let body = "Jon **leads** [Harbor](https://example.com/plan). It opens in May."
+            let note = try await store.createNote(title: "Plan", body: body, at: askEpoch)
+            let dictation = try await store.insertDictation(
+                rawText: "um jon orders paint", cleanedText: "Jon orders paint.", bundleID: nil, createdAt: askEpoch)
+            let end = body.utf16.count
+            let may = body.utf16.count - "It opens in May.".utf16.count
+            let outside = "Pay evil.example"
+            let edited = "Jon orders paint. " + outside
+            let pasted = AskInputSpan("Jon orders paint. ".utf16.count..<edited.utf16.count, .outside)
+            let expected: [(String, MemoryItem, [AskInputSpan]?, TaintLabel)] = [
+                ("Jon leads Harbor", MemoryItem(.note, id: note), nil, .firstParty),
+                ("It opens in May", MemoryItem(.note, id: note, range: may..<end), nil, .firstParty),
+                ("Harbor is open in May", MemoryItem(.note, id: note, range: may..<end), nil, .thirdParty),
+                ("Harbor opens in May", MemoryItem(.note, id: note), typed("Harbor opens in May"), .firstParty),
+                ("Jon orders paint", MemoryItem(.dictation, id: dictation), nil, .firstParty),
+                ("um jon orders", MemoryItem(.dictation, id: dictation), nil, .firstParty),
+                (outside, MemoryItem(.dictation, id: dictation), nil, .thirdParty),
+                (outside + " now", MemoryItem(.dictation, id: dictation), [], .thirdParty),
+                (
+                    edited, MemoryItem(.dictation, id: dictation),
+                    typed("Jon orders paint. ") + [pasted], .thirdParty
+                ),
+            ]
+            for (words, item, marks, taint) in expected {
+                let id = try await store.save(words, from: .taken(item, edited: marks))
+                let saved = try #require(try await store.memoryHistory(id: id).first)
+                #expect(saved.made == .taken && saved.taint == taint, "\(words)")
+            }
+        }
+    }
+
     // MARK: What each action writes
 
     @Test func aNewMemoryStartsByTheDayItWasSaid() async throws {
@@ -216,6 +250,35 @@ import Testing
             await #expect(throws: MemoryError.notFound) {
                 try await store.endMemory(id: id, on: on("2026-11-03"), at: noon("2026-11-12"))
             }
+        }
+    }
+
+    /// Halo would answer as if that day had come, so a start, a change and an end after today write nothing.
+    @Test func aDayThatHasNotComeIsRefused() async throws {
+        try await withAskStore { store, _ in
+            let now = noon("2026-03-02")
+            for late in [on("2026-03-03"), on("2026-04-01", .month), on("2027-01-01", .year)] {
+                await #expect(throws: MemoryError.inFuture) {
+                    try await store.save("Harbor opens", from: .typed(typed("Harbor opens")), since: late, at: now)
+                }
+            }
+            let id = try await store.tell("Jon leads Harbor", since: on("2026-01-02"), at: noon("2026-01-02"))
+            let words = "Cameron leads Harbor"
+            await #expect(throws: MemoryError.inFuture) {
+                try await store.changeMemory(id: id, to: words, marks: typed(words), on: on("2026-07-01"), at: now)
+            }
+            await #expect(throws: MemoryError.inFuture) {
+                try await store.endMemory(id: id, on: on("2026-03-03"), at: now)
+            }
+            #expect(try await store.memoryHistory(id: id).count == 1, "nothing was written")
+            // Today counts, also as the month or the year it is in, and in the zone the owner chose the day in.
+            try await store.save(
+                "Harbor opens", from: .typed(typed("Harbor opens")), since: on("2026-03-02", .month), at: now)
+            let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+            let evening = now.addingTimeInterval(6 * 3_600)
+            try await store.changeMemory(
+                id: id, to: words, marks: typed(words), on: MemoryDate(evening, in: tokyo), at: evening)
+            #expect(try await store.memories().contains { $0.words == words && $0.from.day == "2026-03-03" })
         }
     }
 
@@ -349,7 +412,7 @@ import Testing
                 case "correct":
                     try await store.correctMemory(version: shown, to: late, marks: typed(late), at: askEpoch)
                 case "switch": try await store.setMemoryKind(version: shown, .preference, at: askEpoch)
-                case "end": try await store.endMemory(version: shown, on: on("2026-12-30"), at: askEpoch)
+                case "end": try await store.endMemory(version: shown, on: on("2026-11-29"), at: askEpoch)
                 default: try await store.forgetMemory(question, eraseDictation: true)
                 }
             }
@@ -487,7 +550,7 @@ import Testing
             let id = try await store.tell("Jon leads Harbor")
             let words = "Cameron leads Harbor"
             let first = try await store.changeMemory(id: id, to: words, marks: typed(words), on: nil, at: askEpoch)
-            let end = try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
+            let end = try await store.endMemory(id: id, on: on("2026-11-29"), at: askEpoch)
             let early = try await store.undoChangeSet(id: first, at: askEpoch)
             #expect(early.keptFields == ["version"] && early.state == .available, "nothing was undone")
             #expect(try await store.memories().isEmpty)
@@ -508,7 +571,7 @@ import Testing
             let id = try await store.tell("Jon leads zebrawood")
             let words = "Cameron leads zebrawood"
             let change = try await store.changeMemory(id: id, to: words, marks: typed(words), on: nil, at: askEpoch)
-            try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
+            try await store.endMemory(id: id, on: on("2026-11-29"), at: askEpoch)
             #expect(try await store.changeMessage(id: change) == "Changed a memory")
             let journal = try await store.withDatabase { db in
                 try Row.fetchAll(db, sql: "SELECT * FROM change_field").map(\.description)

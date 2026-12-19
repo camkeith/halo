@@ -131,7 +131,7 @@ import Testing
             let (id, call) = try await take(.meeting, store, words)
             let version = try await store.openVersion(id)
             let used = try await store.answer("Two.", reading: [version])
-            try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
+            try await store.endMemory(id: id, on: on("2026-11-29"), at: askEpoch)
             try await store.keepMemories(ids: [id], at: askEpoch)
             try await store.keepMemories(ids: [id], at: askEpoch)
             #expect(try await store.memoryLoss(from: [.meetings([call])]).memories.isEmpty)
