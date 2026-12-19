@@ -74,3 +74,27 @@ CREATE TRIGGER meeting_summary_version_journal AFTER DELETE ON meeting_summary B
     SELECT change_set_id FROM change_field WHERE object_kind='meetingSummary' AND object_id=old.meeting_id
       AND (before_value=old.id OR after_value=old.id));
 END;
+
+-- A line keeps the highest label its meeting ever had, in every version, so neither a later pass nor an Undo lowers it.
+CREATE TRIGGER meeting_summary_segment_added AFTER INSERT ON transcript_segment WHEN new.taint<>'first-party' BEGIN
+  UPDATE meeting_summary_line SET taint=new.taint
+  WHERE summary_id IN (SELECT id FROM meeting_summary WHERE meeting_id=new.meeting_id)
+    AND (taint='first-party' OR (taint='mixed' AND new.taint='third-party'));
+END;
+
+CREATE TRIGGER meeting_summary_segment_raised AFTER UPDATE OF taint ON transcript_segment
+WHEN new.taint<>'first-party' BEGIN
+  UPDATE meeting_summary_line SET taint=new.taint
+  WHERE summary_id IN (SELECT id FROM meeting_summary WHERE meeting_id=new.meeting_id)
+    AND (taint='first-party' OR (taint='mixed' AND new.taint='third-party'));
+END;
+
+CREATE TRIGGER meeting_summary_in_person AFTER UPDATE OF in_person ON meeting WHEN new.in_person=1 BEGIN
+  UPDATE meeting_summary_line SET taint='mixed'
+  WHERE summary_id IN (SELECT id FROM meeting_summary WHERE meeting_id=new.id) AND taint='first-party';
+END;
+
+CREATE TRIGGER meeting_summary_line_label BEFORE UPDATE OF taint ON meeting_summary_line
+WHEN (old.taint='third-party' AND new.taint<>'third-party') OR (old.taint='mixed' AND new.taint='first-party') BEGIN
+  SELECT RAISE(ABORT,'a label never goes down');
+END;

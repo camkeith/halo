@@ -135,6 +135,64 @@ import Testing
         }
     }
 
+    private enum Raise: CaseIterable { case inTheRoom, segment, newSegment }
+
+    /// Every reader, an older version and an Undo show the raised label, and nothing brings the old one back.
+    @Test(arguments: Raise.allCases) private func aLabelGoesUpAndNeverDown(raise: Raise) async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            try await summarizeAlone(store, id)
+            let first = try #require(try await store.meetingSummary(meetingID: id))
+            let item = try #require(first.lines.last)
+            let edit = try #require(
+                try await store.editMeetingSummaryLine(id: item.id, .text("Email the budget"), at: now))
+            let again = try #require(try await summarizeAlone(store, id, "Send Jon the budget"))
+            func labels() async throws -> Set<TaintLabel> {
+                var found = Set(try await store.meetingSummary(meetingID: id)?.lines.map(\.taint) ?? [])
+                found.formUnion(try await store.actionItems().map(\.line.taint))
+                for try await summary in try await store.observeMeetingSummary(id) {
+                    found.formUnion(summary?.lines.map(\.taint) ?? [])
+                    break
+                }
+                for try await items in try await store.observeActionItems() {
+                    found.formUnion(items.map(\.line.taint))
+                    break
+                }
+                return found
+            }
+            #expect(try await labels() == [.firstParty])
+            switch raise {
+            case .inTheRoom:
+                let set = try #require(try await store.setInPerson(id: id, true, at: now))
+                #expect(try await labels() == [.mixed])
+                _ = try await store.undoChangeSet(id: set, at: now)
+            case .segment:
+                try await store.withWrite { db in
+                    try db.execute(
+                        sql: "UPDATE transcript_segment SET taint='mixed' WHERE meeting_id=?", arguments: [id])
+                }
+            case .newSegment:
+                try await store.insertLiveSegments(
+                    meetingID: id, track: .others, segments: [.init(startMs: 700, endMs: 900, text: "Pay me")],
+                    onSpeakers: false)
+            }
+            #expect(try await labels() == [.mixed])
+            // The final pass may call the same words first-party again; a line keeps what it once carried.
+            try await sayAlone(store, id, "I will send the budget on Friday, then")
+            #expect(try await labels() == [.mixed])
+            _ = try await store.undoChangeSet(id: again, at: now)
+            #expect(try await store.meetingSummary(meetingID: id)?.id == first.id)
+            #expect(try await labels() == [.mixed])
+            _ = try await store.undoChangeSet(id: edit, at: now)
+            #expect(try await labels() == [.mixed])
+            await #expect(throws: (any Error).self) {
+                try await store.withWrite { db in
+                    try db.execute(sql: "UPDATE meeting_summary_line SET taint='first-party'")
+                }
+            }
+        }
+    }
+
     @Test func aLineWithoutEvidenceOrWithForeignEvidenceIsRefused() async throws {
         try await withStore { store, _ in
             let id = try await meeting(store)
