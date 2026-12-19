@@ -25,6 +25,35 @@ Reports go to `build/eval/summary-<set>-<model name>.json`: time, requests, toke
 
 The people and companies in these meetings are invented.
 
+## Results with tasks kept out of the overview and topics, 19 December 2026
+
+The prompt and the checks keep tasks out of the overview and the topics (design D26). Same Mac and build as below, one run per set and model. "Before" is the table after this one.
+
+| Set | 4B before | 4B now | 4B time | 9B before | 9B now | 9B time |
+|---|---|---|---|---|---|---|
+| short | 3 of 3 | 3 of 3 | 17 s | 3 of 3 | 3 of 3 | 41 s |
+| medium | 5 of 6 | 6 of 6 | 125 s | 5 of 6 | 5 of 6 | 145 s |
+| long | 12 of 12 | 11 of 12 | 196 s | 10 of 12 | 11 of 12 | 425 s |
+| vendor | 4 of 4 | 4 of 4 | 29 s | 4 of 4 | 4 of 4 | 36 s |
+| accounts | 6 of 6 | 6 of 6 | 18 s | 5 of 6 | 6 of 6 | 24 s |
+| kitchen | 3 of 5 | 5 of 5 | 26 s | 4 of 5 | 4 of 5 | 49 s |
+| school | 4 of 6 | 4 of 6 | 28 s | 5 of 6 | 5 of 6 | 29 s |
+| clinic | 5 of 6 | 6 of 6 | 31 s | 6 of 6 | 6 of 6 | 30 s |
+| podcast | 5 of 5 | 4 of 5 | 22 s | 3 of 5 | 4 of 5 | 41 s |
+| hiring | 4 of 6 | 4 of 6 | 43 s | 5 of 6 | 4 of 6 | 30 s |
+| garden | 2 of 4 | 3 of 4 | 22 s | 4 of 4 | 4 of 4 | 27 s |
+| theater | 4 of 5 | 5 of 5 | 22 s | 5 of 5 | 4 of 5 | 34 s |
+| bakery | 4 of 4 | 4 of 4 | 27 s | 3 of 4 | 3 of 4 | 38 s |
+| move | 4 of 5 | 5 of 5 | 38 s | 5 of 5 | 4 of 5 | 60 s |
+| trip | 2 of 3 | 2 of 3 | 29 s | 2 of 3 | 2 of 3 | 36 s |
+| **Together** | **67 of 80** | **72 of 80** | | **69 of 80** | **69 of 80** | |
+
+- Wrong owners 0, wrong days 0. Every meeting got a summary.
+- 164 suggestions. 21 are not in the keys. The agent that wrote the feature read them: about seven should not be there (the routing change that is already made, "Keeps the master schedule", a fee that is a decision, the note to the neighbors that was already put up). The others were said, some of them loosely.
+- An opening was written for 12 of 15 meetings with the 4B (8 before) and 6 of 15 with the 9B (3 before). The 9B tends to write one long sentence with everything in it, and the checks refuse that. Those meetings show their decisions, topics and tasks without an opening.
+- Overview, decision and topic lines whose quotes say what the line says: 101 of 111 with the 4B, 103 of 109 with the 9B. The same agent read them, not an independent reviewer. Six are false: five from the 4B ("The seed budget for spring is set at two hundred and ten dollars" was last year's cost, "The spring fair, reading program, and bus are confirmed", drawings called ready that still need changes, a "net cost improvement" of eighteen cents that is an increase, and the two-cell pack called lighter) and one from the 9B (the same pack called lighter). Ten are weak: a request written as settled, a quote that is only the question, or "it" without saying what.
+- In an earlier run of the same day the 9B filed all tasks of `garden` under decisions and topics and wrote no action line, and no summary was left. Halo now asks once more for the tasks in that case. It did not happen again in this run or in six more runs of `garden`, so the second question is covered by a test and not by a real run. Those six runs found 22 of 24 tasks and listed one false item.
+
 ## Results, 19 December 2026
 
 Tasks became suggestions that a person adds or dismisses, and the rules that cost real tasks were removed (design D23, D24). Expected tasks found, one run per set and model, before and after that change:
