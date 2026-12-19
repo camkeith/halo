@@ -74,7 +74,9 @@ public struct MemoryListState: Equatable, Sendable {
         self.isSearching = isSearching
     }
 
-    public static let about = "Memory keeps the sentences you ask Halo to remember, encrypted on this Mac."
+    public static let about =
+        "Memory keeps the sentences you ask Halo to remember, encrypted on this Mac. "
+        + "Halo refuses passwords, card numbers and some private things, but it can miss one."
 
     var isOff: Bool { notices.contains(where: \.turnsOn) }
 }

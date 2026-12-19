@@ -393,6 +393,10 @@ private struct AskAllChatsView: View {
                 guard !Task.isCancelled else { return }
                 chats = rows
                 unavailable = false
+                // The question names the chat, and its title can have been erased.
+                if let renaming, !rows.contains(where: { $0.id == renaming.id && $0.title == renaming.title }) {
+                    self.renaming = nil
+                }
             } catch {
                 if !Task.isCancelled { unavailable = true }
             }
@@ -552,6 +556,7 @@ struct AskSessionComposer: View {
                         session.getModel()
                     }
                 },
+                tickNotice: { session.tickAlsoDeleted($0) },
                 openInHalo: { openInHalo?() },
                 dropTargeted: { dropTargeted = $0 },
                 dropFiles: { showsFiles && session.acceptDroppedFiles($0) },
@@ -746,7 +751,10 @@ struct AskSessionComposer: View {
     private func composerNotice() -> AskComposerState.Notice? {
         if undoQueuedRemoval != nil { return .init(text: "Queued message removed.", actionTitle: "Undo") }
         if let notice = session.notice {
-            return .init(text: notice, actionTitle: session.canDeleteRefusedDictations ? "Delete" : nil)
+            let also = session.alsoDeleted
+            return .init(
+                text: [notice, also?.line.text].compactMap { $0 }.joined(separator: " "), box: also?.box,
+                actionTitle: session.canDeleteRefusedDictations ? "Delete" : nil)
         }
         guard host == .main, let recommendation = session.missingModelRecommendation else { return nil }
         return .init(

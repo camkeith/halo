@@ -290,12 +290,26 @@
                 ),
                 ("ask-memory-delete", { memory("Remember that Jon has diabetes", spoken: true, deleting: true) }),
                 (
+                    "ask-memory-delete-more",
+                    { memory("Remember that Jon has diabetes", spoken: true, deleting: true, also: alsoDeleted) }
+                ),
+                (
                     "ask-memory-not-sent",
                     {
                         thread(
                             nil, text: "Remember that my card is 4111 1111 1111 1111",
                             notice: .init(
                                 text: AskMemory.notSent(.cardNumber) + " It is in Dictations.", actionTitle: "Delete"))
+                    }
+                ),
+                (
+                    "ask-memory-not-sent-delete",
+                    {
+                        thread(
+                            nil, text: "Remember that my card is 4111 1111 1111 1111",
+                            notice: .init(
+                                text: "\(AskMemory.deletesDictation) \(alsoDeleted.line.text)", box: alsoDeleted.box,
+                                actionTitle: "Delete"))
                     }
                 ),
                 (
@@ -489,11 +503,18 @@
                 citation: { _, _ in })
         }
 
+        private static var alsoDeleted: AskMemory.AlsoDeleted {
+            .init(
+                extra: DeletionExtra(load: { nil }, keep: { true }),
+                line: .init(
+                    text: "2 memories came only from that dictation, and 1 answer used them.", box: "Delete them too"))
+        }
+
         /// A request to remember with the reply and the card that Ask shows for it (add-agent-memory D4). `typed` is how
         /// much of it the owner typed, and the rest was pasted.
         private static func memory(
             _ text: String, typed: Int? = nil, saved: Bool = false, spoken: Bool = false, deleting: Bool = false,
-            isOn: Bool = true, card: AskMemoryCard? = nil
+            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil
         )
             -> NSWindow
         {
@@ -522,7 +543,8 @@
                     ?? AskMemory.card(
                         for: version, plan: plan,
                         saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
-                        isInDictations: spoken, choice: .init(isDeleting: deleting), isLast: true, isOn: isOn,
+                        isInDictations: spoken, choice: .init(isDeleting: deleting, alsoDeleted: also), isLast: true,
+                        isOn: isOn,
                         canOpen: true,
                         canEdit: true))
         }
@@ -558,7 +580,8 @@
                             replyRow(reply, appearance: appearance)
                             if let memory {
                                 AskMemoryCardView(
-                                    card: memory, appearance: appearance, choose: { _ in }, perform: { _ in })
+                                    card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
+                                    perform: { _ in })
                             }
                             if let queued { ownerRow(queued, appearance: appearance) }
                         }

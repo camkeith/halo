@@ -228,6 +228,14 @@ extension LocalStore {
         }
     }
 
+    /// The same for Delete on a message that Halo refused to remember, which takes the dictations that spoke it.
+    public func memoryLoss(fromRefusedMessage versionID: String) async throws -> MemoryLoss {
+        let spoken = try await exclusive {
+            try await self.read { db in try MemoryEraser.plan(db, versions: [], message: versionID).dictations }
+        }
+        return try await memoryLoss(from: [.dictations(spoken)])
+    }
+
     /// The same for every dictation or every chat, those in Trash included.
     public func memoryLoss(fromAll kind: MemorySource.Kind) async throws -> MemoryLoss {
         let table = kind == .dictation ? "dictation" : "ask_conversation"

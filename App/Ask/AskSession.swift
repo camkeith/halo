@@ -26,7 +26,7 @@ import Observation
         var requestedRevealID: String?
     }
 
-    @ObservationIgnored private let store: LocalStore
+    @ObservationIgnored let store: LocalStore
     @ObservationIgnored private(set) lazy var attachmentPreview = AttachmentPreviewController(store: store)
     @ObservationIgnored private let runner: AskRunner
     @ObservationIgnored private let liveWebConfiguration: AskLiveWebConfiguration?
@@ -107,10 +107,15 @@ import Observation
     }
     @ObservationIgnored private var sendWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var notice: String? {
-        didSet { refusedDictations = [] }
+        didSet {
+            refusedDictations = []
+            alsoDeleted = nil
+        }
     }
     /// The dictations that spoke a message which was not sent, for Delete on its notice.
     private var refusedDictations: [String] = []
+    /// What else that Delete takes, once its notice asks.
+    private(set) var alsoDeleted: AskMemory.AlsoDeleted?
     @ObservationIgnored private let memory: MemorySwitch
     private var memoryChoices: [String: AskMemory.Choice] = [:]
     /// What each shown message asks for, read once for each text: erasing replaces the text of a version.
@@ -125,6 +130,8 @@ import Observation
     /// Remember… on a message and Edit… on a card; nil in Quick Ask, which has no window for the sheet.
     @ObservationIgnored var remember: ((MemoryRequest) -> Void)?
     private(set) var recent: [AskConversationRow] = []
+    @ObservationIgnored private var erasedWords: Task<Void, Never>?
+    isolated deinit { erasedWords?.cancel() }
     private(set) var activity: [String: AskRunner.Activity] = [:]
     var notices: AskNotices?
     private(set) var transcript: Transcript?
@@ -773,6 +780,14 @@ import Observation
 
     func refreshRecent() async {
         if let rows = try? await store.recentConversations(limit: 5), !Task.isCancelled { recent = rows }
+        guard memory.isOffered, erasedWords == nil else { return }
+        // Recent can name a chat by words that are erased while another section is shown (add-agent-memory D6).
+        erasedWords = Task { [weak self, store] in
+            await followErasedWords(in: store) {
+                if let rows = try? await store.recentConversations(limit: 5) { self?.recent = rows }
+            }
+            self?.erasedWords = nil
+        }
     }
 
     func allChats() async throws -> [AskConversationRow] {
@@ -863,8 +878,11 @@ import Observation
                 queuedMessage = nil
                 refusedFollowUp = nil
                 removedQueue = nil
+                // Nothing tells this chat about a Forget while it is closed, so it asks again when it opens.
+                dropClosestMemories()
             }
         }
+        async let erased: Void = askAgainAfterErasedWords(read: read)
         async let saved: Void = watchSavedConversation(id, revealing: versionID, read: read)
         let updates = await runner.updates(in: id)
         for await state in updates {
@@ -884,7 +902,24 @@ import Observation
                 preview = update
             }
         }
-        _ = await saved
+        _ = await (saved, erased)
+    }
+
+    /// The older sentence on a "Replace what Halo remembered before?" card may be what was just forgotten (D6).
+    private func askAgainAfterErasedWords(read: UUID) async {
+        guard memory.isOffered else { return }
+        await followErasedWords(in: store) {
+            guard chatRead == read else { return }
+            dropClosestMemories()
+            await findClosestMemory()
+        }
+    }
+
+    private func dropClosestMemories() {
+        for id in Array(memoryChoices.keys) {
+            memoryChoices[id]?.closest = nil
+            memoryChoices[id]?.asked = nil
+        }
     }
 
     private func watchSavedConversation(_ id: String, revealing versionID: String?, read: UUID) async {
@@ -901,6 +936,12 @@ import Observation
                 }
                 var thread = snapshot.thread
                 if let versionID { reveal(versionID, in: &thread) }
+                // Only an erasure changes what a sent message says, and its editor still holds the old words.
+                if let edit, let before = transcript?.thread.version(id: edit.versionID)?.text,
+                    thread.version(id: edit.versionID)?.text != before
+                {
+                    self.edit = nil
+                }
                 transcript = Transcript(
                     thread: thread, replies: snapshot.replies, blobs: snapshot.blobs, memories: snapshot.memories,
                     inDictations: snapshot.inDictations, requestedRevealID: versionID)
@@ -1254,17 +1295,34 @@ extension AskSession {
 
     func deleteRefusedDictations() async {
         guard let eraseDictation else { return }
+        let asked = refusedDictations
         // The first press asks. It cannot be undone.
         guard notice == AskMemory.deletesDictation else {
-            let asked = refusedDictations
+            let also = await AskMemory.AlsoDeleted.read(in: store, isOffered: memory.isOffered) {
+                try await $0.memoryLoss(from: [.dictations(asked)])
+            }
+            guard refusedDictations == asked, notice != AskMemory.deletesDictation else { return }
             notice = AskMemory.deletesDictation
+            refusedDictations = asked
+            alsoDeleted = also
+            return
+        }
+        guard await alsoDeleted?.keepsUnticked() ?? true else {
+            // The next press asks again.
+            notice = AskMemory.notKept
             refusedDictations = asked
             return
         }
         var left: [String] = []
-        for id in refusedDictations where await !eraseDictation(id) { left.append(id) }
+        for id in asked where await !eraseDictation(id) { left.append(id) }
         notice = left.isEmpty ? "Deleted from Dictations." : "Not deleted. It is still in Dictations."
         refusedDictations = left
+    }
+
+    func tickAlsoDeleted(_ isOn: Bool) { alsoDeleted?.isTicked = isOn }
+
+    func tickAlsoDeleted(_ isOn: Bool, for version: AskVersion) {
+        memoryChoices[version.id]?.alsoDeleted?.isTicked = isOn
     }
 
     private func memoryPlan(for version: AskVersion) -> MemoryPlan? {
@@ -1357,14 +1415,25 @@ extension AskSession {
                 memoryChoices[version.id]?.closest = nil
                 return "Replaced."
             }
-        case .cancel: memoryChoices[version.id]?.isDeleting = false
+        case .cancel: memoryChoices[version.id] = nil
         case .delete:
             guard case .refuse = plan else { return }
             guard memoryChoices[version.id]?.isDeleting == true else {
-                memoryChoices[version.id] = .init(isDeleting: true)
+                // Busy until the question is complete.
+                memoryChoices[version.id] = .init(isDeleting: true, isBusy: true)
+                let also = await AskMemory.AlsoDeleted.read(in: store, isOffered: memory.isOffered) {
+                    try await $0.memoryLoss(fromRefusedMessage: version.id)
+                }
+                memoryChoices[version.id]?.alsoDeleted = also
+                memoryChoices[version.id]?.isBusy = false
                 return
             }
             memoryChoices[version.id]?.isBusy = true
+            guard await memoryChoices[version.id]?.alsoDeleted?.keepsUnticked() ?? true else {
+                memoryChoices[version.id]?.problem = AskMemory.notKept
+                memoryChoices[version.id]?.isBusy = false
+                return
+            }
             let isErased = await eraseMessage?(version.id) == true
             memoryChoices[version.id] = isErased ? nil : .init(problem: "Not deleted. Try again.")
         }

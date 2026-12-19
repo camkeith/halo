@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloPlatform
 import SwiftUI
 import Testing
 
@@ -131,7 +132,11 @@ import Testing
                 "Also said in 1 note and 1 call. Halo keeps those and may answer from them.",
                 "Also in Trash: 1 note. Putting it back brings the words back.",
             ])
-        #expect(lines.last == "This cannot be undone.")
+        #expect(
+            lines.suffix(2) == [
+                "Backups and exports made before now can still hold it, and restoring a backup brings it back.",
+                "This cannot be undone.",
+            ])
         question.erasesDictation = false
         #expect(question.state.lines.map(\.text) == Array(lines.dropFirst()), "the count follows the box")
 
@@ -187,7 +192,7 @@ import Testing
         #expect(await extra.load() == .init(text: "1 memory came only from this note.", box: "Delete it too"))
         library.makeActions().moveToTrash([row])
         try await wait { library.state.trashNotice?.detail != nil }
-        #expect(library.state.trashNotice?.detail?.text == "1 memory goes too when Trash empties in 30 days")
+        #expect(library.state.trashNotice?.detail?.text == "1 memory goes too when Trash erases this note")
         library.state.trashNotice?.detail?.show()
         #expect(library.state.path.last == .memory(fixture.ids["launch"] ?? ""))
 
@@ -273,5 +278,84 @@ import Testing
         let before = memories.pageKey
         await fixture.library.reload()
         #expect(memories.pageKey != before, "the rows that name and open items changed")
+    }
+
+    /// Remove This Version changes no row of the list, and the sentence still leaves the page that shows it.
+    @Test func aRemovedVersionLeavesTheOpenPage() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let floor = try #require(fixture.ids["floor"])
+        var page: MemoryModel.Detail?
+        let reading = Task { try await memories.follow(floor) { page = $0 } }
+        defer { reading.cancel() }
+        try await wait { page?.state.earlier.count == 2 }
+        let corrected = try #require(page?.state.earlier.first { $0.words == "Jon sits on floor 2" })
+        let question = try await MemoryForgetModel(id: floor, version: corrected.id, memories: memories)
+        #expect(await question.confirm())
+        try await wait { page?.state.earlier.map(\.words) == ["Jon sits on floor 3"] }
+    }
+
+    /// A sheet that shows a sentence closes when the sentence is forgotten somewhere else.
+    @Test(arguments: ["edit", "end", "forget"]) func aSheetClosesWithItsMemory(_ kind: String) async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let floor = try #require(fixture.ids["floor"])
+        switch kind {
+        case "edit": memories.edit(floor)
+        case "end": memories.end(floor)
+        default: memories.forget(floor)
+        }
+        let window = fixture.controller.window
+        try await wait { window.attachedSheet?.isVisible == true }
+        try await Task.sleep(for: .milliseconds(500))
+        let boston = try await fixture.store.memoryForgetQuestion(id: fixture.ids["boston"])
+        _ = try await fixture.store.forgetMemory(boston, eraseDictation: false)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(window.attachedSheet != nil, "another memory changes nothing here")
+        let question = try await fixture.store.memoryForgetQuestion(id: floor)
+        _ = try await fixture.store.forgetMemory(question, eraseDictation: false)
+        try await wait { window.attachedSheet == nil }
+    }
+
+    /// Forget Source erases the facts that came only from the imported notes, so its question says so.
+    @Test(arguments: [true, false]) func forgetSourceSaysWhichMemoriesGo(keeps: Bool) async throws {
+        let fixture = try await fixture(.forgetSource)
+        defer { fixture.remove() }
+        let store = fixture.store
+        #expect(fixture.controller.window.attachedSheet != nil)
+        let preview = try #require(try await store.vaultForgetPreview(sourceID: "source"))
+        #expect(VaultForgetSheet.memories(goingWith: preview, in: store, isOffered: false) == nil)
+        let extra = try #require(VaultForgetSheet.memories(goingWith: preview, in: store, isOffered: true))
+        #expect(await extra.load() == .init(text: "1 memory came only from this note.", box: "Delete it too"))
+        if keeps { #expect(await extra.keep()) }
+        #expect(
+            try await store.forgetVaultSource(confirming: preview)
+                == .forgotten(noteIDs: ["gate"], cleanupPending: false))
+        #expect(try await words(fixture).contains("The harbor gate opens at seven.") == keeps)
+    }
+
+    /// Templates has its own Move to Trash, and it says the same as the others.
+    @Test func aTemplateInTrashSaysWhichMemoriesGo() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let defaults = LibraryTestStore.defaults()
+        let settings = NotesSettings(defaults: defaults, history: DictationHistorySettings(defaults: defaults))
+        let context = NoteViewContext.live(
+            coordinator: NotesCoordinator(store: fixture.store, settings: settings, gate: NotesWorkGate()),
+            settings: settings)
+        let controller = MainWindowController(model: fixture.library, notes: { context })
+        controller.window.setFrameAutosaveName("")
+        defer { controller.window.close() }
+        var toasts: [String] = []
+        fixture.library.host.postToast = { toasts.append($0.title) }
+        controller.presentTemplates(.manage)
+        let sheet = try #require(controller.window.contentViewController?.presentedViewControllers?.first)
+        let templates = try #require(sheet.representedObject as? TemplatesSheetPresenter)
+        let note = try #require(fixture.ids["launch-note"])
+        templates.actions.moveToTrash(note)
+        try await wait { toasts == ["1 memory goes too when Trash erases this note."] }
+        templates.close()
     }
 }

@@ -30,13 +30,28 @@ extension LocalStore {
         }
     }
 
-    /// Once at the start, and again after any change that can alter what a memory's page says about other items: what they
-    /// say, and whether they are in Trash. Changes while the reader is busy count as one.
+    /// One element after each erasure of a memory's words or of a message that Halo refused to remember: Forget, Remove
+    /// This Version, Forget All, and any deletion that takes memories with it. Nothing at the start, and a burst counts as
+    /// one. Every view that shows such words, or a chat's title, reads again then.
+    public func observeErasedWords() throws -> AsyncThrowingStream<Void, Error> {
+        guard let pool, !closingPool else { throw StoreError.notOpen }
+        let observations = libraryObservations
+        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { sink in
+            let observation = DatabaseRegionObservation(tracking: MemoryEraser.erasedWords).start(
+                in: pool, onError: { sink.finish(throwing: $0) }, onChange: { _ in sink.yield(()) })
+            let id = observations.insert(observation) { sink.finish(throwing: StoreError.notOpen) }
+            sink.onTermination = { _ in observations.remove(id) }
+        }
+    }
+
+    /// Once at the start, again after any change that can alter what a memory's page says about other items (what they
+    /// say, and whether they are in Trash), and after each erasure. Changes while the reader is busy count as one.
     public func observeMemoryPlaces() throws -> AsyncThrowingStream<UUID, Error> {
         try observeLibrary { db in
             for table in ["note", "meeting", "transcript_segment", "dictation", "ask_version", "ask_conversation"] {
                 try db.registerAccess(to: Table(table))
             }
+            try db.registerAccess(to: MemoryEraser.erasedWords)
             return UUID()
         }
     }

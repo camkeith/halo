@@ -7,6 +7,9 @@ import HaloCore
 enum MemoryEraser {
     static let forgotten = "[forgotten]"
 
+    /// What every erasure notes a change to, so one observation hears of all of them (`observeErasedWords`).
+    static var erasedWords: Table<Row> { Table("meeting_purge_pending") }
+
     struct Plan {
         var versions: [String]
         var words: [String]
@@ -156,6 +159,8 @@ enum MemoryEraser {
             sql: "DELETE FROM memory WHERE id IN (SELECT value FROM json_each(?))", arguments: [versions])
         // The next open truncates the log when this one does not get to it.
         try db.execute(sql: "INSERT OR IGNORE INTO meeting_purge_pending VALUES ('')")
+        // SQLite reports no change to this table, so it is said here, also when the row was there already.
+        try db.notifyChanges(in: erasedWords)
     }
 
     /// Replies anywhere that say the words. The search index compares words, so case and punctuation do not count, and a

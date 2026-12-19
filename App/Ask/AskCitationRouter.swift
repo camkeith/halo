@@ -9,6 +9,7 @@ import HaloUI
 @MainActor final class AskCitationRouter {
     let presenter: AskCitationPresenter
     private var lookup: Task<Void, Never>?
+    private var erasedWords: Task<Void, Never>?
     private let session: AskSession
     private weak var dictations: DictationsModel?
     private let openDictation: (String) -> Void
@@ -24,7 +25,13 @@ import HaloUI
         self.presenter = presenter
         self.openDictation = openDictation
         self.openIndexed = openIndexed
+        // An open card closes: it can quote what was just forgotten, and it reads the library when it opens again.
+        erasedWords = Task { [weak self, store = session.store] in
+            await followErasedWords(in: store) { self?.close() }
+        }
     }
+
+    isolated deinit { erasedWords?.cancel() }
 
     func show(
         _ record: AskSourceRecord, source: AskSourceInput, replyID: String?, anchor: NSView,

@@ -15,6 +15,7 @@ public struct VaultForgetPreview: Equatable, Sendable {
     fileprivate let versionIDs: [String]
     fileprivate let assetIDs: [String]
 
+    public var noteIDs: [String] { members.map(\.id) }
     public var noteCount: Int { members.count }
     public var versionCount: Int { versionIDs.count }
     public var opaqueAssetCount: Int { assetIDs.count }

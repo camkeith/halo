@@ -507,7 +507,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The Templates sheet over this window (D16): File › Templates (`.manage`), or a chooser that calls `choose`.
     func presentTemplates(_ mode: TemplatesSheetMode, choose: @escaping @MainActor (String) -> Void = { _ in }) {
         guard let context = notes(), let content = window.contentViewController else { return }
-        let presenter = TemplatesSheetPresenter(mode: mode, context: context, choose: choose)
+        let presenter = TemplatesSheetPresenter(mode: mode, context: context, choose: choose) { [weak model] id in
+            Task { await model?.sayMemoriesGoing(with: [(.note, id)]) }
+        }
         presenter.close = { [weak content, weak presenter] in
             guard let presenter else { return }
             content?.dismiss(presenter.sheet)
@@ -871,17 +873,22 @@ private struct FixedWindowHost: View {
 }
 
 /// The Templates sheet's content and actions (add-notes-editor D16). The sheet's controller keeps it alive.
-@MainActor private final class TemplatesSheetPresenter {
+@MainActor final class TemplatesSheetPresenter {
     let sheet = NSHostingController(rootView: AnyView(EmptyView()))
     var close: @MainActor () -> Void = {}
     private let mode: TemplatesSheetMode
     private let context: NoteViewContext
     private let choose: @MainActor (String) -> Void
+    private let trashed: @MainActor (String) -> Void
 
-    init(mode: TemplatesSheetMode, context: NoteViewContext, choose: @escaping @MainActor (String) -> Void) {
+    init(
+        mode: TemplatesSheetMode, context: NoteViewContext, choose: @escaping @MainActor (String) -> Void,
+        trashed: @escaping @MainActor (String) -> Void
+    ) {
         self.mode = mode
         self.context = context
         self.choose = choose
+        self.trashed = trashed
         sheet.representedObject = self
     }
 
@@ -894,7 +901,7 @@ private struct FixedWindowHost: View {
         }
     }
 
-    private var actions: TemplatesSheetActions {
+    var actions: TemplatesSheetActions {
         TemplatesSheetActions(
             choose: { [weak self] id in
                 self?.close()
@@ -921,7 +928,9 @@ private struct FixedWindowHost: View {
             moveToTrash: { [weak self] id in
                 guard let self else { return }
                 Task {
-                    _ = try? await self.context.store.trashNote(id: id, at: self.context.coordinator.now())
+                    if (try? await self.context.store.trashNote(id: id, at: self.context.coordinator.now())) != nil {
+                        self.trashed(id)
+                    }
                     self.context.coordinator.notesChanged()
                     self.reload()
                 }

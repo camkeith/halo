@@ -263,4 +263,87 @@ import Testing
         result = try await read()
         #expect(try await result.changed == [store.openVersion(docks)] && result.count == 1)
     }
+
+    /// How often a stream spoke.
+    private actor Count {
+        private(set) var value = 0
+        func add() { value += 1 }
+
+        func reaches(_ goal: Int, at location: SourceLocation = #_sourceLocation) async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while value < goal, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(value == goal, sourceLocation: location)
+        }
+    }
+
+    /// Each way that words are erased is said once, and a deletion that takes no memory is not (D6).
+    @Test func everyErasureIsHeard() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let heard = Count()
+        let erasures = try await store.observeErasedWords()
+        let reading = Task { for try await _ in erasures { await heard.add() } }
+        defer { reading.cancel() }
+
+        let plain = try await store.createNote(title: "Harbor", body: "Harbor opens at six.", at: askEpoch)
+        try await store.deleteNoteNow(id: plain)
+        let id = try await store.tell("Jon sits on floor 2")
+        let corrected = try await store.openVersion(id)
+        try await store.correctMemory(
+            id: id, to: "Jon sits on floor 3", marks: typed("Jon sits on floor 3"), at: askEpoch)
+        try await store.forget(id, version: corrected)
+        try await heard.reaches(1)
+        try await store.forget(id)
+        try await heard.reaches(2)
+
+        let note = try await store.createNote(title: "Harbor", body: "Harbor has two docks.", at: askEpoch)
+        try await store.save("Harbor has two docks", from: .taken(MemoryItem(.note, id: note)))
+        try await store.deleteNoteNow(id: note)
+        try await heard.reaches(3)
+        let refused = try await store.ask(toRemember: "Jon has diabetes")
+        _ = try await store.eraseRefusedMessage(versionID: refused.version.id)
+        try await heard.reaches(4)
+    }
+
+    /// A corrected version is in no list, so only the erasure tells an open page that it is gone.
+    @Test func anOpenPageHearsOfARemovedVersion() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.save("Jon sits on floor 2", from: .typed(typed("Jon sits on floor 2")))
+        let corrected = try await store.openVersion(id)
+        try await store.correctMemory(
+            id: id, to: "Jon sits on floor 3", marks: typed("Jon sits on floor 3"), at: askEpoch)
+        let heard = Count()
+        let places = try await store.observeMemoryPlaces()
+        let reading = Task { for try await _ in places { await heard.add() } }
+        defer { reading.cancel() }
+        try await heard.reaches(1)
+        // The first reading can be repeated while the observation starts.
+        try await Task.sleep(for: .milliseconds(300))
+        let before = await heard.value
+        try await store.forget(id, version: corrected)
+        try await heard.reaches(before + 1)
+    }
+
+    /// Delete on a refused message takes the dictation that spoke it, and what came only from there.
+    @Test func aRefusedMessageCountsWhatItsDictationTakes() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let dictation = try await store.insertDictation(
+            rawText: "Remember that Jon has diabetes. Harbor has two docks.", cleanedText: nil, bundleID: nil,
+            createdAt: askEpoch)
+        let refused = try await store.ask(toRemember: "Jon has diabetes", origin: .dictated, dictation: dictation)
+        let version = refused.version.id
+        #expect(try await store.memoryLoss(fromRefusedMessage: version).memories.isEmpty)
+        let id = try await store.save("Harbor has two docks", from: .taken(MemoryItem(.dictation, id: dictation)))
+        #expect(try await store.memoryLoss(fromRefusedMessage: version).memories.map(\.memoryID) == [id])
+        _ = try await store.eraseRefusedMessage(versionID: version)
+        #expect(try await store.memories().isEmpty)
+    }
 }

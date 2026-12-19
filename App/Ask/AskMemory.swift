@@ -62,7 +62,7 @@ nonisolated enum AskMemory {
     static func reply(to plan: MemoryPlan, version: AskVersion, isOn: Bool, store: LocalStore) async throws -> String {
         switch plan {
         case .refuse: return refused
-        case .card where !isOn, .save where !isOn: return isOff
+        case .card where !isOn && !isTooLong(plan, in: version), .save where !isOn: return isOff
         case .card: return needsSave
         case .save(let range):
             do {
@@ -275,6 +275,36 @@ nonisolated enum AskMemory {
 
     static let deletesDictation = "Delete the whole dictation where you said it, with its audio? This cannot be undone."
 
+    /// What else a Delete in Ask takes, and whether it may. The deletion questions in windows say the same line.
+    struct AlsoDeleted {
+        let extra: DeletionExtra
+        let line: DeletionExtra.Line
+        var isTicked = true
+
+        var box: AskMemoryCard.Box { .init(line.box, isOn: isTicked) }
+
+        /// The facts that came only from the dictation. Nil when there are none.
+        static func read(
+            in store: LocalStore, isOffered: Bool,
+            _ loss: @escaping @MainActor (LocalStore) async throws -> MemoryLoss
+        ) async -> AlsoDeleted? {
+            guard
+                let extra = await DeletionExtra.memories(
+                    from: "that dictation", in: store, isOffered: isOffered, loss: loss),
+                let line = await extra.load()
+            else { return nil }
+            return AlsoDeleted(extra: extra, line: line)
+        }
+
+        /// An unticked box keeps the facts first. False stops the deletion.
+        func keepsUnticked() async -> Bool {
+            guard !isTicked else { return true }
+            return await extra.keep()
+        }
+    }
+
+    static let notKept = "Nothing was deleted. Halo could not keep them. Try again."
+
     // MARK: The card
 
     /// What the owner did on a card that no library row holds. It goes with the window.
@@ -283,6 +313,7 @@ nonisolated enum AskMemory {
         var isDismissed = false
         /// Delete was chosen once and asks.
         var isDeleting = false
+        var alsoDeleted: AlsoDeleted?
         var isBusy = false
         var problem: String?
         /// An older memory that says almost the same as the saved one. Nil once the owner chose.
@@ -300,12 +331,14 @@ nonisolated enum AskMemory {
         switch plan {
         case .refuse(_, let isWholeMessage):
             if choice.isDeleting {
+                let question =
+                    "This erases it in every copy of this chat, with the answers after it"
+                    + (isInDictations ? " and the whole dictation where you said it" : "") + ". This cannot be undone."
                 return AskMemoryCard(
                     title: "Delete this message?",
-                    note: "This erases it in every copy of this chat, with the answers after it"
-                        + (isInDictations ? " and the whole dictation where you said it" : "")
-                        + ". This cannot be undone.",
-                    actions: [.delete, .cancel], isBusy: choice.isBusy)
+                    note: [question, choice.alsoDeleted?.line.text, choice.problem].compactMap { $0 }
+                        .joined(separator: " "),
+                    box: choice.alsoDeleted?.box, actions: [.delete, .cancel], isBusy: choice.isBusy)
             }
             // The reply to a whole request already says that it is still in this chat.
             let place =
@@ -318,7 +351,7 @@ nonisolated enum AskMemory {
             return AskMemoryCard(
                 title: isWholeMessage ? nil : "Not remembered", note: choice.problem ?? (place.isEmpty ? nil : place),
                 actions: [.delete], isBusy: choice.isBusy)
-        case .save where saved == nil && !isOn, .card where saved == nil && !isOn:
+        case .save where saved == nil && !isOn, .card where saved == nil && !isOn && !isTooLong(plan, in: version):
             guard isLast, !choice.isDismissed else { return nil }
             return AskMemoryCard(title: "Turn on Use memory to save this", actions: [.turnOn, .notNow])
         case .save where saved == nil:
@@ -327,7 +360,7 @@ nonisolated enum AskMemory {
         case .card(let card) where saved == nil:
             guard isLast, !choice.isDismissed else { return nil }
             let words = words(card.words, in: version)
-            let isTooLong = words.unicodeScalars.count > MemoryLimits.characters
+            let isTooLong = isTooLong(plan, in: version)
             return AskMemoryCard(
                 title: "Not saved yet", words: words,
                 kind: !card.isOwn ? nil : kind(of: card, choice) == .preference ? .howHaloAnswers : .fact,
@@ -353,6 +386,12 @@ nonisolated enum AskMemory {
             return AskMemoryCard(
                 title: savedLine(saved.kind), note: choice.problem, actions: actions, isBusy: choice.isBusy)
         }
+    }
+
+    /// No switch makes room for it, so the card only offers to shorten it.
+    private static func isTooLong(_ plan: MemoryPlan, in version: AskVersion) -> Bool {
+        guard case .card(let card) = plan else { return false }
+        return words(card.words, in: version).unicodeScalars.count > MemoryLimits.characters
     }
 
     static func kind(of card: MemoryPlan.Card, _ choice: Choice) -> MemoryKind {

@@ -34,6 +34,11 @@ import Testing
                 == "The venue holds 80 people. From a call, November 3. Its call is in Trash, so Ask does not use it.")
     }
 
+    /// The word lists miss things, and the page is where the owner can see it (D2).
+    @Test func thePageSaysThatARefusalCanMissOne() {
+        #expect(MemoryListState.about.hasSuffix("some private things, but it can miss one."))
+    }
+
     /// Escape cancels. Return must not forget.
     @Test func theKeyboardNeverForgetsByAccident() throws {
         var cancelled = 0

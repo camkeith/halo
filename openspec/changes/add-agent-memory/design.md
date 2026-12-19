@@ -303,7 +303,7 @@ Forget asks once and cannot be undone. The question holds everything that will h
 > Also said in 1 note and 1 call. Halo keeps those and may answer from them. **Show**
 > Also in Trash: 1 chat and 1 note. Putting them back brings the words back. **Show**
 > Halo finds answers that used this memory or repeat its words. It can miss one that says it in other words.
-> Backups made before today still hold it, and restoring one brings it back.
+> Backups and exports made before now can still hold it, and restoring a backup brings it back.
 > This cannot be undone.
 
 When a dictation that spoke it is still being saved, the question says so next to the box: "This dictation is still being saved. Try again in a moment, or keep it and forget the rest. If this stays, reopen Halo." The box then starts unticked and cannot be ticked.
@@ -334,6 +334,21 @@ Forget gets the question back and checks it in the same transaction: the version
 
 The commit also stops a reply being written from the memory, and its report clears the composer's recall, open cards, loaded chats and Last Transcript in RAM, also when the box is not ticked. Each model run has its own cache (`MLXStepRunner`), so the service keeps nothing.
 
+**One signal for every view.** `MemoryEraser.erase`, which every erasure of a memory or a request passes through, ends by naming one table to the observers of the library (`erasedWords`), in the same transaction. `LocalStore.observeErasedWords()` gives one event for each commit that erased something, whoever asked for it, and none at the start. In the app `followErasedWords(in:)` is the one way to listen. Every view that holds words of a memory or of a request outside the library listens, and either reads again or closes:
+
+| View | What it does |
+|---|---|
+| A memory's page | reads again. The page of a forgotten memory closes |
+| Edit…, No Longer True… and Remember… with a close older memory | closes when that memory is gone |
+| The Forget question | asks again, and closes when nothing is left to forget |
+| The Ask card with "Replace what Halo remembered before?" | drops the older sentence and looks again |
+| The editor of a sent message in Ask | closes when the sent words changed |
+| An open citation card | closes |
+| Recent, All Chats, a Delete Chat question and the library's rows | read again. The question closes |
+| "Continue: {title}" in the status menu | reads the title again |
+
+A new view that keeps such words must listen too. A listener runs only while its view or window exists, so a chat that was closed drops the older sentences of its cards when it opens again.
+
 **It does not come back from something Halo made.** Ask searches the owner's items and messages, and never Halo's replies. Titles and the spoken request are covered above. What is left is the owner's: notes, dictations, calls (with their summaries) and messages in other chats. Halo names each one that holds the exact words, or has all the main words in one passage, and marks those in Trash. A linked copy of the request is erased in Trash too. It also names other memories that match, each with its own Forget. Reworded text can be missed. If a later answer does use it, the citation names the item.
 
 Forget keeps no mark or hash of what was forgotten, because a short sentence can be guessed from a hash.
@@ -347,9 +362,48 @@ Forget keeps no mark or hash of what was forgotten, because a short sentence can
 
 - The question: "2 memories came only from this call, and 3 answers used them. Delete them too?" Delete is the default and uses the Forget path. **Keep** adds a `kept` source, "Kept by you on December 18", and the deletion then drops the other. The fact then stays for good, with its trust label.
 - This matches learned words in `small-requests` (v43): once the owner confirms, the source can go and the entry stays. The default differs, because a spelling says nothing about the deleted call and a fact repeats it.
-- Moving to Trash says "2 memories go too when Trash empties in 30 days", with Show. The memory itself says "Goes if you delete this call" with Keep.
+- Moving to Trash says "2 memories go too when Trash erases this call", with Show. It names no day, because a dictation or chat whose own keeping time ends first goes earlier. The memory itself says "Goes if you delete this call" with Keep.
 - Being in Trash is read from the source, never stored on the memory. History thinning of a note keeps the source row and drops the exact place.
 - When a chat is deleted and any message with the same root remains, the source moves to one of those. For the builder: `memory_source_fixed` refuses an update of `source_id`, so the move is a delete and an insert in one transaction.
+
+**Every place that deletes or erases.** Checked by reading on 2026-12-19, from each caller of `MemorySources.willRemove`, `LearnedSources.willDelete`, `AskStore.purge`, `purgeNotes` and each `UPDATE … SET trashed_at` back to its button.
+
+*Asks, with the line and the box "Delete them too":*
+
+| Place | What its question says before the line |
+|---|---|
+| Delete Immediately… (notes, dictations) | "Delete 'Title' immediately?" "The note and its history are erased from this Mac now. This can't be undone." For a dictation: its text, audio and search entries |
+| Delete Now in Trash (note, call, dictation, chat) | "Delete 'Title' now?" "This can't be undone." A chat names its messages, replies and attachments |
+| Empty Trash | "Erase 3 items now?" "This can't be undone." |
+| Delete Chat immediately | "Delete “Title” immediately?" "All messages, versions, replies, and attachments in this chat will be removed. This cannot be undone." |
+| Settings › Ask, Delete All Chats… | "Chats move to Trash, where you can put them back for 30 days. Erase Immediately deletes them and their attachments now, without Undo." |
+| Settings › Privacy, Delete All Dictations… | "Every dictation moves to the Trash with its audio, and Halo erases them in 30 days. Erase Immediately removes them from this Mac now and can't be undone. Meetings and notes stay." |
+| Sources, Forget Source | "Halo will permanently remove 12 imported notes, including later edits, 30 retained versions, and 2 Canvas or Base files. Your original files stay where they are." |
+| Ask, Delete on a refused message | "This erases it in every copy of this chat, with the answers after it and the whole dictation where you said it. This cannot be undone." The dictation is named only when there is one, and the line counts only what came from it |
+| Ask, Delete on a dictated message that was not sent | "Delete the whole dictation where you said it, with its audio? This cannot be undone." |
+
+*Moves to Trash, so it can be put back, and says "1 memory goes too when Trash erases this note" with Show:* notes and dictations in the library, a dictation from its page, a chat, a call (from its page, after "Delete this meeting?", and from the toast after a recording), a template, all dictations and all chats.
+
+*Memory's own question* (D6, above): Forget…, Remove This Version… and Forget All Memories….
+
+*Asks, and no memory goes:*
+
+| Place | Why not |
+|---|---|
+| A shorter keeping time for dictations or chats, and Reset Settings | a fact stays when its item reaches its own end. One exception: a fact whose item is already in Trash goes with it, and Move to Trash said so |
+| Remove from History on a note | the note stays a source. Only the exact place in an old version is dropped |
+| Delete All Meeting Audio, and a shorter keeping time for audio | the transcript stays |
+| A folder, a tag, words, snippets, a saved view, a person or company, downloaded models | none of them is a source of a memory |
+
+*Asks nothing:*
+
+| Place | Why |
+|---|---|
+| Retention, and Trash after 30 days | Move to Trash or the keeping time said it |
+| An empty untitled note that is closed, a call that recorded nothing, a dictation that was discarded | it holds no words that could be remembered |
+| Undo of a note made by a link | a note that nobody changed is deleted, and a changed one goes to Trash. **Open point for the review:** for the changed one Halo does not say that a fact taken from it would go too. Redo and Put Back bring the note back, and the memory's page says "Its note is in Trash" |
+| Redo of a Move to Trash | the first move said it |
+| Redacting a part of a call | it has no button yet (`redactMeetingSegment` has no caller in the app). It erases the facts taken from that part, so the change that adds a button must add the line |
 
 **The test that scans.** `MemoryForgetTests` puts one random token through every path: typed, spoken with audio, cited, used without a citation, carried into later turns, corrected twice, in a renamed chat, a retried message, a branch of a branch, a memory saved from a copy, and a dictation still in `dictation-journal.db`. It uses the scan of `PurgeScanTests` (`textHit`, `decryptedPages`). It forgets the token, closes and reopens the library, and reads every text and blob column, every decrypted page with free pages of both databases (a byte scan of an encrypted file proves nothing), the log, and every other file and preference in the test root. It must find nothing. One case copies the files right before and right after the commit, as a crash would leave them, and opens each copy: the first is whole and the second holds nothing. One asks the same question again and may get only items the Forget question named. One expects to find the token before Forget, so a scan that reads nothing cannot pass.
 
@@ -498,6 +552,10 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **An open page** is read again after any change to a note, call, dictation or chat, at most twice a second. A source in Trash has no Open.
 - **A start or an end that nobody named** is a day on which it was so: "Already true on November 12." "True by" reads like a deadline. The prompt still says "true by".
 - **With Use memory off** the reply says "Halo saves this only while Use memory is on." and its card offers Turn On. Turning it on saves nothing by itself: the card then has Save. Forget, Edit… and New Memory still work, since the list is the owner's.
+- **Two deletions in Ask have the same line and box** without a sheet: the box is in the card under the message, or in the notice above the composer. Delete waits until the count was read.
+- **Forget Source is now Halo's own sheet** and no longer a system alert, so it can hold the box. When the source changed meanwhile it asks again with the new numbers.
+- **The page says what the word lists cannot do** (D2): "Halo refuses passwords, card numbers and some private things, but it can miss one."
+- **A sentence that is too long** is never offered Turn On, since it could not be saved after that either. The card offers Edit….
 - **Keep is a ticked box,** "Delete them too", beside the sentence that counts them. Unticked, Halo keeps them first, also when the items only move to Trash. When that fails, nothing is deleted. When the count cannot be read, the question says so.
 - **Forget All Memories** does not name each place that holds the words. It says that other notes, calls, dictations and messages that say the same stay.
 - **After a kept dictation,** Forget drops the app's copies of it in RAM and reads the lists again, as for an erased one.

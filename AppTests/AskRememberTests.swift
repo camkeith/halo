@@ -1,10 +1,10 @@
-import Foundation
+import AppKit
 import HaloCore
-import HaloUI
 import Testing
 
 @testable import Halo
 @testable import HaloData
+@testable import HaloUI
 
 /// "Remember that …" in Ask, the Save card and the refusals (add-agent-memory D2, D4, task 1.8).
 @Suite(.serialized) @MainActor struct AskRememberTests {
@@ -126,6 +126,10 @@ import Testing
         var requests: [MemoryRequest] = []
         ask.session.remember = { requests.append($0) }
         #expect(ask.card?.actions == [.edit, .notNow])
+        // Use memory does not make room for it.
+        ask.memory.isUsed = false
+        #expect(ask.card?.title == "Not saved yet" && ask.card?.actions == [.edit, .notNow])
+        ask.memory.isUsed = true
         await ask.session.performMemory(.edit, for: try #require(ask.last))
         let request = try #require(requests.first)
         #expect(request.kind == .preference && request.input.text.hasPrefix("I like short answers and tea"))
@@ -243,6 +247,100 @@ import Testing
         try await waitUntil { ask.last?.text == "[forgotten]" }
         #expect(ask.card == nil && ask.last?.reply?.text == "")
         #expect(try await store.dictation(id: id) == nil)
+    }
+
+    /// The deletion takes the whole dictation and the facts that came only from it, so it says so, with a box.
+    @Test(arguments: [true, false]) func deletingARefusedMessageSaysWhichMemoriesGo(keeps: Bool) async throws {
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        let store = ask.fixture.store
+        let text = "Remember that Jon has diabetes"
+        let id = try await store.insertDictation(
+            rawText: text + ". Harbor has two docks.", cleanedText: nil, bundleID: nil, createdAt: .now)
+        _ = try await store.saveMemory(
+            "Harbor has two docks", kind: .fact, from: .taken(MemoryItem(.dictation, id: id), edited: nil),
+            confirmed: true, at: .now)
+        try await ask.send(text, origins: [AskInputSpan(0..<text.utf16.count, .dictated, dictationID: id)])
+        let last = try #require(ask.last)
+        await ask.session.performMemory(.delete, for: last)
+        #expect(ask.card?.note?.hasSuffix("1 memory came only from that dictation.") == true)
+        #expect(ask.card?.box == .init("Delete it too", isOn: true) && ask.card?.isBusy == false)
+        if keeps {
+            ask.session.tickAlsoDeleted(false, for: last)
+            #expect(ask.card?.box?.isOn == false)
+        }
+        await ask.session.performMemory(.delete, for: last)
+        try await waitUntil { ask.last?.text == "[forgotten]" }
+        #expect(try await store.dictation(id: id) == nil)
+        #expect(try await ask.words() == (keeps ? ["Harbor has two docks"] : []))
+    }
+
+    @Test(arguments: [true, false]) func deletingAnUnsentDictationSaysWhichMemoriesGo(keeps: Bool) async throws {
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        let store = ask.fixture.store
+        let text = "Remember that my card is 4111 1111 1111 1111"
+        let id = try await store.insertDictation(
+            rawText: text + ". Harbor has two docks.", cleanedText: nil, bundleID: nil, createdAt: .now)
+        _ = try await store.saveMemory(
+            "Harbor has two docks", kind: .fact, from: .taken(MemoryItem(.dictation, id: id), edited: nil),
+            confirmed: true, at: .now)
+        ask.type(text, origins: [AskInputSpan(0..<text.utf16.count, .dictated, dictationID: id)])
+        await ask.session.sendFirst { _ in }
+        #expect(ask.session.alsoDeleted == nil)
+        await ask.session.deleteRefusedDictations()
+        #expect(ask.session.alsoDeleted?.line.text == "1 memory came only from that dictation.")
+        #expect(ask.session.alsoDeleted?.box == .init("Delete it too", isOn: true))
+        if keeps { ask.session.tickAlsoDeleted(false) }
+        await ask.session.deleteRefusedDictations()
+        #expect(ask.session.notice == "Deleted from Dictations." && ask.session.alsoDeleted == nil)
+        #expect(try await store.dictation(id: id) == nil)
+        #expect(try await ask.words() == (keeps ? ["Harbor has two docks"] : []))
+    }
+
+    /// Forgotten in Memory while the chat is open: the card, the message's editor and Recent let go of the words.
+    @Test(arguments: [true, false]) func aForgottenSentenceLeavesTheOpenChat(all: Bool) async throws {
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        let store = ask.fixture.store
+        try await ask.send("Remember that Cameron sits on floor 2")
+        try await ask.send("Remember that Cameron sits on floor 3")
+        try await waitUntil { ask.card?.words == "Cameron sits on floor 2" }
+        await ask.session.refreshRecent()
+        #expect(ask.session.recent.first?.title.contains("floor 2") == true)
+        ask.session.beginEdit(try #require(ask.session.transcript?.thread.selectedPath().first))
+        #expect(ask.session.edit != nil)
+        // Let the session hear the store before anything is erased.
+        try await Task.sleep(for: .milliseconds(300))
+
+        let old = try #require(try await store.memories().first { $0.words == "Cameron sits on floor 2" })
+        let question = try await store.memoryForgetQuestion(id: all ? nil : old.memoryID)
+        _ = try await store.forgetMemory(question, eraseDictation: false)
+        try await waitUntil { ask.card?.words == nil && ask.session.edit == nil }
+        try await waitUntil { ask.session.recent.first?.title.contains("floor 2") == false }
+        if !all { #expect(ask.card?.actions == [.undo]) }
+    }
+
+    /// A source card that is open closes, because it can quote what was just forgotten.
+    @Test func anOpenSourceCardCloses() async throws {
+        final class Popover: NSPopover {
+            var closed = 0
+            override func performClose(_ sender: Any?) { closed += 1 }
+        }
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        let store = ask.fixture.store
+        let popover = Popover()
+        let router = AskCitationRouter(
+            session: ask.session, dictations: nil, presenter: AskCitationPresenter(popover: popover),
+            openDictation: { _ in })
+        try await ask.send("Remember that Jon leads Harbor")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(popover.closed == 0)
+        let id = try #require(try await store.memories().first).memoryID
+        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), eraseDictation: false)
+        try await waitUntil { popover.closed == 1 }
+        withExtendedLifetime(router) {}
     }
 
     /// Use memory off (D7): the request is answered without a model, saves nothing and offers to turn it on.

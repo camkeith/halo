@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor @Observable
 final class MemoryForgetModel {
     private let memories: MemoryModel
+    var store: LocalStore { memories.store }
     private(set) var question: MemoryForgetQuestion
     /// What the title names, and the places with their names and where Open goes.
     private var words: String
@@ -13,6 +14,8 @@ final class MemoryForgetModel {
     var erasesDictation: Bool
     private(set) var isBusy = false
     private(set) var problem: String?
+    /// Nothing is left to ask about.
+    private var isGone = false
 
     init(id: String?, version: String?, memories: MemoryModel) async throws {
         self.memories = memories
@@ -47,8 +50,16 @@ final class MemoryForgetModel {
             erasesDictation = question.savingDictationIDs.isEmpty && !keeps
             self.problem = problem
         } catch {
+            isGone = (error as? MemoryError) == .notFound
             self.problem = AskMemory.notForgotten(error)
         }
+    }
+
+    /// After words were erased somewhere else: the question again, as it is now. True when the sheet should close.
+    func askAgain() async -> Bool {
+        guard !isBusy else { return false }
+        await ask(question.memoryID, version: question.version)
+        return isGone
     }
 
     /// Open on a place, or Forget… on another memory. True when the sheet should close.
@@ -74,6 +85,7 @@ final class MemoryForgetModel {
             await ask(
                 question.memoryID, version: question.version, problem: "This changed while you read it. Check it again."
             )
+            return isGone
         } catch {
             problem = AskMemory.notForgotten(error)
             isBusy = false
@@ -175,7 +187,8 @@ final class MemoryForgetModel {
                         + "It can miss one that says it in other words."))
         lines.append(
             .init(
-                "Backups made before today still hold \(isAll ? "them" : "it"), and restoring one brings \(isAll ? "them" : "it") back."
+                "Backups and exports made before now can still hold \(isAll ? "them" : "it"), "
+                    + "and restoring a backup brings \(isAll ? "them" : "it") back."
             ))
         lines.append(.init("This cannot be undone."))
         return MemoryForgetState(
@@ -213,7 +226,13 @@ struct MemoryForgetRoot: View {
         MemoryForgetSheet(
             state: model.state, erasesDictation: $model.erasesDictation, isBusy: model.isBusy, shown: shown,
             open: { item in Task { if await model.open(item) { close() } } }, cancel: close,
-            confirm: { Task { if await model.confirm() { close() } } })
+            confirm: { Task { if await model.confirm() { close() } } }
+        )
+        .task {
+            await followErasedWords(in: model.store) {
+                if await model.askAgain(), !Task.isCancelled { close() }
+            }
+        }
     }
 }
 

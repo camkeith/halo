@@ -117,6 +117,7 @@ final class LibraryWindowModel {
     @ObservationIgnored private let memory: ViewModeMemory
     @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private var storeIsOpen = false
+    @ObservationIgnored private var erasedWords: Task<Void, Never>?
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var graphTrashObservation: UUID?
     @ObservationIgnored private var searchGeneration = 0
@@ -187,6 +188,7 @@ final class LibraryWindowModel {
     }
 
     isolated deinit {
+        erasedWords?.cancel()
         if let graphTrashObservation { store?.graphPresentationFence.removeObserver(graphTrashObservation) }
         minuteTask?.cancel()
         for (center, token) in observers { center.removeObserver(token) }
@@ -302,6 +304,22 @@ final class LibraryWindowModel {
     func storeOpened() async {
         storeIsOpen = true
         loadedDictationIDs = nil
+        readAgainAfterErasedWords()
+        await reload()
+    }
+
+    /// Recent, All Chats, a search and Trash can name a chat by words that were just erased (add-agent-memory D6).
+    private func readAgainAfterErasedWords() {
+        guard let store else { return }
+        erasedWords?.cancel()
+        erasedWords = Task { [weak self] in
+            await followErasedWords(in: store) { await self?.wordsErased() }
+        }
+    }
+
+    private func wordsErased() async {
+        chatsErased += 1
+        if case .deleteChat = state.alert { state.alert = nil }
         await reload()
     }
 
@@ -323,6 +341,7 @@ final class LibraryWindowModel {
                 try await store.open()
                 storeIsOpen = true
                 state.outOfSpace = false
+                readAgainAfterErasedWords()
                 host.storeReopened()
             } catch {
                 // LocalStore.open logs the case name.
@@ -888,7 +907,7 @@ final class LibraryWindowModel {
                 return true
             }
             announce("Moved all chats to Trash. Press Command-Z to undo.")
-            await sayMemoriesGoing { try await $0.memoryLoss(fromAll: .ask) }
+            await sayMemoriesGoing(with: "these chats") { try await $0.memoryLoss(fromAll: .ask) }
         }
         await reload()
     }
@@ -1435,11 +1454,10 @@ final class LibraryWindowModel {
         }
     }
 
-    /// Forget erased a message or an answer in these chats.
+    /// Forget erased a message or an answer in these chats, so their "Answer ready" toasts go. Everything that shows words
+    /// reads again by itself (`followErasedWords`).
     func memoryForgotten(in chats: [String]) {
         for id in chats { askNotices?.chatDeleted(id) }
-        if !chats.isEmpty { chatsErased += 1 }
-        Task { await reload() }
     }
 
     /// The registration's own target, so a Redo that would do nothing can be removed alone.

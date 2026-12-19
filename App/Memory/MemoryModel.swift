@@ -151,7 +151,7 @@ final class MemoryModel {
 
     private func present(_ request: MemoryRequest, title: String, kind: AskMemoryCard.Kind?) {
         let saved = Box<(id: String, close: MemoryVersion)?>(nil)
-        host.present { [weak self] close in
+        host.present { [weak self, store] close in
             AnyView(
                 MemoryEditorSheet(
                     title: title, input: request.input, caption: request.caption, kind: kind,
@@ -177,7 +177,9 @@ final class MemoryModel {
                         guard let pair = saved.value else { return }
                         try? await self?.store.answerReplace(id: pair.id)
                     },
-                    close: close))
+                    close: close
+                )
+                .closesWhenForgotten({ saved.value?.close.memoryID }, in: store, close: close))
         }
     }
 
@@ -201,7 +203,7 @@ final class MemoryModel {
     func edit(_ id: String) {
         guard let old = version(id), old.isOpen else { return }
         let canChoose = old.made != .taken && old.taint == .firstParty
-        host.present { [weak self] close in
+        host.present { [weak self, store] close in
             AnyView(
                 MemoryEditorSheet(
                     title: "Edit Memory",
@@ -237,13 +239,15 @@ final class MemoryModel {
                             }
                         }
                     },
-                    close: close))
+                    close: close
+                )
+                .closesWhenForgotten({ id }, in: store, close: close))
         }
     }
 
     func end(_ id: String) {
         guard let old = version(id), old.isOpen else { return }
-        host.present { [weak self] close in
+        host.present { [weak self, store] close in
             AnyView(
                 MemoryEndSheet(
                     words: old.words,
@@ -253,7 +257,9 @@ final class MemoryModel {
                             return try await store.endMemory(
                                 version: old.id, on: day.map { MemoryDate($0) } ?? MemoryDate(now, .by), at: now)
                         }
-                    }, close: close))
+                    }, close: close
+                )
+                .closesWhenForgotten({ id }, in: store, close: close))
         }
     }
 
@@ -314,7 +320,7 @@ final class MemoryModel {
                 let question = try await MemoryForgetModel(id: id, version: version, memories: self)
                 host.present { close in AnyView(MemoryForgetRoot(model: question, close: close)) }
             } catch {
-                host.post(.init(key: Self.toast, title: AskMemory.notChanged(error), role: .warning))
+                host.post(.init(key: Self.toast, title: AskMemory.notForgotten(error), role: .warning))
             }
         }
     }

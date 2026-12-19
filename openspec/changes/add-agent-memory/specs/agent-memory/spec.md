@@ -234,6 +234,21 @@ Forget SHALL erase in one transaction, after everything that can refuse. When it
 - **WHEN** the audio file cannot be removed
 - **THEN** the memory is forgotten, the library still opens, and Halo tries again
 
+### Requirement: Forgotten words leave every open view
+When words of a memory or of its request are erased, by whatever action, every open window, sheet, card and menu that shows them SHALL read again or close.
+
+#### Scenario: Remove an earlier version
+- **WHEN** a memory's page is open and the owner removes one of its earlier versions
+- **THEN** the page no longer shows that sentence
+
+#### Scenario: A question about a forgotten memory
+- **WHEN** Ask asks "Replace what Halo remembered before?" and the owner forgets that older memory, or all memories, in the Memory section
+- **THEN** the card no longer shows the older sentence
+
+#### Scenario: A chat named after the request
+- **WHEN** the status menu offers to continue a chat whose title came from the request, and the owner forgets the memory
+- **THEN** the menu shows the chat's new title
+
 ### Requirement: Memories follow their sources
 A memory in the owner's own words SHALL stay when its source is deleted. One taken from a source SHALL be listed but not used while its only source is in Trash. Before its only source is erased or redacted, Halo SHALL give the number of such memories and of answers that used them, and offer Delete and Keep. A kept memory SHALL stay with its trust label. A source that ends by its own retention window SHALL leave memories in place, and SHALL NOT count as a source after that.
 
@@ -241,13 +256,21 @@ A memory in the owner's own words SHALL stay when its source is deleted. One tak
 - **WHEN** the owner permanently deletes a call that is the only source of two facts and chooses Keep
 - **THEN** the call is erased, and both facts stay, shown as kept by the owner on that day
 
+#### Scenario: Forget an imported source
+- **WHEN** the owner forgets a source whose imported note is the only source of a fact
+- **THEN** the question counts that fact and the answers that used it, and the fact stays when the box is not ticked
+
+#### Scenario: Delete a message in Ask with its dictation
+- **WHEN** the owner deletes a refused or unsent message, and a fact came only from the dictation behind it
+- **THEN** the question names the fact before anything is deleted, and the fact stays when the box is not ticked
+
 #### Scenario: An expired dictation and a deleted note
 - **WHEN** a fact came from a dictation and a note, the dictation reached the end of its keeping time, and the owner permanently deletes the note
 - **THEN** the question before it names the fact, and the fact goes with the note unless the owner keeps it
 
 #### Scenario: A call in Trash
 - **WHEN** the only call behind a fact is moved to Trash
-- **THEN** Halo says that the fact goes too when Trash empties, the fact is greyed with "Its call is in Trash", and answers do not use it
+- **THEN** Halo says that the fact goes too when Trash erases the call, the fact is greyed with "Its call is in Trash", and answers do not use it
 
 ### Requirement: Memories can be seen, corrected and turned off
 A Memory section SHALL list every current memory with its source and date, search them, and offer Edit, No Longer True and Forget, and Remove This Version for an earlier one. One switch SHALL turn memory off. With it off, Ask SHALL read no memory, nothing SHALL be saved, and the list SHALL stay readable and forgettable. Export Everything SHALL say that memories are not included.

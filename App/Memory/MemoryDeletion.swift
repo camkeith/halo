@@ -80,17 +80,21 @@ extension LibraryWindowModel {
 
     /// After a Move to Trash: how many memories Trash takes with it, in the window's notice or in a toast, with Show.
     func sayMemoriesGoing(with rows: [(kind: ItemKind, id: String)], on notice: Int? = nil) async {
-        let removals = Self.memoryRemovals(rows).removals
+        let (removals, items) = Self.memoryRemovals(rows)
         guard !removals.isEmpty else { return }
-        await sayMemoriesGoing(on: notice) { try await $0.memoryLoss(from: removals) }
+        await sayMemoriesGoing(with: items, on: notice) { try await $0.memoryLoss(from: removals) }
     }
 
-    func sayMemoriesGoing(on notice: Int? = nil, _ loss: (LocalStore) async throws -> MemoryLoss) async {
+    /// `items` is "this call" or "these dictations". No day: an item whose own keeping time ends first goes before the 30
+    /// days are over.
+    func sayMemoriesGoing(
+        with items: String, on notice: Int? = nil, _ loss: (LocalStore) async throws -> MemoryLoss
+    ) async {
         guard offersMemory, let store = memoryStore, let lost = try? await loss(store) else { return }
         let ids = Set(lost.memories.map(\.memoryID))
         guard !ids.isEmpty else { return }
         let text =
-            "\(MemoryWords.memories(ids.count)) \(ids.count == 1 ? "goes" : "go") too when Trash empties in 30 days"
+            "\(MemoryWords.memories(ids.count)) \(ids.count == 1 ? "goes" : "go") too when Trash erases \(items)"
         let show: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             state.select(.section(.memory))

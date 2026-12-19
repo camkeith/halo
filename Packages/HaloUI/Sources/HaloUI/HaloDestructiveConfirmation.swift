@@ -14,9 +14,9 @@ public struct DeletionExtra: Sendable {
     }
 
     /// Read when the question opens. Nil when nothing else goes.
-    let load: @MainActor () async -> Line?
+    public let load: @MainActor () async -> Line?
     /// Runs before the deletion when the box is not ticked. False stops the deletion.
-    let keep: @MainActor () async -> Bool
+    public let keep: @MainActor () async -> Bool
 
     public init(load: @escaping @MainActor () async -> Line?, keep: @escaping @MainActor () async -> Bool) {
         self.load = load

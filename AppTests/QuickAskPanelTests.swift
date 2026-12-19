@@ -1078,6 +1078,49 @@ import Testing
         #expect(controller.chatID == nil)
     }
 
+    /// The status menu's Continue row names the chat, and its title can be the sentence that was forgotten.
+    @Test func continueForgetsATitleMadeFromAForgottenRequest() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let session = AskSession(
+            store: store, runner: AskRunner(store: store, service: SearchOnlyService(), tier: .essentials))
+        let text = "Remember that Jon leads Harbor"
+        let origins = [AskInputSpan(0..<text.utf16.count, .typed)]
+        var thread = AskThread.start(text: text, origins: origins, lookIn: AskScope(shipped: []), at: .now)
+        let sent = try #require(thread.selectedPath().first)
+        thread.title = text
+        try await store.createConversation(id: thread.id, firstVersion: sent, attachments: [], at: .now)
+        let words = (text as NSString).range(of: "Jon leads Harbor")
+        let saved = try await store.saveMemory(
+            "Jon leads Harbor", kind: .fact,
+            from: .asked(versionID: sent.id, range: words.location..<NSMaxRange(words)), confirmed: false, at: .now)
+        guard case .saved(let id, _) = saved else { return #expect(Bool(false)) }
+        var now = ContinuousClock.now
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, now: { now }, idleTimeout: { .fiveMinutes },
+            openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        #expect(controller.openChat(thread.id))
+        func wait(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(condition())
+        }
+        try await wait { session.transcript?.thread.id == thread.id }
+        controller.hide()
+        now += .seconds(5 * 60)
+        controller.summon()
+        try await wait { controller.chatID == nil }
+        #expect(controller.continueChat?.title.contains("Jon leads Harbor") == true)
+
+        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), eraseDictation: false)
+        try await wait { controller.continueChat?.title.contains("Jon") == false }
+        #expect(controller.continueChat?.id == thread.id, "the chat itself stays")
+    }
+
     @Test func quickAskRestoresDraggedOriginWhenReturningToADisplay() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

@@ -670,49 +670,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func forgetVaultSource(_ sourceID: String) {
-        guard let store = localStore, let imports = vaultImports, let window = mainWindowController?.window,
-            window.attachedSheet == nil
+        guard let store = localStore, let imports = vaultImports, let controller = mainWindowController,
+            controller.window.attachedSheet == nil
         else { return }
-        Task {
+        Task { [weak self] in
             do {
-                var preview = try await store.vaultForgetPreview(sourceID: sourceID)
-                var message = "Forget this source?"
-                while let current = preview {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = message
-                    alert.informativeText =
-                        "Halo will permanently remove \(current.noteCount) imported notes, including later edits, "
-                        + "\(current.versionCount) retained versions, and \(current.opaqueAssetCount) Canvas or Base files. "
-                        + "Your original files stay where they are."
-                    alert.addButton(withTitle: "Cancel")
-                    alert.addButton(withTitle: "Forget Source").hasDestructiveAction = true
-                    guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
-                    switch try await store.forgetVaultSource(confirming: current) {
-                    case .changed(let updated):
-                        preview = updated
-                        message = "This source changed. Review before forgetting."
-                    case .missing:
-                        preview = nil
-                    case .forgotten(let ids, let cleanupPending):
-                        preview = nil
-                        let doomed = Set(ids)
-                        libraryModel.state.path.removeAll { route in
-                            guard case .item(.note, let id) = route else { return false }
-                            return doomed.contains(id)
-                        }
-                        await libraryModel.reload()
-                        if cleanupPending {
-                            await showVaultMessage(
-                                "Source removed",
-                                detail: "Halo will finish cleaning up its files when the library reopens.",
-                                in: window)
-                        }
-                    }
+                guard let preview = try await store.vaultForgetPreview(sourceID: sourceID) else {
+                    return await imports.refreshSources()
                 }
-                await imports.refreshSources()
+                controller.presentMemorySheet { close in
+                    AnyView(
+                        VaultForgetSheet(
+                            preview: preview, store: store,
+                            forgotten: { ids, cleanupPending in
+                                guard let self else { return }
+                                let doomed = Set(ids)
+                                self.libraryModel.state.path.removeAll { route in
+                                    guard case .item(.note, let id) = route else { return false }
+                                    return doomed.contains(id)
+                                }
+                                if cleanupPending {
+                                    self.notices?.postToast(
+                                        .init(
+                                            key: "vault.forget", title: "Source removed",
+                                            detail: "Halo will finish cleaning up its files when the library reopens."
+                                        ))
+                                }
+                                Task {
+                                    await self.libraryModel.reload()
+                                    await imports.refreshSources()
+                                }
+                            }, close: close))
+                }
             } catch {
-                await showVaultMessage("Couldn’t forget this source", detail: "Try again from Sources.", in: window)
+                await self?.showVaultMessage(
+                    "Couldn’t forget this source", detail: "Try again from Sources.", in: controller.window)
             }
         }
     }
@@ -985,7 +977,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func trashAllDictations() async -> DictationsTrashOutcome {
         let outcome = await dictations?.trashAll() ?? .failed
         if case .moved = outcome {
-            await libraryModel.sayMemoriesGoing { try await $0.memoryLoss(fromAll: .dictation) }
+            await libraryModel.sayMemoriesGoing(with: "these dictations") {
+                try await $0.memoryLoss(fromAll: .dictation)
+            }
         }
         return outcome
     }

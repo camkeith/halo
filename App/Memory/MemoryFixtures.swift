@@ -13,7 +13,7 @@
             case detail, taken, inTrash, history
             case new, edit, end
             case forget, forgetShown, forgetAll, removeVersion
-            case keepQuestion, trashNotice
+            case keepQuestion, trashNotice, forgetSource
         }
 
         static let now = NoteFixtures.now
@@ -126,6 +126,7 @@
             await store.setNoteIndexer(NoteIndexAdapter())
             try await store.open()
             if scene != .empty { try await seed() }
+            if scene == .forgetSource { try await importNote() }
             switch scene {
             case .off: use = .off
             case .notPassed: use = .modelNotPassed
@@ -171,6 +172,13 @@
             case .trashNotice:
                 library.state.select(.section(.notes))
                 library.makeActions().moveToTrash([LibraryWindowState.rowID(.note, id("launch-note"))])
+            case .forgetSource:
+                guard let preview = try await store.vaultForgetPreview(sourceID: "source") else { return }
+                controller.presentMemorySheet { [store] close in
+                    AnyView(
+                        VaultForgetSheet(
+                            preview: preview, store: store, offersMemory: true, forgotten: { _, _ in }, close: close))
+                }
             case .empty, .full, .past, .limit, .off, .notPassed: break
             }
         }
@@ -291,6 +299,17 @@
                 try await edit(launch, to: "The launch moved to February.")
             }
             _ = try await store.trashMeeting(id: venue, at: at(12, 1))
+        }
+
+        private func importNote() async throws {
+            try await store.beginVaultImport(sourceID: "source", at: at(11, 23))
+            let words = "The harbor gate opens at seven."
+            try await store.importVaultNote(
+                VaultImportNote(
+                    sourceID: "source", entryID: "Gate.md", noteID: "gate", title: "Gate", body: words, folders: [],
+                    clipping: false, occurrences: []), at: at(11, 23))
+            try await store.finishVaultImport(sourceID: "source")
+            ids["gate"] = try await taken(words, from: MemoryItem(.note, id: "gate"), at: at(11, 24))
         }
 
         private func edit(_ note: String, to body: String) async throws {

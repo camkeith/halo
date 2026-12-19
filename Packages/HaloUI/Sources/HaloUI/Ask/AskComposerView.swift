@@ -154,11 +154,14 @@ public struct AskComposerView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(notice.token.color)
                 .accessibilityHidden(true)
-            Text(notice.text)
-                .haloTextStyle(HaloTokens.Typography.callout)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(notice.text)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let box = notice.box { AskMemoryBox(box: box, tick: actions.tickNotice) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let title = notice.actionTitle {
                 AskInlineButton(title: title, action: actions.noticeAction).fixedSize()
             }

@@ -442,6 +442,7 @@
             ("memory-remove-version", { MemoryFixtures.window(.removeVersion) }),
             ("memory-delete-question", { MemoryFixtures.window(.keepQuestion) }),
             ("memory-trash-notice", { MemoryFixtures.window(.trashNotice) }),
+            ("memory-forget-source", { MemoryFixtures.window(.forgetSource) }),
             // ship-graph: the live sections over a temporary library per window (`GraphFixtures`).
             ("graph-people", { GraphFixtures.window(.people) }),
             ("graph-people-new", { GraphFixtures.window(.newPeople) }),

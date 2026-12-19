@@ -390,6 +390,7 @@ enum AskViewInputs {
                         AskMemoryCardView(
                             card: memory, appearance: appearance,
                             choose: { session.chooseMemoryKind($0, for: version) },
+                            tick: { session.tickAlsoDeleted($0, for: version) },
                             perform: { action in Task { await session.performMemory(action, for: version) } })
                     }
                 }

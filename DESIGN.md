@@ -749,7 +749,7 @@ One list with the groups **How Halo answers** and **Facts**, each shown when it 
 - **Notices** (Use memory is off, the model did not pass, Memory is full) are one `surface` fill with the info glyph, above the groups.
 - **Page:** the sentence in `heading`, then Edit…, No Longer True… and Forget… as plain labels with a soft hover fill, then **Where it came from**, **Also said in** and **Earlier** as `surface` groups without outlines.
 - **Every change has Undo** in its toast, and in Edit › Undo except Keep. Forget has none, so its sheet says everything first: one sentence for each thing that goes or stays, with Show, and Cancel has the focus. Return never forgets.
-- **Another deletion** that takes memories says so in its own question, with a ticked box. After Move to Trash the Undo notice has a second `callout` line with Show.
+- **Another deletion** that takes memories says so in its own question, with a ticked box. In Ask the box is in the card under the message or in the notice above the composer. After Move to Trash the Undo notice has a second `callout` line with Show.
 
 ### Calendar (add-calendar-views)
 
