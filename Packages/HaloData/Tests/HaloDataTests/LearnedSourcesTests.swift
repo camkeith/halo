@@ -147,6 +147,47 @@ import Testing
         }
     }
 
+    /// Dictation 2 teaches the word again while dictation 1 is in Trash; with 1 back, deleting 2 takes nothing 1 taught.
+    @Test(arguments: ["Shivon", "Shavon"], ["put back", "undo"])
+    func aWordTaughtAgainMeanwhileKeepsTheRestoredDictation(_ heardNext: String, _ way: String) async throws {
+        try await withStore { store in
+            let first = try await dictation(store)
+            let second = try await dictation(store)
+            _ = try await store.learn(pairs: [pair], via: .correction, from: .dictation(first))
+            let moved = try #require(try await store.trashDictations(ids: [first], at: Date()))
+            _ = try await store.learn(
+                pairs: [LearnedPair(wrong: heardNext, right: "Siobhan")], via: .correction, from: .dictation(second))
+            if way == "undo" {
+                _ = try await store.undoChangeSet(id: moved.changeSetID, at: Date())
+            } else {
+                _ = try await store.restoreDictations(ids: [first], at: Date())
+            }
+            #expect(try await words(store) == ["Siobhan"])
+            #expect(try await spellings(store) == Set(["Shivon", heardNext]).sorted())
+            try await store.deleteDictation(id: second)
+            #expect(try await words(store) == ["Siobhan"])
+            #expect(try await spellings(store) == ["Shivon"])
+            // And it still goes with the last dictation that taught it, leaving no copy.
+            try await store.deleteDictation(id: first)
+            #expect(try await words(store).isEmpty)
+            #expect(try await copies(store, of: "Siobhan") == 0)
+        }
+    }
+
+    @Test func aSuggestionSeenAgainMeanwhileCountsTheRestoredDictation() async throws {
+        try await withStore { store in
+            let first = try await dictation(store)
+            let second = try await dictation(store)
+            _ = try await store.recordCandidate(wrong: "Shivon", right: "Siobhan", from: .dictation(first))
+            _ = try await store.trashDictations(ids: [first], at: Date())
+            _ = try await store.recordCandidate(wrong: "Shivon", right: "Siobhan", from: .dictation(second))
+            _ = try await store.restoreDictations(ids: [first], at: Date())
+            #expect(try await store.learnCandidates().map(\.count) == [2])
+            try await store.deleteDictation(id: second)
+            #expect(try await store.learnCandidates().map(\.count) == [1])
+        }
+    }
+
     /// What a dismissal keeps is the pair it blocks: no dictation, no count and no time it was heard.
     @Test func aDismissalKeepsOnlyThePairItBlocks() async throws {
         try await withStore { store in

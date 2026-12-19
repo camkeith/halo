@@ -101,7 +101,8 @@ enum LearnedSources {
     }
 
     /// After dictations entered or left Trash: a row whose dictations are all in Trash goes there too, and a row this
-    /// put there comes back when one of them does, unless its key was taken meanwhile.
+    /// put there comes back when one of them does. When Halo or the owner added the same row meanwhile, that one takes
+    /// over its dictations instead.
     static func follow(_ db: Database, dictationIDs: [String], at stamp: String) throws {
         try follow(db, objects(db, dictationIDs: dictationIDs), at: stamp)
     }
@@ -131,18 +132,63 @@ enum LearnedSources {
                         """,
                     arguments: [object.kind.rawValue, object.id])
             else { continue }
-            // A key taken meanwhile leaves the row in Trash, where the owner can still see it.
-            let word =
-                object.kind == .dictionaryAlias
-                ? " AND entry_id IN (SELECT id FROM dictionary_entry WHERE trashed_at IS NULL)" : ""
-            try db.execute(
-                sql:
-                    "UPDATE OR IGNORE \(object.kind.table) SET trashed_at = NULL WHERE id = ? AND trashed_at = ?\(word)",
-                arguments: [object.id, forgotten])
+            try bringBack(db, object, forgottenAt: forgotten)
             try db.execute(
                 sql: "UPDATE learned_source SET forgotten_at = NULL WHERE object_kind = ? AND object_id = ?",
                 arguments: [object.kind.rawValue, object.id])
         }
+    }
+
+    private static func bringBack(_ db: Database, _ object: Object, forgottenAt stamp: String) throws {
+        // Any other stamp is the owner's own removal, which stands.
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT * FROM \(object.kind.table) WHERE id = ? AND trashed_at = ?",
+                arguments: [object.id, stamp])
+        else { return }
+        var entryID: String?
+        let live: String?
+        switch object.kind {
+        case .dictionaryEntry:
+            live = try String.fetchOne(
+                db, sql: "SELECT id FROM dictionary_entry WHERE folded = ? AND trashed_at IS NULL",
+                arguments: [row["folded"] as String])
+        case .dictionaryAlias:
+            // Its word, or the one added in its place.
+            entryID = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT id FROM dictionary_entry WHERE trashed_at IS NULL
+                      AND folded = (SELECT folded FROM dictionary_entry WHERE id = ?)
+                    """,
+                arguments: [row["entry_id"] as String])
+            guard let entryID else { return }
+            live = try String.fetchOne(
+                db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND folded = ? AND trashed_at IS NULL",
+                arguments: [entryID, row["folded"] as String])
+        case .learnCandidate:
+            live = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT id FROM learn_candidate
+                    WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
+                    """,
+                arguments: [row["wrong_folded"] as String, row["right_text"] as String])
+        case .snippet, .vocabularyTombstone: return
+        }
+        if let live {
+            for dictation in try dictations(db, object.kind, id: object.id) {
+                try record(db, object.kind, id: live, isNew: false, from: .dictation(dictation))
+            }
+            if object.kind == .learnCandidate { try countKept(db, candidateID: live) }
+            return
+        }
+        if let entryID {
+            try db.execute(
+                sql: "UPDATE dictionary_alias SET entry_id = ? WHERE id = ?", arguments: [entryID, object.id])
+        }
+        try db.execute(
+            sql: "UPDATE \(object.kind.table) SET trashed_at = NULL WHERE id = ?", arguments: [object.id])
     }
 
     /// Before dictation rows are deleted. One the owner deleted (`erasing`, or already in Trash) takes the rows only it
