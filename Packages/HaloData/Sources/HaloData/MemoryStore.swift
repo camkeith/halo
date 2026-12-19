@@ -286,7 +286,7 @@ enum MemoryStore {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT asked.id AS asked, made.memory_id, made.kind, (
+                SELECT asked.id AS asked, made.memory_id, made.kind, made.replace_answered, (
                     SELECT change_set.id FROM change_field JOIN change_set ON change_set.id = change_set_id
                     WHERE after_version_id = made.id AND message_key = 'saved-memory' AND undo_state = 'available'
                       AND asked.id = source_id AND memory_source.ordinal = 0 AND made.expired_at IS NULL
@@ -305,7 +305,12 @@ enum MemoryStore {
         return Dictionary(
             rows.compactMap { row in
                 MemoryKind(rawValue: row["kind"]).map {
-                    (row["asked"], AskSavedMemory(memoryID: row["memory_id"], kind: $0, undo: row["undo"]))
+                    (
+                        row["asked"],
+                        AskSavedMemory(
+                            memoryID: row["memory_id"], kind: $0, undo: row["undo"],
+                            hasAnsweredReplace: row["replace_answered"])
+                    )
                 }
             }, uniquingKeysWith: { first, _ in first })
     }
@@ -443,7 +448,7 @@ enum MemoryJournal {
     private static func reopen(_ db: Database, _ id: String) throws {
         let columns = """
             memory_id, kind, words, made, taint, valid_from, from_precision, from_zone, valid_to, to_precision,
-            to_zone, recorded_at
+            to_zone, recorded_at, replace_answered
             """
         let copy = LocalStore.newID()
         let replies = try String.fetchAll(

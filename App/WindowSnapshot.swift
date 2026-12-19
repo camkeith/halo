@@ -432,6 +432,7 @@
             ("memory-new", { MemoryFixtures.window(.new) }),
             ("memory-edit", { MemoryFixtures.window(.edit) }),
             ("memory-edit-change", { MemoryFixtures.editor(.asksChange) }),
+            ("memory-edit-changed", { MemoryFixtures.editor(.asksChange, isWrong: false) }),
             ("memory-replace", { MemoryFixtures.editor(.asksReplace("Jon sits on floor 3"), title: "New Memory") }),
             ("memory-end", { MemoryFixtures.window(.end) }),
             ("memory-forget", { MemoryFixtures.window(.forget) }),

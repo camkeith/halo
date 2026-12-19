@@ -35,12 +35,13 @@
         }
 
         /// A step of the editor that only a press reaches.
-        static func editor(_ step: MemorySaveStep?, title: String = "Edit Memory") -> NSWindow {
+        static func editor(_ step: MemorySaveStep?, title: String = "Edit Memory", isWrong: Bool? = nil) -> NSWindow {
             let words = "Jon sits on floor 4"
             return sheet(
                 MemoryEditorSheet(
                     title: title, input: AskInput(words, origins: [AskInputSpan(0..<words.utf16.count, .typed)]),
                     caption: "Halo keeps the old sentence in this memory’s history.", kind: .fact, step: step,
+                    isWrong: isWrong,
                     save: { _, _ in .saved }, close: {}))
         }
 

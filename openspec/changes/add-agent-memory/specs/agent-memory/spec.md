@@ -134,6 +134,7 @@ A change SHALL add a version and end the old one on the day given. The end day S
 #### Scenario: Two facts that may both be true
 - **WHEN** a new memory is close to an open one
 - **THEN** Halo offers Replace and Keep Both, and both stay open until the owner chooses
+- **AND** Halo keeps the answer and does not ask again about that memory
 
 ### Requirement: Only what was shown changes
 An edit, an end and Forget SHALL apply only to the version that the window showed. When another one is current, or when Forget would erase anything that its question did not show, they SHALL write nothing. Halo SHALL then say that the memory changed, or ask again.

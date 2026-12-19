@@ -179,4 +179,88 @@ import Testing
         await #expect(throws: MemoryError.changed) { try await store.unkeepMemories(ids: [id]) }
         #expect(try await store.memories().map(\.memoryID) == [id])
     }
+
+    /// Replace or Keep Both is chosen once, also for the next window, and an Undo of a later edit does not forget it.
+    @Test func theAnswerAboutACloseMemoryIsKept() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let asked = try await store.ask(toRemember: "Jon sits on floor 3")
+        let saved = try await store.saveMemory(
+            "Jon sits on floor 3", kind: .fact, from: .asked(versionID: asked.version.id, range: asked.words),
+            confirmed: false, at: askEpoch)
+        guard case .saved(let id, _) = saved else { throw MemoryError.notFound }
+        let chat = try await store.chat(of: asked.version)
+        func isAnswered() async throws -> Bool? {
+            try await store.withDatabase {
+                try MemoryStore.saved($0, conversationID: chat)[asked.version.id]?.hasAnsweredReplace
+            }
+        }
+        #expect(try await isAnswered() == false)
+        try await store.answerReplace(id: id)
+        #expect(try await isAnswered() == true)
+        let words = "Jon sits on floor 4"
+        let version = try await store.openVersion(id)
+        let edit = try await store.correctMemory(version: version, to: words, marks: typed(words), at: askEpoch)
+        #expect(try await store.undoChangeSet(id: edit, at: askEpoch).state == .undone)
+        #expect(try await isAnswered() == true)
+    }
+
+    /// An open page reads again when another item starts to say the memory, and when an item goes to Trash.
+    @Test func thePlacesOfAMemoryAreFollowed() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        var changes = try await store.observeMemoryPlaces().makeAsyncIterator()
+        var last = try #require(try await changes.next())
+        func expectsNews(_ change: () async throws -> Void) async throws {
+            try await change()
+            let next = try #require(try await changes.next())
+            #expect(next != last)
+            last = next
+        }
+        var note = ""
+        try await expectsNews {
+            note = try await store.createNote(title: "Harbor", body: "Harbor has two docks.", at: askEpoch)
+        }
+        try await expectsNews { try await store.trashNote(id: note, at: askEpoch) }
+        try await expectsNews { _ = try await store.ask(toRemember: "Harbor has two docks") }
+        try await expectsNews {
+            _ = try await store.insertDictation(
+                rawText: "Harbor has two docks.", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+        }
+    }
+
+    /// The text of a note that did not change is never read again, and a changed one is read once for all its facts.
+    @Test func onlyAChangedNoteIsReadAgain() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let note = try await store.createNote(
+            title: "Harbor", body: "Harbor has two docks. Harbor opens at six.", at: askEpoch)
+        let docks = try await store.save("Harbor has two docks", from: .taken(MemoryItem(.note, id: note)))
+        try await store.save("Harbor opens at six", from: .taken(MemoryItem(.note, id: note)))
+        func read() async throws -> (changed: Set<String>, count: Int) {
+            try await store.withDatabase { db in
+                var count = 0
+                let versions = try MemoryStore.versions(db, where: "expired_at IS NULL")
+                let changed = try MemoryStore.changedNotes(db, versions) {
+                    count += 1
+                    return MemoryStore.plain($0)
+                }
+                return (changed, count)
+            }
+        }
+        var result = try await read()
+        #expect(result.changed.isEmpty && result.count == 0)
+        let record = try #require(try await store.noteRecord(id: note))
+        _ = try await store.saveNote(
+            id: note, base: NoteBase(versionID: record.versionID, title: record.title),
+            body: "Harbor has three docks. Harbor opens at six.", runs: nil, at: askEpoch)
+        result = try await read()
+        #expect(try await result.changed == [store.openVersion(docks)] && result.count == 1)
+    }
 }

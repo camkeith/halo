@@ -30,6 +30,17 @@ extension LocalStore {
         }
     }
 
+    /// Once at the start, and again after any change that can alter what a memory's page says about other items: what they
+    /// say, and whether they are in Trash. Changes while the reader is busy count as one.
+    public func observeMemoryPlaces() throws -> AsyncThrowingStream<UUID, Error> {
+        try observeLibrary { db in
+            for table in ["note", "meeting", "transcript_segment", "dictation", "ask_version", "ask_conversation"] {
+                try db.registerAccess(to: Table(table))
+            }
+            return UUID()
+        }
+    }
+
     /// One version, also an earlier one, for an answer that cited it. Nil once it is forgotten.
     public func memory(version id: String) async throws -> MemoryVersion? {
         try await exclusive {
@@ -52,6 +63,17 @@ extension LocalStore {
                     .count
                     return shared > 0 && shared * 2 >= max(terms.count, others.count) ? (shared, old) : nil
                 }.max { $0.0 < $1.0 }?.1
+            }
+        }
+    }
+
+    /// The owner chose Replace or Keep Both for this new memory, so no window asks again.
+    public func answerReplace(id: String) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: "UPDATE memory SET replace_answered = 1 WHERE memory_id = ? AND expired_at IS NULL",
+                    arguments: [id])
             }
         }
     }
@@ -80,23 +102,23 @@ extension MemoryStore {
         AskQueryTerms.parse(words, now: Date(), calendar: .current).terms
     }
 
-    fileprivate static func changedNotes(_ db: Database, _ versions: [MemoryVersion]) throws -> Set<String> {
-        var notes: [String: (revision: String?, text: String)?] = [:]
+    /// A note with the revision that the memory was taken from is not read: most notes never change.
+    static func changedNotes(
+        _ db: Database, _ versions: [MemoryVersion], plain: (String) -> String = MemoryStore.plain
+    ) throws -> Set<String> {
+        var texts: [String: String] = [:]
         var changed: Set<String> = []
         for version in versions where version.made == .taken {
             for source in version.sources where source.kind == .note && !source.isMissing {
                 guard let id = source.id else { continue }
-                if notes[id] == nil {
-                    notes[id] = .some(
-                        try Row.fetchOne(
-                            db, sql: "SELECT current_version_id, body FROM note WHERE id = ?", arguments: [id]
-                        ).map { ($0["current_version_id"], plain($0["body"])) })
-                }
-                if case let note?? = notes[id], note.revision != source.revision,
-                    !note.text.contains(plain(version.words))
-                {
-                    changed.insert(version.id)
-                }
+                guard
+                    let body = try String.fetchOne(
+                        db, sql: "SELECT body FROM note WHERE id = ? AND current_version_id IS NOT ?",
+                        arguments: [id, source.revision])
+                else { continue }
+                let text = texts[id] ?? plain(body)
+                texts[id] = text
+                if !text.contains(Self.plain(version.words)) { changed.insert(version.id) }
             }
         }
         return changed

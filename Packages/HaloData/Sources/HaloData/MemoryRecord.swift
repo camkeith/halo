@@ -236,11 +236,14 @@ public struct AskSavedMemory: Equatable, Sendable {
     public let kind: MemoryKind
     /// Set while Undo can still take it back: this message made it, and no answer has read it.
     public let undo: String?
+    /// The owner chose Replace or Keep Both, here or in a sheet.
+    public let hasAnsweredReplace: Bool
 
-    public init(memoryID: String, kind: MemoryKind, undo: String?) {
+    public init(memoryID: String, kind: MemoryKind, undo: String?, hasAnsweredReplace: Bool = false) {
         self.memoryID = memoryID
         self.kind = kind
         self.undo = undo
+        self.hasAnsweredReplace = hasAnsweredReplace
     }
 }
 

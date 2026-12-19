@@ -286,6 +286,40 @@ import Testing
         #expect(try await ask.words() == ["Cameron sits on floor 2"])
     }
 
+    /// The old memory changed in another window. The card says so, never that the new one was not saved, and asks about the
+    /// old one as it is now. Keep Both clears that, and a new session does not ask again.
+    @Test func aReplaceThatFailsSaysWhatHappenedAndKeepBothIsKept() async throws {
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        let store = ask.fixture.store
+        try await ask.send("Remember that Cameron sits on floor 2")
+        try await ask.send("Remember that Cameron sits on floor 3")
+        try await waitUntil { ask.card?.actions == [.replace, .keepBoth] }
+        let old = try #require(try await store.memories().first { $0.words == "Cameron sits on floor 2" })
+        let words = "Cameron sits on floor 22"
+        _ = try await store.correctMemory(version: old.id, to: words, marks: typed(words), at: .now)
+        let last = try #require(ask.last)
+        await ask.session.performMemory(.replace, for: last)
+        #expect(ask.card?.note == AskMemory.notChanged(MemoryError.changed) && ask.card?.words == words)
+        #expect(ask.card?.actions == [.replace, .keepBoth])
+        #expect(try await ask.words() == [words, "Cameron sits on floor 3"])
+
+        await ask.session.performMemory(.keepBoth, for: last)
+        #expect(ask.card?.actions == [.undo] && ask.card?.note == nil)
+        let again = AskSession(
+            store: store, runner: AskRunner(store: store, service: ask.service, tier: .essentials, memory: ask.memory),
+            memory: ask.memory, resolveModel: { nil })
+        let chat = try #require(ask.chat)
+        let watch = Task { await again.watchChat(chat) }
+        defer { watch.cancel() }
+        func card() -> AskMemoryCard? {
+            again.transcript?.thread.selectedPath().last.flatMap(again.memoryCard)
+        }
+        try await waitUntil { card() != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(card()?.actions == [.undo])
+    }
+
     /// Off, the same messages go to the model as before, and nothing reads them.
     @Test func offNothingIsReadAndNothingIsSaved() async throws {
         let ask = try await AskMemoryRig(remembers: false)

@@ -241,7 +241,7 @@ struct MemorySectionRoot: View {
 struct MemoryItemRoot: View {
     let model: MemoryModel
     let id: String
-    @State private var shown: (state: MemoryDetailState, routes: [String: LibraryRoute])?
+    @State private var shown: MemoryModel.Detail?
 
     private func actions(_ routes: [String: LibraryRoute]) -> MemoryDetailActions {
         var actions = MemoryDetailActions()
@@ -267,12 +267,16 @@ struct MemoryItemRoot: View {
         }
         .navigationTitle(LibrarySection.memory.title)
         .task { model.open() }
-        .task(id: model.load == .ready ? model.list : nil) {
+        .task(id: model.pageKey) {
             guard model.load == .ready else { return }
             do {
-                shown = try await model.detail(id)
-                if shown == nil { model.library.state.path.removeAll { $0 == .memory(id) } }
+                try await model.follow(id) { page in
+                    shown = page
+                    if page == nil { model.library.state.path.removeAll { $0 == .memory(id) } }
+                }
             } catch {
+                // A library that closes ends the reading without news for anybody.
+                guard !Task.isCancelled, (error as? StoreError) != .notOpen else { return }
                 model.host.post(
                     .init(key: MemoryModel.toast, title: "Halo can’t read this memory right now.", role: .warning))
             }

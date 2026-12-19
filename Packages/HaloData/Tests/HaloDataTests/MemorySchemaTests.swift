@@ -362,7 +362,7 @@ private func memory(
 ) -> String {
     """
     INSERT INTO memory VALUES ('\(id)', '\(memoryID ?? id)', '\(kind)', '\(words)', '\(made)', '\(taint)', '\(from)',
-      '\(fromPrecision)', 'UTC', \(quoted(to)), \(quoted(toPrecision)), \(quoted(to == nil ? nil : "UTC")), 't', NULL)
+      '\(fromPrecision)', 'UTC', \(quoted(to)), \(quoted(toPrecision)), \(quoted(to == nil ? nil : "UTC")), 't', NULL, 0)
     """
 }
 

@@ -1,6 +1,6 @@
 -- add-agent-memory: one sentence per memory version, its sources, which replies read it, and where the words of a sent
 -- message came from.
-CREATE TABLE memory (                     -- one row per version; only `expired_at` is set later
+CREATE TABLE memory (                     -- one row per version; only `expired_at` and `replace_answered` are set later
   id TEXT PRIMARY KEY NOT NULL,
   memory_id TEXT NOT NULL,                -- the same for every version of one memory
   kind TEXT NOT NULL CHECK(kind IN ('fact','preference')),
@@ -15,6 +15,7 @@ CREATE TABLE memory (                     -- one row per version; only `expired_
   to_zone TEXT,
   recorded_at TEXT NOT NULL,
   expired_at TEXT,                        -- when Halo stopped believing this row
+  replace_answered INTEGER NOT NULL DEFAULT 0 CHECK(replace_answered IN (0,1)),  -- Replace or Keep Both was chosen
   CHECK((valid_to IS NULL)=(to_precision IS NULL) AND (valid_to IS NULL)=(to_zone IS NULL)),
   CHECK(valid_to IS NULL OR
     substr(valid_to,1,CASE to_precision WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END)>=

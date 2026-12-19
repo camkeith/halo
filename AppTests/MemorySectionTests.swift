@@ -80,7 +80,7 @@ import Testing
         #expect(floor.state.earlier.map(\.words) == ["Jon sits on floor 3", "Jon sits on floor 2"])
         #expect(
             floor.state.earlier.map(\.line) == [
-                "True by November 4, no longer true since November 20.", "Corrected on November 5.",
+                "Already true on November 4, no longer true since November 20.", "Corrected on November 5.",
             ])
         let venue = try #require(try await memories.detail(fixture.ids["venue"] ?? ""))
         #expect(venue.state.goesWith == "Halo forgets this when Trash erases its call.")
@@ -206,5 +206,72 @@ import Testing
         let row = LibraryWindowState.rowID(.note, fixture.ids["launch-note"] ?? "")
         #expect(library.memories(goingWith: .deleteImmediately(rowIDs: [row])) == nil)
         #expect(DeletionExtra.memories(from: "your chats", in: fixture.store) { _ in fatalError() } == nil)
+    }
+
+    /// "By" a day would read like a deadline.
+    @Test func aDateThatNobodySaidIsADayItWasTrue() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let harbor = try #require(fixture.ids["harbor"])
+        #expect(try await memories.detail(harbor)?.state.dates == "Already true on November 12.")
+        let open = try #require(memories.version(harbor))
+        let day = try #require(LibraryFixtures.calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        _ = try await fixture.store.endMemory(version: open.id, on: MemoryDate(day, .by), at: day)
+        #expect(
+            try await memories.detail(harbor)?.state.dates
+                == "Already true on November 12, no longer true on December 1.")
+    }
+
+    /// Return twice, in New Memory and in Edit…: the second one answers nothing.
+    @Test(arguments: [true, false]) func returnTwiceChangesNothingUnread(isNew: Bool) async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let floor = try #require(fixture.ids["floor"])
+        if isNew { memories.newMemory() } else { memories.edit(floor) }
+        try await wait { fixture.controller.window.attachedSheet?.contentView?.firstComposerField != nil }
+        let sheet = try #require(fixture.controller.window.attachedSheet)
+        let field = try #require(sheet.contentView?.firstComposerField)
+        sheet.makeFirstResponder(field)
+        field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+        for letter in isNew ? "Cameron sits on floor 4" : "5" { field.press(String(letter)) }
+        let history = try await fixture.store.memoryHistory(id: floor)
+        field.press("\r", code: 36)
+        try await wait { sheet.contentView?.firstComposerField == nil }
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheet.windowNumber,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        if !sheet.performKeyEquivalent(with: event) { sheet.firstResponder?.keyDown(with: event) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(fixture.controller.window.attachedSheet === sheet, "the question waits for an answer")
+        #expect(try await fixture.store.memoryHistory(id: floor) == history)
+        #expect(try await words(fixture).contains("Cameron sits on floor 4") == isNew)
+    }
+
+    /// An open page follows the items that say the memory, and a source in Trash cannot be opened from it.
+    @Test func anOpenPageFollowsItsItems() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let harbor = try #require(fixture.ids["harbor"])
+        var page: MemoryModel.Detail?
+        let reading = Task { try await memories.follow(harbor) { page = $0 } }
+        defer { reading.cancel() }
+        try await wait { page?.state.alsoIn.count == 3 }
+        _ = try await fixture.store.createNote(title: "Third", body: "Jon leads the Harbor project.", at: .now)
+        try await wait { page?.state.alsoIn.count == 4 }
+
+        let launch = try #require(fixture.ids["launch"])
+        let note = try #require(fixture.ids["launch-note"])
+        #expect(try await memories.detail(launch)?.state.sources.map(\.canOpen) == [true])
+        // The store knows before the window's own list does.
+        _ = try await fixture.store.trashNote(id: note, at: .now)
+        let source = try #require(try await memories.detail(launch)?.state.sources.first)
+        #expect(source.line.hasSuffix(", in Trash") && !source.canOpen)
+        let before = memories.pageKey
+        await fixture.library.reload()
+        #expect(memories.pageKey != before, "the rows that name and open items changed")
     }
 }

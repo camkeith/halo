@@ -256,11 +256,15 @@ nonisolated enum AskMemory {
         guard let new = try await store.memories().first(where: { $0.memoryID == id }) else {
             throw MemoryError.notFound
         }
+        let change: String
         do {
-            return try await store.endMemory(version: old.id, on: new.from, at: now)
+            change = try await store.endMemory(version: old.id, on: new.from, at: now)
         } catch MemoryError.endsBeforeStart {
-            return try await store.endMemory(version: old.id, on: MemoryDate(now, .by), at: now)
+            change = try await store.endMemory(version: old.id, on: MemoryDate(now, .by), at: now)
         }
+        // Without this, Halo only asks once more.
+        try? await store.answerReplace(id: id)
+        return change
     }
 
     /// A message with a certain secret is not sent, so neither a chat nor the log on disk ever holds it.
@@ -336,7 +340,7 @@ nonisolated enum AskMemory {
                 actions: (isTooLong ? [] : [.save]) + (canEdit ? [.edit] : []) + [.notNow], isBusy: choice.isBusy)
         case .save, .card:
             guard let saved else { return nil }
-            if isLast, saved.undo != nil, let closest = choice.closest {
+            if isLast, saved.undo != nil, !saved.hasAnsweredReplace, let closest = choice.closest {
                 return replaceCard(closest.words, problem: choice.problem, isBusy: choice.isBusy)
             }
             let actions: [AskMemoryCard.Action] =

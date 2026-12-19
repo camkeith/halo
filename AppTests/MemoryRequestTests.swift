@@ -136,13 +136,13 @@ import Testing
 }
 
 extension NSView {
-    fileprivate var firstComposerField: AskComposerTextView? {
+    var firstComposerField: AskComposerTextView? {
         self as? AskComposerTextView ?? subviews.lazy.compactMap(\.firstComposerField).first
     }
 }
 
 extension AskComposerTextView {
-    fileprivate func press(_ characters: String, code: UInt16 = 0) {
+    func press(_ characters: String, code: UInt16 = 0) {
         guard
             let event = NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

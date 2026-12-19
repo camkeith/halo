@@ -71,4 +71,40 @@ import Testing
         try press("\u{1B}", 53, in: editor("Jon leads Harbor"))
         #expect(saved.count == 1 && closed == 2)
     }
+
+    /// The Return that saved may be pressed twice. It must not answer a question that nobody has read yet.
+    @Test(arguments: [MemorySaveStep.asksChange, .asksReplace("Jon sits on floor 2")])
+    func returnAnswersNoQuestion(_ step: MemorySaveStep) async throws {
+        var answers: [String] = []
+        func sheet(isWrong: Bool? = nil) -> MemoryEditorSheet {
+            MemoryEditorSheet(
+                title: "Edit Memory", input: "Jon sits on floor 3", caption: "", step: step, isWrong: isWrong,
+                save: { _, _ in .saved },
+                change: { _, _, change in
+                    answers.append(change == .wrong ? "wrong" : "changed")
+                    return nil
+                },
+                replace: { answers.append("replace") }, keepBoth: { answers.append("keep both") },
+                close: { answers.append("close") })
+        }
+        func wait(for expected: [String]) async throws {
+            let deadline = ContinuousClock.now + waitLimit(.seconds(2))
+            while answers.count < expected.count, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(answers == expected)
+        }
+        try press("\r", 36, in: sheet())
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(answers.isEmpty)
+        if step == .asksChange {
+            // With an answer picked, Return saves it.
+            try press("\r", 36, in: sheet(isWrong: true))
+            try await wait(for: ["wrong", "close"])
+        } else {
+            // Escape is the answer that changes nothing, and it is kept.
+            try press("\u{1B}", 53, in: sheet())
+            try await wait(for: ["keep both", "close"])
+        }
+    }
 }

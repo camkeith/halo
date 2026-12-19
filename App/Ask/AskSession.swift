@@ -1312,7 +1312,7 @@ extension AskSession {
                 kind = AskMemory.kind(of: card, memoryChoices[version.id] ?? .init())
             case .refuse: return
             }
-            await changeMemory(of: version) { store in
+            await changeMemory(of: version, failed: AskMemory.reason) { store in
                 let saved = try await store.saveMemory(
                     AskMemory.words(words, in: version), kind: kind,
                     from: .asked(versionID: version.id, range: words), confirmed: true, at: .now)
@@ -1334,11 +1334,26 @@ extension AskSession {
                 return "Not in Memory."
             }
         case .turnOn: useMemory?()
-        case .keepBoth: memoryChoices[version.id]?.closest = nil
+        case .keepBoth:
+            guard let saved else { return }
+            await changeMemory(of: version) { store in
+                try await store.answerReplace(id: saved.memoryID)
+                memoryChoices[version.id]?.closest = nil
+                return "Both kept."
+            }
         case .replace:
             guard let saved, let old = memoryChoices[version.id]?.closest else { return }
             await changeMemory(of: version) { store in
-                memoryChoices[version.id]?.replaced = try await AskMemory.replace(old, with: saved.memoryID, in: store)
+                do {
+                    memoryChoices[version.id]?.replaced = try await AskMemory.replace(
+                        old, with: saved.memoryID, in: store)
+                } catch let error as MemoryError {
+                    // Changed elsewhere. Ask about it as it is now, unless nothing close is left.
+                    let now = try await store.closestMemory(to: saved.memoryID)
+                    memoryChoices[version.id]?.closest = now
+                    guard now == nil else { throw error }
+                    return "There is nothing to replace any more."
+                }
                 memoryChoices[version.id]?.closest = nil
                 return "Replaced."
             }
@@ -1358,14 +1373,18 @@ extension AskSession {
     /// Whether the last message saved something close to an older memory (D3).
     private func findClosestMemory() async {
         guard let transcript, let last = transcript.thread.selectedPath().last, last.reply?.state.isFinal == true,
-            let saved = transcript.memories[last.id], saved.undo != nil,
+            let saved = transcript.memories[last.id], saved.undo != nil, !saved.hasAnsweredReplace,
             memoryChoices[last.id]?.asked != saved.memoryID
         else { return }
         memoryChoices[last.id, default: .init()].asked = saved.memoryID
         memoryChoices[last.id]?.closest = try? await store.closestMemory(to: saved.memoryID)
     }
 
-    private func changeMemory(of version: AskVersion, _ change: (LocalStore) async throws -> String) async {
+    /// `failed` says why nothing changed. A memory that is saved already must not be called unsaved.
+    private func changeMemory(
+        of version: AskVersion, failed: (any Error) -> String = AskMemory.notChanged,
+        _ change: (LocalStore) async throws -> String
+    ) async {
         memoryChoices[version.id, default: .init()].isBusy = true
         defer { memoryChoices[version.id]?.isBusy = false }
         do {
@@ -1373,7 +1392,7 @@ extension AskSession {
             memoryChoices[version.id]?.problem = nil
             announceCopy(done)
         } catch {
-            memoryChoices[version.id]?.problem = AskMemory.reason(error)
+            memoryChoices[version.id]?.problem = failed(error)
         }
     }
 }

@@ -31,22 +31,26 @@ public struct MemoryEditorSheet: View {
     /// Says why nothing was changed, or nil when it was.
     let change: @MainActor (AskInput, Kind?, MemoryChange) async -> String?
     let replace: @MainActor () async -> Void
+    let keepBoth: @MainActor () async -> Void
     let close: @MainActor () -> Void
     @State private var text: String
     @State private var origins: [AskInputSpan]
     @State private var kind: Kind?
     @State private var step: MemorySaveStep?
     @State private var isBusy = false
-    @State private var isWrong = false
+    /// The answer about new words. Nil until the owner picks one, so Return cannot give it.
+    @State private var isWrong: Bool?
     @State private var day = Date()
     @State private var knowsDay = true
 
-    /// `kind` is nil when the owner has no choice. `step` opens the sheet on that step, for fixtures.
+    /// `kind` is nil when the owner has no choice. `step` and `isWrong` open the sheet on that step, for fixtures.
     public init(
         title: String = "Remember", input: AskInput, caption: String, kind: Kind? = nil, step: MemorySaveStep? = nil,
+        isWrong: Bool? = nil,
         save: @escaping @MainActor (AskInput, Kind?) async -> MemorySaveStep,
         change: @escaping @MainActor (AskInput, Kind?, MemoryChange) async -> String? = { _, _, _ in nil },
         replace: @escaping @MainActor () async -> Void = {},
+        keepBoth: @escaping @MainActor () async -> Void = {},
         close: @escaping @MainActor () -> Void
     ) {
         self.title = title
@@ -54,11 +58,13 @@ public struct MemoryEditorSheet: View {
         self.save = save
         self.change = change
         self.replace = replace
+        self.keepBoth = keepBoth
         self.close = close
         _text = State(initialValue: input.text)
         _origins = State(initialValue: input.origins)
         _kind = State(initialValue: kind)
         _step = State(initialValue: step)
+        _isWrong = State(initialValue: isWrong)
     }
 
     private var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
@@ -123,21 +129,22 @@ public struct MemoryEditorSheet: View {
     @ViewBuilder private var changeQuestion: some View {
         heading("Did this change, or was it wrong?")
         Picker("Did this change, or was it wrong?", selection: $isWrong) {
-            Text("It changed. Halo keeps the old sentence with its dates.").tag(false)
-            Text("It was wrong. Halo stops using the old sentence.").tag(true)
+            Text("It changed. Halo keeps the old sentence with its dates.").tag(Bool?.some(false))
+            Text("It was wrong. Halo stops using the old sentence.").tag(Bool?.some(true))
         }
         .pickerStyle(.radioGroup).labelsHidden()
-        if !isWrong { MemoryDayField(label: "True since", day: $day, knowsDay: $knowsDay) }
+        if isWrong == false { MemoryDayField(label: "True since", day: $day, knowsDay: $knowsDay) }
         HStack(spacing: HaloTokens.Spacing.sm) {
             Spacer()
             Button("Back") { step = nil }
                 .buttonStyle(HaloButtonStyle(.secondary)).keyboardShortcut(.cancelAction)
             Button("Save") {
+                guard let isWrong else { return }
                 let answer = isWrong ? MemoryChange.wrong : .changed(knowsDay ? day : nil)
                 run { await change(input, kind, answer).map(MemorySaveStep.problem) ?? .saved }
             }
             .buttonStyle(HaloButtonStyle(.primary)).keyboardShortcut(.defaultAction)
-            .disabled(!isWrong && knowsDay && MemoryDayField.isFuture(day))
+            .disabled(isWrong == nil || isWrong == false && knowsDay && MemoryDayField.isFuture(day))
         }
     }
 
@@ -156,15 +163,18 @@ public struct MemoryEditorSheet: View {
             text: "Replace ends the old one and keeps it with its dates. Until you choose, both are true.")
         HStack(spacing: HaloTokens.Spacing.sm) {
             Spacer()
-            Button("Keep Both", action: close)
+            Button("Keep Both") { answer(keepBoth) }
                 .buttonStyle(HaloButtonStyle(.secondary)).keyboardShortcut(.cancelAction)
-            Button("Replace") {
-                run {
-                    await replace()
-                    return .saved
-                }
-            }
-            .buttonStyle(HaloButtonStyle(.primary)).keyboardShortcut(.defaultAction)
+            // Not the default button: the Return that saved may be pressed twice, and nobody has read this yet.
+            Button("Replace") { answer(replace) }
+                .buttonStyle(HaloButtonStyle(.primary))
+        }
+    }
+
+    private func answer(_ choice: @escaping @MainActor () async -> Void) {
+        run {
+            await choice()
+            return .saved
         }
     }
 
@@ -177,7 +187,8 @@ public struct MemoryEditorSheet: View {
             switch next {
             case .saved: close()
             case .problem(let problem): AccessibilityNotification.Announcement(problem).post()
-            case .asksChange, .asksReplace: break
+            case .asksChange: isWrong = nil
+            case .asksReplace: break
             }
         }
     }

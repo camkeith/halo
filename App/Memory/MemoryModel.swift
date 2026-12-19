@@ -173,6 +173,10 @@ final class MemoryModel {
                         guard let pair = saved.value else { return }
                         await self?.replace(pair.close, with: pair.id)
                     },
+                    keepBoth: { [weak self] in
+                        guard let pair = saved.value else { return }
+                        try? await self?.store.answerReplace(id: pair.id)
+                    },
                     close: close))
         }
     }
@@ -367,8 +371,31 @@ final class MemoryModel {
 
     static func key(_ kind: MemorySource.Kind, _ id: String) -> String { "\(kind.rawValue):\(id)" }
 
-    /// The page of one memory, read again when the list changes. Nil when the library has no such memory.
-    func detail(_ id: String) async throws -> (state: MemoryDetailState, routes: [String: LibraryRoute])? {
+    typealias Detail = (state: MemoryDetailState, routes: [String: LibraryRoute])
+
+    /// What a page is read again for, beside what the library holds: the list, and the rows that name and open its items.
+    struct PageKey: Equatable {
+        let list: MemoryList
+        let snapshot: LibrarySnapshot
+        let trash: [LibraryTrashItem]
+    }
+
+    /// Nil while the list cannot be read.
+    var pageKey: PageKey? {
+        load == .ready ? PageKey(list: list, snapshot: library.state.snapshot, trash: library.state.trash) : nil
+    }
+
+    /// The page of one memory, now and after each change to an item that says it or that it came from. A burst of changes
+    /// is read at most twice a second.
+    func follow(_ id: String, _ show: (Detail?) -> Void) async throws {
+        for try await _ in try await store.observeMemoryPlaces() {
+            show(try await detail(id))
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// The page of one memory. Nil when the library has no such memory.
+    func detail(_ id: String) async throws -> Detail? {
         let history = try await store.memoryHistory(id: id)
         guard let shown = history.first(where: \.isOpen) ?? history.first(where: { $0.expiredAt == nil }) else {
             return nil
@@ -392,7 +419,7 @@ final class MemoryModel {
                     id: key, symbol: places[key]?.symbol ?? "doc.text",
                     title: places[key]?.title ?? "This \(noun) was deleted",
                     line: "\(noun.capitalized), \(day)" + (source.isInTrash ? ", in Trash" : ""),
-                    canOpen: places[key]?.route != nil)
+                    canOpen: places[key]?.route != nil && !source.isInTrash)
             }
         }
         // One row for the same words, which Remove This Version erases together.

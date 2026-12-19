@@ -481,7 +481,7 @@ import Testing
                         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 997)
                         INSERT INTO memory
                         SELECT 'n' || i, 'n' || i, 'fact', 'fact ' || i, 'typed', 'first-party', '2026-01-01', 'day',
-                          'UTC', NULL, NULL, NULL, '2026-01-01T00:00:00.000Z', NULL FROM n
+                          'UTC', NULL, NULL, NULL, '2026-01-01T00:00:00.000Z', NULL, 0 FROM n
                         """)
             }
             await #expect(throws: MemoryError.tooManyMemories) { try await store.tell("One more") }
@@ -578,7 +578,7 @@ import Testing
                     try db.execute(
                         sql: """
                             INSERT INTO memory VALUES (?1, ?1, 'preference', ?2, 'typed', 'first-party', '2026-01-01',
-                              'day', 'UTC', NULL, NULL, NULL, '2026-01-01T00:00:00.000Z', NULL)
+                              'day', 'UTC', NULL, NULL, NULL, '2026-01-01T00:00:00.000Z', NULL, 0)
                             """, arguments: [letter, wish(letter, 160)])
                 }
             }

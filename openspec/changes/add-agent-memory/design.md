@@ -30,7 +30,7 @@ Reused: `ChangeJournal` (object kind `memory`, version ids only, never words), `
 New in `v44-agent-memory`, and nothing else:
 
 ```sql
-CREATE TABLE memory (                     -- one row per version; only `expired_at` is set later
+CREATE TABLE memory (                     -- one row per version; only `expired_at` and `replace_answered` are set later
   id TEXT PRIMARY KEY NOT NULL,
   memory_id TEXT NOT NULL,                -- the same for every version of one memory
   kind TEXT NOT NULL CHECK(kind IN ('fact','preference')),
@@ -45,6 +45,7 @@ CREATE TABLE memory (                     -- one row per version; only `expired_
   to_zone TEXT,
   recorded_at TEXT NOT NULL,
   expired_at TEXT,                        -- when Halo stopped believing this row
+  replace_answered INTEGER NOT NULL DEFAULT 0 CHECK(replace_answered IN (0,1)),  -- Replace or Keep Both was chosen
   CHECK((valid_to IS NULL)=(to_precision IS NULL) AND (valid_to IS NULL)=(to_zone IS NULL)),
   CHECK(valid_to IS NULL OR
     substr(valid_to,1,CASE to_precision WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END)>=
@@ -219,7 +220,7 @@ For a day in question, Halo answers from the rows that are certain. A row that i
 
 **Future days are refused for now.** A start, a change or an end after today writes nothing, and Halo says "Not saved. Choose today or an earlier day." Recall treats every stored day as one that has come, so "from July 1" would already change the answer in March. Today is the day in the date's own zone, and the current month or year is allowed.
 
-**Conflicts.** Two facts can both be true (two homes, two phone plans). When a new memory is close to an open one, Halo shows the old sentence with **Replace** and **Keep Both**. Until then both stay open and both reach the model, newest first.
+**Conflicts.** Two facts can both be true (two homes, two phone plans). When a new memory is close to an open one, Halo shows the old sentence with **Replace** and **Keep Both**. Until then both stay open and both reach the model, newest first. The answer is kept with the new memory (`replace_answered`), so no window asks twice.
 
 What Halo believed at an earlier time is shown in a memory's history. Ask does not answer from it.
 
@@ -492,6 +493,10 @@ Each is its own OpenSpec change and starts only after this one ships.
 
 - **The empty page also says what Memory keeps and where,** since that is where someone first asks.
 - **Undo on the Ask card after Replace** takes both changes back: the new memory and the end of the old one. In the Memory section each has its own Undo. Replace ends the old one where the new one starts, or by today when that is before its own start.
+- **Return never answers a question that was not there when it was pressed.** Replace is not the default button, and "Did this change, or was it wrong?" has no answer chosen. Save works after the owner picks one. Escape on Replace is Keep Both, which changes nothing.
+- **A Replace or an Undo that fails** says that the memory changed, never that the new one was not saved, and the card shows the old sentence as it is now.
+- **An open page** is read again after any change to a note, call, dictation or chat, at most twice a second. A source in Trash has no Open.
+- **A start or an end that nobody named** is a day on which it was so: "Already true on November 12." "True by" reads like a deadline. The prompt still says "true by".
 - **With Use memory off** the reply says "Halo saves this only while Use memory is on." and its card offers Turn On. Turning it on saves nothing by itself: the card then has Save. Forget, Edit… and New Memory still work, since the list is the owner's.
 - **Keep is a ticked box,** "Delete them too", beside the sentence that counts them. Unticked, Halo keeps them first, also when the items only move to Trash. When that fails, nothing is deleted. When the count cannot be read, the question says so.
 - **Forget All Memories** does not name each place that holds the words. It says that other notes, calls, dictations and messages that say the same stay.
