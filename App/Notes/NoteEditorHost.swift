@@ -402,7 +402,19 @@ import Observation
                 }
             }
         }
-        return LinksPanelState(backlinks: groups, outgoing: outgoing, unresolved: unresolved, mentions: mentions)
+        var related: [RelatedNote] = []
+        if instant == nil {
+            let linked = Set(groups.map(\.id))
+            related = try await store.semanticNeighbors(
+                of: .note, id: noteID, notes: true, meetings: false, dictations: false,
+                floor: SemanticSearch.relatedFloor, limit: 12
+            )
+            .filter { !linked.contains($0.id) && !outgoing.contains($0.title ?? "") }
+            .prefix(5)
+            .map { RelatedNote(id: $0.id, title: $0.title ?? "", line: SemanticSearch.firstLine($0.text)) }
+        }
+        return LinksPanelState(
+            backlinks: groups, outgoing: outgoing, unresolved: unresolved, mentions: mentions, related: related)
     }
 
     /// The line of `text` holding the UTF-16 span, and the span within that line.

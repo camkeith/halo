@@ -419,7 +419,7 @@ public enum ModelRegistry {
     public static let personalization = [parakeetCtc110m]
 
     /// Every registry model Settings › Models lists. The meeting models are in `meetings` instead.
-    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2, parakeetCtc110m]
+    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2, parakeetCtc110m, qwen3Embedding]
 
     /// The meeting models (add-meeting-capture D17): downloaded from the meeting first-use window or Settings ›
     /// Meetings, never from onboarding or the Models checklist.

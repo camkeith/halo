@@ -10,6 +10,7 @@ extension ModelSpec {
         case ModelRegistry.sileroVad.id: "Silero VAD"
         case ModelRegistry.localVqe.id: "LocalVQE"
         case ModelRegistry.parakeetCtc110m.id: "Parakeet CTC 110M"
+        case ModelRegistry.qwen3Embedding.id: "Qwen3-Embedding 0.6B"
         default: name
         }
     }

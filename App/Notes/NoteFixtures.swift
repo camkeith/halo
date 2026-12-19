@@ -151,6 +151,40 @@
             defaults.removePersistentDomain(forName: suiteName)
         }
 
+        /// Indexes the fixture notes with one shared direction, so the Links tab has Related notes to show.
+        private func relate(_ host: NoteEditorHost) async throws {
+            let embedder = FixtureEmbedder()
+            try await store.useSemanticSpace(embedder.space)
+            let words = RetrievalBackfillRunner(
+                store: store, mayRun: { true }, shouldPause: { false }, onError: { _ in })
+            let first = Task { await words.run() }
+            defer { first.cancel() }
+            var total = 0
+            for _ in 0..<40 {
+                try await Task.sleep(for: .milliseconds(100))
+                let now = try await store.semanticProgress().total
+                if now > 0, now == total { break }
+                total = now
+            }
+            let meaning = RetrievalBackfillRunner(
+                store: store, embedder: embedder, mayRun: { true }, shouldPause: { false }, onError: { _ in })
+            let second = Task { await meaning.run() }
+            defer { second.cancel() }
+            for _ in 0..<40 where host.inspector.links.related.isEmpty {
+                try await Task.sleep(for: .milliseconds(100))
+                await host.refresh()
+            }
+        }
+
+        private struct FixtureEmbedder: PassageEmbedder {
+            let space = EmbeddingSpace(modelID: "fixture", revision: "1", dimensions: 2, scheme: 1, floor: 0)
+
+            /// Longer passages turn slightly away, which fixes the order.
+            func embed(_ texts: [String], purpose: EmbeddingPurpose) async throws -> [[Float]] {
+                texts.map { [1, Float($0.count) / 4_000] }
+            }
+        }
+
         /// Closes the scene's menu.
         func finish() {
             menu?.cancelTrackingWithoutAnimation()
@@ -183,6 +217,7 @@
                 host.mentionsExpanded = true
                 host.inspectorTab = .links
                 try await wait { !host.inspector.links.mentions.isEmpty }
+                try await relate(host)
             case .outline:
                 host.inspectorTab = .outline
             case .historyDiff:

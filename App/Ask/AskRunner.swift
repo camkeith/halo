@@ -193,7 +193,8 @@ actor AskRunner: AskQuitWork {
     private var admissionEpoch = UUID()
 
     init(
-        store: LocalStore, service: any AskStreamingService, tier: HardwareTier, webSearch: AskWebSearch? = nil,
+        store: LocalStore, service: any AskStreamingService, tier: HardwareTier,
+        embedder: (any PassageEmbedder)? = nil, webSearch: AskWebSearch? = nil,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
@@ -202,7 +203,7 @@ actor AskRunner: AskQuitWork {
         self.store = store
         self.service = service
         self.webSearch = webSearch
-        retriever = AskRetriever(store: store, tier: tier)
+        retriever = AskRetriever(store: store, tier: tier, embedder: embedder)
         admission = AskAdmission(tier: tier)
         self.now = now
         self.beforeSavingReply = beforeSavingReply

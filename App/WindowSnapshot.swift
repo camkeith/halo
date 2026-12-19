@@ -419,6 +419,8 @@
             ("library-shipping-home-empty-voiceover", { L.window(L.voiceOver(L.emptyLibrary(.home))) }),
             ("library-shipping-search-results", { L.window(L.searching("call")) }),
             ("library-shipping-search-none", { L.window(L.searching("passport")) }),
+            ("library-shipping-search-similar", { L.window(L.searchSimilar("call")) }),
+            ("library-shipping-search-similar-only", { L.window(L.searchSimilar("passport")) }),
             ("library-shipping-search-none-range", { L.window(L.searching("dentist", range: L.today)) }),
             ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
             ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
@@ -600,6 +602,11 @@
             ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
+            ("settings-models-search", { S.modelsSearchWindow(nil) }),
+            (
+                "settings-models-search-paused",
+                { S.modelsSearchWindow(SearchIndexStatus(indexed: 1_240, total: 2_000, pause: .battery)) }
+            ),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
             ("settings-models-llm-downloading", { S.modelsWindow(language: LM.downloading) }),

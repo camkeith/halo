@@ -420,6 +420,19 @@
             return paneWindow(6, models: state, down: installed ? 380 : 300)
         }
 
+        /// Models scrolled to the Search section: the model not downloaded, or its index partly built and paused.
+        static func modelsSearchWindow(_ index: SearchIndexStatus?) -> NSWindow {
+            let spec = ModelRegistry.qwen3Embedding
+            var input = modelsInput(boosting: boostingModel(phase: .ready))
+            input.searchIndex = index
+            input.models.append(
+                ModelsSettingsInput.Model(
+                    id: spec.id, name: spec.displayName, kind: .search, role: ModelsSettingsViewState.searchRole,
+                    bytes: spec.totalBytes, revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec),
+                    requiredReason: nil, inUse: false, phase: index == nil ? .missing : .ready, checked: false))
+            return paneWindow(6, models: ModelsSettingsViewState.make(input), down: 760)
+        }
+
         /// Remove on the installed word-boosting model, the pane's confirmation for a speech or cleanup model.
         static func modelsRemoveSpeechWindow() -> NSWindow {
             let state = ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .ready)))

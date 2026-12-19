@@ -220,11 +220,15 @@ private func meeting(_ store: LocalStore, title: String? = nil, text: String, at
                 rawText: "Another leak.", cleanedText: nil, bundleID: nil, createdAt: first)
             try await indexEverything(store, embedder)
             let related = try await store.semanticNeighbors(
-                of: .note, id: note, notes: true, meetings: true, floor: 0.3, limit: 5)
+                of: .note, id: note, notes: true, meetings: true, dictations: true, floor: 0.3, limit: 5)
             #expect(Set(related.map(\.id)) == [near, spoken])
+            let notes = try await store.semanticNeighbors(
+                of: .note, id: note, notes: true, meetings: false, dictations: false, floor: 0.3, limit: 5)
+            #expect(notes.map(\.id) == [near])
             #expect(
                 try await store.semanticNeighbors(
-                    of: .dictation, id: spoken, notes: true, meetings: true, floor: 0.3, limit: 1
+                    of: .dictation, id: spoken, notes: true, meetings: true, dictations: true, floor: 0.3,
+                    limit: 1
                 ).count == 1)
         }
     }

@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var resourceCoordinator: ResourceCoordinator?
     private var retrievalBackfill: RetrievalBackfillRunner?
     private var retrievalBackfillTask: Task<Void, Never>?
+    private var semanticLibrary: SemanticLibrary?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
@@ -271,8 +272,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
                 defaults: .standard)
             let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
+            let semantic = SemanticLibrary(
+                client: llmClient, resources: coordinator,
+                isRecording: { [weak self] in
+                    switch self?.meetings?.activity {
+                    case .recording, .paused: true
+                    case .idle, .processing, nil: false
+                    }
+                },
+                wasRemoved: { [progress] in progress.removedModels.contains(SemanticSearch.model.id) })
+            semanticLibrary = semantic
             configureLibrary(
-                service: llmClient, tier: tier, languageModels: llm,
+                service: llmClient, tier: tier, embedder: semantic.embedder, languageModels: llm,
                 quickAskRegistration: DictationShortcuts.live.quickAskRegistration,
                 quickAskLookup: DictationShortcuts.live.lookup)
             if asksEnabled {
@@ -440,7 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated
     /// store and a fake service to this same launch path, without starting onboarding or the capture pipeline.
     func configureLibrary(
-        service: any AskStreamingService, tier: HardwareTier,
+        service: any AskStreamingService, tier: HardwareTier, embedder: (any PassageEmbedder)? = nil,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
         quickAskRegistration: QuickAskRegistration? = nil, quickAskLookup: ShortcutLookup = .fixed(),
         askVisibility: (() -> AskNotices.Visibility)? = nil,
@@ -467,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let configuredSearch = makeWebSearch?(policy)
         let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
         let runner = AskRunner(
-            store: store, service: service, tier: tier, webSearch: webSearch,
+            store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
             replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
         askRunner = runner
@@ -486,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         askQuit = AskQuit(runner: runner)
         libraryModel.askRunner = runner
+        libraryModel.embedder = embedder
         libraryModel.askNotices = notices
         askSession = AskSession(
             store: store, runner: runner, liveWebConfiguration: liveWebConfiguration,
@@ -732,6 +744,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startRetrievalBackfill(_ store: LocalStore) {
+        semanticLibrary?.open(store)
         guard retrievalBackfillTask == nil, let resources = resourceCoordinator else { return }
         let mentionIndexer = GraphMentionAdapter()
         let runner = RetrievalBackfillRunner(
@@ -759,6 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stopRetrievalBackfill() {
+        semanticLibrary?.close()
         retrievalBackfillTask?.cancel()
         retrievalBackfillTask = nil
         retrievalBackfill = nil
@@ -1020,6 +1034,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         coordinator.willCapture = { [weak self, weak playback] in
             self?.retrievalBackfill?.captureWillStart()
+            self?.semanticLibrary?.captureWillStart()
             playback?.pause()
             self?.player?.pause()
         }
@@ -1820,6 +1835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 selfTests: selfTests,
                 languageModels: languageModels,
+                semanticLibrary: semanticLibrary,
                 onboardingInstalls: onboardingInstalls,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in

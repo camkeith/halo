@@ -22,6 +22,21 @@ public struct SearchQuery: Equatable, Sendable {
     /// True when the query asks for nothing, so search runs no statement.
     public var isEmpty: Bool { positive == nil && negations.isEmpty && filters.isEmpty && !matchesNothing }
 
+    /// The query as typed when it is only words. Filters, quotes, minus and OR ask for exact matches.
+    public var plainWords: String? {
+        func isPlain(_ node: Node) -> Bool {
+            switch node {
+            case .text(_, let column, _): column == nil
+            case .and(let children): children.allSatisfy(isPlain)
+            case .or: false
+            }
+        }
+        guard let positive, isPlain(positive), negations.isEmpty, filters.isEmpty, !matchesNothing,
+            !text.contains("\"")
+        else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public static func parse(_ text: String, visibleKinds: Set<SearchScope>) -> SearchQuery {
         var resolver = Resolver(visibleKinds: visibleKinds)
         var parser = Parser(tokens: Lexer.tokens(text))

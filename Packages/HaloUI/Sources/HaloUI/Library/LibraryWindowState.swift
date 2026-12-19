@@ -1012,9 +1012,11 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var visibleRowIDs: [String] {
         if isSearching {
             guard let search else { return [] }
-            return mode == .timeline
+            let found =
+                mode == .timeline
                 ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
                 : search.groups.flatMap { $0.rows.map(\.id) }
+            return found + search.similar.map(\.id)
         }
         switch mode {
         case .list: return listRows.map(\.id)

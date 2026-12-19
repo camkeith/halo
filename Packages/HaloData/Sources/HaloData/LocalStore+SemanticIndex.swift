@@ -216,12 +216,12 @@ extension LocalStore {
 
     /// Items close in meaning to a stored item. Uses stored vectors only, so no model runs.
     public func semanticNeighbors(
-        of kind: SearchScope, id: String, notes: Bool, meetings: Bool, floor: Float, limit: Int
+        of kind: SearchScope, id: String, notes: Bool, meetings: Bool, dictations: Bool, floor: Float, limit: Int
     ) async throws -> [SemanticHit] {
         let session = vaultExportSession
         var query = RetrievalLexicalQuery(query: AskQuery(terms: []), notes: notes ? .all : .none, meetings: meetings)
         query.byMeaning = true
-        let request = SemanticRequest(query: query, dictations: true, floor: floor, session: session)
+        let request = SemanticRequest(query: query, dictations: dictations, floor: floor, session: session)
         let hits = try await read { db -> [SemanticHit] in
             guard let dimensions = try Int.fetchOne(db, sql: "SELECT dimensions FROM semantic_space") else { return [] }
             let blobs = try Data.fetchAll(

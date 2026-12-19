@@ -1,5 +1,9 @@
 import Foundation
 import HaloCore
+import HaloData
+import HaloModels
+import HaloUI
+import Observation
 
 /// Search by meaning with the optional Qwen3-Embedding model (add-context-retrieval D8).
 nonisolated enum SemanticSearch {
@@ -8,15 +12,141 @@ nonisolated enum SemanticSearch {
     /// most of what comes back for a question the library cannot answer, and few real answers.
     static let space = EmbeddingSpace(
         modelID: model.id, revision: model.revision, dimensions: 512, scheme: 1, floor: 0.45)
+    /// Two notes score higher than a question and its answer do. Picked by reading the development set's closest
+    /// pairs, where no list of right answers exists.
+    static let relatedFloor: Float = 0.55
+
+    /// A passage's first line of prose, without headings, list marks or task boxes.
+    static func firstLine(_ text: String) -> String {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let line = lines.first { !$0.isEmpty && !$0.hasPrefix("#") } ?? lines.first ?? ""
+        return String(line.replacing(/^(?:[-*+>]\s+|\d+[.)]\s+|\[[ xX]\]\s+)+/, with: "").prefix(200))
+    }
 }
 
 /// Embeds in `HaloLLM.xpc`, where dictation holds every step back.
 nonisolated struct ServiceEmbedder: PassageEmbedder {
     let client: LLMServiceClient
+    let isAvailable: @MainActor @Sendable () -> Bool
     var space: EmbeddingSpace { SemanticSearch.space }
 
     func embed(_ texts: [String], purpose: EmbeddingPurpose) async throws -> [[Float]] {
-        try await client.embed(
+        guard await isAvailable() else { throw CancellationError() }
+        return try await client.embed(
             EmbeddingRequest(spec: SemanticSearch.model, texts: texts, purpose: purpose, dimensions: space.dimensions))
+    }
+}
+
+/// Keeps the library's vectors current while the model is installed, and says how far it is.
+@MainActor @Observable final class SemanticLibrary {
+    /// Nil until the model is ready and the library is open.
+    private(set) var status: SearchIndexStatus?
+    @ObservationIgnored private(set) var embedder: (any PassageEmbedder)!
+    @ObservationIgnored private let resources: ResourceCoordinator
+    @ObservationIgnored private let modelID: String
+    @ObservationIgnored private let isRecording: @MainActor () -> Bool
+    @ObservationIgnored private var store: LocalStore?
+    @ObservationIgnored private var runner: RetrievalBackfillRunner?
+    @ObservationIgnored private var task: Task<Void, Never>?
+    /// Whether the owner removed the model in Settings, also before the last launch. A model that only reads as
+    /// missing, as each one does until its launch check, keeps its vectors.
+    @ObservationIgnored private let wasRemoved: @MainActor () -> Bool
+
+    init(
+        client: LLMServiceClient, resources: ResourceCoordinator, isRecording: @escaping @MainActor () -> Bool,
+        wasRemoved: @escaping @MainActor () -> Bool,
+        memoryBytes: UInt64 = HardwareMemory.bytes ?? 0, modelID: String = SemanticSearch.model.id
+    ) {
+        self.modelID = modelID
+        self.resources = resources
+        self.isRecording = isRecording
+        self.wasRemoved = wasRemoved
+        // An 8 GB Mac runs no other model during a meeting (synthesis D9).
+        let small = memoryBytes <= 8 * HardwareModelTiers.gibibyte
+        embedder = ServiceEmbedder(
+            client: client,
+            isAvailable: { [weak self] in
+                guard let self else { return false }
+                return isReady && !(small && self.isRecording())
+            })
+        follow()
+    }
+
+    private var isReady: Bool {
+        if case .ready = resources.readiness[modelID] { true } else { false }
+    }
+
+    func open(_ store: LocalStore) {
+        self.store = store
+        update()
+    }
+
+    /// The library closed: nothing may read it until `open` again.
+    func close() {
+        stop()
+        store = nil
+    }
+
+    /// A meeting is about to record.
+    func captureWillStart() { runner?.captureWillStart() }
+
+    func refresh() async {
+        guard let store, task != nil, let progress = try? await store.semanticProgress() else { return }
+        status = SearchIndexStatus(indexed: progress.indexed, total: progress.total, pause: pause)
+    }
+
+    private var pause: SearchIndexStatus.Pause? {
+        if isRecording() { return .meeting }
+        if !VaultExchange.isOnACPower() { return .battery }
+        return VaultExchange.isIdle() ? nil : .inUse
+    }
+
+    private func follow() {
+        withObservationTracking {
+            _ = resources.readiness[modelID]
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.follow()
+                self?.update()
+            }
+        }
+    }
+
+    private func update() {
+        guard let store else { return }
+        guard !isReady else { return start(store) }
+        stop()
+        if resources.readiness[modelID] == .missing, wasRemoved() {
+            Task { try? await store.useSemanticSpace(nil) }
+        }
+    }
+
+    private func start(_ store: LocalStore) {
+        guard task == nil else { return }
+        let runner = RetrievalBackfillRunner(
+            store: store, embedder: embedder, mayRun: { [weak self] in self.map { $0.pause == nil } ?? false },
+            shouldPause: resources.shouldPause,
+            onError: { error in
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("semantic index failed reason=\(reason, privacy: .public)")
+            })
+        self.runner = runner
+        task = Task(priority: .background) { [weak self] in
+            do {
+                try await store.useSemanticSpace(SemanticSearch.space)
+            } catch {
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("semantic index failed reason=\(reason, privacy: .public)")
+            }
+            await self?.refresh()
+            await runner.run()
+        }
+    }
+
+    private func stop() {
+        task?.cancel()
+        task = nil
+        runner = nil
+        status = nil
     }
 }
