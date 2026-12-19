@@ -96,6 +96,28 @@ import Testing
         #expect(await h.residency() == [main.id: .main])
     }
 
+    @Test func aMemoryWarningHoldsPassagesButNotAQuestion() async throws {
+        let clock = ManualClock()
+        let h = try await Harness(clock: clock)
+        let manager = h.manager
+        await manager.handlePressure(.warning)
+        let passages = request(["aaa"])
+        let cancelled = request(["bbbbb"])
+        let waiting = Task { try await manager.embed(passages) }
+        let dropped = Task { try await manager.embed(cancelled) }
+        _ = try await manager.embed(request(["q"], .query))
+        dropped.cancel()
+        await #expect(throws: LLMServiceError.cancelled) { try await dropped.value }
+        #expect(h.loader.embedSteps.all == [[1]])
+
+        let sleepers = clock.sleeperCount
+        await manager.handlePressure(.normal)
+        await eventually { clock.sleeperCount > sleepers }
+        clock.advance(by: ModelManager.normalResume)
+        _ = try await waiting.value
+        #expect(h.loader.embedSteps.all == [[1], [3]])
+    }
+
     @Test func theServiceStaysOpenWhileTheEmbedderIsLoaded() async throws {
         let h = try await Harness()
         _ = try await h.manager.embed(request(["a"]))
