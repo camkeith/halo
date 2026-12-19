@@ -122,7 +122,8 @@ public struct MeetingSummaryWriter: Sendable {
         }
         let check = MeetingSummaryCheck(
             turns: turns, othersName: source.othersName, startedAt: source.startedAt,
-            isEnglish: source.language?.hasPrefix("en") == true, calendar: source.calendar)
+            isEnglish: source.language?.hasPrefix("en") == true, calendar: source.calendar,
+            later: source.turns.lastIndex { $0.id == turns.last?.id }.map { Array(source.turns[($0 + 1)...]) } ?? [])
         let checked = check.lines(reply)
         let reviewed = try await reviewed(checked.kept, by: check)
         return Output(lines: reviewed, droppedLines: checked.dropped + checked.kept.count - reviewed.count)
@@ -139,7 +140,8 @@ public struct MeetingSummaryWriter: Sendable {
             (
                 line: line,
                 quotes: MeetingSummaryPrompt.transcript(
-                    check.turns.filter { line.segmentIDs.contains($0.id) }, othersName: check.othersName)
+                    check.turns.filter { line.segmentIDs.contains($0.id) } + check.doubts(line),
+                    othersName: check.othersName)
             )
         }
         let result = try await generate(MeetingSummaryPrompt.reviewMessages(notes), 40 + lines.count * 20)

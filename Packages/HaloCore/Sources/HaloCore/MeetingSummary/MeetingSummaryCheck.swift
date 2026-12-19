@@ -19,19 +19,39 @@ struct MeetingSummaryCheck {
     let startedAt: Date
     let isEnglish: Bool
     let calendar: Calendar
+    /// What was said after these turns, in later parts of the transcript. Nothing cites it.
+    let later: [MeetingSummaryTurn]
     private let content: [Set<String>]
     private let spoken: [Set<String>]
     /// Words that can name a person here: capitalized inside somebody's sentence, or the other side's name.
     private let people: Set<String>
+    /// The lines, `later` included, that may take something back, with their words. Found once: a long meeting has
+    /// thousands of lines.
+    private let reversals: [(index: Int, words: Set<String>)]
 
-    init(turns: [MeetingSummaryTurn], othersName: String?, startedAt: Date, isEnglish: Bool, calendar: Calendar) {
+    init(
+        turns: [MeetingSummaryTurn], othersName: String?, startedAt: Date, isEnglish: Bool, calendar: Calendar,
+        later: [MeetingSummaryTurn] = []
+    ) {
         self.turns = turns
+        self.later = later
         self.othersName = othersName
         self.startedAt = startedAt
         self.isEnglish = isEnglish
         self.calendar = calendar
         content = turns.map { MeetingSummaryWords.content($0.text) }
         spoken = turns.map { Set(MeetingSummaryWords.tokens($0.text)) }
+        reversals =
+            isEnglish
+            ? (turns + later).enumerated().compactMap { index, turn in
+                let text = turn.text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
+                guard
+                    text.contains(
+                        /\b(not|never|instead|already|no longer|only if|cancel(l?ed)?|skip|drop|scrap|hold off)\b|n't\b/
+                    )
+                else { return nil }
+                return (index, MeetingSummaryWords.content(turn.text))
+            } : []
         people = turns.reduce(into: Set(MeetingSummaryWords.tokens(othersName ?? "") + ["me"])) {
             $0.formUnion(MeetingSummaryWords.names($1.text))
             // "Raj, can you send it?" starts with the name.
@@ -156,10 +176,32 @@ struct MeetingSummaryCheck {
         )
     }
 
-    /// True when a cited English sentence plainly promises or asks for the work, with no condition in it. The model's
-    /// review is not asked about such a task: it also turned down real ones.
+    /// What was said after the line's last citation that may take its task or decision back: it names the same thing
+    /// with "not", "instead" or "already", or is a "skip it" right after. The review reads these beside the line.
+    func doubts(_ line: MeetingSummaryLineDraft) -> [MeetingSummaryTurn] {
+        guard isEnglish, line.kind == .action || line.kind == .decision,
+            let last = turns.lastIndex(where: { line.segmentIDs.contains($0.id) })
+        else { return [] }
+        // "Send the draft" and "I already sent the draft" share the thing, not the verb.
+        let words = MeetingSummaryWords.content(line.text)
+        let verb = MeetingSummaryWords.tokens(line.text).first.flatMap(MeetingSummaryWords.stem)
+        let thing = line.kind == .action && words.count > 1 ? words.subtracting([verb].compactMap(\.self)) : words
+        guard !thing.isEmpty else { return [] }
+        func turn(_ index: Int) -> MeetingSummaryTurn {
+            index < turns.count ? turns[index] : later[index - turns.count]
+        }
+        let soon = ((last + 1)..<min(last + 4, turns.count + later.count)).filter { index in
+            turn(index).text.lowercased()
+                .contains(/\b(skip|cancel|drop|forget|scrap|finished|completed|did|done) (it|that|this)\b/)
+        }
+        let named = reversals.filter { $0.index > last && 2 * $0.words.intersection(thing).count >= thing.count }
+        return Set(soon + named.map(\.index)).sorted().prefix(2).map(turn)
+    }
+
+    /// True when a cited English sentence plainly promises or asks for the work, with no condition in it, and nothing
+    /// said later casts doubt on it. The model's review is not asked about such a task: it also turned down real ones.
     func isPlainlyAgreed(_ line: MeetingSummaryLineDraft) -> Bool {
-        guard isEnglish, line.kind == .action else { return false }
+        guard isEnglish, line.kind == .action, doubts(line).isEmpty else { return false }
         return turns.contains { turn in
             line.segmentIDs.contains(turn.id)
                 && turn.text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
@@ -167,7 +209,7 @@ struct MeetingSummaryCheck {
                     .contains {
                         $0.contains(
                             /\b(i'll|i will|(can|could|would|will) you|please|(somebody|someone) (needs to|has to|should|must))\b/
-                        ) && !$0.contains(/\b(if|unless|maybe|might)\b/)
+                        ) && !$0.contains(/\b(if|unless|maybe|might|not|never)\b|n't\b/)
                     }
         }
     }

@@ -110,6 +110,10 @@ import Testing
                 _ = check.day(of: "last \(count) \(unit)", saidAt: start)
             }
         }
+        // Dates that do not exist, and phrases that name two days.
+        for phrase in ["2027-02-29", "tomorrow or Friday", "2027-01-01 or 2027-01-02", "Monday, 2027-01-01"] {
+            #expect(check.day(of: phrase, saidAt: start) == nil, "\(phrase)")
+        }
         #expect(check.day(of: "in 5000000 days", saidAt: start) == nil)
         #expect(check.day(of: "March \(long)", saidAt: start) == nil)
         #expect(check.day(of: String(repeating: "the next ", count: 10_000), saidAt: start) == nil)
@@ -197,6 +201,44 @@ import Testing
         #expect(mine.owner == "Me" && mine.segmentIDs == ["s2", "s4"])
     }
 
+    /// From the first meeting notes branch: what is said later can take a promise back.
+    @Test(arguments: [
+        ("Sam will send the draft instead.", true), ("We decided not to send the draft.", true),
+        ("I will send the draft only if legal signs off.", true), ("I already sent the draft.", true),
+        ("Let's skip it.", true), ("I completed it.", true), ("The draft has nine pages.", false),
+        ("I opened the window.", false), ("That projector is not working.", false),
+    ]) func aLaterLineCanCastDoubtOnAPromise(later: String, doubts: Bool) async throws {
+        let lines: [(MeetingTrack, String)] = [(.me, "I will send the draft."), (.others, later)]
+        let sent = "{\"kind\":\"action\",\"text\":\"Send the draft\",\"owner\":\"Me\",\"refs\":[1]}"
+        let check = check(lines)
+        let line = try #require(check.lines(try reply(sent)).kept.first)
+        #expect(check.doubts(line).map(\.text) == (doubts ? [later] : []))
+        #expect(check.isPlainlyAgreed(line) != doubts)
+        // Said in a later part of a long meeting, it counts the same.
+        let first = MeetingSummaryCheck(
+            turns: Array(turns(lines)[..<1]), othersName: nil, startedAt: start, isEnglish: true, calendar: calendar,
+            later: Array(turns(lines)[1...]))
+        #expect(first.isPlainlyAgreed(line) != doubts)
+        // The review reads it beside the note, and only then its "wrong" counts. Evidence stays what was cited.
+        let said = turns(lines + Array(repeating: (.others, "The weather was lovely over the long weekend"), count: 6))
+        let replies = Replies(
+            ["{\"kind\":\"overview\",\"text\":\"Lovely weather over the weekend\",\"refs\":[3]}\n" + sent],
+            verdict: "{\"note\":2,\"ok\":false}")
+        let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+            .write(source(said), template: .general)
+        #expect(output.lines.filter { $0.kind == .action }.map(\.segmentIDs) == (doubts ? [] : [["s1"]]))
+        let review = try #require(await replies.reviews.first)
+        #expect(review.contains(later) == doubts)
+    }
+
+    @Test func aRefusalIsNoPlainPromise() throws {
+        for text in ["I will not send the draft.", "I won't send the draft, I will wait."] {
+            let check = check([(.me, text)])
+            let line = MeetingSummaryLineDraft(kind: .action, text: "Send the draft", segmentIDs: ["s1"])
+            #expect(!check.isPlainlyAgreed(line), "\(text)")
+        }
+    }
+
     @Test func aNameAtTheStartOfATaskIsHeldToTheOwnerRule() throws {
         let check = check([
             (.others, "Morning. I have the pricing question."),
@@ -268,6 +310,7 @@ import Testing
     private actor Replies {
         var texts: [String]
         private(set) var prompts: [String] = []
+        private(set) var reviews: [String] = []
         /// The answer to every review of the written lines.
         let verdict: String
         init(_ texts: [String], verdict: String = "") {
@@ -276,6 +319,7 @@ import Testing
         }
         func next(_ messages: [LLMMessage]) -> LLMResult {
             if messages.first?.content == MeetingSummaryPrompt.reviewSystem {
+                reviews.append(messages.last?.content ?? "")
                 return LLMResult(text: verdict, finish: .stop, stats: LLMStats(modelID: "m"))
             }
             prompts.append(messages.last?.content ?? "")
