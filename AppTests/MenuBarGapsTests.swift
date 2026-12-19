@@ -140,7 +140,8 @@ import Testing
     }
 
     private static func settle(_ done: @MainActor () -> Bool) async {
-        for _ in 0..<200 where !done() {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while !done(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(5))
         }
     }

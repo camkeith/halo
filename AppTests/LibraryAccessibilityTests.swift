@@ -133,7 +133,8 @@ import Testing
         var elements = AXTree.read(windowIdentifier: identifier)
         // Under load the window can be missing from the application's children for a moment; read again. A window off
         // the active Space is never listed, so it is not waited for (`withOffSpaceKnownIssue`).
-        for _ in 0..<30 where elements.isEmpty && window.isOnActiveSpace {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
+        while elements.isEmpty && window.isOnActiveSpace, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(300))
             elements = AXTree.read(windowIdentifier: identifier)
         }

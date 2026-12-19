@@ -405,10 +405,28 @@
             ("ask-all-chats", { askAllChatsWindow() }),
             ("ask-landing", { askLandingWindow(chats: true) }),
             ("ask-landing-first-chat", { askLandingWindow(chats: false) }),
+            ("library-vault-sources", { L.vaultSources(.idle, graphSources: true) }),
             ("library-vault-review", { L.vaultSources(.review) }),
             ("library-vault-importing", { L.vaultSources(.importing) }),
             ("library-vault-interrupted", { L.vaultSources(.interrupted) }),
             ("library-vault-changed", { L.vaultSources(.changed) }),
+            // ship-graph: the live sections over a temporary library per window (`GraphFixtures`).
+            ("graph-people", { GraphFixtures.window(.people) }),
+            ("graph-people-new", { GraphFixtures.window(.newPeople) }),
+            ("graph-companies", { GraphFixtures.window(.companies) }),
+            ("graph-person", { GraphFixtures.window(.person) }),
+            ("graph-person-new", { GraphFixtures.window(.newPerson) }),
+            ("graph-company", { GraphFixtures.window(.company) }),
+            ("graph-person-merge", { GraphFixtures.window(.merge) }),
+            ("graph-person-forget", { GraphFixtures.window(.forget) }),
+            ("graph-person-split", { GraphFixtures.window(.split) }),
+            ("graph-inbox", { GraphFixtures.window(.inbox) }),
+            ("graph-inbox-empty", { GraphFixtures.window(.emptyInbox) }),
+            ("graph-web", { GraphFixtures.window(.web) }),
+            ("graph-strata", { GraphFixtures.window(.strata) }),
+            ("graph-as-of", { GraphFixtures.window(.asOf) }),
+            ("graph-list", { GraphFixtures.window(.list) }),
+            ("graph-new", { GraphFixtures.window(.newGraph) }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
@@ -1431,6 +1449,7 @@
                     NSApp.appearance = NSAppearance(named: appearance)
                     // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
                     try await NoteFixtures.prepare(window)
+                    try await GraphFixtures.prepare(window)
                     let closePopover = try await show(window, entry: entry, appearance: appearance)
                     defer { closePopover?() }
                     if !isGuide(window) {
@@ -1467,6 +1486,7 @@
                 }
             }
             NoteFixtures.removeStores()
+            GraphFixtures.removeStores()
         }
 
         private static func requiredChildCount(for name: String) -> Int {

@@ -380,7 +380,7 @@ private func purgeToken() -> String {
 }
 
 /// First `table.column` whose text contains `token`, or nil. Tables come from `sqlite_master`, skipping `sqlite_*`.
-private func textHit(_ store: LocalStore, token: String) async throws -> String? {
+func textHit(_ store: LocalStore, token: String) async throws -> String? {
     try await store.withDatabase { db in
         let tables = try String.fetchAll(
             db,

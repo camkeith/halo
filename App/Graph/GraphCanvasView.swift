@@ -500,6 +500,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 to: GraphFit(candidate.scene.positions, size: size), in: size)
         }
         renderer = candidate
+        rows = candidate.scene.strata?.rows(of: candidate.scene.nodes) ?? []
         movedPositions.removeAll()
         viewport = nil
         atlas = nil
@@ -540,6 +541,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     fileprivate var hasPreview: () -> Bool = { false }
     private var edgeTask: Task<Void, Never>?
     private var caption: CALayer?
+    /// Strata's months, drawn at the leading edge of each row.
+    private var rows: [(band: GraphLayout.Band, node: Int)]
+    private(set) var rowLabels: [CATextLayer] = []
     private var tracking: NSTrackingArea?
     private var hover: Int? {
         didSet { if hover != oldValue { invalidateFrame() } }
@@ -558,6 +562,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         self.pinnedIDs = pinnedIDs
         self.commitWebPin = commitWebPin
         self.renderer = renderer
+        rows = renderer.scene.strata?.rows(of: renderer.scene.nodes) ?? []
         self.admission = admission
         self.isCurrent = isCurrent
         self.select = select
@@ -606,6 +611,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         pinnedIDs.removeAll()
         movedPositions.removeAll()
         elements.removeAll()
+        for label in rowLabels { label.removeFromSuperlayer() }
+        rowLabels.removeAll()
+        rows.removeAll()
         surface?.isHidden = true
         surface?.removeFromSuperlayer()
         surface = nil
@@ -775,7 +783,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
 
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
         guard interactive else { return [] }
-        let kinds = Set(indices.map { renderer.scene.nodes[$0].kind.rawValue.capitalized })
+        let kinds = Set(indices.map { renderer.scene.nodes[$0].kind.title })
         return kinds.sorted().map { NSAccessibilityCustomRotor(label: $0, itemSearchDelegate: self) }
     }
 
@@ -868,6 +876,50 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 showEdge(hit, at: point)
             } catch { return }
         }
+    }
+
+    /// Names the months of the rows on screen. A row too close to the last named one keeps its place unnamed.
+    private func drawRowLabels(in viewport: GraphCanvasViewport) {
+        guard let layer, !rows.isEmpty || !rowLabels.isEmpty else { return }
+        let height: CGFloat = 18
+        var bottom = -CGFloat.infinity
+        var used = 0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for row in rows {
+            // Above the row and its item names, or below them for a row at the top edge.
+            let line = viewport.point(at: row.node).y
+            let y = line >= 44 ? line - 44 : line + 26
+            guard line >= 0, y >= bottom, y + height <= bounds.maxY else { continue }
+            bottom = y + height
+            if used == rowLabels.count {
+                let label = CATextLayer()
+                label.truncationMode = .end
+                layer.addSublayer(label)
+                rowLabels.append(label)
+            }
+            let label = rowLabels[used]
+            used += 1
+            let title =
+                switch row.band {
+                case .month(let date): date.formatted(.dateTime.month(.wide).year())
+                case .undated: String(localized: "No date")
+                }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                label.string = NSAttributedString(
+                    string: title,
+                    attributes: [
+                        .font: NSFont.preferredFont(forTextStyle: .subheadline, options: [:]),
+                        .foregroundColor: NSColor(HaloTokens.Color.ink2.color),
+                    ])
+            }
+            label.contentsScale = window?.backingScaleFactor ?? 1
+            label.frame = convertToLayer(
+                CGRect(x: HaloTokens.Spacing.lg, y: y, width: max(0, bounds.width - 32), height: height))
+        }
+        for label in rowLabels[used...] { label.removeFromSuperlayer() }
+        rowLabels.removeSubrange(used...)
     }
 
     private func showEdge(_ hit: GraphCanvasViewport.EdgeHit, at point: CGPoint) {
@@ -1143,6 +1195,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                         atlas = labels
                         presentedLabels = count
                         viewport = hitMap
+                        drawRowLabels(in: hitMap)
                         if sequence == submittedFrames {
                             presentedRevision = version
                             if let preview {
@@ -1397,7 +1450,7 @@ struct GraphBrowser: View {
                             HStack {
                                 Text(node.title)
                                 Spacer()
-                                Text(node.kind.rawValue.capitalized)
+                                Text(node.kind.title)
                             }
                             .contentShape(Rectangle())
                         }
@@ -1541,7 +1594,7 @@ struct GraphBrowser: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                                     Text(node.title).haloTextStyle(HaloTokens.Typography.body)
-                                    Text(node.kind.rawValue.capitalized).foregroundStyle(HaloTokens.Color.ink2.color)
+                                    Text(node.kind.title).foregroundStyle(HaloTokens.Color.ink2.color)
                                 }
                                 Spacer()
                                 if neighbors?.contains(node.id) == true {
@@ -1551,6 +1604,7 @@ struct GraphBrowser: View {
                             }
                             .tag(node.id)
                         }
+                        .scrollContentBackground(.hidden)
                         .accessibilityLabel("Graph as list")
                         .onChange(of: findSelection?.action, initial: true) { _, _ in
                             guard let id = findSelection?.id, id == selectedID else { return }
@@ -1667,7 +1721,7 @@ nonisolated private final class GraphNodeElement: NSAccessibilityElement, NSAcce
     nonisolated override func accessibilityLabel() -> String? {
         MainActor.assumeIsolated { [canvas, index] in
             guard let node = canvas?.node(for: index) else { return nil }
-            return node.title + ", " + node.kind.rawValue.capitalized
+            return node.title + ", " + node.kind.title
         }
     }
 
@@ -1711,7 +1765,7 @@ extension GraphCanvasView: @preconcurrency NSAccessibilityCustomRotorItemSearchD
         -> NSAccessibilityCustomRotor.ItemResult?
     {
         let targets = (accessibilityChildren() as? [GraphNodeElement] ?? []).filter {
-            guard let node = node(for: $0.index), node.kind.rawValue.capitalized == rotor.label else { return false }
+            guard let node = node(for: $0.index), node.kind.title == rotor.label else { return false }
             return parameters.filterString.isEmpty
                 || node.title.localizedCaseInsensitiveContains(parameters.filterString)
         }
@@ -1720,4 +1774,9 @@ extension GraphCanvasView: @preconcurrency NSAccessibilityCustomRotorItemSearchD
         guard targets.indices.contains(next) else { return nil }
         return NSAccessibilityCustomRotor.ItemResult(targetElement: targets[next])
     }
+}
+
+extension GraphNodeSummary.Kind {
+    /// The word the rest of the app uses.
+    var title: String { self == .organization ? "Company" : rawValue.capitalized }
 }

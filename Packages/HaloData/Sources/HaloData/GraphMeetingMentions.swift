@@ -8,7 +8,11 @@ public struct GraphMeetingMentionSnapshot: Sendable {
     public let blockID: String
     public let revision: Int
     public let text: String
-    public let people: [GraphOwnerIdentity]
+    /// The spellings to look for.
+    public var names: [GraphMentionName] { roster.names }
+    /// The people and companies those spellings belong to.
+    public var people: [GraphOwnerIdentity] { roster.people }
+    let roster: GraphMentionRoster
     fileprivate let generation: VaultExportGeneration
     fileprivate let redactionGeneration: Int
     fileprivate let startedAt: String
@@ -17,7 +21,7 @@ public struct GraphMeetingMentionSnapshot: Sendable {
     fileprivate let stamp: String
     fileprivate let taint: TaintLabel
 
-    fileprivate static func block(_ db: Database, id: String, afterBlock: String, resume: Bool) throws -> Row? {
+    static func block(_ db: Database, id: String, afterBlock: String, resume: Bool) throws -> Row? {
         try Row.fetchOne(
             db,
             sql: """
@@ -35,6 +39,13 @@ extension LocalStore {
     public func snapshotGraphMeetingMentions(
         id: String, afterBlock: String = "", offset: Int = 0, mayProceed: @escaping @Sendable () -> Bool = { true }
     ) async throws -> GraphMeetingMentionSnapshot? {
+        try await graphMeetingSnapshot(
+            id: id, afterBlock: afterBlock, offset: offset, includeTies: false, mayProceed: mayProceed)
+    }
+
+    func graphMeetingSnapshot(
+        id: String, afterBlock: String, offset: Int, includeTies: Bool, mayProceed: @escaping @Sendable () -> Bool
+    ) async throws -> GraphMeetingMentionSnapshot? {
         try Task.checkCancellation()
         guard mayProceed() else { throw CancellationError() }
         let generation = try await vaultExportGeneration()
@@ -49,9 +60,10 @@ extension LocalStore {
             let end: Int = row["end_ms"]
             guard start >= 0, end >= start, let taint = TaintLabel(rawValue: row["taint"])
             else { throw StoreError.invalidJournal }
+            let roster = try GraphMentionRoster.load(db, mayProceed: mayProceed)
             return GraphMeetingMentionSnapshot(
                 meetingID: id, blockID: row["id"], revision: row["retrieval_revision"], text: row["text"],
-                people: try GraphMentionValidation.people(db, mayProceed: mayProceed), generation: generation,
+                roster: includeTies ? roster : roster.withoutTies(), generation: generation,
                 redactionGeneration: row["redaction_generation"], startedAt: stamp, start: start, end: end,
                 stamp: StoreTime.retrievalStamp(from: date.addingTimeInterval(Double(start) / 1_000)), taint: taint)
         }
@@ -72,8 +84,7 @@ extension LocalStore {
         }
         try await withTaskCancellationHandler {
             try check()
-            let hashes = try GraphMentionValidation.hashes(
-                matches, text: snapshot.text, people: snapshot.people, check: check)
+            let texts = try snapshot.roster.texts(of: matches, in: snapshot.text, check: check)
             try await exclusive {
                 let session = vaultExportSession
                 try check()
@@ -89,9 +100,26 @@ extension LocalStore {
                         row["start_ms"] as Int == snapshot.start, row["end_ms"] as Int == snapshot.end,
                         (row["text"] as String).utf8.elementsEqual(snapshot.text.utf8)
                     else { throw StoreError.conflict }
-                    for (match, hash) in zip(matches, hashes) {
+                    let answers = try GraphNameAnswers.load(db, source: "meeting:\(snapshot.meetingID)")
+                    for (match, text) in zip(matches, texts) {
                         try check()
-                        try snapshot.insert(db, match: match, hash: hash)
+                        switch snapshot.roster.resolve(text, answers: answers) {
+                        case .none:
+                            continue
+                        case .tie(let group):
+                            if group.count <= 20 {
+                                try GraphInboxItem(
+                                    source: .meeting(
+                                        id: snapshot.meetingID, revision: snapshot.revision,
+                                        block: snapshot.blockID, range: match.range),
+                                    name: text, candidates: group, stamp: snapshot.stamp
+                                ).enqueue(db, stamp: snapshot.stamp, taint: snapshot.taint)
+                            }
+                        case .owner(let id):
+                            try snapshot.insert(
+                                db, match: GraphNoteMentionMatch(personID: id, range: match.range),
+                                hash: GraphMentionRoster.quoteHash(text))
+                        }
                     }
                     try check()
                 }

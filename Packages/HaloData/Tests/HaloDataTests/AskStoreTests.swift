@@ -222,7 +222,9 @@ import Testing
                     Issue.record(error)
                 }
             }
-            guard swept.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+            guard swept.wait(timeout: .now() + waitLimit(.seconds(15)) / .seconds(1)) == .success else {
+                throw StoreError.fileSystem
+            }
             #expect(attachmentFiles(fixture).contains(where: files.contains))
         }
         let sender = LocalStore(
@@ -272,7 +274,7 @@ import Testing
             defer { sent.withLock { $0 = true } }
             try await askChat(store, text: "send", drafts: [(draft, "sent.txt")])
         }
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(15))
         while !sent.withLock({ $0 }) {
             guard ContinuousClock.now < deadline else {
                 Issue.record("The send waited on the store's own writer lease")
@@ -307,7 +309,9 @@ import Testing
             try await peer.withDatabase { db in
                 _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ask_conversation")
                 ready.finish()
-                guard release.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+                guard release.wait(timeout: .now() + waitLimit(.seconds(15)) / .seconds(1)) == .success else {
+                    throw StoreError.fileSystem
+                }
             }
         }
         defer { release.signal() }

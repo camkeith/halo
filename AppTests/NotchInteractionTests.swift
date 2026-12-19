@@ -179,7 +179,7 @@ import Testing
         let actions = try #require(rig.canvas.actions)
         rig.pointer.send(.leftDown, to: rig.global(x: 400, y: 400))
         try #require(tools.dial == nil)
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { !rig.canvas.isShown }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { !rig.canvas.isShown }
         actions.perform(attentionFigure.action)
         try #require(rig.host.queue.visible == nil, "a retained button cannot open a notice after the dial closes")
 
@@ -294,7 +294,7 @@ import Testing
         rig.host.downloadAvailabilityChanged()
         rig.update { $0.increaseContrast = true }
         #expect(source.count == 1)
-        try await waitUntil(timeout: timingBudget(.seconds(3))) { tools.dial?.statusFigure == progress }
+        try await waitUntil(timeout: waitLimit(.seconds(3))) { tools.dial?.statusFigure == progress }
         #expect(source.count == 2)
         #expect(tools.dial?.slots[0]?.label == "Start dictation: model downloading")
         #expect(tools.dial?.slots[0]?.enabled == false)
@@ -305,7 +305,7 @@ import Testing
         rig.update { $0.speech = .ready }
         #expect(tools.dial?.slots[0]?.enabled == true)
         #expect(source.count == 2)
-        try await waitUntil(timeout: timingBudget(.seconds(3))) { tools.dial?.statusFigure == nil }
+        try await waitUntil(timeout: waitLimit(.seconds(3))) { tools.dial?.statusFigure == nil }
         #expect(source.count == 3)
 
         rig.host.pointer(.leftDown, NotchPointer(location: rig.global(x: 400, y: 400), buttons: 1))
@@ -336,7 +336,7 @@ import Testing
         let dial = try #require(rig.openDial())
         #expect(dial.statusFigure == .download(modelName: "Parakeet Ultra", percent: 41))
         #expect(reads.count == 1)
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { reads.count >= 2 }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { reads.count >= 2 }
         #expect(rig.dial?.statusFigure == .download(modelName: "Parakeet Ultra", percent: 40 + reads.count))
         // Closed: the reading stops.
         rig.rig.host.pointer(.leftDown, NotchPointer(location: rig.rig.global(x: 400, y: 400), buttons: 1))
@@ -702,7 +702,7 @@ import Testing
         unpinned.rig.pointer.location = away
         unpinned.rig.host.pointer(.moved, NotchPointer(location: away, buttons: 0))
         #expect(unpinned.dial != nil, "closed before the exit grace")
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { unpinned.dial == nil }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { unpinned.dial == nil }
         #expect(Self.isDial(Self.shape(pinned)))
         #expect(pinned.host.pinned)
     }
@@ -962,7 +962,7 @@ import Testing
         rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
         rig.update { $0.state = .finalizing(sessionID: session) }
         rig.update { $0.state = .inserted(.verified, appName: "Notes") }
-        let deadline = ContinuousClock.now + timingBudget(.milliseconds(1_500))
+        let deadline = ContinuousClock.now + waitLimit(.milliseconds(1_500))
         // While hidden the island tracks the dictation without drawing, so it stays `.hidden` (no Ready hold).
         while rig.host.capture != .rest, rig.host.capture != .hidden, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))

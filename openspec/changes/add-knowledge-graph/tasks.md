@@ -22,6 +22,37 @@ verify_hosted_suites() {
 }
 ```
 
+## State on 2026-12-18
+
+Checked against the code on `feature/ship-graph`. A box is ticked only when every part of the task was checked. "Partly" means people can use it and something the task names is missing.
+
+| Task | State | Evidence, and what is missing |
+|---|---|---|
+| 1.1 | Partly | Predecessors are merged and the sections ship. No written independent spec review of the final text. |
+| 1.2 | Missing | Upstream pins were not rechecked for this change. It adds no dependency. |
+| 1.3 | Missing | No frozen G4 or G5 samples. O2 and O5 are decided in `design.md` without them: nothing is accepted automatically. |
+| 2.1 | Partly | `v23-knowledge-graph` to `v37-graph-name-review`; `MigrationTests`, `OpenTests`, `GraphSchemaTests` pass, and `GraphNameReviewTests` opens a v22 library twice. The full attachment and Undo upgrade matrix was not run. |
+| 2.2 | Partly | `LocalStore+Graph.swift`, `GraphNeighbors.swift`; `GraphEvidenceTests`, `EdgeTests`, `GraphPurgeTests`, `NoteIndexTests`, `GraphNeighborTests`, `GraphTimelineTests` pass. There is no `GraphTemporalTests`, so recurrence gaps and DST have no suite of their own. |
+| 2.3 | Partly | `PurgeScanTests`, `GraphLifecycleTests`, `GraphMergeTests` (Forget and 30 days in Trash, also after an undone or separated merge) and `GraphTransientWithdrawalTests` pass. Both orders of a publication race are not covered for every writer. |
+| 3.1 | Built | `GraphResolver`; `GraphResolverTests` (14 tests). |
+| 3.2 | Partly | `VaultGraphSources`, `VaultGraphContacts`, `CalendarService.graphSourcePage`; `GraphSourcesTests`, `VaultGraphSourcesTests`. The named suites do not exist and the real macOS prompts were never answered. |
+| 3.3 | Partly | Background seeding, aliases and companies, `NLTagger` names as suggestions; `GraphMentionTests`, `GraphNoteWorkTests`, `GraphMeetingWorkTests`, `GraphNameReviewTests`. Nothing writes co-occurrence, activity days or layer C. |
+| 3.4 | Partly | Names, aliases, workplaces, merge, separate, split, Trash, Forget, Undo and Redo: `GraphIdentityJournalTests`, `GraphAliasJournalTests`, `GraphRelationshipJournalTests`, `GraphMergeTests`, `GraphMergeHistoryTests`. `bindIdentity(label, person)` does not exist. |
+| 4.1 | Partly | Exact name reader and local rank: `GraphReadToolTests`, `GraphLocalRankTests`. No state cards and no event-relative lookup. |
+| 4.2 | Partly | People, Companies, record pages, Inbox and Sources ship: `GraphReviewTests`, `GraphOwnerViewTests`, `GraphLibraryRouteTests`, `ShortcutCollisionTests`. Unlinked mentions and `@` completion do not offer people. |
+| 4.3 | Missing | Exports carry notes and their links, not people, workplaces or mentions. |
+| 4.4 | Partly | 16 `graph-*` entries and `library-vault-sources`, seen in light and dark with key windows. VoiceOver and the real permission prompts need a person. |
+| 5.1 to 5.5 | Missing | No G4, G5 or G0 run with graph load. The background reader still waits for a dictation to finish. |
+| 5.6 | Built | README, CLAUDE.md, package guides, Privacy Policy and its bundled copy, the Settings switch, and the digit map in `design.md`. |
+
+### Known limits
+
+- **Undoing merges out of order.** Merge A into B and B into C, then undo the first merge; or merge A into B, move B to Trash, then undo. A comes back, and B or C keeps A's name, so the note becomes an Inbox question. If A is then forgotten, the note links to B or C, which is wrong. One window undoes newest first, also after a Separate (S20), so this needs edits from two windows, each with its own Undo. B or C shows the name on its page, where it can be removed.
+- **Two people with the same name merged into a third.** Merge two people called Pat Ortiz into Jon, then separate one. The notes link to that one without a question, although the other Pat is still part of Jon. The name leaves Jon with the first one, because the second merge had no name to bring.
+- **"As of" around a merge.** For a date before the merge, the note is linked to neither record. The Graph shows too little, never something false.
+- **A name another record really had.** If Jon was called Pat Ortiz and was renamed, without Undo, forgetting a different Pat Ortiz keeps the earlier name in Jon's history. It goes when Jon is erased.
+- **Undoing an Add after merging someone into it.** Add Pat, merge Jon into Pat, then undo the Add before the merge. Both are hidden, and the hidden Pat is not erased by the 30 days or by forgetting another Pat, because that would erase Jon. Redo, then undoing the merge, brings both back. The window's Undo goes newest first, so a person is not expected to reach it.
+
 ## 1. Confirm the base and gates
 
 - [ ] 1.1 Record the independent spec review and re-read the shared producer tips/contracts, including the Editor pin cited by Vault. Verify: with `GRAPH_APPLY_BASE` and `GRAPH_15A_SHA`, `GRAPH_15B_SHA`, `GRAPH_16_SHA`, `GRAPH_16A_SHA`, `GRAPH_17_SHA`, `GRAPH_18_SHA` set from the design Integration receipt, run `openspec validate add-knowledge-graph --strict && (test -n "${GRAPH_APPLY_BASE:?}" && for sha in "${GRAPH_15A_SHA:?}" "${GRAPH_15B_SHA:?}" "${GRAPH_16_SHA:?}" "${GRAPH_16A_SHA:?}" "${GRAPH_17_SHA:?}" "${GRAPH_18_SHA:?}"; do git merge-base --is-ancestor "$sha" "$GRAPH_APPLY_BASE" || exit 1; done)`. Check those commits for the actual integrated APIs and confirm migration identifier, resource and registration order. Record drifts and scoped writer assignments. Before each dependent task, run `grep -Eq "^\| ${decision:?} \| [0-9]{4}-[0-9]{2}-[0-9]{2}: [^|]+ \|$" openspec/changes/add-knowledge-graph/design.md` with `decision` set in turn to each O1 to O5 decision that task needs. A pending row or proposal-only pin does not satisfy the check. O4's actual base and assignment are required before Apply.
@@ -40,7 +71,7 @@ verify_hosted_suites() {
 
 ## 3. Identity, producers and journal
 
-- [ ] 3.1 Implement deterministic normalization/resolution, corroboration, ambiguous/distinct matches, source-scoped address/alias provenance and bounded fuzzy candidates in the graph domain code. Contacts first-name fallback waits on O2. Verify: `swift test --package-path Packages/HaloData --filter GraphResolverTests` covers case/diacritics, confusables, same-name attendees, zero/one/multiple eligible fallback candidates, disabled fallback, unconfirmed address/ASR, scoped aliases and no implicit merges.
+- [x] 3.1 Implement deterministic normalization/resolution, corroboration, ambiguous/distinct matches, source-scoped address/alias provenance and bounded fuzzy candidates in the graph domain code. Contacts first-name fallback waits on O2. Verify: `swift test --package-path Packages/HaloData --filter GraphResolverTests` covers case/diacritics, confusables, same-name attendees, zero/one/multiple eligible fallback candidates, disabled fallback, unconfirmed address/ASR, scoped aliases and no implicit merges.
   - Implemented the store-free resolver and synthetic `GraphResolverTests` for normalization, exact and scoped evidence, attendee-first matching, distinct pairs, and bounded review-only ASR candidates. The disabled-by-default Contacts fallback is tested with zero, one and multiple eligible People and cannot override attendee evidence. No source provider or store path is wired; production activation and the dated O2 disposition still need Cameron's approval.
   - A confirmed single-token alias in scope can match an in-episode attendee without breaking ties. Exact ASR spellings retain plausible alternatives for review, and an unconfirmed address cannot break an ASR tie. Regression cases cover cross-script lookalikes in names and mailboxes. The migration still waits on O4.
 - [ ] 3.2 Wire the one Calendar owner and app Contacts adapter behind independent grant/revoke and fake providers. Offer manual refresh and remove source-only material on revocation or Forget. Reuse Vault's gate at offer, admission and commit; enforce the approved projection before requesting fields. Add app-only Contacts entitlement and usage string with existing Calendar permission metadata preserved. Verify: `make build && make smoke && make test && verify_hosted_suites GraphSourceConsentTests GraphCalendarSeriesTests` succeeds, including nonrecurring, recurring, moved/cancelled, dual-calendar, limited access, revoke and no writes or out-of-scope reads. `GraphSourceConsentTests` proves no provider read, source write or job while recovery is blocked, and no Contacts affiliation evidence without separate approval.

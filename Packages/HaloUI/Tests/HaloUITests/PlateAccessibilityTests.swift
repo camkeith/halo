@@ -109,7 +109,7 @@ import Testing
         let (window, hosting) = host(tryIt(.writing))
         defer { window.close() }
         // Let the real plate complete its writing hold rather than assume the task wakes on time.
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         var values = haloElements(in: hosting)
         while values != ["Writing"], ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))

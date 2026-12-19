@@ -240,7 +240,9 @@ import Testing
         backend.database.add(invitation("first"), invitation("second"))
         let resume = DispatchSemaphore(value: 0)
         defer { resume.signal() }
-        backend.counters.withLock { $0.afterGraphInvitation = { _ = resume.wait(timeout: .now() + .seconds(10)) } }
+        backend.counters.withLock {
+            $0.afterGraphInvitation = { _ = resume.wait(timeout: .now() + waitLimit(.seconds(10)) / .seconds(1)) }
+        }
         let store = CalendarStore(backend: backend)
         let read = Task { try await store.graphPage(using: permit) }
         defer { read.cancel() }

@@ -882,7 +882,7 @@ import Testing
         let timer = Timer(timeInterval: 0.025, repeats: true) { _ in }
         RunLoop.main.add(timer, forMode: mode)
         defer { timer.invalidate() }
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while !done(), ContinuousClock.now < deadline {
             RunLoop.main.run(mode: mode, before: Date(timeIntervalSinceNow: 0.025))
         }
@@ -1591,7 +1591,7 @@ import Testing
     private func eventually(
         isolation: isolated (any Actor)? = #isolation, _ predicate: () async -> Bool
     ) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while ContinuousClock.now < deadline {
             if await predicate() { return true }
             try await Task.sleep(for: .milliseconds(5))

@@ -72,7 +72,9 @@ import Testing
                     }
                     guard first else { return }
                     reachedSync.continuation.yield()
-                    guard allowSync.wait(timeout: .now() + 5) == .success else { throw StoreError.fileSystem }
+                    guard allowSync.wait(timeout: .now() + waitLimit(.seconds(5)) / .seconds(1)) == .success else {
+                        throw StoreError.fileSystem
+                    }
                 })
         }
         defer { allowSync.signal() }

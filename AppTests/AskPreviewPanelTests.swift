@@ -79,7 +79,7 @@ private final class SpikePanel: NSPanel {
 
 /// Polls `condition` on the main actor for up to 5 s.
 @MainActor private func waitUntil(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
     while !condition() {
         guard ContinuousClock.now < deadline else { return }
         try await Task.sleep(for: .milliseconds(10))

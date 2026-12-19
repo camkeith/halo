@@ -211,7 +211,7 @@ import Testing
     }
 
     private func waitForLeaseRelease(at root: URL) async throws -> ChildLease {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         repeat {
             let attempt = try ChildLease(root: root)
             if attempt.status == "held" { return attempt }
@@ -1045,7 +1045,8 @@ import Testing
                 #expect(throws: ShippingKeyPairAuthority.Failure.busy) {
                     try owner.replace {
                         candidateReady.yield(())
-                        try #require(allowCommit.wait(timeout: .now() + 20) == .success)
+                        try #require(
+                            allowCommit.wait(timeout: .now() + waitLimit(.seconds(20)) / .seconds(1)) == .success)
                         return other
                     }
                 }
@@ -1071,7 +1072,8 @@ import Testing
                         guard [.willPublish, .published, .syncParent, .syncDevice].contains(step) else { return }
                         if step == .willPublish {
                             allowCommit.signal()
-                            try #require(attempted.wait(timeout: .now() + 20) == .success)
+                            try #require(
+                                attempted.wait(timeout: .now() + waitLimit(.seconds(20)) / .seconds(1)) == .success)
                         }
                         #expect(throws: ShippingKeyPairAuthority.Failure.busy) { try owner.replace { other } }
                         attempts.append(step)
@@ -1962,7 +1964,8 @@ import Testing
 
     /// Waits up to 2 s until `url`'s backup exclusion attribute is `excluded`.
     private func awaitBackupExclusion(_ url: URL, excluded: Bool) throws {
-        for _ in 0..<200 {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while ContinuousClock.now < deadline {
             if (try? ShippingDatabaseSnapshot.verifyBackupExclusion(url, expected: excluded)) != nil { return }
             usleep(10_000)
         }

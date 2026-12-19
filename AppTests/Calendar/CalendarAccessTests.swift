@@ -220,7 +220,7 @@ import Testing
         backend.counters.withLock {
             $0.afterNextEventSnapshot = {
                 gate.entered.withLock { $0 = true }
-                _ = gate.release.wait(timeout: .now() + 10)
+                _ = gate.release.wait(timeout: .now() + waitLimit(.seconds(10)) / .seconds(1))
             }
         }
         return gate

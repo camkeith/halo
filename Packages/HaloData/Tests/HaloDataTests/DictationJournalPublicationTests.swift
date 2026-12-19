@@ -612,7 +612,9 @@
             await store.observePublication { step in
                 guard step == .beforeCommit else { return }
                 started.continuation.yield()
-                guard resume.wait(timeout: .now() + 8) == .success else { throw StoreError.invalidJournal }
+                guard resume.wait(timeout: .now() + waitLimit(.seconds(8)) / .seconds(1)) == .success else {
+                    throw StoreError.invalidJournal
+                }
                 if failing { throw StoreError.diskFull }
             }
             let promotion = Task {
@@ -622,7 +624,7 @@
             var events = started.stream.makeAsyncIterator()
             try #require(await events.next() != nil)
             let discard = Task { try await store.discardDictation(id: session) }
-            let deadline = ContinuousClock.now + .seconds(3)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(3))
             while !(await store.hasQueuedStoreOperation("discardPublished")), ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(1))
             }

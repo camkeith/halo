@@ -38,7 +38,7 @@ import Testing
         #expect(
             Set(entries.map(\.name)) == [
                 "library-vault-review", "library-vault-importing", "library-vault-interrupted",
-                "library-vault-changed", "library-vault-locked",
+                "library-vault-changed", "library-vault-locked", "library-vault-sources",
             ])
         let locked = try #require(entries.first { $0.name == "library-vault-locked" })
         #expect(locked.afterShow != nil && locked.opensChild)

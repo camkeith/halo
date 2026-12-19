@@ -154,7 +154,9 @@ import Testing
         #expect(shipping.first { $0.chord == KeyChord("4", .command) }?.meaning == "Notes")
         #expect(shipping.first { $0.chord == KeyChord("5", .command) }?.meaning == "Meetings")
         #expect(shipping.first { $0.chord == KeyChord("6", .command) }?.meaning == "Dictations")
-        #expect(shipping.first { $0.chord == KeyChord("7", .command) }?.status == .reserved)
+        #expect(shipping.first { $0.chord == KeyChord("7", .command) }?.meaning == "People")
+        #expect(shipping.first { $0.chord == KeyChord("8", .command) }?.meaning == "Graph")
+        #expect(shipping.first { $0.chord == KeyChord("9", .command) }?.meaning == "Inbox")
         // Home's and Meetings' Calendar mode retired; its digit stays reserved so it is not reused
         // (add-calendar-views D2).
         let retired = shipping.first { $0.chord == KeyChord("3", [.option, .command]) }

@@ -200,6 +200,8 @@ public actor LocalStore {
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
     var vaultAssetStages: Set<String> = []
+    /// Settings › Privacy › Suggest people and companies. While off, no text is read for names nobody added.
+    var findsGraphNames = true
     var pool: DatabasePool?
     private(set) var vaultExportSession = UUID()
     private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?
@@ -1979,7 +1981,7 @@ public actor LocalStore {
         let cutoff = instant.addingTimeInterval(-StoreTime.retentionSeconds)
         let trashCutoff = StoreTime.string(from: cutoff)
         let (purgesGraphSources, expiredIdentities) = try await read { db in
-            let expired = try GraphIdentityJournal.trash(db).filter { $0.trashedAt <= cutoff }.map(\.identity)
+            let expired = try GraphIdentityJournal.expired(db, cutoff: cutoff)
             let sourcesDue =
                 try Bool.fetchOne(
                     db,
@@ -2344,6 +2346,7 @@ public actor LocalStore {
         let graphSources = try migrationSQL(name: "v33-graph-sources")
         let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
         let graphInboxSeed = try migrationSQL(name: "v36-graph-inbox-seed")
+        let graphNameReview = try migrationSQL(name: "v37-graph-name-review")
         let semanticIndex = try migrationSQL(name: "v41-semantic-index")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
@@ -2600,6 +2603,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v36-graph-inbox-seed") { db in
                 try db.execute(sql: graphInboxSeed)
+            }
+            migrator.registerMigration("v37-graph-name-review") { db in
+                try db.execute(sql: graphNameReview)
             }
             migrator.registerMigration("v41-semantic-index") { db in
                 try db.execute(sql: semanticIndex)

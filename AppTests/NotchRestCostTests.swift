@@ -71,13 +71,13 @@
             fixture.host.showControls()
             try #require(hull.hull.animation(forKey: "path") != nil)
             #expect(fixture.host.restCost.displayLinkRunning, "the opening hull has a live display link")
-            try await waitUntil(timeout: timingBudget(.seconds(2))) {
+            try await waitUntil(timeout: waitLimit(.seconds(2))) {
                 hull.hull.animation(forKey: "path") == nil
             }
 
             fixture.host.dialKey(.close)
             let rest = NotchLayout.target(.rest, metrics: .thisMac)
-            try await waitUntil(timeout: timingBudget(.seconds(2))) { hull.target == rest }
+            try await waitUntil(timeout: waitLimit(.seconds(2))) { hull.target == rest }
             try #require(hull.hull.animation(forKey: "path") != nil)
             #expect(fixture.host.restCost.displayLinkRunning, "the retracting hull has a live display link")
             try await fixture.waitForRest()
@@ -102,7 +102,7 @@
             try #require(host.capture == .ready)
             try #require(fixture.canvas.isShown)
             let rest = NotchLayout.target(.rest, metrics: .thisMac)
-            try await waitUntil(timeout: timingBudget(.seconds(2))) { panel.hull.target == rest }
+            try await waitUntil(timeout: waitLimit(.seconds(2))) { panel.hull.target == rest }
 
             let layer = try #require(panel.host.layer)
             let fade = try #require(layer.animation(forKey: "readyLanding") as? CAKeyframeAnimation)
@@ -135,7 +135,7 @@
             let notice = NoticeCatalog.h2()
             fixture.host.post(notice)
             try #require(fixture.host.committed == .compactNotice(hovered: false))
-            try await waitUntil(timeout: timingBudget(.seconds(2))) {
+            try await waitUntil(timeout: waitLimit(.seconds(2))) {
                 !fixture.gapSleeps.durations.isEmpty
             }
             #expect(fixture.gapSleeps.durations == [.seconds(5)])
@@ -190,7 +190,7 @@
             }
 
             func waitForRest() async throws {
-                try await waitUntil(timeout: timingBudget(.seconds(2))) {
+                try await waitUntil(timeout: waitLimit(.seconds(2))) {
                     !self.canvas.isShown && self.canvas.sensorActive
                         && self.canvas.sensorWindow.sensor.trackingAreas.count == 1
                 }

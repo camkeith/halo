@@ -127,7 +127,7 @@ import Testing
                 }
             }
         }
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while !gate.isParked, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(gate.isParked)
         try await Task.sleep(for: .milliseconds(200))

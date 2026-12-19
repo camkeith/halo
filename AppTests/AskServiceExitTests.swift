@@ -468,7 +468,7 @@ import Testing
     private func waitFor(
         _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(20))
@@ -491,7 +491,7 @@ import Testing
                     stats: .init(modelID: HardwareModelTiers.qwen4B))
             }
             handler = onEvent
-            let deadline = ContinuousClock.now + .seconds(10)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(10))
             while !exited, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
             return .cancelled()
         }

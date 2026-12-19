@@ -26,7 +26,8 @@
 
         /// What users get in this build: Home, Calendar, Meetings and Dictations (Ask needs a library, which fixtures
         /// have not).
-        static let shipping = LibraryOwnerViews.liveRegistry
+        static let shipping = LibrarySectionRegistry(
+            shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
 
         static let folders = [
             LibraryFolder(id: "folder-work", parentID: nil, name: "Work", noteCount: 4),
@@ -152,17 +153,31 @@
                 keys: MemoryKeyStore())
         }
 
-        @MainActor static func vaultSources(_ phase: VaultImportCoordinator.Phase) -> NSWindow {
-            let registry = LibrarySectionRegistry(shipped: shipping.shipped.union([.sources]))
-            var state = state(registry: registry, destination: .section(.sources))
+        /// `graphSources` adds the Calendar History and Contacts rows, as the app shows them.
+        @MainActor static func vaultSources(
+            _ phase: VaultImportCoordinator.Phase, graphSources: Bool = false
+        ) -> NSWindow {
+            var state = state(registry: shipping, destination: .section(.sources))
             state.ownedSections.insert(.sources)
-            let coordinator = VaultImportCoordinator.snapshot(phase, store: vaultStore())
-            return window(state) { ref in
+            let store = vaultStore()
+            let coordinator = VaultImportCoordinator.snapshot(phase, store: store)
+            var connected: VaultGraphSources?
+            if graphSources {
+                let sources = VaultGraphSources(
+                    store: store,
+                    calendar: CalendarService(store: CalendarStore(backend: CalendarFixtureBackend(events: []))),
+                    contacts: .init(access: { .full }, request: {}, enumerate: { _ in }), gate: NotesWorkGate(),
+                    verifyRecovery: { false }, civilCalendar: { LibraryFixtures.calendar },
+                    notifications: NotificationCenter())
+                sources.showSnapshot()
+                connected = sources
+            }
+            return window(state) { [connected] ref in
                 guard ref == .section(.sources) else { return nil }
                 return AnyView(
                     VaultSourcesView(
                         coordinator: coordinator, pick: {}, appleNotesHelp: {}, verifyRecovery: { false },
-                        forget: { _ in }))
+                        forget: { _ in }, graphSources: connected))
             }
         }
 

@@ -17,3 +17,9 @@ func measure(_ body: () -> Void) -> Duration {
     body()
     return clock.now - start
 }
+
+/// How long a poll waits for something that should happen. CI slack stretches it, but only to a minute: a poll that
+/// never succeeds has to fail its own test, not use up the whole job.
+func waitLimit(_ limit: Duration) -> Duration {
+    min(timingBudget(limit), max(limit, .seconds(60)))
+}

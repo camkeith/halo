@@ -20,11 +20,15 @@ import Testing
     /// Notes ships with its library group (add-notes-editor D18).
     @Test func shippingOrderAndDigits() {
         let shipping = LibrarySectionRegistry.shipping
-        // Calendar sits after Home. Ask, Notes, Meetings and Dictations follow. Trash is in the library group, with
-        // no digit, and the live sidebar shows it only while it holds something.
+        // Calendar sits after Home. Ask, Notes, Meetings, Dictations, People, Graph and Inbox follow. Trash and
+        // Sources are in the library group, with no digit, and the live sidebar shows Trash only while it holds
+        // something.
         #expect(
             shipping.visibleSections
-                == [.home, .calendar, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
+                == [
+                    .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .inbox, .folders, .tags,
+                    .trash, .sources,
+                ])
         #expect(shipping.showsTrashActions)
         #expect(shipping.showsMoveToTrash)
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
@@ -34,13 +38,16 @@ import Testing
         #expect(shipping.primaryShortcutDigit(for: .meetings) == 5)
         #expect(shipping.primaryShortcutDigit(for: .dictations) == 6)
         #expect(shipping.primaryShortcutDigit(for: .trash) == nil)
+        #expect(shipping.primaryShortcutDigit(for: .sources) == nil)
         #expect(shipping.section(forDigit: 1) == .home)
         #expect(shipping.section(forDigit: 2) == .calendar)
         #expect(shipping.section(forDigit: 3) == .ask)
         #expect(shipping.section(forDigit: 4) == .notes)
         #expect(shipping.section(forDigit: 5) == .meetings)
         #expect(shipping.section(forDigit: 6) == .dictations)
-        for digit in 7...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(shipping.section(forDigit: 7) == .people)
+        #expect(shipping.section(forDigit: 8) == .graph)
+        #expect(shipping.section(forDigit: 9) == .inbox)
         #expect(LibrarySection.calendar.title == "Calendar")
         #expect(LibrarySection.calendar.systemImage == "calendar")
         #expect(LibrarySection.calendar.group == .primary)

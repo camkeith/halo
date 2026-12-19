@@ -527,7 +527,7 @@ import Testing
                     && ($0.superview?.menu?.items.contains { $0.title == "More" } ?? false)
             }.sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
         }
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while replyCopyButtons().count != 2, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -830,7 +830,7 @@ import Testing
                     && $0.superview?.menu?.items.contains { $0.title == "More" } == false
             }.sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
         }
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ownerCopyButtons().count != 2, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -909,7 +909,7 @@ import Testing
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while !condition() {
             try #require(ContinuousClock.now < deadline)
             try await Task.sleep(for: .milliseconds(20))
@@ -927,7 +927,7 @@ import Testing
         window.contentView?.layoutSubtreeIfNeeded()
         #expect(try glyph(button) == confirmed)
         #expect(button.accessibilityLabel() == "Copy")
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while try glyph(button) != originalGlyph, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(25))
             window.contentView?.layoutSubtreeIfNeeded()

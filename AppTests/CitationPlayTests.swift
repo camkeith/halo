@@ -193,7 +193,7 @@ import Testing
     }
 
     private func waitFor<T>(_ value: () -> T?, sourceLocation: SourceLocation = #_sourceLocation) async throws -> T {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if let result = value() { return result }
             try await Task.sleep(for: .milliseconds(20))
