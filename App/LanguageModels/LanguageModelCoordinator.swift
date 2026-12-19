@@ -669,7 +669,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         case .unsupportedArchitecture(let type): "Halo's engine doesn't run \(type) models"
         case .loadFailed: "it didn't load"
         case .integrity: "its file check failed"
-        case .unsupportedRole, .malformedSpec, .notEnoughMemory, .cancelled: nil
+        case .unsupportedRole, .malformedSpec, .notEnoughMemory, .cancelled, .toolsUnsupported: nil
         }
     }
 
