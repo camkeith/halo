@@ -26,6 +26,40 @@ Share dated, scope-aware evidence across local consumers while keeping toolbar o
 
 5. **Resume and yield.** Persist a resumable source/revision cursor with idempotent commits for preexisting content and reconcile concurrent edits. Ordinary background embeddings follow P5 on AC or idle with ≥40% battery. Bulk imports follow P6 on AC and idle outside capture. On 8 GB use lexical retrieval during meetings and embed on charger and idle. Release bulk work and caches under pressure before shedding the embedder. Use row 13's shared guard, warm-up-discarded per-chip calibration, per-job EWMA targeting 80 ms (16–512 tokens), halving after >120 ms or a thermal rise. Emit duration signposts only. CPU work yields between ≤10 ms items with width capped at efficiency cores.
 
+Decisions 6 to 11 record what was built for search by meaning in December 2026. Where they differ from decisions 2 to 5, they replace them.
+
+6. **Rank words and meaning together.** Both searches run over the same scope and dates, and reciprocal rank fusion (k = 60) joins them. The word part counts in proportion to how much of the question its words cover, so one shared common word cannot outrank a close meaning, and an exact name still comes first. Recency multiplies the score by at most 1.02 with a 30-day half-weight and is off inside a date window. The planned 0.3 recency weight with plain fusion found 47 of 73 development answers against 71 for this rule, so it was dropped. At most two passages per item replace maximal marginal relevance, which needs the vectors in the app. As of and Include earlier versions stay word search only, because closed text has no vectors. A question waits at most 1.5 s for its vector and then uses words alone.
+
+7. **One vector table inside the encrypted library.** Migration `v41-semantic-index` adds it. One embedding space is current at a time (model, revision, dimensions, prefix scheme); a change of space deletes every vector. Vectors are 512 dimensions, one byte each, and are scanned in SQLCipher with Accelerate. The planned 256-dimension copy in memory with a 768-dimension rescore is not needed at this size and would keep derived text outside the encrypted file. What still needs a vector is computed from the sources instead of stored in a queue, so a crash cannot lose work. Triggers delete vectors with their source. v37 to v40 belong to changes in progress; GRDB applies migrations in the order they are registered, so the gap is safe, and v41 must stay registered after them.
+
+8. **Qwen3-Embedding 0.6B, 4-bit, optional.** `mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ` at `6c3ae70858513f1a78e9cdca3cae330d9075cd2a`, Apache-2.0, 347 MB, pinned by SHA-256. On the development set (73 questions, 520 passages) it found 71 answers in the top 5 with a mean reciprocal rank of 0.791. IBM granite-embedding-97m-multilingual found 65 (0.705) and granite-embedding-small found 63 (0.696), so the smaller models miss the design's bars of 0.90 and 0.75. EmbeddingGemma 2 was not measured: it did not run in the comparison environment, its download is 1.49 GB and it needs a newer mlx-swift-lm. Qwen3 loads through Halo's own loader on the pinned mlx-swift-lm 3.31.4, so nothing waits for the engine upgrade. Passages carry no prefix and questions carry the model's instruction. A passage below a similarity of 0.45 is not returned. The model is in Settings › Models under Search, never in setup, and nothing uses vectors until it is downloaded.
+
+9. **Dictation first.** Embedding runs in `HaloLLM.xpc` under the existing scheduler. Each step waits for the dictation guard and is sized to about 80 ms, and a question goes ahead of passages. The index grows only on AC power, after 10 s without input, and not while a meeting records. An 8 GB Mac also embeds no question during a meeting. The model unloads after 120 s without work and on a memory warning. Removing the model in Settings deletes the vectors, also when the library was closed at the time; a model that only reads as missing keeps them.
+
+10. **Evidence.** `Evals/retrieval/` holds two synthetic sets. The ranking rule and the floor were chosen on the development set. The held-out set was written and committed first and scored once with the final rules. SHA-256 of the frozen files:
+
+   | File | SHA-256 |
+   |---|---|
+   | `library.jsonl` | `adf754fb34ed2d196be598bb4e5c1d3282419be6530180c2ec86a4522ff06258` |
+   | `questions.jsonl` | `027a1a6b497b77aa723fe6bf5e81017139ad5e9b95e5b9ea2076962df9a51bac` |
+   | `heldout/library.jsonl` | `6efe98af435b8531fa8ed87374a6c83636632e51031fe72e9fbef608fe1890a5` |
+   | `heldout/questions.jsonl` | `8e6453325f6c18011452798d858419c0ce7052238ab03e6cbeb236391c46b4ba` |
+
+   Right passage in the top 5 through the app's own retriever, with the shipped model:
+
+   | Set | Word search | Words and meaning | Mean reciprocal rank |
+   |---|---|---|---|
+   | Development, 75 answerable | 21 | 73 | 0.266 to 0.836 |
+   | Held out, 35 answerable | 14 | 31 | 0.408 to 0.771 |
+   | Held out, no shared words, 18 | 0 | 14 | 0 to 0.582 |
+   | Held out, paraphrase, 8 | 7 | 8 | 0.886 to 1.000 |
+   | Held out, exact, 5 | 5 | 5 | 1.000 to 0.900 |
+   | Held out, latest of two, 4 | 2 | 4 | 0.546 to 1.000 |
+
+   Two costs show. Find@5 on the held-out set is 0.886, under the 0.90 that G3 asks of the owner's own questions, so G3 stays open. For the 5 held-out questions the library cannot answer, Ask receives 36 passages instead of 4, so its answer depends more on the language model saying that it does not know. Raising the floor enough to stop that loses real answers: unanswerable questions reach 0.635 and real answers start at 0.410.
+
+11. **Interface.** Library search shows word results at once. For a query that is only words, "Similar in meaning" follows under them with up to 8 items, one passage each, in the same kinds, folder and dates, without the items already listed. Quotes, minus, OR and filters ask for exact matches and get word search only. The Links tab lists up to 5 Related notes from stored vectors, so it needs no model to be loaded, leaves out notes already linked and is absent in As Of. Its floor is 0.55, chosen by reading the closest development notes; there is no measured accuracy for it. Settings › Models shows how much of the library is indexed and why it is paused.
+
 ## Acceptance
 
 - Pair at least 150 questions by ID across known-item, current, history, change, multi-hop, aggregate, disambiguation, time-window, link-structure, edited-away-text and late-added-section strata. Fix tier, prompts, seed, context budget and corpus per comparison. Grade required regex groups, veto stale answers and retain evidence IDs. Reject skipped, missing or duplicate observations. Report paired wins/losses and exact two-sided McNemar diagnostics.
