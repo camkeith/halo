@@ -20,6 +20,8 @@ import Observation
         let thread: AskThread
         let replies: [String: AskReplyDetails]
         let blobs: [String: AskAttachmentCardMetadata]
+        var memories: [String: AskSavedMemory] = [:]
+        var inDictations: Set<String> = []
         /// The search route that loaded this snapshot, even if that version was no longer available.
         var requestedRevealID: String?
     }
@@ -104,7 +106,20 @@ import Observation
         }
     }
     @ObservationIgnored private var sendWaiters: [CheckedContinuation<Void, Never>] = []
-    private(set) var notice: String?
+    private(set) var notice: String? {
+        didSet { refusedDictations = [] }
+    }
+    /// The dictations that spoke a message which was not sent, for Delete on its notice.
+    private var refusedDictations: [String] = []
+    @ObservationIgnored private let remembers: Bool
+    private var memoryChoices: [String: AskMemory.Choice] = [:]
+    /// What each shown message asks for, read once for each text: erasing replaces the text of a version.
+    @ObservationIgnored private var memoryPlans: [String: (textHash: Int, plan: MemoryPlan?)] = [:]
+    /// Erases a refused message or dictation and the app's own copies of it. True once its words are gone.
+    @ObservationIgnored var eraseMessage: ((String) async -> Bool)?
+    @ObservationIgnored var eraseDictation: ((String) async -> Bool)?
+    /// Opens a memory in the Memory section, which 1.10 adds.
+    @ObservationIgnored var openMemory: ((String) -> Void)?
     private(set) var recent: [AskConversationRow] = []
     private(set) var activity: [String: AskRunner.Activity] = [:]
     var notices: AskNotices?
@@ -170,6 +185,7 @@ import Observation
         },
         readAloud: ReadAloud = ReadAloud(),
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
+        remembers: Bool = MemoryOffer.isEnabled,
         resolveModel: @escaping () -> AskRunner.Model? = { nil },
         qualifiedModels: (() -> [ModelSpec])? = nil
     ) {
@@ -189,6 +205,7 @@ import Observation
         self.announceCopy = announceCopy
         self.readAloud = readAloud
         self.presentReplyMenu = presentReplyMenu
+        self.remembers = remembers
         recordingWebOffline = runner.webSearch?.egress.isOffline == true
         webOfflineObservation = runner.webSearch?.egress.observeOffline { [weak self] offline in
             self?.recordingWebOffline = offline
@@ -879,7 +896,8 @@ import Observation
                 var thread = snapshot.thread
                 if let versionID { reveal(versionID, in: &thread) }
                 transcript = Transcript(
-                    thread: thread, replies: snapshot.replies, blobs: snapshot.blobs, requestedRevealID: versionID)
+                    thread: thread, replies: snapshot.replies, blobs: snapshot.blobs, memories: snapshot.memories,
+                    inDictations: snapshot.inDictations, requestedRevealID: versionID)
                 if let webRun, !webRun.live, webRun.chatID == id,
                     thread.version(id: webRun.versionID)?.reply?.state.isFinal == true
                 {
@@ -970,6 +988,7 @@ import Observation
             let original = visibleVersion(edit.versionID),
             edit.attachmentCount > 0 || !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return }
+        if await refusesToSend(AskInput(edit.text, origins: edit.origins)) { return }
         let files = edit.addedFiles.map(\.file)
         let refs = edit.cards.map { original.attachments[$0] } + files.map(\.reference)
         guard
@@ -1073,6 +1092,7 @@ import Observation
         }
         guard let parent = followUpParent(in: chatID) else { return }
         if let webReview, webReview.parentID != parent.id { return }
+        if await refusesToSend(AskInput(draft, origins: draftOrigins)) { return }
         let read = chatRead
         let text = draft
         _ = history.escape()
@@ -1128,6 +1148,7 @@ import Observation
 
     private func queueFollowUp(in chatID: String, after versionID: String) async {
         guard canQueueFollowUp(after: versionID) else { return }
+        if await refusesToSend(AskInput(draft, origins: draftOrigins)) { return }
         let text = draft
         _ = history.escape()
         let files = draftFiles.map(\.file)
@@ -1158,6 +1179,7 @@ import Observation
     ) async {
         guard canSend else { return }
         if let webReview, !canReviewWeb(in: nil) || !matches(webReview, in: nil) || !webRouteIsCurrent() { return }
+        if await refusesToSend(AskInput(draft, origins: draftOrigins)) { return }
         let text = draft
         _ = history.escape()
         let model = modelForNextReply()
@@ -1197,6 +1219,125 @@ import Observation
             notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
         } catch {
             notice = "Ask can’t open your library right now."
+        }
+    }
+}
+
+/// Requests to remember (add-agent-memory D4).
+extension AskSession {
+    /// True when the message asks Halo to remember what is certainly a secret. It is checked before anything is stored,
+    /// and the words stay in the composer.
+    private func refusesToSend(_ input: AskInput) async -> Bool {
+        guard remembers, case .refuse(let refusal, _)? = MemoryPlan.read(input), refusal.isCertainSecret else {
+            return false
+        }
+        let text = AskMemory.notSent(refusal)
+        notice = text
+        let spoken = Array(Set(input.origins.compactMap(\.dictationID)))
+        // Unread, the library may still hold it, so Halo says nothing about Dictations.
+        guard !spoken.isEmpty, let held = try? await store.heldDictations(spoken), !held.isEmpty, notice == text else {
+            return true
+        }
+        notice = text + " It is in Dictations."
+        refusedDictations = held
+        return true
+    }
+
+    var canDeleteRefusedDictations: Bool { eraseDictation != nil && !refusedDictations.isEmpty }
+
+    func deleteRefusedDictations() async {
+        guard let eraseDictation else { return }
+        // The first press asks. It cannot be undone.
+        guard notice == AskMemory.deletesDictation else {
+            let asked = refusedDictations
+            notice = AskMemory.deletesDictation
+            refusedDictations = asked
+            return
+        }
+        var left: [String] = []
+        for id in refusedDictations where await !eraseDictation(id) { left.append(id) }
+        notice = left.isEmpty ? "Deleted from Dictations." : "Not deleted. It is still in Dictations."
+        refusedDictations = left
+    }
+
+    private func memoryPlan(for version: AskVersion) -> MemoryPlan? {
+        guard remembers else { return nil }
+        let hash = version.text.hashValue
+        if let known = memoryPlans[version.id], known.textHash == hash { return known.plan }
+        let plan = AskMemory.plan(for: version)
+        memoryPlans[version.id] = (hash, plan)
+        return plan
+    }
+
+    /// The card under a finished reply.
+    func memoryCard(for version: AskVersion) -> AskMemoryCard? {
+        guard version.reply?.state.isFinal == true, let transcript, let plan = memoryPlan(for: version) else {
+            return nil
+        }
+        return AskMemory.card(
+            for: version, plan: plan, saved: transcript.memories[version.id],
+            isInDictations: transcript.inDictations.contains(version.id), choice: memoryChoices[version.id] ?? .init(),
+            isLast: transcript.thread.selectedPath().last?.id == version.id && preview == nil,
+            canOpen: openMemory != nil)
+    }
+
+    func chooseMemoryKind(_ kind: AskMemoryCard.Kind, for version: AskVersion) {
+        memoryChoices[version.id, default: .init()].kind = kind == .fact ? .fact : .preference
+    }
+
+    func performMemory(_ action: AskMemoryCard.Action, for version: AskVersion) async {
+        guard let plan = memoryPlan(for: version), memoryChoices[version.id]?.isBusy != true else { return }
+        let saved = transcript?.memories[version.id]
+        switch action {
+        case .notNow: memoryChoices[version.id, default: .init()].isDismissed = true
+        case .open: if let saved { openMemory?(saved.memoryID) }
+        case .save:
+            let words: Range<Int>
+            var kind = MemoryKind.fact
+            switch plan {
+            case .save(let range): words = range
+            case .card(let card):
+                words = card.words
+                kind = AskMemory.kind(of: card, memoryChoices[version.id] ?? .init())
+            case .refuse: return
+            }
+            await changeMemory(of: version) { store in
+                let saved = try await store.saveMemory(
+                    AskMemory.words(words, in: version), kind: kind,
+                    from: .asked(versionID: version.id, range: words), confirmed: true, at: .now)
+                if case .alreadySaved = saved { return AskMemory.alreadySaved }
+                return AskMemory.savedLine(kind)
+            }
+        case .undo:
+            guard let undo = saved?.undo else { return }
+            await changeMemory(of: version) { store in
+                guard try await store.undoChangeSet(id: undo, at: .now).state == .undone else {
+                    throw MemoryError.changed
+                }
+                return "Not in Memory."
+            }
+        case .cancel: memoryChoices[version.id]?.isDeleting = false
+        case .delete:
+            guard case .refuse = plan else { return }
+            guard memoryChoices[version.id]?.isDeleting == true else {
+                memoryChoices[version.id] = .init(isDeleting: true)
+                return
+            }
+            memoryChoices[version.id]?.isBusy = true
+            let isErased = await eraseMessage?(version.id) == true
+            memoryChoices[version.id] = isErased ? nil : .init(problem: "Not deleted. Try again.")
+        }
+    }
+
+    private func changeMemory(of version: AskVersion, _ change: (LocalStore) async throws -> String) async {
+        memoryChoices[version.id, default: .init()].isBusy = true
+        defer { memoryChoices[version.id]?.isBusy = false }
+        do {
+            let done = try await change(store)
+            memoryChoices[version.id]?.problem = nil
+            announceCopy(done)
+        } catch {
+            memoryChoices[version.id]?.problem = AskMemory.reason(error)
         }
     }
 }

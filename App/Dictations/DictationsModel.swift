@@ -953,6 +953,14 @@ extension DictationsStore {
         return result
     }
 
+    /// Delete on an Ask message that Halo refused to remember (add-agent-memory D4): the message goes with the dictations
+    /// that spoke it, and every copy of them here.
+    func eraseRefusedMessage(_ versionID: String, in store: LocalStore) async -> DictationDeletion {
+        await performDeletion { commit in
+            _ = try await store.eraseRefusedMessage(versionID: versionID) { commit?(Set($0.dictationIDs)) }
+        }
+    }
+
     /// Settings › Privacy › Delete All Dictations, Move to Trash (add-trash-everywhere D8).
     func trashAll() async -> DictationsTrashOutcome {
         guard let store else { return .failed }

@@ -509,6 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
             openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
         askSession?.notices = notices
+        if let askSession { connectMemory(askSession, store: store) }
         VoiceInventory.shared.prepare()
         if let quickAskRegistration {
             let state = QuickAskChordState(defaults: defaults)
@@ -954,6 +955,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Delete on something that Ask refused to remember drops the app's copies too (add-agent-memory D4).
+    private func connectMemory(_ session: AskSession, store: LocalStore) {
+        session.eraseMessage = { [weak self] id in
+            guard let dictations = self?.dictations else { return false }
+            return await dictations.eraseRefusedMessage(id, in: store) != .failed
+        }
+        session.eraseDictation = { [weak self] id in
+            switch await self?.dictations?.erase(id: id) {
+            case .finished, .cleanupIncomplete: true
+            case .failed, nil: false
+            }
+        }
+    }
+
     /// Starts Ask over the open library: recovers replies a quit cut off, applies Keep chats, and builds Quick Ask
     /// with the status item's Ask Halo… row and the shortcut the owner acknowledged (add-ask D7, D12, D14).
     private func startAsk(_ store: LocalStore) async {
@@ -982,6 +997,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
         session.dictation = dictation?.controller
         session.notices = askSession?.notices
+        connectMemory(session, store: store)
         let settings = askSettings
         quickAsk = QuickAskController(
             session: session,

@@ -159,6 +159,7 @@ actor AskRunner: AskQuitWork {
     nonisolated let webSearch: AskWebSearch?
     private let appendTurn: AppendTurn
     private let beforeSavingReply: @Sendable (ReplyWrite) async throws -> Void
+    private let remembers: Bool
     private let now: @Sendable () -> Date
     private let replyCompleted: @MainActor @Sendable (String, String) -> Void
     /// A reply ended with a saved failure (not a Stop); its chat id only (add-ask D25).
@@ -197,6 +198,7 @@ actor AskRunner: AskQuitWork {
         embedder: (any PassageEmbedder)? = nil, webSearch: AskWebSearch? = nil,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
+        remembers: Bool = MemoryOffer.isEnabled,
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
         replyFailed: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
@@ -207,6 +209,7 @@ actor AskRunner: AskQuitWork {
         admission = AskAdmission(tier: tier)
         self.now = now
         self.beforeSavingReply = beforeSavingReply
+        self.remembers = remembers
         self.replyCompleted = replyCompleted
         self.replyFailed = replyFailed
         self.appendTurn =
@@ -919,8 +922,14 @@ actor AskRunner: AskQuitWork {
                 chatID: chatID, run: run, thread: thread, version: version, replyID: replyID, requestID: UUID())
         }
 
-        do {
+        answering: do {
             try Task.checkCancellation()
+            if remembers, let plan = AskMemory.wholeRequest(version) {
+                cancelWebSearch(in: chatID, versionID: version.id)
+                finalText = try await AskMemory.reply(to: plan, version: version, store: store)
+                state = .done
+                break answering
+            }
             let attachments = try await chunks(for: version, excerpts: run.excerpts)
             let budget = max(0, (run.model?.contextTokens ?? 0) - AskPrompt.replyTokens)
             let calendar = Calendar.current

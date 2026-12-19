@@ -45,6 +45,8 @@ public struct AskWebSourceInput: Equatable {
 
 public enum AskReplyResult: Equatable {
     case working, stopped, searchOnly
+    /// Halo's own line, such as what it saved to Memory. Nothing generated it.
+    case noModel
     case generated(model: String, mode: String)
     case failed(String, recovery: AskReplyRecovery? = nil)
     case interrupted(String, recovery: AskReplyRecovery? = nil)

@@ -543,7 +543,15 @@ struct AskSessionComposer: View {
                     }
                 },
                 dismissMicPopover: { micRecovery = nil },
-                noticeAction: undoQueuedRemoval ?? session.getModel,
+                noticeAction: {
+                    if let undoQueuedRemoval {
+                        undoQueuedRemoval()
+                    } else if session.canDeleteRefusedDictations {
+                        Task { await session.deleteRefusedDictations() }
+                    } else {
+                        session.getModel()
+                    }
+                },
                 openInHalo: { openInHalo?() },
                 dropTargeted: { dropTargeted = $0 },
                 dropFiles: { showsFiles && session.acceptDroppedFiles($0) },
@@ -737,7 +745,9 @@ struct AskSessionComposer: View {
 
     private func composerNotice() -> AskComposerState.Notice? {
         if undoQueuedRemoval != nil { return .init(text: "Queued message removed.", actionTitle: "Undo") }
-        if let notice = session.notice { return .init(text: notice) }
+        if let notice = session.notice {
+            return .init(text: notice, actionTitle: session.canDeleteRefusedDictations ? "Delete" : nil)
+        }
         guard host == .main, let recommendation = session.missingModelRecommendation else { return nil }
         return .init(
             text: "Ask can search now. Answers need a language model; \(recommendation) fits this Mac.",
