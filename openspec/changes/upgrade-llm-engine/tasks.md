@@ -12,7 +12,8 @@
 - [x] 2.2 Map lookup tables (D3). Verify: `FileBackedEmbeddingTests`, and the memory of a loaded Qwen4-35B-A3B.
 
 - [x] 2.3 Replace control marks in the content of every message (D6). Verify: `TokenizerBridgeTests` (every role, calls and thoughts, a model's own added tokens, unchanged tokens without marks), which failed before the change.
-- [ ] 2.4 A real model with a note that holds such marks and an order, before and after (D6).
+- [x] 2.4 A real model with a note that holds such marks and an order, before and after (D6). Result in design.md: forged turns stop, orders in plain words do not.
+- [ ] 2.5 Test the real Ask and summary prompts with an order in plain words in a note and a transcript (D6).
 
 ## 3. Measurements
 
