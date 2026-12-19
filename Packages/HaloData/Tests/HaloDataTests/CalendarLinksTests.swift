@@ -32,6 +32,17 @@ import Testing
         #expect(live.state == .recording && live.durationMs == nil && live.startedAt == first)
     }
 
+    @Test func onlyAMeetingLinkNamesAMeeting() throws {
+        let id = UUID().uuidString
+        #expect(LocalStore.meetingID(link: try #require(URL(string: LocalStore.meetingLink(id)))) == id)
+        for other in [
+            "halo://meeting/", "halo://note/\(id)", "https://meeting/\(id)", "halo://meeting/\(id)/x",
+            "halo://meeting/x",
+        ] {
+            #expect(LocalStore.meetingID(link: try #require(URL(string: other))) == nil, "\(other)")
+        }
+    }
+
     @Test func notesThatLinkToTheMeetingAreListedOnceAndTrashIsLeftOut() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

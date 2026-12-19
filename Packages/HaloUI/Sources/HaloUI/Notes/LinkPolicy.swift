@@ -7,6 +7,8 @@ public struct LinkOpener {
     public var openInBrowser: @MainActor (URL) -> Void
     /// Opens a `mailto:` URL in Mail.
     public var openInMail: @MainActor (URL) -> Void
+    /// Opens one of Halo's own `halo:` links, such as a meeting (add-small-requests D3).
+    public var openInHalo: @MainActor (URL) -> Void
     /// Opens any other URL (a file, an app, another scheme) after the owner agreed.
     public var openOutside: @MainActor (URL) -> Void
     /// Asks the owner; returns true when they chose `confirmTitle`.
@@ -22,7 +24,8 @@ public struct LinkOpener {
         openOutside: @escaping @MainActor (URL) -> Void,
         confirm: @escaping @MainActor (_ message: String, _ confirmTitle: String) async -> Bool,
         loadImage: @escaping @MainActor (URL) async -> Data?,
-        isOffline: @escaping @MainActor () -> Bool = { false }
+        isOffline: @escaping @MainActor () -> Bool = { false },
+        openInHalo: @escaping @MainActor (URL) -> Void = { _ in }
     ) {
         self.openInBrowser = openInBrowser
         self.openInMail = openInMail
@@ -30,6 +33,7 @@ public struct LinkOpener {
         self.confirm = confirm
         self.loadImage = loadImage
         self.isOffline = isOffline
+        self.openInHalo = openInHalo
     }
 
     /// Does nothing and refuses every question: for previews and fixtures.
@@ -41,17 +45,20 @@ public struct LinkOpener {
 }
 
 /// What a click on a link that leaves Halo does (design D12, the owner rule for off-Mac links):
-/// `http` and `https` open the browser, `mailto:` opens Mail, everything else asks first.
+/// `http` and `https` open the browser, `mailto:` opens Mail, Halo's own `halo:` links stay in Halo, everything else
+/// asks first.
 @MainActor public struct LinkPolicy {
     public enum Action: Equatable, Sendable {
         case browser
         case mail
+        case inHalo
         /// Ask with this sentence before opening.
         case ask(String)
     }
 
     public nonisolated static let browserHint = "Opens in your browser"
     public nonisolated static let mailHint = "Opens in Mail"
+    public nonisolated static let inHaloHint = "Opens in Halo"
     public nonisolated static let outsideHint = "Opens outside Halo"
 
     public let opener: LinkOpener
@@ -64,6 +71,7 @@ public struct LinkOpener {
         switch url.scheme?.lowercased() {
         case "http", "https": return .browser
         case "mailto": return .mail
+        case "halo": return .inHalo
         default:
             let target = url.isFileURL ? url.path : url.absoluteString
             return .ask("Open \(target)? It opens outside Halo.")
@@ -75,6 +83,7 @@ public struct LinkOpener {
         switch action(for: url) {
         case .browser: browserHint
         case .mail: mailHint
+        case .inHalo: inHaloHint
         case .ask: outsideHint
         }
     }
@@ -89,6 +98,9 @@ public struct LinkOpener {
             return nil
         case .mail:
             opener.openInMail(url)
+            return nil
+        case .inHalo:
+            opener.openInHalo(url)
             return nil
         case .ask(let message):
             let opener = opener

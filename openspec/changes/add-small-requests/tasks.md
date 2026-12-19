@@ -10,3 +10,9 @@
 - [x] 2.2 Pass the dictation's id from corrections and from the next dictation's field read.
 - [x] 2.3 Rebuild the glossary after a removal (`PersonalizationStoreModelTests`).
 - [x] 2.4 Describe the rule in the Privacy Policy.
+
+## 3. Insert picker (D3)
+
+- [x] 3.1 Offer related, recent and searched notes, meetings and dictations, and insert the chosen one as one Undo (`InsertPickerTests`, `NoteInsertTests`).
+- [x] 3.2 Open `halo://` links inside Halo without a question (`RemotePolicyTests`, `CalendarLinksTests`).
+- [x] 3.3 Review `notes-insert-picker`, `-search` and `-empty` in light and dark.

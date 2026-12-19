@@ -168,6 +168,9 @@ import Testing
         #expect(LinkPolicy.action(for: URL(string: "https://example.com")!) == .browser)
         #expect(LinkPolicy.action(for: URL(string: "http://example.com")!) == .browser)
         #expect(LinkPolicy.action(for: URL(string: "mailto:sam@example.com")!) == .mail)
+        // Halo's own links stay in Halo, with no question (add-small-requests D3).
+        #expect(LinkPolicy.action(for: URL(string: "halo://meeting/m1")!) == .inHalo)
+        #expect(LinkPolicy.hint(for: URL(string: "halo://meeting/m1")!) == "Opens in Halo")
         #expect(
             LinkPolicy.action(for: URL(fileURLWithPath: "/tmp/report.pdf"))
                 == .ask("Open /tmp/report.pdf? It opens outside Halo."))

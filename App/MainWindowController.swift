@@ -400,6 +400,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         activeNote?.savingVersion = true
     }
 
+    /// Edit › Insert…: the plus button's picker, over the note's caret (add-small-requests D3).
+    @objc func insertInNote(_ sender: Any?) {
+        activeNote?.showInsert()
+    }
+
     /// Edit › Insert Template…: a template's text at the caret, one Undo (D16).
     @objc func insertNoteTemplate(_ sender: Any?) {
         guard let note = activeNote else { return }
@@ -558,6 +563,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         case #selector(saveNoteVersion(_:)), #selector(insertNoteTemplate(_:)):
             guard let note = activeNote, note.diff == nil, note.asOf == nil else { return false }
             return menuItem.action != #selector(insertNoteTemplate(_:)) || note.mode == .source
+        case #selector(insertInNote(_:)):
+            return activeNote?.canInsert == true
         case #selector(markAsOwnWriting(_:)):
             return activeNote.flatMap(Self.foreignSelection(in:)) != nil
         case #selector(openNoteAsOf(_:)), #selector(moveNoteToTrash(_:)):

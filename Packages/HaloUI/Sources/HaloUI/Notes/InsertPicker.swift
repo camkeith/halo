@@ -1,0 +1,284 @@
+import HaloCore
+import HaloNotes
+import Observation
+import SwiftUI
+
+/// Something the note's plus button can insert (add-small-requests D3): a note as `[[Title]]`, a meeting as a link
+/// that opens it in Halo, a dictation as its words.
+public struct InsertItem: Identifiable, Equatable, Sendable {
+    public enum Kind: String, Sendable, CaseIterable {
+        case note, meeting, dictation
+
+        public var symbol: String {
+            switch self {
+            case .note: "note.text"
+            case .meeting: "video"
+            case .dictation: "mic"
+            }
+        }
+
+        /// What choosing one does, read by VoiceOver.
+        var hint: String {
+            switch self {
+            case .note, .meeting: "Inserts a link"
+            case .dictation: "Inserts its words"
+            }
+        }
+    }
+
+    public var kind: Kind
+    public var itemID: String
+    public var title: String
+    /// When it was made: "Today 14:02".
+    public var detail: String
+
+    public var id: String { "\(kind.rawValue):\(itemID)" }
+
+    public init(kind: Kind, itemID: String, title: String, detail: String) {
+        self.kind = kind
+        self.itemID = itemID
+        self.title = title
+        self.detail = detail
+    }
+
+    /// The Markdown link a note or meeting inserts. A meeting's title is escaped, so a bracket in it cannot end the
+    /// link; a note's title never holds one (`TitleKey`).
+    public static func link(kind: Kind, title: String, url: String?) -> String {
+        let line = title.split(whereSeparator: \.isNewline).joined(separator: " ")
+        guard kind == .meeting, let url else { return "[[\(line)]]" }
+        var text = ""
+        for character in line {
+            if "\\[]`*_<".contains(character) { text.append("\\") }
+            text.append(character)
+        }
+        return "[\(text)](\(url))"
+    }
+}
+
+/// A titled run of rows: Related to This Note, Recent, or Results.
+public struct InsertSection: Equatable, Sendable {
+    public var title: String
+    public var items: [InsertItem]
+
+    public init(title: String, items: [InsertItem]) {
+        self.title = title
+        self.items = items
+    }
+}
+
+/// The picker's filter.
+public enum InsertFilter: String, CaseIterable, Sendable {
+    case all = "All"
+    case notes = "Notes"
+    case meetings = "Meetings"
+    case dictations = "Dictations"
+
+    public var kinds: Set<InsertItem.Kind> {
+        switch self {
+        case .all: Set(InsertItem.Kind.allCases)
+        case .notes: [.note]
+        case .meetings: [.meeting]
+        case .dictations: [.dictation]
+        }
+    }
+}
+
+/// The picker's state: what was typed, the rows and the row the arrow keys chose. The App reads the library.
+@MainActor @Observable public final class InsertPickerModel {
+    public var query = ""
+    public var filter: InsertFilter = .all
+    public private(set) var sections: [InsertSection] = []
+    public private(set) var selectedID: String?
+    public private(set) var hasLoaded = false
+    @ObservationIgnored private let load: @MainActor (_ query: String, Set<InsertItem.Kind>) async -> [InsertSection]
+
+    public init(load: @escaping @MainActor (_ query: String, Set<InsertItem.Kind>) async -> [InsertSection]) {
+        self.load = load
+    }
+
+    public var rows: [InsertItem] { sections.flatMap(\.items) }
+    public var selected: InsertItem? { rows.first { $0.id == selectedID } }
+
+    /// Reads the rows for the query and filter; a newer read cancels this one.
+    public func reload() async {
+        let found = await load(query.trimmingCharacters(in: .whitespacesAndNewlines), filter.kinds)
+        guard !Task.isCancelled else { return }
+        sections = found.filter { !$0.items.isEmpty }
+        if selected == nil { selectedID = rows.first?.id }
+        hasLoaded = true
+    }
+
+    public func moveSelection(by delta: Int) {
+        let rows = self.rows
+        guard !rows.isEmpty else { return }
+        let index = rows.firstIndex { $0.id == selectedID } ?? (delta > 0 ? -1 : rows.count)
+        selectedID = rows[min(max(index + delta, 0), rows.count - 1)].id
+    }
+
+    var emptyMessage: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Nothing here yet" : "No matches. Try fewer words."
+    }
+}
+
+/// The plus button's popover: a search field, a kind filter, the rows, and Choose Image or PDF. Arrow keys move,
+/// Return inserts and Escape closes.
+public struct InsertPicker: View {
+    public static let title = "Insert"
+    public static let help = "Insert a note, meeting, dictation or file"
+    public static let chooseFile = "Choose Image or PDF\u{2026}"
+    static let prompt = "Search notes, meetings and dictations"
+    private static let width: CGFloat = 380
+    private static let listHeight: CGFloat = 320
+
+    @Bindable private var model: InsertPickerModel
+    @FocusState private var fieldFocused: Bool
+    private let insert: @MainActor (InsertItem) -> Void
+    private let chooseFile: @MainActor () -> Void
+
+    public init(
+        model: InsertPickerModel, insert: @escaping @MainActor (InsertItem) -> Void,
+        chooseFile: @escaping @MainActor () -> Void
+    ) {
+        self.model = model
+        self.insert = insert
+        self.chooseFile = chooseFile
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .accessibilityHidden(true)
+                TextField(
+                    Self.title, text: $model.query,
+                    prompt: Text(Self.prompt).foregroundStyle(HaloTokens.Color.ink3.color)
+                )
+                .textFieldStyle(.plain)
+                .haloTextStyle(HaloTokens.Typography.body)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .focused($fieldFocused)
+                .accessibilityLabel(Self.prompt)
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.return) {
+                    if let item = model.selected { insert(item) }
+                    return .handled
+                }
+            }
+            .padding(HaloTokens.Spacing.md)
+            Picker("Kind", selection: $model.filter) {
+                ForEach(InsertFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, HaloTokens.Spacing.md)
+            .padding(.bottom, HaloTokens.Spacing.sm)
+            HaloTokens.Color.rule.color.frame(height: 1)
+            list.frame(height: Self.listHeight)
+            HaloTokens.Color.rule.color.frame(height: 1)
+            Button(action: chooseFile) { Label(Self.chooseFile, systemImage: "paperclip") }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .padding(HaloTokens.Spacing.md)
+        }
+        .frame(width: Self.width)
+        .background(HaloTokens.Color.surface.color)
+        .onAppear { fieldFocused = true }
+        .task(id: Read(query: model.query, filter: model.filter)) {
+            if model.hasLoaded { try? await Task.sleep(for: .milliseconds(120)) }
+            guard !Task.isCancelled else { return }
+            await model.reload()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Self.title)
+    }
+
+    private struct Read: Equatable {
+        var query: String
+        var filter: InsertFilter
+    }
+
+    @ViewBuilder private var list: some View {
+        if model.rows.isEmpty {
+            Text(model.hasLoaded ? model.emptyMessage : "")
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(model.sections, id: \.title) { section in
+                            Text(section.title)
+                                .haloTextStyle(HaloTokens.Typography.caption)
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                                .padding(.horizontal, HaloTokens.Spacing.md)
+                                .padding(.top, HaloTokens.Spacing.sm)
+                                .padding(.bottom, HaloTokens.Spacing.xs)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(section.items) { item in
+                                InsertRow(item: item, selected: item.id == model.selectedID) { insert(item) }
+                                    .id(item.id)
+                            }
+                        }
+                    }
+                    .padding(.bottom, HaloTokens.Spacing.sm)
+                }
+                .onChange(of: model.selectedID) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+            }
+        }
+    }
+
+    private func move(_ delta: Int) -> KeyPress.Result {
+        model.moveSelection(by: delta)
+        return .handled
+    }
+}
+
+private struct InsertRow: View {
+    let item: InsertItem
+    let selected: Bool
+    let action: @MainActor () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                Image(systemName: item.kind.symbol)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .haloTextStyle(HaloTokens.Typography.body)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(item.detail)
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, HaloTokens.Spacing.sm)
+            .padding(.vertical, 6)
+            .background {
+                if selected || hovering {
+                    RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
+                        .fill(HaloTokens.Color.selection.color.opacity(selected ? 1 : 0.6))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, HaloTokens.Spacing.xs)
+        .onHover { hovering = $0 }
+        .help(item.title)
+        .accessibilityLabel("\(item.title), \(item.kind.rawValue), \(item.detail)")
+        .accessibilityHint(item.kind.hint)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}

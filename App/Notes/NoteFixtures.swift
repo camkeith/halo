@@ -20,6 +20,7 @@
             case propertyTypeMenu, refusedType, refusedSize, embedSelf, pdfSheet, remoteConfirm, remoteLoadAllConfirm
             case remoteOffline
             case schemeConfirm, removeHistoryConfirm
+            case insert, insertSearch, insertEmpty
         }
 
         /// Monday 7 December 2026, 14:20 in Los Angeles, the library fixtures' time zone.
@@ -198,6 +199,11 @@
                 await host.openAsOf(NoteFixtures.local(day: 1, hour: 9, minute: 0))
             case .saveVersion:
                 host.savingVersion = true
+            case .insert, .insertSearch, .insertEmpty:
+                host.showInsert()
+                guard let picker = host.insertPicker else { throw NoteFixtureError.missingControl }
+                if scene != .insert { picker.query = scene == .insertSearch ? "budget" : "zeppelin" }
+                await picker.reload()
             case .removeHistoryConfirm:
                 host.inspectorTab = .history
                 try await wait { host.inspector.history.rows.count > 1 }
@@ -399,6 +405,14 @@
             try await note("Weekly review", NoteFixtureText.weekly, at: at(4, 16, 30))
             try await note("Launch checklist", NoteFixtureText.launch, at: at(6, 9, 40))
             try await note("Reading list", NoteFixtureText.readingList, at: at(5, 20, 40))
+
+            if [.insert, .insertSearch, .insertEmpty].contains(scene) {
+                try await store.insertMeeting(title: "Q1 planning with Northwind", createdAt: at(3, 15, 0))
+                try await store.insertMeeting(title: "Design weekly", createdAt: at(7, 10, 0))
+                try await store.insertDictation(
+                    rawText: "Move two of the Q4 budget seats to design before the review on Friday.",
+                    cleanedText: nil, bundleID: nil, createdAt: at(7, 13, 12))
+            }
 
             // Today: three dictations spoken with no text field, then the note opens.
             if scene == .today {

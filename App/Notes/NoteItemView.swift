@@ -5,8 +5,8 @@ import SwiftUI
 
 /// A note in the main window (add-notes-editor D5, D7, D14, D18), pushed onto the library's stack through the owner
 /// seam: the Archivo title field over the editor or the Reading view, the diff and As of views in their place, the
-/// toolbar (Dictate, Source/Reading, the inspector toggle) and the inspector. The window title stays "Notes", so a
-/// note title never reaches Saved Application State (D5).
+/// toolbar (Insert, Dictate, Source/Reading, the inspector toggle) and the inspector. The window title stays "Notes",
+/// so a note title never reaches Saved Application State (D5).
 struct NoteItemView: View {
     private let graphInspector: ((GraphTimeFilter?) -> AnyView?)?
     @State private var host: NoteEditorHost
@@ -23,6 +23,20 @@ struct NoteItemView: View {
             .navigationSubtitle(host.subtitle)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        if host.insertPicker == nil { host.showInsert() } else { host.insertPicker = nil }
+                    } label: {
+                        Label(InsertPicker.title, systemImage: "plus")
+                    }
+                    .help(InsertPicker.help)
+                    .disabled(!host.canInsert)
+                    .popover(isPresented: insertShown, arrowEdge: .bottom) {
+                        if let picker = host.insertPicker {
+                            InsertPicker(
+                                model: picker, insert: { item in Task { await host.insert(item) } },
+                                chooseFile: { host.chooseAttachment() })
+                        }
+                    }
                     DictateToolbarItem(host: host, state: host.dictateState)
                         .frame(width: DictateItemView.side, height: DictateItemView.side)
                         .help(
@@ -86,6 +100,10 @@ struct NoteItemView: View {
             .onChange(of: titleFocused) { _, focused in
                 if !focused { host.commitTitle() }
             }
+    }
+
+    private var insertShown: Binding<Bool> {
+        Binding(get: { host.insertPicker != nil }, set: { if !$0 { host.insertPicker = nil } })
     }
 
     /// The editor stays in the window under a diff or As of view: taking its scroll view out made the split view

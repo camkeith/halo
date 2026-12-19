@@ -143,6 +143,7 @@ enum MainMenu {
         if notes {
             items += [
                 .separator(),
+                item("Insert\u{2026}", #selector(MainWindowController.insertInNote(_:))),
                 item("Insert Template\u{2026}", #selector(MainWindowController.insertNoteTemplate(_:))),
                 item(MainWindowController.markAsOwnTitle, #selector(MainWindowController.markAsOwnWriting(_:))),
             ]

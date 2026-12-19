@@ -144,6 +144,20 @@ import UniformTypeIdentifiers
             show(refusal, in: view)
             return true
         }
+        return add(input, noteID: id, into: view)
+    }
+
+    /// Choose Image or PDF… in the insert picker: the file as a paste of it would add it (add-small-requests D3).
+    @discardableResult func add(_ url: URL, into view: HaloTextView) -> Bool {
+        guard let id = noteID(view) else { return false }
+        guard let type = Self.contentType(forExtension: url.pathExtension) else {
+            show(.type, in: view)
+            return true
+        }
+        return add(.file(url, contentType: type), noteID: id, into: view)
+    }
+
+    private func add(_ input: Input, noteID id: String, into view: HaloTextView) -> Bool {
         guard let anchor = PasteAnchor(view) else { return false }
         let viewID = ObjectIdentifier(view)
         lastPasteByView[viewID] = anchor

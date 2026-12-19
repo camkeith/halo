@@ -800,6 +800,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.modelEgressSettings.isOffline ?? false
         }
         context.openNote = { [weak self] id in self?.libraryModel.state.open(.item(.note, id)) }
+        context.links.openInHalo = { [weak self] url in
+            guard let id = LocalStore.meetingID(link: url) else { return }
+            self?.libraryModel.showMeeting(id)
+        }
         context.isOpenInWindow = { [weak self] id in
             self?.libraryModel.state.path.contains(.item(.note, id)) ?? false
         }
