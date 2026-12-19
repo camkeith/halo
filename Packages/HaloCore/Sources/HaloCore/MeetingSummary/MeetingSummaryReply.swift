@@ -18,14 +18,33 @@ struct MeetingSummaryReply: Equatable {
             "it", "its", "they", "their", "them", "this", "that", "these", "those", "he", "his", "she", "her", "both",
             "and", "but", "so", "also", "then", "however", "otherwise", "instead",
         ]
-        private static let abbreviations: Set<String> = ["prof", "corp", "sept", "dept", "approx", "vs", "bzw"]
+        /// "Everyone gets the raise in April. Except the interns."
+        private static let limits: Set<String> = [
+            "except", "only", "unless", "until", "if", "but", "however", "instead", "then", "although", "though",
+            "without", "no", "not", "cannot", "never", "none", "nobody", "nothing",
+        ]
+        private static let abbreviations: Set<String> = ["prof", "corp", "sept", "dept", "approx", "vs"]
+
+        /// "It costs more", "Jon cancelled them", "The cafe is closed that day", but not "There are two roles".
+        private static func pointsBack(_ text: String) -> Bool {
+            let text = text.lowercased()
+            return pointers.contains(String(text.prefix { $0.isLetter }))
+                || text.contains(/\b(them|after that|until then)\b/)
+                || text.contains(/\b(that|same) (day|night|week|weekend|month|quarter|year|time)\b/)
+                || text.contains(/. there\b|^there\b(?!['’]| (is|are|was|were|has|have|will|may|might)\b)/)
+        }
+
+        private static func limits(_ text: String) -> Bool {
+            text.lowercased().replacing("’", with: "'").split { !$0.isLetter && $0 != "'" }
+                .contains { limits.contains(String($0)) || $0.hasSuffix("n't") }
+        }
 
         /// The sentences of an opening, each with all of its line numbers: one weak sentence costs only itself. A
-        /// doubtful sentence end ("Dr.", "a.m.", "Jan.", "16. April") is none. Which words point back is known for
-        /// English only, so elsewhere every sentence points back. A line that cites more than three lines for each
-        /// sentence shows nothing for any of them and stays whole.
+        /// doubtful sentence end ("Dr.", "a.m.") is none. Which words point back is known for English only, so other
+        /// languages are not cut. A line that cites more than three lines for each sentence shows nothing for any of
+        /// them and stays whole.
         func sentences(isEnglish: Bool) -> [Line] {
-            guard kind == .overview else { return [self] }
+            guard kind == .overview, isEnglish else { return [self] }
             var texts: [String] = []
             var isOpen = false
             text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { part, _, _, _ in
@@ -36,7 +55,6 @@ struct MeetingSummaryReply: Equatable {
                     last.contains { $0 == "." && !last.contains(where: \.isNumber) }
                     || (last.count <= 3 && last.first?.isUppercase == true)
                     || Self.abbreviations.contains(last.lowercased())
-                    || (!isEnglish && last.allSatisfy(\.isNumber))
             }
             guard texts.count > 1, refs.count <= 3 * texts.count else { return [self] }
             let things = texts.map { text in
@@ -48,20 +66,15 @@ struct MeetingSummaryReply: Equatable {
                 var line = self
                 line.text = texts[index]
                 line.part = MeetingSummaryPart()
-                let text = texts[index].lowercased()
-                // "The cafe is closed that day."
-                if index > 0,
-                    !isEnglish || Self.pointers.contains(String(text.prefix { $0.isLetter }))
-                        || text.contains(/\b(that|same) (day|night|week|weekend|month|quarter|year|time)\b/)
-                {
-                    line.part?.after = texts[index - 1]
-                }
-                // "Three adults are coming. Dana joins as the fourth adult."
-                if index + 1 < min(texts.count, MeetingSummaryCheck.maximumOverviews),
-                    !things[index].isDisjoint(with: things[index + 1])
-                {
-                    line.part?.before = texts[index + 1]
-                }
+                if index > 0, Self.pointsBack(texts[index]) { line.part?.after = texts[index - 1] }
+                guard index + 1 < texts.count else { return line }
+                let next = texts[index + 1]
+                // "Three adults are coming. Dana joins as the fourth adult." Only three sentences are shown, so a
+                // fourth on the same subject costs nothing.
+                let goesOn =
+                    index + 1 < MeetingSummaryCheck.maximumOverviews
+                    && !things[index].isDisjoint(with: things[index + 1])
+                if goesOn || Self.pointsBack(next) || Self.limits(next) { line.part?.before = next }
                 return line
             }
         }

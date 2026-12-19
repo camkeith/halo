@@ -101,6 +101,7 @@ No model ran for this (design D33). Recorded replies went through the old and th
 | Qwen3.5-9B | 71 | 25 | 25 | 0 | |
 
 - The agent that wrote the feature read each new sentence beside its transcript lines. No model has reviewed them alone, because the recorded reviews judged whole lines. Two of those whole lines were refused (`theater` and `vendor` with Qwen4), so the real app may show fewer.
+- 9 of the 90 openings show only some of their sentences (Qwen4 4-bit 5, 3-bit 2, 4B 2, with the two extra runs of each Qwen4 build). None of the missing sentences limits a shown one.
 - `bakery` and `trip` still have no opening. In `trip`, "three adults" and "closed that day" are kept out on purpose.
 - 32 of the 136 Qwen3.5 recordings come from older prompts and their reviews do not fit; they count as approved. None of their openings changed.
 - Besides the openings one line changed: a topic of `theater` that repeats the new opening is gone.
