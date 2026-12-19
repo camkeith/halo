@@ -411,6 +411,40 @@ import Testing
         }
     }
 
+    /// The dictation is the request too, so an answer that cites it goes, in whatever words and also when the owner keeps
+    /// the dictation (review M3).
+    @Test(arguments: [true, false]) func anAnswerThatCitesTheSpokenRequestGoes(erases: Bool) async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let dictation = try await store.insertDictation(
+                rawText: "Remember that \(words)", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let other = try await store.insertDictation(
+                rawText: "The crane is broken", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let id = try await store.tell(words, dictation: dictation)
+            var replies: [String] = []
+            for (text, item) in [("\(token) is led by Jon.", dictation), ("It is broken.", other)] {
+                let version = AskVersion(
+                    turnID: UUID().uuidString, ordinal: 1, text: "Who?", sentAt: askEpoch, lookIn: askScope())
+                try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+                let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+                try await store.finishReply(
+                    id: reply, state: .done, text: text, modelID: nil, durationMs: 1,
+                    sources: [AskSourceRecord(number: 1, kind: "dictation", itemID: item, excerpt: text, title: text)],
+                    at: askEpoch)
+                replies.append(reply)
+                replies.append(try await store.answer("So they do.", after: version).replyID)
+            }
+            #expect(try await store.memoryForgetQuestion(id: id).answers == 2)
+            try await store.forget(id, eraseDictation: erases)
+            var left: [String?] = []
+            for reply in replies { left.append(try await store.replyText(reply)) }
+            #expect(left == ["", "", "It is broken.", "So they do."], "and what followed it")
+            #expect(try await store.search(.chat, query: token).isEmpty)
+            if erases { #expect(try await remains(of: token, store, fixture) == []) }
+        }
+    }
+
     @Test func aRunningAnswerCannotBeFinished() async throws {
         try await withAskStore { store, _ in
             let id = try await store.tell("Jon leads Harbor")

@@ -56,7 +56,8 @@ enum MemoryEraser {
                 SELECT source_id FROM agent_input_span
                 WHERE source_kind = 'dictation' AND version_id IN (SELECT value FROM json_each(?))
                 """, arguments: [ids, requests])
-        var replies = try repeating(db, plan.words).union(quoting(db, plan.requests).map(\.reply))
+        let citing = try quoting(db, plan).map(\.reply)
+        var replies = try repeating(db, plan.words).union(citing)
         if rows.contains(where: { $0["kind"] == MemoryKind.fact.rawValue }) {
             replies.formUnion(
                 try String.fetchAll(
@@ -66,12 +67,13 @@ enum MemoryEraser {
                           SELECT ask_reply.version_id FROM ask_reply_memory JOIN ask_reply ON ask_reply.id = reply_id
                           WHERE ask_reply_memory.version_id IN (SELECT value FROM json_each(?))
                           UNION SELECT value FROM json_each(?)
+                          UNION SELECT version_id FROM ask_reply WHERE id IN (SELECT value FROM json_each(?))
                           UNION
                           SELECT ask_version.id FROM after JOIN ask_turn ON ask_turn.parent_version_id = after.id
                           JOIN ask_version ON ask_version.turn_id = ask_turn.id
                         )
                         SELECT id FROM ask_reply WHERE version_id IN (SELECT id FROM after)
-                        """, arguments: [ids, requests]))
+                        """, arguments: [ids, requests, try list(citing)]))
         }
         plan.replies = Array(replies)
         let cleared = try list(plan.replies)
@@ -110,7 +112,7 @@ enum MemoryEraser {
                 UPDATE ask_source SET excerpt = NULL, title = NULL, excerpt_removed = 1
                 WHERE kind = 'memory' AND item_id IN (SELECT value FROM json_each(?))
                 """, arguments: [versions])
-        for card in try quoting(db, plan.requests) {
+        for card in try quoting(db, plan) {
             try db.execute(
                 sql: """
                     UPDATE ask_source SET excerpt = NULL, title = NULL, span_start = NULL, span_end = NULL,
@@ -161,28 +163,36 @@ enum MemoryEraser {
         return found
     }
 
-    /// The source cards that quote a request message, in any chat.
-    private static func quoting(_ db: Database, _ requests: [String]) throws -> [(reply: String, number: Int)] {
-        let ids = try list(requests)
+    /// The source cards that quote a request message, in any chat, and those of a dictation that spoke one.
+    private static func quoting(_ db: Database, _ plan: Plan) throws -> [(reply: String, number: Int)] {
+        let spoken = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT reply_id, number FROM ask_source
+                WHERE kind = 'dictation' AND item_id IN (SELECT value FROM json_each(?))
+                """, arguments: [try list(plan.dictations)]
+        ).map { (reply: $0["reply_id"] as String, number: $0["number"] as Int) }
+        let ids = try list(plan.requests)
         let messages = try String.fetchAll(
             db, sql: "SELECT text FROM ask_version WHERE id IN (SELECT value FROM json_each(?))", arguments: [ids]
         ).map(MemoryStore.key)
-        guard !messages.isEmpty else { return [] }
-        return try Row.fetchAll(
-            db,
-            sql: """
-                SELECT reply_id, number, excerpt FROM ask_source
-                WHERE kind = 'chat' AND excerpt IS NOT NULL AND item_id IN (
-                  SELECT conversation_id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
-                  WHERE ask_version.id IN (SELECT value FROM json_each(?)))
-                """, arguments: [ids]
-        ).filter { row in
-            // A cut excerpt has an ellipsis at either end.
-            let parts = (row["excerpt"] as String).split(separator: "…").map { MemoryStore.key(String($0)) }
-            return parts.contains { part in
-                !part.isEmpty && messages.contains { $0.contains(part) || part.contains($0) }
-            }
-        }.map { ($0["reply_id"], $0["number"]) }
+        guard !messages.isEmpty else { return spoken }
+        return try spoken
+            + Row.fetchAll(
+                db,
+                sql: """
+                    SELECT reply_id, number, excerpt FROM ask_source
+                    WHERE kind = 'chat' AND excerpt IS NOT NULL AND item_id IN (
+                      SELECT conversation_id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                      WHERE ask_version.id IN (SELECT value FROM json_each(?)))
+                    """, arguments: [ids]
+            ).filter { row in
+                // A cut excerpt has an ellipsis at either end.
+                let parts = (row["excerpt"] as String).split(separator: "…").map { MemoryStore.key(String($0)) }
+                return parts.contains { part in
+                    !part.isEmpty && messages.contains { $0.contains(part) || part.contains($0) }
+                }
+            }.map { ($0["reply_id"], $0["number"]) }
     }
 
     /// A chat title that says the words, or was made from a request, becomes the chat's date. Old titles that Rename or
