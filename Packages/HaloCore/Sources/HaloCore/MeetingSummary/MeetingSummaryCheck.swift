@@ -44,7 +44,7 @@ struct MeetingSummaryCheck {
         reversals =
             isEnglish
             ? (turns + later).enumerated().compactMap { index, turn in
-                let text = turn.text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
+                let text = Self.withoutReminders(turn.text)
                 guard
                     text.contains(
                         /\b(not|never|instead|already|no longer|only if|cancel(l?ed)?|skip|drop|scrap|hold off)\b|n't\b/
@@ -191,7 +191,7 @@ struct MeetingSummaryCheck {
             index < turns.count ? turns[index] : later[index - turns.count]
         }
         let soon = ((last + 1)..<min(last + 4, turns.count + later.count)).filter { index in
-            turn(index).text.lowercased()
+            Self.withoutReminders(turn(index).text)
                 .contains(/\b(skip|cancel|drop|forget|scrap|finished|completed|did|done) (it|that|this)\b/)
         }
         // One stray word of several ("sponsor" for "the sponsor packet") is another subject.
@@ -201,6 +201,11 @@ struct MeetingSummaryCheck {
             return thing.isSubset(of: said) || (shared > 1 && 2 * shared >= words.count)
         }
         return Set(soon + named.map(\.index)).sorted().prefix(2).map(turn)
+    }
+
+    /// "Let's not forget that" asks for the work.
+    private static func withoutReminders(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().replacing(/(\bnot|n't) forget\b/, with: "")
     }
 
     /// True when a cited English sentence plainly promises or asks for the work, with no condition in it, and nothing

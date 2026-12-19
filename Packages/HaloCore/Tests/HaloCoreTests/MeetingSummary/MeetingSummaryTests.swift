@@ -206,7 +206,8 @@ import Testing
         ("Sam will send the draft instead.", true), ("We decided not to send the draft.", true),
         ("I will send the draft only if legal signs off.", true), ("I already sent the draft.", true),
         ("Let's skip it.", true), ("I completed it.", true), ("The draft has nine pages.", false),
-        ("I opened the window.", false), ("That projector is not working.", false),
+        ("I opened the window.", false), ("Good point. Let's not forget that.", false),
+        ("Don't forget it, the draft is due soon.", false), ("That projector is not working.", false),
     ]) func aLaterLineCanCastDoubtOnAPromise(later: String, doubts: Bool) async throws {
         let lines: [(MeetingTrack, String)] = [(.me, "I will send the draft."), (.others, later)]
         let sent = "{\"kind\":\"action\",\"text\":\"Send the draft\",\"owner\":\"Me\",\"refs\":[1]}"
