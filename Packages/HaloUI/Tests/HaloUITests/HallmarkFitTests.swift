@@ -31,7 +31,7 @@ import Testing
         let condensed = HallmarkView.width(text: text, style: .condensed)
         let compact = HallmarkView.width(text: text, style: .compact)
         #expect(condensed < standard)
-        #expect(abs(condensed - compact - (HallmarkView.markSide + HallmarkView.markGap)) < 0.001)
+        #expect(abs(condensed - compact - (HallmarkView.markInk.width + HallmarkView.markGap)) < 0.001)
         #expect(HallmarkView.condensedType.wdth == 75)
         #expect(HallmarkView.condensedType.size == 11)
     }

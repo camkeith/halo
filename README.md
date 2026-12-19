@@ -32,7 +32,7 @@ Press Option-Command-R to record a call or a conversation. Halo records your mic
 
 ## Notes you can ask questions about
 
-Write Markdown notes with links, tags and version history, or bring in an Obsidian vault. Then ask: Halo answers from your notes, meetings and dictations, and numbers every source so you can open it and check. Add the people and companies you work with, and the Graph shows what connects them, and what did at an earlier date.
+Write Markdown notes with links, tags and version history, or bring in an Obsidian vault. Then ask: Halo answers from your notes, meetings and dictations, and numbers every source so you can open it and check. With an optional 347 MB download, search also finds what you meant when the words differ. Add the people and companies you work with, and the Graph shows what connects them, and what did at an earlier date.
 
 <!-- Task 8.3: screenshots, shots 4 and 5. -->
 

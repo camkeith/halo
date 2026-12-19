@@ -312,7 +312,11 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         let focused = Self.isFocused(table)
         if let focus, focus.isFocused != focused { focus.isFocused = focused }
         table.enumerateAvailableRowViews { rowView, row in
-            Self.paint(rowView, selected: table.isRowSelected(row), focused: focused, hovered: row == hoveredRow)
+            Self.paint(
+                rowView, selected: table.isRowSelected(row), focused: focused, hovered: row == hoveredRow,
+                corners: Self.corners(
+                    joinsAbove: row > 0 && table.isRowSelected(row - 1),
+                    joinsBelow: row + 1 < table.numberOfRows && table.isRowSelected(row + 1)))
         }
     }
 
@@ -343,8 +347,25 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         }
     }
 
-    /// Shows, sizes and colors the row's fill, or hides it. The fill sits below the row's cells.
-    static func paint(_ rowView: NSTableRowView, selected: Bool, focused: Bool, hovered: Bool = false) {
+    static let allCorners: CACornerMask = [
+        .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
+    ]
+
+    /// A run of selected rows reads as one block: only its outer corners are round. The rows are flipped, so a fill's
+    /// smallest y is its top.
+    static func corners(joinsAbove: Bool, joinsBelow: Bool) -> CACornerMask {
+        var corners = allCorners
+        if joinsAbove { corners.subtract([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }
+        if joinsBelow { corners.subtract([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
+        return corners
+    }
+
+    /// Shows, sizes and colors the row's fill, or hides it. The fill sits below the row's cells. `corners` are the
+    /// round ones of a selected row; a hovered row stands alone.
+    static func paint(
+        _ rowView: NSTableRowView, selected: Bool, focused: Bool, hovered: Bool = false,
+        corners: CACornerMask = allCorners
+    ) {
         rowView.wantsLayer = true
         guard let host = rowView.layer else { return }
         let existing = host.sublayers?.first { $0.name == layerName }
@@ -363,6 +384,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         if selected || hovered {
             fill.frame = rowView.bounds.insetBy(dx: horizontalInset, dy: 0)
             fill.cornerRadius = HaloTokens.Radius.md
+            fill.maskedCorners = selected ? corners : allCorners
             let token = selected && focused ? HaloTokens.Color.graphite : HaloTokens.Color.selection
             fill.opacity = selected ? 1 : 0.6
             var color: CGColor?

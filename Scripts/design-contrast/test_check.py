@@ -383,10 +383,10 @@ def coverage_fixture(color_overrides=None):
         "text_on_control_pressed_4.5": ("ink ink-2 error", "control-pressed"),
         "text_on_strata_band_b_4.5": ("ink ink-2 ink-3", "strata-band-b"),
         "text_on_graphite_4.5": ("on-graphite", "graphite graphite-hover graphite-pressed"),
-        "text_on_bar_tint_4.5": ("ink ink-2", "bar-tint"),
+        "text_on_bar_tint_4.5": ("ink ink-2", "bar-tint bar-tint-hover"),
         "nontext_3": ("border mark-light mark-shadow graphite", "ground surface sunken"),
         "strata_nontext_3": ("border ink-3", "strata-band-b"),
-        "idle_glyph_nontext_3": ("ink-3", "sunken"),
+        "idle_glyph_nontext_3": ("ink-3", "surface"),
         "error_badge_glyph_3": ("on-error", "error"),
         "graphite_pressed_3": ("graphite-pressed", "ground surface"),
         "text_on_island_hull_4.5": ("ink ink-2 ink-3 gold-ink warning error info", "island-hull"),
@@ -405,7 +405,7 @@ def coverage_fixture(color_overrides=None):
     for fill, group in (
         ("gold-wash", "text_on_gold_wash_4.5"), ("sidebar-selection", "text_on_sidebar_selection_4.5"),
         ("control-pressed", "text_on_control_pressed_4.5"), ("strata-band-b", "text_on_strata_band_b_4.5"),
-        ("bar-tint", "text_on_bar_tint_4.5"),
+        ("bar-tint", "text_on_bar_tint_4.5"), ("bar-tint-hover", "text_on_bar_tint_4.5"),
     ):
         tokens["color"][fill]["allowedText"] = groups[group]["fg"].copy()
     components = {
@@ -587,7 +587,7 @@ class CoverageTests(FixtureTests):
         del tokens["contrastTests"]["idle_glyph_nontext_3"]
         self.assert_findings(self.run_fixture(design=design, tokens=tokens),
                              ("missing-coverage:", "components.floating-bar-mark-idle.textColor",
-                              "ink-3 on sunken", "nontext", "3:1"))
+                              "ink-3 on surface", "nontext", "3:1"))
 
     def test_graphite_fill_rejects_another_component_foreground(self):
         design, tokens = coverage_fixture()

@@ -108,6 +108,15 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
         }
     }
 
+    public func embed(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        guard let request = try? EmbeddingRequest(jsonData: request) else {
+            return Self.send(LLMReply<EmbeddingReply>.failure(.malformedSpec), to: reply)
+        }
+        runModelWork(priority: request.purpose == .query ? .userInitiated : .utility, reply: reply) {
+            try await $0.embed(request)
+        }
+    }
+
     public func cancel(requestID: String) {
         guard let id = UUID(uuidString: requestID) else { return }
         let manager = manager

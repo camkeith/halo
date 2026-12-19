@@ -80,12 +80,18 @@ import Testing
         #expect(try await store.meeting(id: id) == nil)
         #expect(try await pending(store).contains(path))
         await store.close()
+        // The receipt waits for the next open. It never keeps the library closed.
         let reopened = fixture.store()
-        await #expect(throws: StoreError.fileSystem) { try await reopened.open() }
-        try FileManager.default.removeItem(at: file)
         try await reopened.open()
-        #expect(try await pending(reopened).isEmpty)
+        #expect(try await pending(reopened).contains(path))
         #expect(try await reopened.meeting(id: id) == nil)
+        await reopened.close()
+        try? FileManager.default.removeItem(at: file)
+        let last = fixture.store()
+        try await last.open()
+        #expect(try await pending(last).isEmpty)
+        #expect(try await last.meeting(id: id) == nil)
+        await last.close()
     }
 
     @Test func purgePreservesFilesOutsideTheLibrary() async throws {
@@ -111,6 +117,12 @@ import Testing
         #expect(try Data(contentsOf: sentinel) == original)
         #expect(try await pending(store).contains("Audio/\(name)"))
         await store.close()
+        // Opening with the link in place sweeps nothing behind it and keeps the receipt.
+        let linked = fixture.store()
+        try await linked.open()
+        #expect(try Data(contentsOf: sentinel) == original)
+        #expect(try await pending(linked).contains("Audio/\(name)"))
+        await linked.close()
         try manager.removeItem(at: audio)
         try manager.moveItem(at: parked, to: audio)
 

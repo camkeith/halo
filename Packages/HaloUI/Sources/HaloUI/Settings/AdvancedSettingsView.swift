@@ -48,7 +48,7 @@ public struct AdvancedSettingsView: View {
             Section {
                 Toggle(isOn: binding(state.showFineness, actions.setShowFineness)) {
                     Text(Self.finenessTitle)
-                    Text(Self.finenessLine)
+                    Text(Self.finenessLine).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
             } header: {
                 Text(Self.dictationsTitle)

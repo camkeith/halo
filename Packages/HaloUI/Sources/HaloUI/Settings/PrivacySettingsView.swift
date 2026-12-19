@@ -127,7 +127,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let offlineDetail =
         "Stops model downloads and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
-        "Model downloads. Halo downloads speech, cleanup, word boosting and meeting models from huggingface.co when "
+        "Model downloads. Halo downloads speech, cleanup, word boosting, search and meeting models from huggingface.co when "
         + "you choose Download or Re-download."
     public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
@@ -485,7 +485,7 @@ public struct PrivacySettingsView: View {
                 SettingsLine(text: S.leavesDetail)
                 Toggle(isOn: binding(state.textServicesAllowed, actions.setTextServices)) {
                     Text(S.textServicesTitle)
-                    Text(S.textServicesLine)
+                    Text(S.textServicesLine).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
                 if askWebAvailable {
                     SettingsLine(text: "Ask web search sends the public query you approve to your chosen provider.")

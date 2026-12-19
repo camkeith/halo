@@ -321,8 +321,9 @@ private struct LibraryDetailRoot: View {
             }
             .toolbar {
                 // The section title leads the toolbar; the view-mode picker follows it with the trailing items, as
-                // in Finder, Mail and Notes (owner 2026-12-13).
-                if !state.isSearching && state.availableModes.count > 1 && hasCollection {
+                // in Finder, Mail and Notes (owner 2026-12-13). It stays while searching, where it still chooses days or
+                // kinds, so the search field never changes width under the pointer.
+                if state.availableModes.count > 1 && hasCollection {
                     ToolbarItem(placement: .primaryAction) {
                         ViewModePicker(state: $state)
                     }
@@ -482,12 +483,12 @@ private struct ViewModePicker: View {
     }
 }
 
-/// The empty, focused search field's one hint row: operators that can match a visible kind (D9).
+/// The empty, focused search field's hints: operators that can match a visible kind (D9). They wrap, never cut.
 private struct SearchHintRow: View {
     let hints: [String]
 
     var body: some View {
-        HStack(spacing: HaloTokens.Spacing.md) {
+        FlowRow(spacing: HaloTokens.Spacing.md) {
             Text("Try")
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
@@ -496,7 +497,6 @@ private struct SearchHintRow: View {
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
             }
-            Spacer(minLength: 0)
         }
         .lineLimit(1)
         .padding(.horizontal, HaloTokens.Layout.contentInset)

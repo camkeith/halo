@@ -21,6 +21,7 @@ public enum Face: Sendable, CaseIterable {
 public enum HaloTokens {
     public enum Color {
         public static let barTint = ColorToken(light: 0xe2e7e4, dark: 0x202522, lightHC: nil, darkHC: nil)
+        public static let barTintHover = ColorToken(light: 0xeaeeec, dark: 0x282d2a, lightHC: nil, darkHC: nil)
         public static let border = ColorToken(light: 0x777d7a, dark: 0x6d7370, lightHC: 0x5b625f, darkHC: 0x8c928f)
         public static let controlPressed = ColorToken(light: 0xd6dbd8, dark: 0x262b28, lightHC: nil, darkHC: nil)
         public static let diffAdded = ColorToken(light: 0xe3e8e5, dark: 0x232825, lightHC: 0xd8dddb, darkHC: 0x2b302d)
@@ -81,7 +82,8 @@ public enum HaloTokens {
         public static let contentListIdeal: CGFloat = 320
         public static let contentListMax: CGFloat = 420
         public static let contentListMin: CGFloat = 280
-        public static let diagnosticsWindowHeight: CGFloat = 560
+        public static let diagnosticsWindowHeight: CGFloat = 720
+        public static let diagnosticsWindowMinHeight: CGFloat = 560
         public static let diagnosticsWindowWidth: CGFloat = 640
         public static let inspectorIdeal: CGFloat = 320
         public static let inspectorMax: CGFloat = 420

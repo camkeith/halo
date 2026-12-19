@@ -149,7 +149,8 @@ extension LibraryViewState {
                     title: "Nothing with these tags", sentence: "Nothing is tagged \(tags).", action: .clearTags))
         }
         // Only Home's kinds choice hides everything.
-        let names = kinds.intersection(registry.kinds(in: section)).sorted().map(\.plural).joined(separator: " or ")
+        let names = kinds.intersection(registry.kinds(in: section)).sorted().map(\.plural)
+            .formatted(.list(type: .or).locale(calendar.locale ?? .current))
         return .filteredEmpty(
             FilteredEmpty(
                 title: "Nothing of this kind", sentence: "There are no \(names) yet.", action: .showAllKinds))

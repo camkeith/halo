@@ -205,6 +205,20 @@ import Testing
         #expect(!LibraryLoadState.ready.showsSkeleton(elapsed: 1))
     }
 
+    @Test func similarItemsLeaveOutWhatTheWordsFound() {
+        let now = LibraryTestSupport.now
+        func hit(_ id: String, _ kind: ItemKind) -> SearchHitValue {
+            SearchHitValue(id: id, kind: kind, title: id, createdAt: now, excerpt: nil)
+        }
+        var results = SearchResultsState(
+            query: "roof", groups: [SearchGroupValue(kind: .dictation, hits: [hit("a", .dictation)], total: 1)],
+            problems: [], section: .home, registry: LibraryTestSupport.fixtureRegistry, kinds: [.dictation, .note],
+            range: nil, calendar: enUS, now: now)
+        results.addSimilar([hit("b", .note), hit("a", .dictation), hit("c", .dictation)], calendar: enUS)
+        #expect(results.similar.map(\.id) == ["note:b", "dictation:c"])
+        #expect(results.total == 1)
+    }
+
     @Test func rangeScopedNoResultOffersSearchAllTimeOnly() {
         let now = LibraryTestSupport.now
         let week = LensRangeOption.thisWeek.interval(now: now, calendar: enUS)
@@ -267,6 +281,10 @@ import Testing
         #expect(
             home.noResult
                 == SearchNoResult(sentence: "No matches for 'pricing tiers' in notes or dictations.", action: nil))
+        let three = SearchResultsState(
+            query: "x", groups: [], problems: [], section: .home, registry: LibraryTestSupport.fixtureRegistry,
+            kinds: [.note, .meeting, .dictation], range: nil, calendar: enUS, now: now)
+        #expect(three.noResult?.sentence == "No matches for 'x' in notes, meetings, or dictations.")
     }
 
     @Test func resultGroupsExcerptsAndCaps() {
@@ -297,6 +315,17 @@ import Testing
         let matched = attributed.runs.filter { $0.accessibilityTextCustom == ["match"] }
         #expect(matched.map { String(attributed[$0.range].characters) } == ["pricing"])
         #expect(results.groups[0].rows[1].excerpt == nil)
+        // A long lead is cut at a word, so the match stays in the two lines a row draws; line breaks become spaces.
+        let long = Excerpt.runs(
+            "\u{2026}one two three four five six seven eight\n\nnine ten \u{E000}pricing\u{E001} deck")
+        #expect(
+            Excerpt.drawn(long, line: 24) == [
+                ExcerptRun(text: "\u{2026}five six seven eight  nine ten ", isMatch: false),
+                ExcerptRun(text: "pricing", isMatch: true), ExcerptRun(text: " deck", isMatch: false),
+            ])
+        // With room for all of it, nothing is cut.
+        #expect(Excerpt.drawn(long, line: 80).first?.text.hasPrefix("\u{2026}one two") == true)
+        #expect(Excerpt.drawn(row.excerpt!, line: 34) == row.excerpt)
         #expect(row.accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let days = results.days(calendar: enUS, now: now)
         #expect(days.map(\.header) == ["Today"])

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import GRDB
+import HaloCore
 
 /// The journal has a subset of the library columns. Bind the stored values without converting
 /// timestamps, replacement ordinals or wrapped keys through the presentation model.
@@ -142,9 +143,21 @@ extension LocalStore {
             }
         }
         for (id, original) in candidates {
-            try await publishDictationNow(id: id, journal: journal, original: original, includeStale: includeStale)
+            try await deferringMissingAudio(id: id) {
+                try await publishDictationNow(id: id, journal: journal, original: original, includeStale: includeStale)
+            }
         }
         try await finishRemainingPublications(ids: ids, recordingID: recordingID)
+    }
+
+    /// Whether the dictation is still in the journal, so the library has no row for it yet.
+    func isJournaled(_ id: String) async throws -> Bool {
+        guard let journal = dictationJournalDatabase else { return false }
+        return try await journalExclusive("inventory") {
+            try await journal.read { db in
+                try String.fetchOne(db, sql: "SELECT id FROM dictation WHERE id = ?", arguments: [id])
+            } != nil
+        }
     }
 
     private func publishDictationNow(
@@ -163,24 +176,41 @@ extension LocalStore {
         }
     }
 
+    /// The words are already in the library when only the audio is missing or damaged. Its receipt stays for the
+    /// next try, so one file never stops the library from opening or the other dictations from moving.
+    private func deferringMissingAudio(
+        id: String, requiresAudio: Bool = false, _ body: () async throws -> Void
+    ) async throws {
+        do {
+            try await body()
+        } catch StoreError.invalidAudio where !requiresAudio {
+            publishingDictations.remove(id)
+            HaloLog.store.notice("history publication deferred reason=invalidAudio")
+        }
+    }
+
     /// Called under the primary gate before accepting journal work or repairing paths.
     /// Stale recording rows move intact and are then handled by the ordinary recovery pass.
-    func replayDictationJournal(_ journal: DictationJournalDatabase) async throws {
+    /// `requiresAudio` refuses an incomplete copy while a library is being restored, so the owner can complete it.
+    func replayDictationJournal(_ journal: DictationJournalDatabase, requiresAudio: Bool) async throws {
         // Backups can omit the entire protected audio directory. Preserve that evidence until
         // all receipts drain so a retry after termination can make the same decision.
         let pendingAudioOmitted = try !audioDirectoryExists(pendingAudioURL)
         let ids = try await journal.read { try String.fetchAll($0, sql: "SELECT id FROM dictation ORDER BY rowid") }
         for id in ids {
             let snapshot = try await journal.read { try JournalSnapshot($0, id: id, reopening: true) }
-            try await transfer(snapshot, id: id, journal: journal, pendingAudioOmitted: pendingAudioOmitted)
+            try await deferringMissingAudio(id: id, requiresAudio: requiresAudio) {
+                try await transfer(snapshot, id: id, journal: journal, pendingAudioOmitted: pendingAudioOmitted)
+            }
         }
         // A process may have died between durable journal retirement and receipt removal.
-        try await finishRemainingPublications(pendingAudioOmitted: pendingAudioOmitted)
+        try await finishRemainingPublications(pendingAudioOmitted: pendingAudioOmitted, requiresAudio: requiresAudio)
         try preparePendingAudio()
     }
 
     private func finishRemainingPublications(
-        ids: Set<String>? = nil, recordingID: String? = nil, pendingAudioOmitted: Bool = false
+        ids: Set<String>? = nil, recordingID: String? = nil, pendingAudioOmitted: Bool = false,
+        requiresAudio: Bool = false
     ) async throws {
         let remaining = try await read { db in
             try Row.fetchAll(db, sql: "SELECT dictation_id, recording_id FROM dictation_publication").compactMap {
@@ -192,7 +222,9 @@ extension LocalStore {
             }
         }
         for id in remaining {
-            try await finishPublication(id: id, pendingAudioOmitted: pendingAudioOmitted)
+            try await deferringMissingAudio(id: id, requiresAudio: requiresAudio) {
+                try await finishPublication(id: id, pendingAudioOmitted: pendingAudioOmitted)
+            }
             publishingDictations.remove(id)
         }
     }

@@ -1639,7 +1639,7 @@ public struct InputEnvironment: Sendable, Equatable {
         let pairs = LearnRules.pairs(
             inserted: record.text.inserted, edited: edited, commonWords: answers,
             tombstones: session.glossary.tombstones)
-        if !pairs.isEmpty { learned(session.id, pairs) }
+        if !pairs.isEmpty { learned(record.dictationID, pairs) }
     }
 
     /// Keeps the one insertion record after a verified insertion into the element the context read read, with the
@@ -1656,7 +1656,7 @@ public struct InputEnvironment: Sendable, Equatable {
         let after = ContextReadWalker.whole(
             Array(units[caretAt..<min(units.count, caretAt + Self.anchorLength)]), caretAt: 0)
         insertionRecord = InsertionRecord(
-            pid: target.app.pid, token: token,
+            dictationID: session.id, pid: target.app.pid, token: token,
             text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now)
     }
 

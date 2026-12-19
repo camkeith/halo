@@ -114,6 +114,15 @@ enum TaintRuns {
         _ = try labelValues(count: utf16Count, runs: try decode(json))
     }
 
+    /// A title has no label of its own. An imported note's title came with its text.
+    static func title(_ db: Database, noteID: String) throws -> TaintLabel {
+        let provenance = try Data.fetchAll(
+            db, sql: "SELECT provenance FROM source_version WHERE note_id = ?", arguments: [noteID])
+        return provenance.reduce(.firstParty) { result, stored in
+            maximum(result, TaintLabel(rawValue: String(decoding: stored, as: UTF8.self)) ?? .thirdParty)
+        }
+    }
+
     static func maximum(_ left: TaintLabel, _ right: TaintLabel) -> TaintLabel {
         rank(left) < rank(right) ? right : left
     }

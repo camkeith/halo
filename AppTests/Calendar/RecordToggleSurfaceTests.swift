@@ -18,7 +18,7 @@ import Testing
             library: LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults()))
         for action: CalendarAction in [
             .recordIntent(key), .setRecordIntent(key, true), .setRecordIntent(key, false), .forgetRecordIntent(key),
-            .openMeeting("m"), .openRecording("r"),
+            .openRecording("r"),
         ] {
             #expect(router.availability(action) == .hidden, "\(action)")
         }

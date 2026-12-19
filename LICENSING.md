@@ -68,6 +68,7 @@ Components from other projects keep their own licenses. Models are downloaded on
 | Parakeet TDT 0.6B v2 (Core ML) | `FluidInference/parakeet-tdt-0.6b-v2-coreml@ee09c569` | downloaded (optional) | CC-BY-4.0 | the model card on Hugging Face |
 | S1-mini Q4_K_M | `superwhisper/s1-mini-GGUF@34add00a` | downloaded | Apache-2.0 with an additional naming term ("S1-mini" by "Superwhisper") | `LICENSE` and `NOTICE`, downloaded with the weights |
 | Parakeet CTC 110M (Core ML) | `FluidInference/parakeet-ctc-110m-coreml@accdafd8` | downloaded (optional) | CC-BY-4.0 | the model card on Hugging Face |
+| Qwen3-Embedding 0.6B | `mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ@6c3ae708` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Qwen3.5-4B | `mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ec` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Qwen3.5-9B | `mlx-community/Qwen3.5-9B-4bit@8b2b98c0` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Qwen3.6-35B-A3B | `mlx-community/Qwen3.6-35B-A3B-4bit@38740b84` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |

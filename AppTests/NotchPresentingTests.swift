@@ -349,7 +349,7 @@ import Testing
         fixture.host.setStatusItemHidden(true)
         fixture.beginCapture()
         let panel = try fixture.visiblePanel()
-        let markSize = FloatingBarFrame.panelFrame(around: CGRect(x: 0, y: 0, width: 112, height: 36)).size
+        let markSize = FloatingBarFrame.panelFrame(around: CGRect(x: 0, y: 0, width: 124, height: 36)).size
         #expect(panel.frame.size != markSize)
         #expect(!panel.ignoresMouseEvents)
 
@@ -1376,7 +1376,7 @@ import Testing
         let markOnly = FloatingBarReducer.step(listening, indicator)
 
         #expect(markOnly.fill == 0.5)
-        #expect(markOnly.size == CGSize(width: 112, height: 36))
+        #expect(markOnly.size == CGSize(width: 124, height: 36))
         #expect(markOnly.accessibilityLabel == "Listening")
         #expect(markOnly.visibleLabel == nil)
         #expect(!markOnly.showsTimer(at: later))

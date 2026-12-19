@@ -25,7 +25,8 @@ import Observation
         var removed: @MainActor (String) async -> Set<String> = { _ in [] }
         /// The text dictation would insert for a check take's transcript.
         var finalText: @MainActor (Transcript) async -> String
-        var save: @MainActor ([LocalStore.TaughtWord]) async throws -> String?
+        /// Saves the first words; the second are already in the dictionary and are only kept for good.
+        var save: @MainActor ([LocalStore.TaughtWord], [LocalStore.TaughtWord]) async throws -> String?
         var undo: @MainActor (String, [LocalStore.TaughtWord]) async -> Bool
         /// The optional boosting model could help this language and is not on this Mac.
         var boostingMissing: @MainActor () -> Bool = { false }
@@ -482,16 +483,21 @@ import Observation
                     }
                 })
         }.filter { !$0.spellings.isEmpty || entry($0.term) == nil }
-        guard !taught.isEmpty else {
-            environment.completed()
-            return environment.close()
+        // What Halo already has may be only learned: teaching it by hand keeps it when its dictation is deleted.
+        let known = words.filter { entry($0) != nil }.map { word in
+            LocalStore.TaughtWord(
+                term: word,
+                spellings: verdicts.compactMap {
+                    guard $0.word == word, case .saved(let form) = $0.verdict else { return nil }
+                    return .init(text: form, isCommon: false)
+                })
         }
         isSaving = true
         saveFailed = false
         let added = taught.count { entry($0.term) == nil }
         let id: String?
         do {
-            id = try await environment.save(taught)
+            id = try await environment.save(taught, known)
         } catch {
             isSaving = false
             saveFailed = true
@@ -499,6 +505,7 @@ import Observation
         }
         isSaving = false
         environment.completed()
+        if taught.isEmpty { return environment.close() }
         // Nil: the library already had all of it, so there is nothing to undo but still something to check.
         if let id { saves.append((id, taught)) }
         let spelled = taught.filter { !$0.spellings.isEmpty }.map(\.term)

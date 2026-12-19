@@ -877,6 +877,7 @@ private struct DictationDetailFooter: View {
 
     @State private var popover = false
     @State private var learnedPopover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -994,6 +995,7 @@ private struct DictationDetailFooter: View {
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
         }
+        .disclosureGroupStyle(HaloDisclosureStyle(ink: HaloTokens.Color.ink2, reduceMotion: reduceMotion))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

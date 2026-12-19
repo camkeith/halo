@@ -392,7 +392,7 @@ h2 {
 .glyph-warn { color: var(--warning); }
 .glyph-cut { fill: var(--glyph-ground, var(--bar-tint)); }
 
-/* Floating bar mock (D9): opaque bar-tint, radius 12, height 36, a 28 px sunken well, 28 px
+/* Floating bar mock (D9): opaque bar-tint, radius 12, height 36, a 40 by 28 px capsule well, 28 px
    buttons; the only element with --shadow-bar, plus a 1 px rule stroke in dark. */
 .bar {
   display: inline-flex;
@@ -407,17 +407,17 @@ h2 {
   white-space: nowrap;
   font: 500 var(--type-label-size) / var(--type-label-line) var(--font-ui);
 }
-.bar-ptt { width: 112px; }
-.bar-toggle { width: 236px; }
+.bar-ptt { width: 124px; }
+.bar-toggle { width: 248px; }
 .well {
   position: relative;
   display: grid;
   place-items: center;
   flex: none;
-  width: var(--bar-well);
+  width: var(--bar-well-width);
   height: var(--bar-well);
-  border-radius: var(--bar-well-radius);
-  background: var(--sunken);
+  border-radius: var(--bar-well);
+  background: var(--surface);
 }
 .well > * { grid-area: 1 / 1; }
 .well > .mk { width: var(--bar-mark); height: var(--bar-mark); }
@@ -429,7 +429,7 @@ h2 {
   color: var(--ink-2);
 }
 .bar > .bar-timer { margin-right: auto; }
-.bar-btn { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--bar-well-radius); color: var(--ink-2); }
+.bar-btn { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--bar-button-radius); color: var(--ink-2); }
 .bar-btn > * { grid-area: 1 / 1; }
 
 /* Bar notices (320 by 56, never wider than their column, D19). */

@@ -340,6 +340,27 @@
             return searchState(state, text: text, range: range, hits: hits, total: hits.count)
         }
 
+        /// Word results, or none, with the items that mean something close under them (add-context-retrieval D11).
+        @MainActor static func searchSimilar(_ text: String) -> LibraryWindowState {
+            var state = searching(text, mode: .list)
+            state.search?.addSimilar(
+                [
+                    SearchHitValue(
+                        id: "similar-note", kind: .note, title: "Lisbon plans",
+                        createdAt: now.addingTimeInterval(-900_000),
+                        excerpt:
+                            "Renew the travel documents before the flights are booked, the office takes three weeks."),
+                    SearchHitValue(
+                        id: "similar-meeting", kind: .meeting, title: "Trip check-in",
+                        createdAt: now.addingTimeInterval(-400_000),
+                        excerpt: "Jon still needs an appointment at the consulate."),
+                    SearchHitValue(
+                        id: "similar-dictation", kind: .dictation, title: "Ask Jon to ring the embassy on Monday.",
+                        createdAt: now.addingTimeInterval(-200_000), excerpt: nil),
+                ], calendar: calendar)
+            return state
+        }
+
         /// The store's 200-hit cap in grouped results: "Showing 200 of 1,204".
         @MainActor static var searchCapped: LibraryWindowState {
             let hits = (0..<200).map { index in
@@ -350,6 +371,35 @@
                     excerpt: marked(seed.text, "the"))
             }
             return searchState(shipped(mode: .list), text: "the", range: nil, hits: hits, total: 1_204)
+        }
+
+        /// Forty-word excerpts at the narrowest window: the match in the middle, as `snippet()` centers it, and in a
+        /// meeting's or note's second line.
+        @MainActor static var searchNarrow: NSWindow {
+            let words = """
+                Before we close the quarter I want the numbers in one place, so start with the renewals, then the two \
+                new accounts, then pricing for the larger teams, and finish with what Jon needs from finance before \
+                the board sees any of it on Thursday afternoon.
+                """
+            let hits: [(ItemKind, String)] = [(.note, "Quarter close"), (.dictation, preview(dictationSeeds[0]))]
+            let groups = hits.map { kind, title in
+                SearchGroupValue(
+                    kind: kind,
+                    hits: [
+                        SearchHitValue(
+                            id: "narrow", kind: kind, title: title, createdAt: dictationSeeds[0].at,
+                            excerpt: marked(words, "pricing"))
+                    ], total: 1)
+            }
+            var state = shipped(mode: .list)
+            state.lens.query = "pricing"
+            state.search = SearchResultsState(
+                query: "pricing", groups: groups, problems: [], section: state.section, registry: state.registry,
+                kinds: state.currentKinds, range: nil, calendar: calendar, now: now)
+            let window = window(state)
+            window.setContentSize(
+                NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
+            return window
         }
 
         @MainActor private static func searchState(
@@ -368,7 +418,7 @@
             return state
         }
 
-        /// What the store's `snippet()` returns: about 12 words around the first whole-word, case-insensitive
+        /// What the store's `snippet()` returns: about 40 words around the first whole-word, case-insensitive
         /// `word`, the match between the excerpt markers and an ellipsis where the text goes on.
         private static func marked(_ text: String, _ word: String) -> String {
             guard let found = wordRange(word, in: text) else { return text }
@@ -377,8 +427,8 @@
                 + String(Excerpt.matchEnd) + String(text[found.upperBound...])
             let words = marked.split(whereSeparator: \.isWhitespace)
             let hit = words.firstIndex { $0.contains(Excerpt.matchStart) } ?? 0
-            let start = max(0, min(hit - 4, words.count - 12))
-            let end = min(words.count, start + 12)
+            let start = max(0, min(hit - 20, words.count - 40))
+            let end = min(words.count, start + 40)
             return (start > 0 ? "…" : "") + words[start..<end].joined(separator: " ") + (end < words.count ? "…" : "")
         }
 

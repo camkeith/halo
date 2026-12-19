@@ -3,6 +3,7 @@
 :root {
   color-scheme: light dark;
   --bar-tint: #e2e7e4;
+  --bar-tint-hover: #eaeeec;
   --border: #777d7a;
   --control-pressed: #d6dbd8;
   --diffAdded: #e3e8e5;
@@ -37,6 +38,7 @@
 @media screen and (prefers-color-scheme: dark) {
   :root {
     --bar-tint: #202522;
+    --bar-tint-hover: #282d2a;
     --border: #6d7370;
     --control-pressed: #262b28;
     --diffAdded: #232825;
@@ -73,6 +75,7 @@
   .lydite {
     color-scheme: dark;
     --bar-tint: #202522;
+    --bar-tint-hover: #282d2a;
     --border: #6d7370;
     --control-pressed: #262b28;
     --diffAdded: #232825;
@@ -256,7 +259,8 @@
   --bar-height: 36px;
   --bar-radius: 12px;
   --bar-well: 28px;
-  --bar-well-radius: 8px;
+  --bar-well-width: 40px;
+  --bar-button-radius: 8px;
   --bar-mark: 18px;
   --bar-card-width: 320px;
   --bar-card-height: 56px;

@@ -34,6 +34,38 @@ import Testing
         #expect(ModelsSettingsViewState.ByteWords.gigabytes(12_400_000_000) == "12 GB")
     }
 
+    /// add-context-retrieval D8: the search model has its own section, and its line follows the index.
+    @Test func theSearchSectionSaysWhatTheModelIsForAndHowFarTheIndexIs() {
+        func state(_ phase: ModelsSettingsInput.Phase, _ index: SearchIndexStatus?) -> ModelsSettingsViewState {
+            var input = input(models: [
+                model(), model(id: "search", name: "Qwen3-Embedding", kind: .search, required: nil, phase: phase),
+            ])
+            input.searchIndex = index
+            return ModelsSettingsViewState.make(input)
+        }
+        let missing = state(.missing, nil)
+        #expect(missing.searchRows.map(\.id) == ["search"] && missing.speechRows.map(\.id) == ["speech"])
+        #expect(missing.searchLine == ModelsSettingsViewState.searchMissingLine)
+        #expect(state(.ready, nil).searchLine.isEmpty)
+        let lines: [(SearchIndexStatus.Pause?, String)] = [
+            (nil, "Reading your library on this Mac. 62% done."), (.battery, "Paused on battery. 62% done."),
+            (.lowPower, "Paused in Low Power Mode. 62% done."),
+            (.meeting, "Paused while a meeting records. 62% done."),
+            (.inUse, "Continues when you're not using this Mac. 62% done."),
+        ]
+        for (pause, line) in lines {
+            #expect(state(.ready, SearchIndexStatus(indexed: 1_240, total: 2_000, pause: pause)).searchLine == line)
+        }
+        #expect(SearchIndexStatus(indexed: 3, total: 3).line == "Search by meaning covers your whole library.")
+        #expect(SearchIndexStatus(indexed: 0, total: 0).line == "Search by meaning covers your whole library.")
+    }
+
+    @Test func aModelsSizeReadsTheSameInOnboardingAndSettings() {
+        let state = ModelsSettingsViewState.make(input(models: [model(bytes: 632_190_000)]))
+        #expect(state.speechRows[0].size == ModelDownloadCopy.size(632_190_000))
+        #expect(state.storageItems.first?.size == "632.2 MB")
+    }
+
     @Test func aReadyRequiredModelKeepsItsHallmarkAndCannotBeRemoved() {
         let state = ModelsSettingsViewState.make(input(models: [model()]))
         let row = state.speechRows[0]
@@ -331,7 +363,7 @@ import Testing
             id: "parakeet-tdt-v2", name: "Parakeet TDT v2", role: "English fallback", required: nil, inUse: false,
             phase: .partial(stagedBytes: 300_000_000))
         let pausedRow = ModelsSettingsViewState.make(input(models: [paused])).speechRows[0]
-        #expect(pausedRow.checkNote == "Paused. 0.3 GB of 0.6 GB kept.")
+        #expect(pausedRow.checkNote == "Paused. 300.0 MB of 632.0 MB kept.")
         #expect(pausedRow.removeTitle == ModelsSettingsViewState.discardTitle)
         #expect(pausedRow.verifyTitle == nil)
 
@@ -355,7 +387,7 @@ import Testing
         let state = ModelsSettingsViewState.make(input(free: 100_000_000, models: [paused]))
         #expect(state.downloadEnabled)
         #expect(state.downloadNotice == nil)
-        #expect(state.speechRows[0].checkNote == "Paused. 0.6 GB of 0.6 GB kept.")
+        #expect(state.speechRows[0].checkNote == "Paused. 600.0 MB of 632.0 MB kept.")
         // Parakeet Ultra paused: no Discard, which Settings would refuse for a model Halo needs.
         let required = ModelsSettingsViewState.make(input(models: [model(phase: .partial(stagedBytes: 1))]))
         #expect(required.speechRows[0].removeTitle == nil)

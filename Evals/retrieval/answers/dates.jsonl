@@ -1,0 +1,16 @@
+{"id": "c01", "stratum": "dates", "prompt": "What did the landlord agree to last month?", "required": ["2,?150|two (more |further |another )?years|repaint|dishwasher"]}
+{"id": "c02", "stratum": "dates", "prompt": "What did the vet say about Biscuit on March 8, 2026?", "required": ["six pounds|6 pounds|two smaller|cheese|paw"]}
+{"id": "c03", "stratum": "dates", "prompt": "What did the engineer say about the boiler since Monday?", "required": ["two winters|2 winters"]}
+{"id": "c04", "stratum": "dates", "prompt": "Where did I park on 11/13?", "required": ["level (three|3)|row F"]}
+{"id": "c05", "stratum": "dates", "prompt": "What did the insurer agree to cover on 03/04?", "required": ["ceiling|floorboards"]}
+{"id": "c06", "stratum": "dates", "prompt": "What did the caterer ask for last month?", "required": ["third"]}
+{"id": "c07", "stratum": "dates", "prompt": "How far did I march along the canal in March?", "required": ["\\b(10|ten)\\b"]}
+{"id": "c08", "stratum": "dates", "prompt": "May I offer students a discount on the plan, or is that still open?", "required": ["open|not (been )?decided|still need|undecided|not settled"]}
+{"id": "c09", "stratum": "dates", "prompt": "How can we bring down the hosting costs we discussed on November 12, 2026?", "required": ["interrupt|cheaper|two.thirds"]}
+{"id": "c10", "stratum": "dates", "prompt": "What did the outside testers find from September 29, 2026, until now?", "required": ["reset|password"]}
+{"id": "c11", "stratum": "dates", "prompt": "What did the technician say about the internet last week?", "required": ["splitter"]}
+{"id": "c12", "stratum": "dates", "prompt": "What did the museum ask for before last month?", "required": ["label|read aloud|see well|sample"]}
+{"id": "c13", "stratum": "unanswerable", "prompt": "What did May say about the bread?"}
+{"id": "c14", "stratum": "unanswerable", "prompt": "What did I dictate last month about the zoo?"}
+{"id": "c15", "stratum": "unanswerable", "prompt": "What did I dictate on May 3, 2026?"}
+{"id": "c16", "stratum": "unanswerable", "prompt": "How much did we pay the band on July 5, 2026?"}

@@ -139,7 +139,10 @@ import Testing
         #expect(rows[0].text == "Holding Fn in other apps won't start dictation.")
         #expect(rows[1].text == "Halo can't use the microphone, so dictation can't start.")
         #expect(rows[2].text == "Typing into apps is off, so Halo copies your words instead.")
-        #expect(rows.compactMap(\.action?.title) == Array(repeating: "Open System Settings", count: 3))
+        #expect(
+            rows.compactMap(\.action?.title) == [
+                "Open Input Monitoring Settings", "Open Microphone Settings", "Open System Settings",
+            ])
     }
 
     @Test func notNoticedFromInactiveTime() {

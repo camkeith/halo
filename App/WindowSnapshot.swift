@@ -212,6 +212,11 @@
                 popover("calendar-popover-invited-tentative", open: C.openEvent("lunch")),
                 popover("calendar-popover-canceled", open: C.openEvent("vendor-demo")),
                 popover("calendar-popover-repeating", open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recorded", with { $0.eventLinks = D.eventLinks }, open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recording-now", with { $0.eventLinks = D.eventLinks },
+                    open: C.openEvent("customer-call")),
                 popover("calendar-popover-read-only", open: C.openEvent("holiday")),
                 popover("calendar-popover-birthday", open: C.openEvent("mom-birthday")),
                 popover("calendar-popover-long-title", open: C.openEvent("alex-sync")),
@@ -437,10 +442,13 @@
             ("library-shipping-home-empty-voiceover", { L.window(L.voiceOver(L.emptyLibrary(.home))) }),
             ("library-shipping-search-results", { L.window(L.searching("call")) }),
             ("library-shipping-search-none", { L.window(L.searching("passport")) }),
+            ("library-shipping-search-similar", { L.window(L.searchSimilar("call")) }),
+            ("library-shipping-search-similar-only", { L.window(L.searchSimilar("passport")) }),
             ("library-shipping-search-none-range", { L.window(L.searching("dentist", range: L.today)) }),
-            ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
+            ("library-shipping-search-problem", { L.window(L.searching("pricing OR call tag:work")) }),
             ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
             ("library-shipping-search-capped", { L.window(L.searchCapped) }),
+            ("library-shipping-search-narrow", { L.searchNarrow }),
             ("library-shipping-lens-empty", { L.window(L.lensEmpty) }),
             ("library-shipping-lens-custom", { L.customRange }),
             ("library-shipping-palette", { L.window(L.overlay(.palette, registry: L.shipping)) }),
@@ -619,6 +627,11 @@
             ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
+            ("settings-models-search", { S.modelsSearchWindow(nil) }),
+            (
+                "settings-models-search-paused",
+                { S.modelsSearchWindow(SearchIndexStatus(indexed: 1_240, total: 2_000, pause: .battery)) }
+            ),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
             ("settings-models-llm-downloading", { S.modelsWindow(language: LM.downloading) }),
@@ -668,6 +681,8 @@
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
+            ("floating-bar-push-to-talk", { FloatingBarFixtures.window(.pushToTalk) }),
+            ("floating-bar-paused-hover", { FloatingBarFixtures.window(.paused, hovered: true) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
@@ -885,6 +900,7 @@
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-erasure-incomplete", { erasureToastWindow() }),
             ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),
             ("notification-toast-paste-sent-saved", { pasteSentToastWindow(saved: true) }),
             ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
@@ -920,6 +936,10 @@
             ("notes-templates", { N.window(.templates) }),
             ("notes-template-chooser", { N.window(.templateChooser) }),
             ("notes-insert-template", { N.window(.insertTemplate) }),
+            ("notes-insert-picker", { N.window(.insert) }),
+            ("notes-insert-picker-search", { N.window(.insertSearch) }),
+            ("notes-insert-picker-empty", { N.window(.insertEmpty) }),
+            ("notes-more-menu", { N.window(.moreMenu) }),
             ("notes-today", { N.window(.today) }),
             ("notes-dictate-rest", { N.window(.dictateRest) }),
             ("notes-dictate-listening", { N.window(.dictateListening) }),
@@ -964,6 +984,17 @@
             let notice = SettingsPaneOutcome.refused(.words, .unsupportedFormat).notice
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
+            return window
+        }
+
+        /// Empty Trash stopped partway (add-small-requests D7).
+        private static func erasureToastWindow() -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.library(.erasureIncomplete(.trash))
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.accessibilityDetail, actionTitle: nil, onAction: {}, onDismiss: {}
+            )
             precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
             return window
         }

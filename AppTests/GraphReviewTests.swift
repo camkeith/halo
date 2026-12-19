@@ -185,12 +185,24 @@ import Testing
         #expect(library.state.path == [.graphIdentity(person.id)])
         #expect(outcomes == [.forgetRefused])
         #expect(try await store.ownerGraphIdentity(id: person.id)?.displayName == "Jon Park")
+    }
 
-        // Only the file cleanup comes after the erasure, so that failure alone means the record is gone.
-        #expect(LibraryWindowModel.forgetFailure(StoreError.checkpointIncomplete) == .forgetIncomplete)
-        for error in [StoreError.conflict, .notOpen] {
-            #expect(LibraryWindowModel.forgetFailure(error) == .forgetRefused)
-        }
+    /// The erasure is committed and the library file cannot be cleaned after it: the record is gone, and it says so.
+    @Test func aForgetThatStopsAfterTheErasureSaysTheRecordIsGone() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: now).identity
+        let (library, _) = try await library(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        library.host.postOutcome = { outcomes.append($0) }
+        library.state.open(.graphIdentity(person.id))
+        let peer = try await fixture.reopened()
+        try await withReadSnapshot(of: peer) { await library.forgetGraphIdentity(person) }
+        #expect(outcomes == [.forgetIncomplete])
+        #expect(library.state.path.isEmpty)
+        #expect(try await store.ownerGraphIdentity(id: person.id) == nil)
+        await peer.close()
     }
 
     // MARK: Undo

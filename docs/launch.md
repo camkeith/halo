@@ -38,10 +38,9 @@ gh repo edit camkeith/halo --homepage "<the site's address>"     # once the site
 
 ## Sentences to add as features merge
 
-The README says only what this branch's build does. Add these when their branches are in:
+The README says only what this branch's build does. Add this when its branch is in:
 
 - Meeting summaries, after the transcript sentence under Meetings: "Then Halo writes a summary and suggests action items. You add the ones you want, and every line links to the moment it came from."
-- Search by meaning, after the Ask sentence under Notes: "With an optional 347 MB download, search also finds what you meant when the words differ."
 
 ## Shot list (plan only)
 
