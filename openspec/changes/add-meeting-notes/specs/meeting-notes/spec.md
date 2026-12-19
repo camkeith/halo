@@ -40,6 +40,10 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** the model repeats a task as an overview or topic line, or writes there what a person will do
 - **THEN** that line is dropped, the task is listed only as a suggestion or an action item, and a decision that is a plan stays
 
+#### Scenario: Too little memory for the model
+- **WHEN** the language model cannot load because too little memory is free
+- **THEN** the page says that Halo waits for free memory, the summary is written once there is enough, it can be cancelled meanwhile, and other meetings stay queued
+
 #### Scenario: A section without lines
 - **WHEN** a summary has no decisions or no action items to show
 - **THEN** the page and the export leave that section out and do not claim that there were none, and a summary without any line says so in one sentence
