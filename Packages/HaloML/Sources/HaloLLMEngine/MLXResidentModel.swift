@@ -201,20 +201,38 @@ final class MLXStepRunner: StepRunner {
     let temperature: Float
     var cache: [KVCache]
     var state: LMOutput.State?
+    /// The model looks rows up in its weight file.
+    let readsTables: Bool
+    /// `prepare` built the next step; only its evaluation is left.
+    private var isPrepared = false
 
     init(model: any LanguageModel, temperature: Float) throws {
         self.model = model
+        readsTables = model.modules().contains { $0 is FileBackedEmbedding }
         self.temperature = temperature
         cache = try model.newCache(parameters: nil)
     }
 
+    /// Building the step works out its row numbers and reads those rows (`FileBackedEmbedding`); the model itself runs
+    /// in `prefill`.
+    func prepare(_ tokens: ArraySlice<Int>) throws -> Bool {
+        guard readsTables else { return false }
+        try withError { build(tokens) }
+        isPrepared = true
+        return true
+    }
+
     func prefill(_ tokens: ArraySlice<Int>) throws {
         try withError {
-            let input = LMInput.Text(tokens: MLXArray(tokens.map(Int32.init))[.newAxis])
-            let output = model(input, cache: cache.isEmpty ? nil : cache, state: state)
-            state = output.state
+            if !isPrepared { build(tokens) }
+            isPrepared = false
             eval(cache)
         }
+    }
+
+    private func build(_ tokens: ArraySlice<Int>) {
+        let input = LMInput.Text(tokens: MLXArray(tokens.map(Int32.init))[.newAxis])
+        state = model(input, cache: cache.isEmpty ? nil : cache, state: state).state
     }
 
     func decode(after token: Int) throws -> Int {

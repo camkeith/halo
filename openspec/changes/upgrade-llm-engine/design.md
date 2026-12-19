@@ -87,6 +87,6 @@ All runs on one M4 Max with 48 GB on AC power, 2026-12-18, optimized Debug build
 
 ## Risks
 
-- A Qwen4 prefill step with cold tables is longer than any step of today's models. The models Halo ships have no such tables, so their steps did not grow. Before Qwen4 is offered, measure this on a quiet Mac and fetch the rows before the GPU step, or use smaller steps while the tables are cold.
+- Resolved by update-model-picks D2: a Qwen4 prefill step with cold tables is longer than any step of today's models. The models Halo ships have no such tables, so their steps did not grow. Before Qwen4 is offered, measure this on a quiet Mac and fetch the rows before the GPU step, or use smaller steps while the tables are cold.
 - A commit on main has had less use than a release. Mitigation: the gate and the latency comparison above, the opt-in real-model suite, and a move to the next release.
-- Catalog results count only for the linked engine (add-llm-service D15). Until `make catalog` runs on this engine, Halo names no best model from the catalog, and `make lint` (catalog-lint) and `CatalogRankingTests.theBundledCatalogNamesTheTierDefaultOn48GiB` fail. Neither check was relaxed: this change must not ship without a new catalog.
+- Resolved: update-model-picks rebuilt the catalog. Catalog results count only for the linked engine (add-llm-service D15). Until `make catalog` runs on this engine, Halo names no best model from the catalog, and `make lint` (catalog-lint) and `CatalogRankingTests.theBundledCatalogNamesTheTierDefaultOn48GiB` fail. Neither check was relaxed: this change must not ship without a new catalog.

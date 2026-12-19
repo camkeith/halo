@@ -42,6 +42,54 @@ import Testing
         #expect(output.finish == .length)
     }
 
+    /// A step's reads are not part of it: Halo can still stop between them and the GPU work.
+    @Test func stopsBetweenAStepsReadsAndItsGPUWork() async throws {
+        final class ReadingRunner: StepRunner {
+            let clock: ManualClock
+            var steps: [String] = []
+
+            init(clock: ManualClock) { self.clock = clock }
+
+            func prepare(_ tokens: ArraySlice<Int>) throws -> Bool {
+                steps.append("read \(tokens.count)")
+                clock.advance(by: .seconds(2))
+                return true
+            }
+
+            func prefill(_ tokens: ArraySlice<Int>) throws {
+                steps.append("prefill \(tokens.count)")
+                clock.advance(by: .milliseconds(90))
+            }
+
+            func decode(after token: Int) throws -> Int { 7 }
+        }
+        let clock = ManualClock()
+        let runner = ReadingRunner(clock: clock)
+        let boundaries = Mutex(0)
+        // The second boundary is the one between the first step's reads and its GPU work.
+        let output = try await Generator(
+            gate: gate,
+            yieldIfPreempted: { _ in
+                let second = boundaries.withLock {
+                    $0 += 1
+                    return $0 == 2
+                }
+                if second { throw CancellationError() }
+                return false
+            }, now: clock.now
+        ).run(
+            runner: runner, prompt: prompt(600),
+            parameters: GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512))
+        #expect(output.finish == .cancelled)
+        #expect(runner.steps == ["read 512"])
+
+        runner.steps = []
+        _ = try await Generator(gate: gate, now: clock.now).run(
+            runner: runner, prompt: prompt(600),
+            parameters: GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512))
+        #expect(runner.steps == ["read 512", "prefill 512", "read 87", "prefill 87"])
+    }
+
     @Test func backgroundStepsFollowTheStepSizer() async throws {
         // A 2 ms per token seed gives 40-token steps.
         let runner = FakeRunner(log: log, reply: [])

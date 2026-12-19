@@ -52,6 +52,9 @@ struct MappedRows {
 
     let rows: MLXArray
     let dtype: DType
+    /// The first row in the mapping, valid as long as `rows`.
+    private let first: UnsafeRawPointer
+    private let rowBytes: Int
 
     init(_ job: ReadJob) throws {
         let page = Int(getpagesize())
@@ -82,6 +85,14 @@ struct MappedRows {
         rows = asStrided(storage, [job.tensor.shape[0], count / job.tensor.shape[0]], offset: leading, stream: .cpu)
         eval(rows)
         dtype = job.tensor.dtype.mlx
+        first = UnsafeRawPointer(pointer + leading)
+        rowBytes = count / job.tensor.shape[0]
+    }
+
+    /// Pages the row in. Returns its outer bytes only so that the reads are not optimized away.
+    func touch(_ row: Int) -> UInt8 {
+        let start = first + row * rowBytes
+        return start.load(as: UInt8.self) ^ (start + rowBytes - 1).load(as: UInt8.self)
     }
 
     func take(_ indices: MLXArray, stream: MLX.Stream) -> MLXArray {
@@ -121,10 +132,22 @@ final class FileBackedEmbedding: Embedding {
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
         // A CPU read outside the mapping faults, so an index never leaves the table.
         let indices = clip(x.flattened(), min: 0, max: _count - 1, stream: .stream(_stream))
+        if indices.size > 1 { pageIn(indices) }
         return dequantized(
             _weight.take(indices, stream: _stream), scales: _scales.take(indices, stream: _stream),
             biases: _biases.take(indices, stream: _stream), groupSize: _quantization.groupSize,
             bits: _quantization.bits, mode: _quantization.mode
         ).reshaped(x.shape + [-1])
+    }
+
+    /// Reads a prefill step's rows from disk now, many at once, so that the step's GPU work never waits for them.
+    private func pageIn(_ indices: MLXArray) {
+        let ids = indices.asArray(Int.self)
+        let (weight, scales, biases) = (_weight, _scales, _biases)
+        let sink = Atomic<UInt8>(0)
+        DispatchQueue.concurrentPerform(iterations: ids.count) { index in
+            let row = ids[index]
+            sink.bitwiseXor(weight.touch(row) ^ scales.touch(row) ^ biases.touch(row), ordering: .relaxed)
+        }
     }
 }

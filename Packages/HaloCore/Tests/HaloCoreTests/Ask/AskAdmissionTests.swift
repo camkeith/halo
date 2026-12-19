@@ -6,6 +6,7 @@ import Testing
     @Test func capsByTier() {
         #expect(AskAdmission<String>.cap(for: .essentials) == 1)
         #expect(AskAdmission<String>.cap(for: .gigabytes16) == 2)
+        #expect(AskAdmission<String>.cap(for: .gigabytes24) == 3)
         #expect(AskAdmission<String>.cap(for: .gigabytes32) == 3)
         #expect(AskAdmission<String>.cap(for: .gigabytes48) == 4)
         #expect(AskAdmission<String>(tier: .gigabytes32).cap == 3)
