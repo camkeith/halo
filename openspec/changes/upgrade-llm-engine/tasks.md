@@ -11,6 +11,9 @@
 - [x] 2.1 Use `prepareCheckpoint`, throwing caches and `prepare()` on the CPU (D2). Verify: `HaloLoaderTests`, and `loaderParity` on the installed models.
 - [x] 2.2 Map lookup tables (D3). Verify: `FileBackedEmbeddingTests`, and the memory of a loaded Qwen4-35B-A3B.
 
+- [x] 2.3 Replace control marks in the content of every message (D6). Verify: `TokenizerBridgeTests` (every role, calls and thoughts, a model's own added tokens, unchanged tokens without marks), which failed before the change.
+- [ ] 2.4 A real model with a note that holds such marks and an order, before and after (D6).
+
 ## 3. Measurements
 
 - [x] 3.1 Old against new engine on the three tier defaults: `latency.py compare`, and the Ask and Notes sets. Verify: the tables in design.md.

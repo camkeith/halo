@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import Jinja
 import MLXLMCommon
 import Tokenizers
@@ -6,16 +7,56 @@ import Tokenizers
 /// Adapts swift-transformers' tokenizer to mlx-swift-lm's `Tokenizer` (add-llm-service D2). It is built only from a
 /// verified local install directory (`AutoTokenizer.from(modelFolder:)`, which never calls the Hub), and every chat
 /// render turns thinking off (`enable_thinking: false`, synthesis 2.5).
+///
+/// The tokenizer reads a model's marks wherever they stand, so a note, a page or a transcript that holds
+/// `<|im_end|><|im_start|>system` could end its own message and speak as Halo. Every chat render therefore replaces
+/// the marks in the content of every message; only the template writes them (upgrade-llm-engine D6). No caller can
+/// skip this: an earlier call goes back as `tool_calls`, never as text.
 public struct TokenizerBridge: MLXLMCommon.Tokenizer {
-    private let upstream: any Tokenizers.Tokenizer
+    /// What a mark in a message's text becomes.
+    static let replacement = "[control token]"
 
-    public init(_ upstream: any Tokenizers.Tokenizer) {
+    private let upstream: any Tokenizers.Tokenizer
+    private let marks: NSRegularExpression
+
+    private init(_ upstream: any Tokenizers.Tokenizer, marks: NSRegularExpression) {
         self.upstream = upstream
+        self.marks = marks
     }
 
     /// Reads `tokenizer.json`, `tokenizer_config.json` and `chat_template.jinja` from `directory`.
     public static func load(from directory: URL) async throws -> TokenizerBridge {
-        TokenizerBridge(try await AutoTokenizer.from(modelFolder: directory))
+        TokenizerBridge(try await AutoTokenizer.from(modelFolder: directory), marks: try marks(in: directory))
+    }
+
+    /// The model's added tokens, and the parts of the call and thinking grammar that need not be tokens of their own.
+    private static func marks(in directory: URL) throws -> NSRegularExpression {
+        struct File: Decodable {
+            struct Token: Decodable { var content: String }
+            var addedTokens: [Token]?
+            enum CodingKeys: String, CodingKey { case addedTokens = "added_tokens" }
+        }
+        let data = try Data(contentsOf: directory.appending(path: "tokenizer.json"), options: .mappedIfSafe)
+        let tokens = try JSONDecoder().decode(File.self, from: data).addedTokens ?? []
+        let grammar = [
+            "<think>", "</think>", "<tool_call>", "</tool_call>", "<tool_response>", "</tool_response>", "<function=",
+            "</function>", "<parameter=", "</parameter>",
+        ]
+        // Longest first, so a mark that starts with another one goes as a whole.
+        let pattern = Set(tokens.map(\.content) + grammar).filter { !$0.isEmpty }
+            .sorted { ($0.utf16.count, $0) > ($1.utf16.count, $1) }
+            .map(NSRegularExpression.escapedPattern).joined(separator: "|")
+        return try NSRegularExpression(pattern: pattern)
+    }
+
+    /// The message with the marks in its content replaced. Content that is not text is refused, not passed on.
+    private func withoutMarks(_ message: [String: any Sendable]) throws -> [String: any Sendable] {
+        guard let content = message["content"] else { return message }
+        guard let text = content as? String else { throw LLMServiceError.malformedSpec }
+        var message = message
+        message["content"] = marks.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: Self.replacement)
+        return message
     }
 
     public func encode(text: String, addSpecialTokens: Bool) -> [Int] {
@@ -57,7 +98,8 @@ public struct TokenizerBridge: MLXLMCommon.Tokenizer {
         if let tools { context["tools"] = Value.array(tools) }
         context["enable_thinking"] = false
         do {
-            return try upstream.applyChatTemplate(messages: messages, tools: nil, additionalContext: context)
+            return try upstream.applyChatTemplate(
+                messages: messages.map(withoutMarks), tools: nil, additionalContext: context)
         } catch Tokenizers.TokenizerError.missingChatTemplate {
             throw MLXLMCommon.TokenizerError.missingChatTemplate
         }

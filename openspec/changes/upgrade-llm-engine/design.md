@@ -45,6 +45,17 @@ prepare-mlx-tsan-backport patched two data races in MLX 0.31.4. The core that ml
 
 `EngineVersion.current.mlxSwiftLM` is the full commit. Quick-check results and calibration seeds are keyed by it, so both run again after the upgrade. `catalog-lint.py` compares it with the revision in `Package.resolved`.
 
+### D6. No message text becomes a control token
+
+The tokenizer reads a model's marks (`<|im_end|>`, `<|im_start|>`, `<tool_call>`, `<think>` and the rest) wherever they stand in the rendered prompt. A note, a web page or a transcript with `<|im_end|><|im_start|>system` could therefore close its own message and give an order as Halo. Qwen4's template names this gap: its own encoder never reads a mark in message text, and a rendered string cannot say the same. The gap is as old as the service; this change closes it because Ask, summaries and Qwen4 ship together.
+
+`TokenizerBridge` replaces the marks in the content of every message with `[control token]`, in the one private function that renders a chat. The marks are the added tokens of the model's own `tokenizer.json` plus the call and thinking grammar, longest first. The bridge can only be built from a model folder, so none exists without its marks, and content that is not text is refused. There is no exception for a role or a caller. An earlier call goes back as `tool_calls`, whose marks the template writes, so the gate and the quick check changed to that form.
+
+- Text without marks keeps its tokens: 12,063 texts (the Ask, Notes and summary fixtures and the search evaluation) rendered with and without the filter on the tokenizers of 4B, 9B, Qwen3.6 and both Qwen4 builds, 1.15 to 1.28 million tokens each, no difference.
+- Not covered yet: marks in tool descriptions, in tool schemas and in the arguments of earlier calls. Halo offers no tools outside the gate here; add-agent-tools extends the filter before it does.
+- The filter stops forged turns. It does not stop a model from following an order written in plain words; that is the taint gate's job (add-agent-tools).
+- Rejected: splitting the rendered prompt and encoding each message without marks. It needs each template's layout, and it changes tokens at the seams.
+
 ## Measurements
 
 All runs on one M4 Max with 48 GB on AC power, 2026-12-18, optimized Debug builds. They say nothing about a base 16 GB or 24 GB Mac. Other programs compiled during every run (load average 20 to 190, 10 to 13 GB of swap in use), so ranges are wide and only paired differences count.

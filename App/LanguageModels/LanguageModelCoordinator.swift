@@ -546,7 +546,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     /// The next check due: a ready model without a quick check on this engine, then one that passed without a
     /// speed measurement on this engine. The model a question waits for comes first, then the chosen ones.
     private func nextCheck() -> (ModelSpec, Check)? {
-        let first = specs.filter { isAwaited($0.id) } + specs.filter { $0.id == preferredAskModelID }
+        let first =
+            specs.filter { isAwaited($0.id) } + specs.filter { $0.id == preferredAskModelID }
             + specs.filter { $0.id == selectedModelID }
         for spec in first + specs {
             guard case .ready = installs.readiness[spec.id] else { continue }
@@ -602,11 +603,12 @@ private nonisolated final class PressureSource: @unchecked Sendable {
                 // check's memory; look again later.
                 retryLater()
                 return
-            } catch where isAwaited(spec.id) {
-                // For example not enough memory right now: the question still waits, so look again later.
-                retryLater()
-                return
             } catch {
+                if isAwaited(spec.id) {
+                    // For example not enough memory right now: the question still waits, so look again later.
+                    retryLater()
+                    return
+                }
                 let kind = if case .quick = check { "quick" } else { "speed" }
                 erroredChecks.insert("\(kind)|\(Self.checkKey(spec))")
                 HaloLog.llm.notice("llm check failed model=\(spec.id, privacy: .public) kind=\(kind, privacy: .public)")

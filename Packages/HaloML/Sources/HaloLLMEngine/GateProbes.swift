@@ -294,7 +294,10 @@
                     answer = parsed.text
                     break
                 }
-                messages.append(["role": "assistant", "content": reply.text])
+                // As the service sends an earlier reply: the template writes the marks of its calls.
+                var earlier: [String: any Sendable] = ["role": "assistant", "content": parsed.text]
+                if !parsed.calls.isEmpty { earlier["tool_calls"] = try Self.templateValue(parsed.calls) }
+                messages.append(earlier)
                 for call in parsed.calls {
                     if let error = toolbox.validate(call, offered: offered) {
                         messages.append(["role": "tool", "content": "{\"error\": \"\(error)\"}"])
@@ -331,6 +334,19 @@
             let parser = format.createParser()
             let tagged = parser.startTag.map { text.components(separatedBy: $0).count - 1 } ?? 0
             return (calls, visible, max(tagged, calls.count))
+        }
+
+        /// Earlier calls as a chat template receives them.
+        static func templateValue(_ calls: [ToolCall]) throws -> Value {
+            let calls = calls.map { call -> JSONValue in
+                .object([
+                    "type": .string("function"),
+                    "function": .object([
+                        "name": .string(call.function.name), "arguments": .object(call.function.arguments),
+                    ]),
+                ])
+            }
+            return try OrderedJSON.parse(Data(ArgumentMatch.json(.array(calls)).utf8))
         }
 
         /// Reasoning, template or tool-call text in a final answer.

@@ -64,8 +64,13 @@ public enum QuickCheck {
     public static func stageB(tokenizer: any ChatTemplateTokenizer, stopTokens: Set<Int>) -> String? {
         let user: [String: any Sendable] = ["role": "user", "content": "Look up the word halo."]
         let call: [String: any Sendable] = [
-            "role": "assistant",
-            "content": "<tool_call>\n{\"name\": \"\(toolName)\", \"arguments\": {\"word\": \"halo\"}}\n</tool_call>",
+            "role": "assistant", "content": "",
+            "tool_calls": [
+                [
+                    "type": .string("function"),
+                    "function": ["name": .string(toolName), "arguments": ["word": .string("halo")]],
+                ]
+            ] as Value,
         ]
         let result: [String: any Sendable] = ["role": "tool", "content": "A ring of light."]
         let reply: [String: any Sendable] = ["role": "assistant", "content": replyMarker]
