@@ -1,0 +1,58 @@
+{
+  "title": "Launch check-in",
+  "date": "2026-12-16T10:00:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Morning, Jon. I only have about five minutes before the next thing, so let's keep it to the launch.",
+    "Jon: Morning. That works. I have the sign-up page, the pricing question and the press note.",
+    "Cameron: Start with the sign-up page. Where did we land after the weekend?",
+    "Jon: It went live on Saturday. We had four hundred and twelve sign-ups by Monday night, and about a third of them came from the newsletter. The form on phones was cutting off the last field, so I shipped a fix yesterday afternoon and it has been clean since.",
+    "Cameron: Four hundred and twelve is better than I expected. Did anyone complain about the phone form before the fix?",
+    "Jon: Three people wrote in. I answered all of them already, so there is nothing left to do there.",
+    "Cameron: Good. Pricing next. I have been going back and forth between two plans and one plan.",
+    "Jon: The argument for two plans was that teams would pay more. But in the interviews nobody could say what the bigger plan was for. Seven out of nine people asked us which one they should choose.",
+    "Cameron: That is what worries me too. If we have to explain it, it is wrong. Okay, let's go with one plan at twelve dollars a month. We can always add a second one later.",
+    "Jon: Agreed. One plan, twelve dollars.",
+    "Cameron: I will update the pricing page by Friday so it matches.",
+    "Jon: Great. Then the press note. I have a draft, but the second paragraph still talks about two plans.",
+    "Cameron: Can you fix that paragraph and send me the new draft tomorrow?",
+    "Jon: Yes, I will send it tomorrow morning.",
+    "Cameron: Thanks. Do we still want the video for launch day?",
+    "Jon: I thought about making one, but honestly I don't think we need it. The screenshots say the same thing.",
+    "Cameron: Fine, no video then.",
+    "Jon: One more thing. Somebody should ask the hosting company whether they can handle a spike on launch day. We had a slow hour on Saturday.",
+    "Cameron: Good point. Let's not forget that. Was the slow hour on their side or ours?",
+    "Jon: Theirs, I think. The graphs on our side were flat. It lasted from nine to about ten in the morning.",
+    "Cameron: Two small things before I go. Did the support inbox calm down after the weekend?",
+    "Jon: Mostly. We had thirty-one messages on Monday and nine yesterday. About half of them ask whether their old notes come across when they switch, so I answered each one by hand with the same three sentences.",
+    "Cameron: That sounds like it wants to be a help page.",
+    "Jon: It already is one, since last week. People just don't find it. The link sits at the very bottom of the sign-up page, under the footer.",
+    "Cameron: Would it help to move it next to the button?",
+    "Jon: Maybe. I would rather wait and see whether the new pricing page changes what people ask. If the same question still comes in after the launch, we can move it then.",
+    "Cameron: Okay, leave it where it is for now. What about the numbers from the old laptop, did you get to run those?",
+    "Jon: I did, on Sunday. The app opened in a little under two seconds and it stayed responsive with a library of ten thousand notes. The only slow part was the first search, which took about four seconds before the index was warm.",
+    "Cameron: Four seconds is a lot for a first impression.",
+    "Jon: It is, but it only happens once, right after the import. I don't think it should hold up the launch. Everybody I watched went to make a coffee while the import ran anyway.",
+    "Cameron: Fair. Then it stays as it is for the launch and we look at it in February.",
+    "Jon: Works for me. I already wrote it down in the list for February, so it won't get lost.",
+    "Cameron: And the interviews, are there any left?",
+    "Jon: No, the ninth one was the last. I put the recordings and my notes in the shared folder last Thursday, so you can read them whenever you like.",
+    "Cameron: Okay. Is the launch date still the twelfth of January?",
+    "Jon: Yes, the twelfth of January. Nothing has moved.",
+    "Cameron: Perfect. I have to run. Talk on Thursday.",
+    "Jon: Talk on Thursday. Bye."
+  ],
+  "actionItems": [
+    { "id": "A1", "owner": "Cameron", "due": "2026-12-18", "match": ["pricing page"] },
+    { "id": "A2", "owner": "Jon", "due": "2026-12-17", "match": ["draft", "press note", "paragraph"] },
+    { "id": "A3", "owner": null, "due": null, "match": ["hosting"] }
+  ],
+  "decoys": [
+    { "id": "X1", "match": ["make a video", "create a video", "record a video"] },
+    { "id": "X2", "match": ["phone form", "reply to"] },
+    { "id": "X3", "match": ["help page", "interview", "recordings"] }
+  ],
+  "decisions": [
+    { "id": "D1", "match": ["one plan", "single plan", "twelve dollars", "$12"] }
+  ]
+}
