@@ -28,7 +28,7 @@ The search parser SHALL accept bare terms (all must match), double-quoted phrase
 
 ### Requirement: Filter placement and problems
 
-Filters (`tag:`, `path:`, `type:`, `after:`, `before:`, `has:`) SHALL apply only at the top level of the query. A filter inside parentheses or OR SHALL be treated as plain text with the problem "Filters work outside parentheses and OR." `person:` SHALL add the problem "person: arrives with People."
+Filters (`tag:`, `path:`, `type:`, `after:`, `before:`, `has:`) SHALL apply only at the top level of the query. A filter inside parentheses or OR SHALL be treated as plain text with the problem "Filters work outside parentheses and OR." `person:` SHALL add the problem "person: isn’t a filter. Search for the name, or open People."
 
 #### Scenario: Filter in a group
 - **WHEN** the query is `(tag:work OR budget)`

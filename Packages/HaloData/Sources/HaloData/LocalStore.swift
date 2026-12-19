@@ -2119,17 +2119,30 @@ public actor LocalStore {
         // The chats are erased. If a step below fails, the next retention sweeps their files.
         if !askPaths.isEmpty { askDeleteCleanupPending = true }
         try await requireFullTruncate()
-        try await finishMeetingPurgesAfterTruncate()
+        await deferringCleanup("meetings") { try await finishMeetingPurgesAfterTruncate() }
         for path in paths {
-            try removeRelative(path)
+            await deferringCleanup("audio") { try removeRelative(path) }
         }
-        if let journal = dictationJournalDatabase { try await sweepRecordingFiles(journal: journal) }
-        try await sweepAttachmentFiles()
-        try removePurgedAskAttachments(askPaths)
+        if let journal = dictationJournalDatabase {
+            await deferringCleanup("recordings") { try await sweepRecordingFiles(journal: journal) }
+        }
+        await deferringCleanup("attachments") { try await sweepAttachmentFiles() }
+        await deferringCleanup("chats") { try removePurgedAskAttachments(askPaths) }
         if askDeleteCleanupPending {
-            try await sweepAttachments()
+            await deferringCleanup("chats") { try await sweepAttachments() }
         }
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
+    }
+
+    /// Runs a file cleanup that follows a committed erase. The rows and the wrapped keys are gone, so a file that
+    /// cannot be removed is unreadable: it is logged, the next open or retention tries again, and it never keeps the
+    /// owner out of the library.
+    private func deferringCleanup(_ step: String, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+        } catch {
+            HaloLog.store.error("cleanup deferred step=\(step, privacy: .public)")
+        }
     }
 
     private func openNow() async throws {
@@ -2195,7 +2208,7 @@ public actor LocalStore {
         }
         if pendingPurge {
             try await requireFullTruncate()
-            try await finishMeetingPurgesAfterTruncate()
+            await deferringCleanup("meetings") { try await finishMeetingPurgesAfterTruncate() }
         }
         if let keys {
             var secret = try RecoverySecret.random()
@@ -2241,9 +2254,9 @@ public actor LocalStore {
         try await requireFullTruncate()
         // Unlink only after the truncate. A committed delete whose checkpoint did not finish
         // can still hold a wrapped file key in a freed page or the WAL.
-        try await sweepRecordingFiles(journal: journal)
-        try await sweepAttachmentFiles()
-        if includesAsk { try await sweepAttachments() }
+        await deferringCleanup("recordings") { try await sweepRecordingFiles(journal: journal) }
+        await deferringCleanup("attachments") { try await sweepAttachmentFiles() }
+        if includesAsk { await deferringCleanup("chats") { try await sweepAttachments() } }
         let version = try await read { db in
             try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         }
@@ -3101,11 +3114,15 @@ public actor LocalStore {
     /// new recording staged after this point can never be considered an orphan. A begin that
     /// has staged its header but not committed its row must finish before the journal read.
     private func sweepRecordingFiles(journal: DictationJournalDatabase?) async throws {
-        let staging = try fileManager.contentsOfDirectory(at: stagingURL, includingPropertiesForKeys: nil)
-        let audio = try fileManager.contentsOfDirectory(at: audioURL, includingPropertiesForKeys: nil)
-        let pending =
-            journal == nil
-            ? [] : try fileManager.contentsOfDirectory(at: pendingAudioURL, includingPropertiesForKeys: nil)
+        // A link in a folder's place could lead outside the library, so only a real folder is swept.
+        func children(_ folder: URL) throws -> [URL] {
+            let type = try? fileManager.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType
+            guard type == .typeDirectory else { return [] }
+            return try fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        }
+        let staging = try children(stagingURL)
+        let audio = try children(audioURL)
+        let pending = journal == nil ? [] : try children(pendingAudioURL)
         @Sendable func references(_ db: Database) throws -> (Set<String>, Set<String>) {
             (
                 try String.fetchSet(db, sql: "SELECT relative_path FROM recording"),
@@ -3124,13 +3141,13 @@ public actor LocalStore {
             paths.formUnion(side.0)
             ids.formUnion(side.1)
         }
-        try deleteUnreferenced(staging, prefix: "Staging", paths: paths, ids: ids)
-        try deleteUnreferenced(audio, prefix: "Audio", paths: paths, ids: ids)
-        try deleteUnreferenced(pending, prefix: "PendingDictationAudio", paths: paths, ids: ids)
+        await deleteUnreferenced(staging, prefix: "Staging", paths: paths, ids: ids)
+        await deleteUnreferenced(audio, prefix: "Audio", paths: paths, ids: ids)
+        await deleteUnreferenced(pending, prefix: "PendingDictationAudio", paths: paths, ids: ids)
     }
 
-    /// Protect both locations when a move landed before the path update.
-    private func deleteUnreferenced(_ children: [URL], prefix: String, paths: Set<String>, ids: Set<String>) throws {
+    /// Protect both locations when a move landed before the path update. One stuck file does not keep the rest.
+    private func deleteUnreferenced(_ children: [URL], prefix: String, paths: Set<String>, ids: Set<String>) async {
         for child in children {
             let relative = "\(prefix)/\(child.lastPathComponent)"
             let name = child.lastPathComponent
@@ -3142,14 +3159,16 @@ public actor LocalStore {
                     if fd < 0, errno == EWOULDBLOCK { continue }
                     if fd >= 0 {
                         defer { _ = Darwin.close(fd) }
-                        try fileManager.removeItem(at: child)
+                        await deferringCleanup("recordings") { try fileManager.removeItem(at: child) }
                         continue
                     }
                 }
-                do {
-                    try fileManager.removeItem(at: child)
-                } catch CocoaError.fileNoSuchFile {
-                    // A concurrent finish or discard moved or unlinked this candidate.
+                await deferringCleanup("recordings") {
+                    do {
+                        try fileManager.removeItem(at: child)
+                    } catch CocoaError.fileNoSuchFile {
+                        // A concurrent finish or discard moved or unlinked this candidate.
+                    }
                 }
             }
         }

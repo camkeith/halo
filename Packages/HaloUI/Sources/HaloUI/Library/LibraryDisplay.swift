@@ -219,7 +219,7 @@ public struct SearchResultsState: Equatable, Sendable {
             noResult = nil
             return
         }
-        let scope = kinds.sorted().map(\.plural).joined(separator: " or ")
+        let scope = kinds.sorted().map(\.plural).formatted(.list(type: .or).locale(locale))
         var sentence = "No matches for '\(query)' in \(scope)"
         let action: SearchNoResult.Action?
         if let range {

@@ -385,7 +385,7 @@ import Testing
         let before = await store.searchStatementCount
         let results = try await search(store, "person:ana")
         #expect(results.isEmpty)
-        #expect(results.problems == ["person: arrives with People."])
+        #expect(results.problems == ["person: isn’t a filter. Search for the name, or open People."])
         #expect(await store.searchStatementCount == before)
     }
 

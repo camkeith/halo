@@ -11,7 +11,7 @@ public struct SearchQuery: Equatable, Sendable {
         "Ignored \(names.map { $0 + ":" }.joined(separator: " and ")), which only \(names.count == 1 ? "applies" : "apply") to notes."
     }
     public static let titleProblem = "Dictations have no title. Try content:."
-    public static let personProblem = "person: arrives with People."
+    public static let personProblem = "person: isn’t a filter. Search for the name, or open People."
     public static let audioProblem = "has: takes audio."
 
     public let text: String

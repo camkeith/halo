@@ -480,9 +480,8 @@ final class StubImageServer: URLProtocol, @unchecked Sendable {
                 headerFields: ["Location": destination.absoluteString])!
             var redirected = URLRequest(url: destination)
             redirected.allHTTPHeaderFields = headers
+            // Only the redirect: a 302 delivered as a response too can win the race and read as a final status.
             client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocolDidFinishLoading(self)
         }
     }
 

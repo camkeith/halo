@@ -730,6 +730,21 @@ import struct SwiftUI.Binding
             query: "pricing", groups: [SearchGroupValue(kind: .dictation, hits: [hit], total: 1_204)], problems: [],
             section: .home, registry: .shipping, kinds: [.dictation], range: nil, calendar: calendar, now: now)
         #expect(state.subtitle == "1,204 results")
+        func add(_ count: Int) {
+            state.search?.addSimilar(
+                (0..<count).map {
+                    SearchHitValue(id: "s\($0)", kind: .note, title: "Close", createdAt: now, excerpt: nil)
+                }, calendar: calendar)
+        }
+        add(3)
+        #expect(state.subtitle == "1,204 results, 3 similar")
+        // Items close in meaning are listed, so the count never says that there is nothing (add-context-retrieval D11).
+        state.search = SearchResultsState(
+            query: "pricing", groups: [], problems: [], section: .home, registry: .shipping, kinds: [.dictation],
+            range: nil, calendar: calendar, now: now)
+        #expect(state.subtitle == "0 results")
+        add(1)
+        #expect(state.subtitle == "No matches, 1 similar")
         #expect(state.showsSearchResults)
         // A library that could not be read shows why, with Try Again, even while a query is typed (D20).
         state.load = .unavailable

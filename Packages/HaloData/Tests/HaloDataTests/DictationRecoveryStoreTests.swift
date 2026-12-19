@@ -54,6 +54,57 @@ import Testing
         await store.close()
     }
 
+    /// An erased item's file is unreadable without its key. One that cannot be removed must not lock the owner out: the
+    /// library opens, the other leftovers go, and a later open removes the file once it can.
+    @Test func aStuckLeftoverFileNeverKeepsTheLibraryClosed() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        let id = UUID()
+        try await beginJournal(store, id: id)
+        try await appendInChunks(store, id: id, samples: sineSamples(16_000))
+        try await store.finishDictationJournal(id: id, text: textFields("Harbor"))
+        try await store.setDictationOutcome(id: id, .inserted, fieldGroupID: nil)
+        try await store.reconcileDictationJournals()
+        let dictation = try #require(regularFiles(under: fixture.root).first { $0.pathExtension == "haloaudio" })
+
+        // A deleted meeting's receipt, and an attachment that no note has.
+        let meeting = fixture.root.appending(path: "Audio/\(UUID().uuidString.lowercased()).haloaudio")
+        try Data("x".utf8).write(to: meeting)
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO meeting_purge_pending (relative_path) VALUES (?)",
+                arguments: ["Audio/\(meeting.lastPathComponent)"])
+        }
+        let attachments = fixture.root.appending(path: "Attachments", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: true)
+        let names = [UUID(), UUID()].map { $0.uuidString.lowercased() }.sorted()
+        #expect(names.allSatisfy(LocalStore.isNoteAttachmentName))
+        let (attachment, other) = (attachments.appending(path: names[0]), attachments.appending(path: names[1]))
+        for url in [attachment, other] { try Data("x".utf8).write(to: url) }
+
+        let stuck = [dictation, meeting, attachment]
+        for url in stuck { #expect(chflags(url.path, UInt32(UF_IMMUTABLE)) == 0) }
+        defer { for url in stuck { _ = chflags(url.path, 0) } }
+        // The delete says that its cleanup failed; the words and the key are gone.
+        await #expect(throws: (any Error).self) { try await store.deleteDictation(id: LocalStore.key(id)) }
+        await store.close()
+
+        let again = fixture.store()
+        try await again.openJournalFixture()
+        #expect(try await again.dictation(id: LocalStore.key(id)) == nil)
+        #expect(!FileManager.default.fileExists(atPath: other.path))
+        try await again.runRetention(at: Date())
+        await again.close()
+
+        for url in stuck { #expect(chflags(url.path, 0) == 0) }
+        let last = fixture.store()
+        try await last.openJournalFixture()
+        for url in stuck { #expect(!FileManager.default.fileExists(atPath: url.path)) }
+        await last.close()
+    }
+
     @Test func aTornSeventhFrameRecoversSixSeconds() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

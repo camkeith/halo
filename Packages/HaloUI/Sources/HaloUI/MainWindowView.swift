@@ -483,12 +483,12 @@ private struct ViewModePicker: View {
     }
 }
 
-/// The empty, focused search field's one hint row: operators that can match a visible kind (D9).
+/// The empty, focused search field's hints: operators that can match a visible kind (D9). They wrap, never cut.
 private struct SearchHintRow: View {
     let hints: [String]
 
     var body: some View {
-        HStack(spacing: HaloTokens.Spacing.md) {
+        FlowRow(spacing: HaloTokens.Spacing.md) {
             Text("Try")
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
@@ -497,7 +497,6 @@ private struct SearchHintRow: View {
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
             }
-            Spacer(minLength: 0)
         }
         .lineLimit(1)
         .padding(.horizontal, HaloTokens.Layout.contentInset)
