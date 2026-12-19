@@ -88,11 +88,14 @@ NOT_LOADED = {"og.png", "apple-touch-icon.png"}  # metadata targets a page never
 
 FOOTER_LINE = (
     "Figures in the demonstrations are examples, not measurements; "
-    "figures under Benchmarks are measurements, explained in How Halo is measured."
+    "How Halo is measured explains the accuracy figures."
 )
 BENCH_PAGE = "benchmarks/index.html"
 # The same, in view on the page itself and not only in the sheet that a button opens (D26).
-BENCH_IN_VIEW = ("lower is better", "before cleanup", "Your voice, room and microphone will differ")
+BENCH_IN_VIEW = ("word accuracy", "100 minus the word error rate of", "before cleanup", "Your voice, room and microphone will differ")
+# The headline and the error rate it comes from, both in view and both worked out from the results file (D29).
+BENCH_POINTERS = ("accuracy:/short/werRaw", "/short/werRaw", "/short/clips")
+PERCENT = re.compile(r"\d\s?%")
 # What the features page may not promise (D24): dictations are deleted after 30 days unless the person
 # chooses otherwise, and three features use the network.
 ABSOLUTES = re.compile(
@@ -956,6 +959,17 @@ def format_measured(pointer: str, value) -> str | None:
 
 
 MISSING = object()
+ACCURACY = "accuracy:"  # data-measured="accuracy:<pointer>": 100 minus the word error rate there
+
+
+def expected_figure(results, pointer: str) -> str | None:
+    """What an element with this data-measured must show; None when the results file has no such figure."""
+    value = resolve_pointer(results, pointer.removeprefix(ACCURACY))
+    if pointer.startswith(ACCURACY):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return fixed(100 - value, 1) + "%"
+    return None if value is MISSING else format_measured(pointer, value)
 
 
 def resolve_pointer(document, pointer: str):
@@ -1082,8 +1096,7 @@ def check_benchmarks() -> None:
     # (a) every figure resolves its pointer and shows the formatted value.
     for p in (features, method):
         for pointer, text, line in p.measured:
-            value = resolve_pointer(results, pointer)
-            expected = None if value is MISSING else format_measured(pointer, value)
+            expected = expected_figure(results, pointer)
             shown = re.sub(r"\s+", " ", text).strip()
             if expected is None:
                 fail(p.path, line, f"data-measured {pointer} names no number or text in the results file")
@@ -1103,6 +1116,10 @@ def check_benchmarks() -> None:
     for phrase in BENCH_IN_VIEW:
         if phrase not in in_view:
             fail(index, 1, f'"{phrase}" must be in the Benchmarks section itself, not only in its sheet')
+    for pointer in BENCH_POINTERS:
+        figure = expected_figure(results, pointer)
+        if figure not in in_view or not any(shown == pointer for shown, _, _ in features.measured):
+            fail(index, 1, f"the Benchmarks section does not show {pointer} ({figure}) beside its button")
     check_tables(features, lambda n: n["bench"], regions=False, where="the Benchmarks sheet")
     check_promises(features)
     # (f) table semantics. The score after cleanup, with the reason it is higher, is on How Halo is measured
@@ -1117,6 +1134,8 @@ def check_benchmarks() -> None:
     # (h) and rule 9: no demonstration or sentence outside Benchmarks states a speed. The old rule let an
     # example figure stand if it matched its attribute; the page now has no example figure to match.
     for text, line in features.other_texts:
+        if PERCENT.search(text):
+            fail(index, line, f'percentage in "{text.strip()[:60]}" without data-measured')
         for m in DURATION.finditer(text):
             fail(index, line, f'duration "{m.group(0)}" outside Benchmarks (only a measurement may state one)')
 

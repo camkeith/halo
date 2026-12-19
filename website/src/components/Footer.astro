@@ -15,13 +15,10 @@ import { channel, licensing, release, repository } from '../site';
       <Download />
     </div>
     <div class="footer-notes">
-      <p>For Apple silicon Macs with macOS 26 or later.</p>
-      <p>Figures in the demonstrations are examples, not measurements; figures under Benchmarks are measurements, explained in <Link href="/benchmarks/">How Halo is measured</Link>.</p>
-      <p>This page sets no cookies and loads nothing from other sites.</p>
-      <p><Link href="/fonts/OFL-Archivo.txt">Archivo</Link> and <Link href="/fonts/OFL-MartianMono.txt">Martian Mono</Link> are used under the SIL Open Font License 1.1.</p>
+      <p>No cookies, and nothing loaded from other sites. Figures in the demonstrations are examples, not measurements; <Link href="/benchmarks/">How Halo is measured</Link> explains the accuracy figures.</p>
+      <p>Free for personal use under the Terms, and for organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year under the PolyForm Small Business License 1.0.0. Larger organizations need a commercial license. <Link href={licensing}>Licensing</Link></p>
       {channel === 'appstore' && <p>App Store is a trademark of Apple Inc., registered in the U.S. and other countries and regions.</p>}
-      <p>Copyright 2026 CSK Venture Holdings, Inc.</p>
-      <p>Halo is licensed by CSK Venture Holdings, Inc., a Delaware corporation, under the PolyForm Small Business License 1.0.0. It is free for organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year, and the Terms of Service also allow personal use. Organizations at or over either limit need a commercial license. <Link href={licensing}>Licensing</Link></p>
+      <p>Copyright 2026 CSK Venture Holdings, Inc. Fonts: <Link href="/fonts/OFL-Archivo.txt">Archivo</Link> and <Link href="/fonts/OFL-MartianMono.txt">Martian Mono</Link>, SIL Open Font License 1.1.</p>
     </div>
     <ul class="footer-links">
       <li><Link href="/#benchmarks">Benchmarks</Link></li>

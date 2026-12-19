@@ -1,18 +1,18 @@
 ---
-// The features page's measurement (redesign-website D14, D26): one plain statement, and a sheet with the
-// table behind it. The sheet's button is a link to How Halo is measured, which is what it does without
+// The features page's measurement (redesign-website D14, D26, D29): word accuracy, the error rate it comes
+// from right below, and a sheet with the table behind it. The sheet's button is a link to How Halo is measured, which is what it does without
 // JavaScript. The score after cleanup and the reason it is higher stay on that page; the sheet says so.
 // Every figure comes from docs/benchmarks/results.json through lib/benchmarks.ts and carries
 // data-measured, the JSON pointer site-check resolves.
 import Link from './Link.astro';
-import { results, show } from '../lib/benchmarks';
+import { accuracy, results, show } from '../lib/benchmarks';
 ---
 <section id="benchmarks" tabindex="-1" class="band band-sunken benchmarks" aria-labelledby="benchmarks-title">
   <div class="frame bench-top">
-    <p class="bench-big"><span class="bench-figure" data-measured="/short/werRaw">{show('/short/werRaw')}</span></p>
+    <p class="bench-big"><span class="bench-figure" data-measured="accuracy:/short/werRaw">{accuracy('/short/werRaw')}</span></p>
     <div class="bench-why">
-      <h2 id="benchmarks-title">of words wrong.</h2>
-      <p>Measured on <span data-measured="/short/clips">{show('/short/clips')}</span> short public English recordings, before cleanup; lower is better. Your voice, room and microphone will differ.</p>
+      <h2 id="benchmarks-title">word accuracy.</h2>
+      <p>100 minus the word error rate of <span data-measured="/short/werRaw">{show('/short/werRaw')}</span>, on <span data-measured="/short/clips">{show('/short/clips')}</span> short public English recordings, before cleanup. Your voice, room and microphone will differ.</p>
       <p><Link class="plus-link" href="/benchmarks/" data-sheet="measured"><i class="plus" aria-hidden="true"></i>See how it was measured</Link></p>
     </div>
   </div>
@@ -20,10 +20,10 @@ import { results, show } from '../lib/benchmarks';
     <div class="sheet-body">
       <button class="sheet-close" type="button" aria-label="Close"><i class="plus" aria-hidden="true"></i></button>
       <h2 id="sheet-title">How accuracy was measured.</h2>
-      <p>Halo transcribed recordings that researchers use to compare speech recognition, and we counted the words that differ from the published transcripts. One wrong word in twenty is 5%.</p>
+      <p>Halo transcribed recordings that researchers use to compare speech recognition, and we counted the words that differ from the published transcripts. The word error rate is the share that differs: lower is better, and one wrong word in twenty is five percent.</p>
       <table class="bench-table">
-        <caption>Share of words wrong before cleanup. The figure on the page covers the first row.</caption>
-        <thead><tr><th scope="col">Recordings</th><th scope="col" class="num">How many</th><th scope="col" class="num">Words wrong</th></tr></thead>
+        <caption>Word error rate before cleanup. The figure on the page comes from the first row.</caption>
+        <thead><tr><th scope="col">Recordings</th><th scope="col" class="num">How many</th><th scope="col" class="num">Word error rate</th></tr></thead>
         <tbody>
           <tr><th scope="row">Short clips, the length of a dictation</th><td class="num fig" data-measured="/short/clips">{show('/short/clips')}</td><td class="num fig fig-strong" data-measured="/short/werRaw">{show('/short/werRaw')}</td></tr>
           {results.sets.map((set, i) => (
