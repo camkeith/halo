@@ -857,3 +857,45 @@ extension MeetingCommitments {
         }
     }
 }
+
+extension MeetingCommitments {
+    /// "Dana will book the venue", "You have the key and will leave it on the desk": a sentence of the summary that says
+    /// what a person is going to do. "We will receive a sample" and "Dana will be away" say what happens.
+    func promisesWork(_ line: String) -> Bool {
+        let joins: Set<String> = ["and", "but", "so", "while", "because"]
+        return MeetingTalk.split(line).contains { sentence in
+            var clauses: [[String]] = [[]]
+            for word in sentence.words {
+                if joins.contains(word.plain) { clauses.append([]) }
+                clauses[clauses.count - 1].append(word.plain)
+                if word.endsClause { clauses.append([]) }
+            }
+            var isPerson = false
+            return clauses.contains { clause in
+                let words = clause.drop { joins.contains($0) || $0 == "the" }
+                let subject = words.prefix { !["will", "has", "needs", "is", "agreed", "promised"].contains($0) }
+                // "and will leave it" goes on about the same person.
+                if !subject.isEmpty {
+                    isPerson = subject.prefix(3).contains { word in
+                        let bare = MeetingSummaryWords.tokens(word).first ?? ""
+                        return names.contains(bare) || ["me", "you", "i", "he", "she", "others"].contains(bare)
+                    }
+                }
+                return isPerson && (subject.count < 4 || subject.contains { $0.hasSuffix("'ll") })
+                    && words.joined(separator: " ").contains(
+                        /(\bwill|'ll|\b(is going|has|needs|agreed|promised) to) (?!be\b|not\b|have\b)/)
+            }
+        }
+    }
+}
+
+extension MeetingSummaryLineDraft {
+    /// Most of the line is this task: its verb, its thing and who does it. "The bill doubled because of a leak" has
+    /// more to say than "Fix the leak".
+    func isRestated(by line: String) -> Bool {
+        let words = MeetingSummaryWords.content(line)
+        let shared = words.intersection(MeetingSummaryWords.content(text + " " + (owner ?? "")))
+        let verb = MeetingSummaryWords.tokens(text).first.flatMap(MeetingSummaryWords.stem)
+        return shared.count > 1 && 5 * shared.count >= 3 * words.count && verb.map(shared.contains) != false
+    }
+}

@@ -88,7 +88,9 @@ public struct MeetingSummaryWriter: Sendable {
         }
         if parts.count > 1 {
             let body = lines.filter { $0.kind != .overview }
-            if let overview = try await overview(of: body, source: source, turns: turns) {
+            // Tasks have a list of their own, so the opening is not written from them.
+            let facts = body.filter { $0.kind != .action }
+            if let overview = try await overview(of: facts, source: source, turns: turns) {
                 lines = overview.lines + body
                 dropped += overview.droppedLines
             } else {
@@ -96,6 +98,12 @@ public struct MeetingSummaryWriter: Sendable {
             }
         }
         lines = Self.merged(lines, order: Dictionary(uniqueKeysWithValues: turns.enumerated().map { ($1.id, $0) }))
+        let tasks = lines.filter { $0.kind == .action }
+        let talk = Self.isEnglish(source) ? MeetingCommitments(turns: turns, othersName: source.othersName) : nil
+        lines.removeAll { line in
+            (line.kind == .overview || line.kind == .topic)
+                && (talk?.promisesWork(line.text) == true || tasks.contains { $0.isRestated(by: line.text) })
+        }
         guard !lines.isEmpty else { throw MeetingSummaryFailure.nothingSupported }
         if Self.isEnglish(source) {
             for index in lines.indices { lines[index].text = MeetingSummaryWords.addressed(lines[index].text) }

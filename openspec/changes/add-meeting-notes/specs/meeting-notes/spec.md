@@ -36,6 +36,14 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** the cited words name work that nobody promised, accepted or refused
 - **THEN** the second request decides whether the summary suggests it, and the suggestion has no owner
 
+#### Scenario: A task is no topic
+- **WHEN** the model repeats a task as an overview or topic line, or writes there what a person will do
+- **THEN** that line is dropped, the task is listed only as a suggestion or an action item, and a decision that is a plan stays
+
+#### Scenario: A search for a suggested task
+- **WHEN** the person asks Ask or searches for words that only a suggested, dismissed or added task holds
+- **THEN** nothing from the summary is found or quoted
+
 #### Scenario: A task Halo found
 - **WHEN** a summary holds a task that the person neither added nor changed
 - **THEN** the meeting page lists it under Suggested action items with its cited words, Add and Dismiss, and Action items and exports leave it out
@@ -88,3 +96,11 @@ Halo SHALL purge redacted content and its derived copies from managed storage in
 #### Scenario: Reopen after purge
 - **WHEN** a user redacts evidence or permanently deletes its source and reopens Halo
 - **THEN** affected Ask quotes display [deleted] and neither Undo nor redo restores the content
+
+#### Scenario: The transcript changed before the redaction
+- **WHEN** a new final transcript replaced the line before the redaction was written
+- **THEN** nothing is erased, Halo says that the transcript changed, and an open Redact question about that line closes
+
+#### Scenario: A redaction with an unknown end
+- **WHEN** the write reports an error and the store cannot be read afterwards
+- **THEN** Halo does not say that the words are erased

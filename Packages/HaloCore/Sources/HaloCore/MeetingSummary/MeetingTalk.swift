@@ -269,7 +269,7 @@ enum MeetingAnswer: Equatable, Sendable {
     /// Words that take the last thing back, whatever it was. "Let's not forget that" does not.
     static func withdraws(_ plain: String) -> Bool {
         plain.replacing(/(\bnot|n't) forget\b/, with: "").contains(
-            /\b(scratch that|never ?mind|no need|not necessary|don't (bother|worry about (it|that)|need (it|that|this))|actually,? no|let me not|(he|she|they) (refused|declined|can't|won't|couldn't|said no)|(park|leave) (it|that|this)(?! (with|to|for me))|(forget|skip|drop|cancel|scrap) (it|that|this|about it|about that)|(took|taken) care of|(is|was|it's|that's|already) (done|handled|sorted|finished|sent|off)|already (did|got|have|has)|(finished|completed|handled|did) (it|that|this))\b/
+            /\b(scratch that|let's (wait|hold|postpone)|never ?mind|no need|not necessary|don't (bother|worry about (it|that)|need (it|that|this))|actually,? no|let me not|(he|she|they) (refused|declined|can't|won't|couldn't|said no)|(park|leave) (it|that|this)(?! (with|to|for me))|(forget|skip|drop|cancel|scrap) (it|that|this|about it|about that)|(took|taken) care of|(is|was|it's|that's|already) (done|handled|sorted|finished|sent|off)|already (did|got|have|has)|(finished|completed|handled|did) (it|that|this))\b/
         )
     }
 }

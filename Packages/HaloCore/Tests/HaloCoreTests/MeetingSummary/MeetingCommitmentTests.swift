@@ -112,6 +112,10 @@ import Testing
         ),
         ([(.me, "I'll send the deck."), (.others, "Let's park that.")], "Send the deck", "Me"),
         ([(.me, "I'll send the deck."), (.others, "We don't need it anymore.")], "Send the deck", "Me"),
+        // Put off.
+        ([(.me, "I'll send the deck."), (.others, "Let's wait with that until January.")], "Send the deck", "Me"),
+        ([(.others, "Could you send the deck?"), (.me, "Not yet, it isn't ready.")], "Send the deck", "Me"),
+        ([(.me, "Should I send the deck?"), (.others, "I'd say let's wait.")], "Send the deck", "Me"),
         (
             [(.me, "I'll send the draft to legal."), (.others, "Actually, scratch that, we have it covered.")],
             "Send the draft to legal", "Me"
@@ -428,11 +432,17 @@ import Testing
         ([(.others, "Kestrel quoted four dollars per unit.")], "Kestrel quoted four dollars per unit.", true),
     ]
 
+    /// Before the writer takes out what belongs in the list of tasks.
     @Test(arguments: sentences.indices, ["overview", "topic"])
-    func aSentenceAboutAPersonNeedsThatPerson(index: Int, kind: String) async throws {
+    func aSentenceAboutAPersonNeedsThatPerson(index: Int, kind: String) throws {
         let (talk, text, stays) = Self.sentences[index]
-        let kept = try await write(talk, line(kind, text, Array(1...talk.count)))
-        #expect(kept.isEmpty == !stays, "\(talk): \(text)")
+        let turns = talk.enumerated().map {
+            MeetingSummaryTurn(id: "s\($0)", track: $1.0, startMs: $0 * 5_000, endMs: $0 * 5_000 + 4_000, text: $1.1)
+        }
+        let check = MeetingSummaryCheck(
+            turns: turns, othersName: nil, startedAt: start, isEnglish: true, calendar: calendar)
+        let reply = try #require(MeetingSummaryReply(line(kind, text, Array(1...talk.count))))
+        #expect(check.lines(reply).kept.isEmpty == !stays, "\(talk): \(text)")
     }
 
     @Test func theReaderIsYou() {
@@ -482,6 +492,51 @@ import Testing
             [(.me, "I'll send the contract to Acme and the contract to Globex.")],
             tasks.map { action($0, owner: "Me") }.joined(separator: "\n"))
         #expect(kept.map(\.text) == tasks && kept.allSatisfy { $0.owner == "Me" })
+    }
+
+    /// A whole reply without line numbers keeps every task that somebody took on, with the line that shows it.
+    @Test func aReplyWithoutLineNumbersKeepsItsTasks() async throws {
+        let kept = try await write(
+            [
+                (.me, "Jon, can you book the venue?"), (.others, "Sure, I'll book it today."),
+                (.me, "I'll send the budget to finance."),
+            ],
+            """
+            {"kind":"action","text":"Book the venue","owner":"Jon","due":null}
+            {"kind":"action","text":"Send the budget to finance","owner":"Me","due":null}
+            """, .rejects)
+        #expect(kept.map(\.text) == ["Book the venue", "Send the budget to finance"])
+        #expect(kept.allSatisfy { !$0.segmentIDs.isEmpty })
+    }
+
+    /// Tasks wait for a click; the overview and the topics do not. So they say what was settled or learned, and what a
+    /// person will do stands in the list of tasks only. A decision may be a plan.
+    @Test func whatSomebodyWillDoIsNoTopic() async throws {
+        let talk: Talk = [
+            (.others, "The water bill doubled because of a leak near the shed."),
+            (.me, "Jon, can you fix the leak near the shed?"), (.others, "Sure, I'll fix it."),
+            (.others, "We will receive a sample on Monday."), (.others, "The fence is old."),
+            (.me, "I have the key and I will leave it on the desk."),
+            (.me, "Okay, we'll fix the fence too, that is decided."),
+        ]
+        func kept(_ kind: String, _ text: String, _ ref: Int) async throws -> Bool {
+            let lines = [action("Fix the leak near the shed", owner: "Jon", [2, 3]), line(kind, text, [ref])]
+            return try await write(talk, lines.joined(separator: "\n"), others: "Jon").contains { $0.kind != .action }
+        }
+        for kind in ["overview", "topic"] {
+            for (text, ref) in [
+                ("The water bill doubled because of a leak near the shed.", 1),
+                ("We will receive a sample on Monday.", 4),
+            ] { #expect(try await kept(kind, text, ref), "\(kind) \(text)") }
+            for (text, ref) in [
+                ("Jon will fix the leak.", 3), ("Jon fixes the leak near the shed.", 3),
+                ("You have the key and will leave it on the desk.", 6),
+            ] { #expect(try await !kept(kind, text, ref), "\(kind) \(text)") }
+        }
+        #expect(try await kept("decision", "We will fix the fence too.", 7))
+        let commitments = MeetingCommitments(turns: [], othersName: "Priya")
+        #expect(!commitments.promisesWork("Priya will be away on Friday."))
+        #expect(commitments.promisesWork("The assistant Priya will drop off the samples."))
     }
 
     /// A model may forget the line numbers of a task. Who took it on shows where it was said; nothing else is looked up.
