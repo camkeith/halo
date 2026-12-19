@@ -175,7 +175,7 @@ struct MeetingCommitments: Sendable {
                     else { continue }
                     if let found, match.share < found.share { continue }
                     // "Yes, I'll book it" was read with its request.
-                    if found?.answer == index, act.kind == .promise { continue }
+                    if found?.answer == index, found?.party != nil, act.kind == .promise { continue }
                     guard var next = settle(act, sentence, place: place, at: index, match) else {
                         found = nil
                         continue
@@ -239,8 +239,9 @@ struct MeetingCommitments: Sendable {
         case .offer:
             // "I could add a form." "Yes, please do that."
             let answers = (index + 1..<min(index + 5, turns.count)).filter { turns[$0].track != turns[index].track }
-            guard !sentence.isQuestion, !answers.contains(where: { MeetingAnswer.withdraws(opening($0)) }),
+            guard !answers.contains(where: { MeetingAnswer.withdraws(opening($0)) }),
                 let yes = answers.first(where: { welcomes($0) })
+                    ?? (sentence.isQuestion ? answers.first { MeetingAnswer(turns[$0].text) == .accepts } : nil)
             else { return nil }
             result.turns.append(yes)
             result.answer = yes
@@ -391,9 +392,10 @@ struct MeetingCommitments: Sendable {
         if takesOver, !said.isDisjoint(with: work.things) { said.formUnion(asked) }
         // "Could you draft the spec? It needs the part numbers."
         for next in talk[index][(place + 1)...].prefix(while: {
-            $0.words.first.map { Self.pronouns.contains($0.plain) } == true
+            $0.words.first.map { Self.pronouns.union(["her", "his", "their", "its"]).contains($0.plain) } == true
         }) {
             said.formUnion(MeetingSummaryWords.content(next.text))
+            tokens.formUnion(MeetingSummaryWords.tokens(next.text))
         }
         var (leans, isFar) = (false, false)
         if !work.things.isSubset(of: said),
@@ -442,7 +444,7 @@ struct MeetingCommitments: Sendable {
             // "I'll order the seeds." "Stay under two hundred dollars, please."
             let around = (index + 1..<min(index + 3, turns.count)).reduce(into: before) { $0.formUnion(content[$1]) }
             if missing.isSubset(of: turn) || (share == 0.5 && !missing.isDisjoint(with: before))
-                || (share >= 0.3 && missing.isSubset(of: around))
+                || (!work.things.isDisjoint(with: said) && missing.isSubset(of: around))
             {
                 return Match(namesVerb: true, share: share, leans: false, said: said)
             }

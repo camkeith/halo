@@ -531,6 +531,24 @@ import Testing
         #expect(kept.isEmpty != isKept)
     }
 
+    @Test(arguments: [("Yes, I'd love that.", true), ("No, thanks.", false), ("What does it cost?", false)])
+    func anOfferMayBeAQuestion(answer: String, isKept: Bool) async throws {
+        let talk: Talk = [(.others, "We have a new rye from Oregon. Shall I send you a sample?"), (.me, answer)]
+        #expect(try await write(talk, action("Send a sample of the rye", [1])).isEmpty != isKept)
+    }
+
+    /// The answer promises the work with a verb of its own: whoever says "I'll email it" owns "Email the contact".
+    @Test func anAnswerMayNameTheWorkAnew() async throws {
+        let talk: Talk = [
+            (.others, "Will you send me the new contact for your accounting?"),
+            (.me, "Sure, I'll email it to you today. Her name is Anita."),
+        ]
+        let kept = try await write(talk, action("Email the accounting contact, Anita", due: "today", [1, 2]))
+        #expect(kept.first?.owner == "Me" && kept.first?.duePhrase == "today")
+        let refused = [talk[0], (MeetingTrack.me, "No, sorry, I can't email it to you.")]
+        #expect(try await write(refused, action("Email the accounting contact", [1, 2])).isEmpty)
+    }
+
     /// "Them" was named a few turns back: the task stays, and nobody is guessed as its owner.
     @Test func aPronounMayPointFurtherBack() async throws {
         let talk: Talk = [
