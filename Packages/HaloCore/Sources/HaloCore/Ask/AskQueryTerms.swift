@@ -73,6 +73,11 @@ public enum AskQueryTerms {
         var phrases: [String] = []
         var unquoted = extractPhrases(question, into: &phrases)
         unquoted = unquoted.replacing("&", with: " and ")
+        // "Run me through Wednesday" asks for a summary, and does not end at Wednesday.
+        unquoted = unquoted.replacingOccurrences(
+            of: #"\b((bring|catch|get)\s+(me|us)\s+up(\s+to\s+(speed|date))?|fill\s+(me|us)\s+in"#
+                + #"|(run|talk|take|walk)\s+(me|us)\s+through)\b"#, with: "summarize",
+            options: [.regularExpression, .caseInsensitive])
         let snapshot = takeSnapshot(&unquoted, now: now, calendar: calendar)
         let months = monthNumbers(calendar)
         dropWeekdayBeforeDate(&unquoted, months: months)
@@ -94,7 +99,7 @@ public enum AskQueryTerms {
             range == nil
             && (found != nil || namesLongerTime(unquoted, months: months)
                 || snapshot == nil && (!time.dates.isEmpty || namesUnreadTime(time.words)))
-        if phrases.isEmpty, snapshot == nil, asksOnlyForATime(time) {
+        if phrases.isEmpty, snapshot == nil, asksOnlyForATime(time, now: now, calendar: calendar) {
             words = []
             range = saysMore(time) ? nil : wholeTime(time.dates, now: now, calendar: calendar)
             everyDate = range == nil
@@ -109,7 +114,8 @@ public enum AskQueryTerms {
         var query = AskQuery(
             terms: terms, range: range, includesEarlierVersions: includesEarlierVersions, snapshot: snapshot)
         query.searchesEveryDate = everyDate
-        if let range, !everyDate {
+        // With neither words nor a day, the library search would read nothing.
+        if let range {
             if range.start > beginning { query.afterDay = day(range.start, calendar) }
             var end = calendar.startOfDay(for: range.end)
             if end < range.end { end = calendar.date(byAdding: .day, value: 1, to: end) ?? range.end }
@@ -279,7 +285,7 @@ public enum AskQueryTerms {
     ]
 
     /// The ordinary words of an open question about a time, as in "what was I working on yesterday". They are nothing
-    /// to search for when a date was read and no other word is left.
+    /// to search for when no other word is left (`isOpen`).
     private static let openWords: Set<String> = [
         "accomplish", "accomplished", "achieve", "achieved", "actually", "ask", "asked", "asking", "busy", "came",
         "chat", "chatted", "come", "complete", "completed", "discuss", "discussed", "discussing", "feel", "feeling",
@@ -293,6 +299,14 @@ public enum AskQueryTerms {
     ]
     /// Words that introduce a topic, so an open word right after one is searched for: "notes on work".
     private static let topicLeads: Set<String> = ["on", "for", "from", "regarding", "concerning"]
+    private static let planWords: Set<String> = ["plan", "planned", "planning", "plans"]
+    private static let ownerWords: Set<String> = ["i", "im", "ive", "my", "our", "we", "weve"]
+    private static let newsWords: Set<String> = [
+        "happened", "happening", "highlights", "new", "overview", "update", "updates",
+    ]
+    private static let askingWords: Set<String> = ["any", "anything", "did", "what", "where", "which", "who"]
+    /// "What can I ask" and "what do you think" are for Halo, not about the library.
+    private static let adviceWords: Set<String> = ["can", "could", "should", "will", "would", "you", "your"]
 
     // MARK: - Words that change a time
 
@@ -446,7 +460,9 @@ public enum AskQueryTerms {
     }
 
     /// Whether the question names a time and has nothing to search for.
-    private static func asksOnlyForATime(_ time: Time) -> Bool {
+    private static func asksOnlyForATime(_ time: Time, now: Date, calendar: Calendar) -> Bool {
+        // "Morning!" is a greeting.
+        if time.words.count == 1, timesOfDay.contains(time.words[0]) { return false }
         // "About the weekend" is something to search for.
         if let about = time.rest.lastIndex(of: "about"), hasTerms(Array(time.rest[about...])) { return false }
         let timeWords = lengths.union(timesOfDay).union(numberWords).union(shortWeekdays).union(shiftingWords)
@@ -455,16 +471,34 @@ public enum AskQueryTerms {
         func isTime(_ word: String) -> Bool {
             timeWords.contains(word) || word.wholeMatch(of: /\d{1,2}(st|nd|rd|th|am|pm)?/) != nil
         }
-        // "The plan for Friday" may have been written on any day.
-        let isOpen =
-            !time.dates.isEmpty
-            && !time.dates.contains { $0.name != .other && time.words[..<$0.place.lowerBound].last == "for" }
+        let isOpen = isOpen(time, now: now, calendar: calendar)
         let rest = time.rest.enumerated().filter { index, word in
             let leadsToIt = index > 0 && topicLeads.contains(time.rest[index - 1])
             return !limitWords.contains(word) && (!isOpen || leadsToIt || !openWords.contains(word))
         }.map(\.element)
         let namesTime = rest.contains { isTime($0) && !shiftingWords.contains($0) && !pickingWords.contains($0) }
-        return !hasTerms(rest.filter { !isTime($0) }) && (!time.dates.isEmpty || namesTime)
+        let asksForTheNewest = isOpen && time.rest.contains(where: openWords.contains)
+        return !hasTerms(rest.filter { !isTime($0) }) && (!time.dates.isEmpty || namesTime || asksForTheNewest)
+    }
+
+    /// Whether the ordinary words of the question say nothing about what to find. Without a time, or with "lately",
+    /// the newest of everything then answers it.
+    private static func isOpen(_ time: Time, now: Date, calendar: Calendar) -> Bool {
+        let (words, dates) = (time.words, time.dates)
+        func hasPair(_ first: Set<String>, _ second: String) -> Bool {
+            zip(words, words.dropFirst()).contains { first.contains($0) && $1 == second }
+        }
+        // What is still ahead may have been written on any day: "the plan for today", "what do I have to finish".
+        let looksAhead = words.contains(where: planWords.contains) || hasPair(["have", "need", "got"], "to")
+        guard dates.isEmpty else {
+            let end = wholeTime(dates, now: now, calendar: calendar)?.end ?? .distantFuture
+            return !(looksAhead && end > now)
+                && !dates.contains { $0.name != .other && words[..<$0.place.lowerBound].last == "for" }
+        }
+        if words.contains("lately") || words.contains("recently") || hasPair(["these"], "days") { return true }
+        return !looksAhead && !namesUnreadTime(words) && words.contains(where: askingWords.contains)
+            && !words.contains(where: adviceWords.contains)
+            && (words.contains(where: ownerWords.contains) || words.contains(where: newsWords.contains))
     }
 
     private static func reach(before: ArraySlice<String>, after: ArraySlice<String>) -> Reach {
@@ -933,12 +967,14 @@ public enum AskQueryTerms {
         "further", "get",
         "give",
         "got", "had", "has", "have", "having", "her", "here", "hers", "herself", "him", "himself", "his", "how",
-        "into", "its", "itself", "just", "know", "last", "later", "let", "list", "many", "meetings", "mention",
+        "into", "its", "itself", "just", "know", "last", "lately", "later", "let", "list", "many", "meetings",
+        "mention",
         "mentioned",
         "more",
         "most", "much", "must", "myself", "need", "next", "not", "notes", "now", "off", "once", "one", "only", "onward",
         "onwards", "other",
-        "our", "ours", "ourselves", "out", "over", "own", "please", "recap", "remind", "said", "same", "say",
+        "our", "ours", "ourselves", "out", "over", "own", "please", "recap", "recently", "remind", "said", "same",
+        "say",
         "says", "she", "should", "show", "since", "some", "something", "such", "summarise", "summarize", "summary",
         "tell",
         "than", "that", "the", "their", "theirs", "them", "themselves", "then", "there", "these", "they", "thing",

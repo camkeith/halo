@@ -271,7 +271,7 @@ import Testing
         for question in ["what did I say except yesterday", "what did I say except Monday and Tuesday"] {
             let query = parse(question)
             #expect(query.dateOnly && query.searchesEveryDate)
-            #expect(query.afterDay == nil && query.beforeDay == nil)
+            #expect(query.afterDay == nil && query.beforeDay == "2026-12-08")
         }
         for question in [
             "cobalt since Monday", "cobalt from March 8, 2026 until now", "cobalt before March 8, 2026",
@@ -330,7 +330,8 @@ import Testing
         for question in ["what did I say \(time)", "what did Ana say about the offer \(time)"] {
             let query = parse(question, now: date(2026, 12, 18, 15))
             #expect(query.searchesEveryDate, "\(question)")
-            #expect(query.afterDay == nil && query.beforeDay == nil, "\(question)")
+            #expect(query.afterDay == nil, "\(question)")
+            #expect(query.beforeDay == (query.range == nil ? nil : "2026-12-19"), "\(question)")
         }
     }
 
@@ -464,13 +465,49 @@ import Testing
         "anything new from yesterday", "yesterday, what was I thinking about?", "what did I spend my time on yesterday",
         "where did I leave off yesterday", "what have I started since yesterday", "what kept me busy yesterday",
         "did I make any progress yesterday", "give me the highlights of yesterday", "what was on my mind yesterday",
+        "bring me up to speed on yesterday", "Catch me up on yesterday", "fill me in on yesterday",
+        "run me through yesterday", "what did I have to finish yesterday",
     ])
     func anOpenQuestionReadsItsDay(question: String) {
         let query = parse(question)
         #expect(query.dateOnly && query.afterDay == "2026-12-06" && !query.searchesEveryDate)
     }
 
+    @Test func runningThroughADayEndsThere() {
+        let query = parse("run me through Friday")
+        #expect(query.dateOnly && query.afterDay == "2026-12-04" && query.beforeDay == "2026-12-05")
+        #expect(parse("what did I finish today").dateOnly && parse("what did I plan on Friday").dateOnly)
+    }
+
+    /// Without a time, or with one that only means "of late", the newest of everything is read.
     @Test(arguments: [
+        "what have I been working on lately", "what did I talk about recently", "what's new", "What's new?",
+        "what have I been thinking about these days", "what have I been planning lately", "anything new",
+        "any updates", "what happened", "what am I working on", "what did we talk about", "where did I leave off",
+        "what's new lately",
+    ])
+    func anOpenQuestionWithoutADateReadsTheNewest(question: String) {
+        let query = parse(question)
+        #expect(query.dateOnly && query.searchesEveryDate)
+    }
+
+    @Test(arguments: [
+        "help", "hi", "Morning!", "good evening", "hello there", "thanks", "I think so", "try again", "work",
+        "what can I ask", "what do you think", "what time is it", "how do I make a note", "what should I work on",
+        "what are my plans",
+        "what do I have to finish", "what was I working on two weeks ago",
+    ])
+    func otherMessagesDoNotReadTheNewest(question: String) {
+        #expect(parse(question).range == nil)
+    }
+
+    @Test(arguments: [
+        ("what's the plan for today", ["plan"]), ("what are my plans for today", ["plans"]),
+        ("what is my plan today", ["plan"]), ("what did I plan for today", ["plan"]),
+        ("what do I have to finish today", ["finish"]), ("what do I need to finish this week", ["finish"]),
+        ("what did I say about the budget lately", ["budget"]), ("what's new with cobalt", ["new", "cobalt"]),
+        ("any updates on work", ["updates", "work"]), ("bring me up to speed on the budget", ["budget"]),
+        ("catch me up on work last week", ["work"]), ("what did I say about work recently", ["work"]),
         ("what did I say about work last week", ["work"]), ("my notes on work from last week", ["work"]),
         ("anything from work yesterday", ["work"]), ("what did I say about the plan yesterday", ["plan"]),
         ("what did I think about the cobalt plan yesterday", ["think", "cobalt", "plan"]),
@@ -479,7 +516,7 @@ import Testing
         ("what's new with cobalt today", ["new", "cobalt"]),
         ("what is the plan for Friday", ["plan"]), ("what did we decide yesterday", ["decide"]),
         ("when is the meeting on Monday", ["meeting"]), ("the new york trip last week", ["new", "york", "trip"]),
-        ("\"time\" yesterday", ["time"]), ("what am I working on", ["working"]), ("what's new", ["new"]),
+        ("\"time\" yesterday", ["time"]),
     ])
     func aTopicBesideOrdinaryWordsIsStillSearched(question: String, terms: [String]) {
         #expect(parse(question).terms.map(\.text) == terms)

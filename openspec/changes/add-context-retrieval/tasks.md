@@ -43,6 +43,7 @@
   - [ ] Follow-up: give passages full dates. The 4B model read "Thu 10:00 AM" as the wrong Thursday. This changes every prompt.
   - [ ] Follow-up: the idle check also counts someone who watches a video or is on a call in another app.
   - [ ] Follow-up: the word index still writes at background priority, so it may hold up saves.
+  - [ ] Follow-up: when no word matches at any date but the asked time has items, show the newest of them and say that no word matched.
 - [ ] 3.4 Implement scoped BM25 and Accelerate ranking, rescoring, fusion, recency and diversity. Compare deterministic fixtures with a scalar reference, including out-of-scope competition, stable ties, absent vectors, closed-text eligibility, date-only requests and recency disabled inside windows.
   - The lexical reader filters live notes, nested folders, meeting revisions and time eligibility before selecting a bounded FTS5 candidate page. Results have a stable rank, date and row-ID order for a fixed index. A partly visible transcript window is clipped and rejected if all term matches fall outside the retained turns. FTS5 uses corpus-wide statistics. Scoped scoring statistics, ranking across clipped spans, vector fusion, and cross-page snapshot invalidation within a library session remain open.
   - The integrated run passed 109 tests across 16 suites, including scoped pagination with out-of-scope competition, exact note transitions, all 1,000 millisecond marks of a test second, selected transcript turns, UTF-16 provenance, citation invalidation, and Vault Forget.

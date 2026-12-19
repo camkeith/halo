@@ -436,6 +436,7 @@ import Testing
             ("what did I talk about on December 14", monday), ("What's new today?", ["Rain."]),
             ("what did I get done today", ["Rain."]), ("what did I think about yesterday", ["Cut the grass."]),
             ("what was I trying to finish yesterday", ["Cut the grass."]),
+            ("Bring me up to speed on yesterday", ["Cut the grass."]), ("run me through Monday", monday),
             ("what have I been working on since yesterday", ["Cut the grass.", "Rain."]),
         ] as [(String, Set<String>)] {
             let result = try await retriever.retrieve(
@@ -443,17 +444,36 @@ import Testing
             #expect(Set(result.passages.map(\.text)) == texts, "\(question)")
             #expect(result.evidence.dates?.widened == false, "\(question)")
         }
+        for question in ["What have I been working on lately?", "what did I talk about recently", "What's new?"] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == monday.union(["Cut the grass.", "Rain."]), "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil), "\(question)")
+        }
         // The stand-in for the search model finds these unrelated words alike, so topics are checked by word alone.
         if byMeaning { return }
         let boiler = try await retriever.retrieve(
             "what did I think about the boiler on Monday", scope: dictations, now: try at(12, 18), calendar: calendar)
         #expect(boiler.passages.map(\.text) == ["The boiler is loud."])
         // A topic that finds nothing is not answered with the rest of its day.
-        for question in ["what did I say about work yesterday", "did I finish the zeppelin yesterday"] {
+        for question in [
+            "what did I say about work yesterday", "did I finish the zeppelin yesterday",
+            "what did I say about the zeppelin lately", "help",
+        ] {
             let result = try await retriever.retrieve(
                 question, scope: dictations, now: try at(12, 18), calendar: calendar)
             #expect(result.passages.isEmpty, "\(question)")
             #expect(result.evidenceLine.hasPrefix("Nothing in your dictations matched"), "\(question)")
+        }
+        // A plan for today was often made before today.
+        try await fixture.store.insertDictation(
+            rawText: "The plan is to call the bank and finish the deck.", cleanedText: nil, bundleID: nil,
+            createdAt: try at(12, 17))
+        for question in ["what's the plan for today", "what did I plan for today", "what do I have to finish today"] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(result.passages.map(\.text) == ["The plan is to call the bank and finish the deck."], "\(question)")
+            #expect(result.evidence.dates?.widened == true, "\(question)")
         }
     }
 
@@ -508,6 +528,10 @@ import Testing
         #expect(cut.passages.contains { $0.text == "Remark 11." } && !cut.passages.contains { $0.text == "Remark 0." })
         #expect(cut.evidenceLine.hasSuffix(" · the newest 12 passages in 12 items, not everything"))
         #expect(cut.datesNote == AskPrompt.newestOnlyText)
+        let new = try await ask("What's new?", AskScope(shipped: [.notes, .dictations]))
+        #expect(new.evidenceLine.hasSuffix(" · the newest 12 passages in 12 items, not everything"))
+        #expect(new.datesNote == AskPrompt.newestOnlyText)
+        #expect(new.passages.contains { $0.text.contains("Paint the fence.") })
     }
 
     /// Something always lies a little near in meaning. It must not pass for the answer when another day has it, and it
