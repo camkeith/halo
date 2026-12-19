@@ -34,6 +34,8 @@ import Testing
         var model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_4B)
         let recording: Recording
         private(set) var summarizer: MeetingSummarizer!
+        /// Runs at every pause, with its length.
+        var paused: @MainActor (Duration) async -> Void = { _ in }
 
         init(_ steps: [FakeSummaryService.Step], outcomes: [SwitchOutcome] = []) async throws {
             temporary = try await TemporaryStore()
@@ -48,7 +50,10 @@ import Testing
                 .init(
                     store: temporary.store, service: service, model: { [unowned self] in model },
                     isRecording: { recording.on }, settings: settings, now: { MeetingSummarizerTests.date },
-                    sleep: { _ in try Task.checkCancellation() }))
+                    sleep: { [weak self] duration in
+                        await self?.paused(duration)
+                        try Task.checkCancellation()
+                    }))
         }
 
         func meeting(_ turns: [(track: MeetingTrack, text: String)] = MeetingSummarizerTests.turns) async throws
@@ -116,6 +121,77 @@ import Testing
         // Refused for memory, then selected to write and to review the lines. Somebody took every task on.
         #expect(rig.service.activations.count == 3)
         #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
+    }
+
+    nonisolated private static let memoryErrors: [LLMServiceError] = [
+        .notEnoughMemory(neededBytes: 5, freeBytes: 1), .loadFailed("memory"),
+    ]
+
+    /// The service gives up on a load after 30 s without memory. The summary waits for as long as it takes, then it is
+    /// written. Later tries ask the service to load now, which says "queued" at once and blocks nobody in between.
+    @Test(arguments: memoryErrors) func aModelThatCannotLoadIsAWaitForMemory(error: LLMServiceError) async throws {
+        let short = SwitchOutcome.queued(neededBytes: 5, freeBytes: 1)
+        let rig = try await Rig(
+            [.error(error), .error(error), .reply(Self.reply)],
+            outcomes: [.selected, short, short, short, .refused(error), .ready(loadMilliseconds: 1, beside: false)])
+        let first = try await rig.meeting()
+        let second = try await rig.meeting()
+        var shown: [MeetingSummarizer.Activity?] = []
+        var next: [MeetingSummarizer.Activity?] = []
+        rig.paused = { _ in
+            // The second summary starts when the first is done.
+            guard rig.summarizer.activities[first] != nil else { return }
+            shown.append(rig.summarizer.activities[first])
+            next.append(rig.summarizer.activities[second])
+        }
+        rig.summarizer.summarize(first, template: .general)
+        rig.summarizer.summarize(second, template: .general)
+        while rig.summarizer.activities[first] != nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(rig.summarizer.failures[first] == nil)
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: first) != nil)
+        #expect(shown == Array(repeating: .waitingForMemory, count: 6))
+        #expect(next == Array(repeating: .queued, count: 6))
+        let loadNow = rig.service.activations.map(\.loadNow)
+        #expect(loadNow.first == false && loadNow.dropFirst().prefix(6).allSatisfy { $0 })
+        rig.summarizer.cancel(second)
+    }
+
+    @Test func cancellingTheWaitForMemoryLetsTheNextMeetingWait() async throws {
+        let short = LLMServiceError.notEnoughMemory(neededBytes: 5, freeBytes: 1)
+        let rig = try await Rig([.error(short), .reply(Self.reply)])
+        let first = try await rig.meeting()
+        let second = try await rig.meeting()
+        rig.paused = { _ in try? await Task.sleep(for: .seconds(600)) }
+        rig.summarizer.summarize(first, template: .general)
+        rig.summarizer.summarize(second, template: .general)
+        for await activity in Observations({ rig.summarizer.activities[first] })
+        where activity == .waitingForMemory || activity == nil { break }
+        #expect(rig.summarizer.activities[second] == .queued)
+        rig.summarizer.cancel(first)
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.activities.isEmpty && rig.summarizer.failures.isEmpty)
+        #expect(rig.settings.unfinishedSummaries.isEmpty)
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: first) == nil)
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: second) != nil)
+        // Memory was short a moment ago, so the next one does not make the service wait for it either.
+        #expect(rig.service.activations.dropFirst().first?.loadNow == true)
+    }
+
+    /// While it waits, the model can be removed or a meeting can start.
+    @Test func theWaitForMemoryNoticesARecordingAndAMissingModel() async throws {
+        let short = SwitchOutcome.queued(neededBytes: 5, freeBytes: 1)
+        let rig = try await Rig([], outcomes: Array(repeating: short, count: 50))
+        let id = try await rig.meeting()
+        rig.paused = { _ in rig.recording.on = true }
+        rig.summarizer.summarize(id, template: .general)
+        for await activity in Observations({ rig.summarizer.activities[id] }) where activity == .queued {
+            if rig.recording.on { break }
+        }
+        #expect(rig.service.activations.count == 1)
+        rig.paused = { _ in rig.model = .missing }
+        rig.recording.on = false
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.failures[id] == .noModel && rig.service.requests.isEmpty)
     }
 
     @Test func dictationShowsAsAPauseAndCancelStoresNothing() async throws {

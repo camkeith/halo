@@ -80,6 +80,8 @@ enum MeetingSummaryModel: Equatable {
     /// Launch looks this far back for a summary that a quit interrupted.
     private static let recoveryWindow: TimeInterval = 86_400
     private static let memoryPoll = Duration.seconds(5)
+    /// After a load that ran out of memory: the service may have read gigabytes for it, and Ask gets its turn.
+    private static let loadPause = Duration.seconds(30)
     /// A generation the service lost (it quit, or memory ran critically low) is asked for again this often.
     private static let restarts = 2
 
@@ -89,6 +91,9 @@ enum MeetingSummaryModel: Equatable {
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var queue: [Job] = []
     @ObservationIgnored private var current: (id: String, task: Task<Void, Never>)?
+    /// The last load found too little memory. A request that has to load holds up Ask while the service waits 30 s for
+    /// memory, so until one succeeds the service is asked to load first: it says "queued" at once.
+    @ObservationIgnored private var isShortOfMemory = false
 
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -270,7 +275,11 @@ enum MeetingSummaryModel: Equatable {
         while true {
             try await waitForRecording(id)
             let spec = try await readyModel(id)
-            try await select(spec, for: id)
+            if let pause = try await select(spec) {
+                show(.waitingForMemory, of: id)
+                try await dependencies.sleep(pause)
+                continue
+            }
             show(writing ?? .loading, of: id)
             var request = LLMRequest(role: .notes, messages: messages, maxTokens: maxTokens)
             request.expectedModelID = spec.id
@@ -282,11 +291,24 @@ enum MeetingSummaryModel: Equatable {
                 continuation.finish()
                 phases.cancel()
             }
-            let result = try await dependencies.service.generateStreaming(request) { event in
-                if case .phase(let phase) = event.kind { continuation.yield(phase) }
+            let result: LLMResult
+            do {
+                result = try await dependencies.service.generateStreaming(request) { event in
+                    if case .phase(let phase) = event.kind { continuation.yield(phase) }
+                }
+            } catch let error as LLMServiceError where Self.isMemory(error) {
+                // Waiting is no failure, so it never uses up the restarts.
+                isShortOfMemory = true
+                phases.cancel()
+                show(.waitingForMemory, of: id)
+                try await dependencies.sleep(Self.loadPause)
+                continue
             }
             try Task.checkCancellation()
-            guard result.finish == .cancelled else { return result }
+            guard result.finish == .cancelled else {
+                isShortOfMemory = false
+                return result
+            }
             attempt += 1
             guard attempt <= Self.restarts else { throw LLMServiceError.cancelled }
             show(.waitingForMemory, of: id)
@@ -316,17 +338,24 @@ enum MeetingSummaryModel: Equatable {
     }
 
     /// The service forgets its selection when it exits, so every request names the main model first. An idle service
-    /// only records it; the generation loads it.
-    private func select(_ spec: ModelSpec, for id: String) async throws {
-        while true {
-            try Task.checkCancellation()
-            switch try await dependencies.service.activate(ActivateRequest(spec: spec, initiator: .background)) {
-            case .ready, .selected: return
-            case .refused(let error): throw error
-            case .queued:
-                show(.waitingForMemory, of: id)
-                try await dependencies.sleep(Self.memoryPoll)
-            }
+    /// only records it; the generation loads it. Returns how long to wait when there is too little memory.
+    private func select(_ spec: ModelSpec) async throws -> Duration? {
+        try Task.checkCancellation()
+        let outcome = try await dependencies.service.activate(
+            ActivateRequest(spec: spec, initiator: .background, loadNow: isShortOfMemory))
+        try Task.checkCancellation()
+        switch outcome {
+        case .ready, .selected: return nil
+        case .queued: return Self.memoryPoll
+        case .refused(let error) where Self.isMemory(error): return Self.loadPause
+        case .refused(let error): throw error
+        }
+    }
+
+    private static func isMemory(_ error: LLMServiceError) -> Bool {
+        switch error {
+        case .notEnoughMemory, .loadFailed("memory"): true
+        default: false
         }
     }
 
