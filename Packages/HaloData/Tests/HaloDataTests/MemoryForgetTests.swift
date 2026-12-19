@@ -249,6 +249,34 @@ import Testing
         await last.close()
     }
 
+    /// A recent dictation whose audio file is gone, the memory's own or any other, stops neither the question nor the
+    /// Forget, now and at the next open (second look s02, s13).
+    @Test(arguments: [true, false]) func aMissingAudioFileStopsNoForget(isItsOwn: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        let token = memoryToken()
+        let words = "Jon leads \(token)"
+        let dictation = try await store.journaledDictation(isItsOwn ? "Remember that \(words)" : "Buy milk")
+        let id = try await store.tell(words, dictation: isItsOwn ? dictation : nil)
+        for file in regularFiles(under: fixture.support) where file.path.contains("PendingDictationAudio") {
+            try FileManager.default.removeItem(at: file)
+        }
+        let question = try await store.memoryForgetQuestion(id: id)
+        #expect(question.dictationIDs == (isItsOwn ? [dictation] : []) && question.savingDictationIDs.isEmpty)
+        #expect(try await store.forgetMemory(question, eraseDictation: true))
+        #expect(try await remains(of: token, store, fixture) == [])
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.openJournalFixture()
+        #expect(try await reopened.memories().isEmpty)
+        #expect(try await remains(of: token, reopened, fixture) == [])
+        let kept = try await reopened.withDatabase { try String.fetchAll($0, sql: "SELECT id FROM dictation") }
+        #expect(kept == (isItsOwn ? [] : [dictation]))
+        await reopened.close()
+    }
+
     /// A dictation that the journal cannot hand over yet still holds the words, so nothing is forgotten until it can.
     @Test func forgetRefusesAnUnsettledDictation() async throws {
         let fixture = StoreFixture()
