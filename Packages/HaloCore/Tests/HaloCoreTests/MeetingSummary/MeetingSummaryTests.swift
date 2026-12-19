@@ -533,12 +533,15 @@ import Testing
         ("The marble was dropped.", "The rent there is four thousand dollars."),
         ("The marble was dropped.", "After that the price is twenty dollars."),
         ("The marble was dropped.", "Until then the backups run by hand."),
+        ("The marble was dropped.", "Still, the sink stays."), ("The marble was dropped.", "Yet the price rose."),
+        ("The marble was dropped.", "The sink stays for now."), ("The marble was dropped.", "Mostly in Ohio."),
+        ("The marble was dropped.", "Except the interns, who get nothing."),
     ]) func aSentenceThatPointsBackNeedsTheOneBeforeIt(first: String, next: String) {
         #expect(part(first, next) == [.init(before: next), .init(after: first)])
     }
 
     @Test func aSentenceThatStandsAloneNeedsNoOther() {
-        #expect(part("The marble was dropped.", "Italy ships the sink.") == [.init(), .init()])
+        #expect(part("The marble was dropped.", "Italy made the sink.") == [.init(), .init()])
         #expect(part("The marble was dropped.", "There are two sinks.") == [.init(), .init()])
         // Which words point back is known for English only.
         let german = MeetingSummaryReply.Line(
@@ -634,7 +637,7 @@ import Testing
         let turns = long(700)
         let parts = MeetingSummaryWriter.parts(turns).count
         let written = #"""
-            {"kind":"overview","text":"Shipping crates to harbor. The crates ship without delay. Harbor station is covered.","refs":[2]}
+            {"kind":"overview","text":"Shipping crates to harbor. Crates are shipping without delay. Harbor station is covered.","refs":[2]}
             {"kind":"topic","heading":"Crates","text":"Shipping crates to harbor station","refs":[2]}
             """#
         func openings(_ combined: String) async throws -> [String] {
@@ -644,7 +647,7 @@ import Testing
         }
         // The first sentence goes on in the second, which stands alone.
         let lent = try await openings("Sorry.")
-        #expect(lent == ["The crates ship without delay."])
+        #expect(lent == ["Crates are shipping without delay."])
         let combined =
             #"{"kind":"overview","text":"Crates go to the harbor station. A bakery was acquired in Paris.","refs":[1]}"#
         #expect(try await openings(combined) == ["Crates go to the harbor station."])
@@ -679,7 +682,7 @@ import Testing
     }
 
     @Test func anOpeningStaysAtThreeSentences() async throws {
-        let text = (1...5).map { "Topic number \($0) covers shipping crates." }.joined(separator: " ")
+        let text = (1...5).map { "Topic number \($0) is about shipping crates." }.joined(separator: " ")
         let replies = Replies([#"{"kind":"overview","text":"\#(text)","refs":[2,3,4,5,6]}"#])
         let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
             .write(source(long(20)), template: .general)

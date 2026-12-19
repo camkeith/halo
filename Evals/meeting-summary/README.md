@@ -96,12 +96,13 @@ No model ran for this (design D33). Recorded replies went through the old and th
 | Model | Summaries | With an opening before | Now | Sentences newly shown | True |
 |---|---|---|---|---|---|
 | Qwen4 4-bit | 15 | 7 | 13 | 11 | 11 |
-| Qwen4 3-bit | 2 | 2 | 2 | 0 | |
+| Qwen4 3-bit | 2 | 2 | 1 | 0 | |
 | Qwen3.5-4B | 65 | 44 | 46 | 6 (the same three in two runs) | 6 |
 | Qwen3.5-9B | 71 | 25 | 25 | 0 | |
 
 - The agent that wrote the feature read each new sentence beside its transcript lines. No model has reviewed them alone, because the recorded reviews judged whole lines. Two of those whole lines were refused (`theater` and `vendor` with Qwen4), so the real app may show fewer.
-- 9 of the 90 openings show only some of their sentences (Qwen4 4-bit 5, 3-bit 2, 4B 2, with the two extra runs of each Qwen4 build). None of the missing sentences limits a shown one.
+- 7 of the 88 openings show only some of their sentences (Qwen4 4-bit 5, 4B 2, with the two extra runs of each Qwen4 build). None of the missing sentences limits a shown one.
+- `vendor` with the 3-bit build lost a true opening: the system finds no verb in "The beta ships on January ninth", so it goes with the refused sentence before it. That is one opening in each of its two runs.
 - `bakery` and `trip` still have no opening. In `trip`, "three adults" and "closed that day" are kept out on purpose.
 - 32 of the 136 Qwen3.5 recordings come from older prompts and their reviews do not fit; they count as approved. None of their openings changed.
 - Besides the openings one line changed: a topic of `theater` that repeats the new opening is gone.
