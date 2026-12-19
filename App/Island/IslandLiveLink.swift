@@ -133,12 +133,16 @@ struct IslandFullScreenState {
         var hasRetryAudio: @MainActor (UUID) async -> Bool = { _ in false }
         /// Consulted only for a settled no-field dictation.
         var hasCommittedTranscript: @MainActor (UUID) async -> Bool = { _ in false }
+        /// The store edition's paste: what became of its words, and the toast for a failed save nothing reported yet.
+        var saveResult: @MainActor (UUID) async -> DictationHistory.SaveResult = { _ in .failed(reported: false) }
+        var showNotSaved: @MainActor (UUID) -> Void = { _ in }
         /// Quick Ask's dial control while Ask is available (add-ask); nil leaves its slot empty.
         var quickAsk: @MainActor () -> DialInputs.QuickAsk? = { nil }
         /// The speech model is being prepared again after a macOS update (add-model-self-test D16).
         var gettingReady: @MainActor () -> Bool = { false }
         /// A dictation with no text field also goes into today's note now (add-notes-editor D17).
         var savesToToday: @MainActor () -> Bool = { false }
+        var isAppStore = HaloEdition.isAppStore
         var silenceClock: any InsertionClock = SystemInsertionClock()
         var microphoneAllowed: @MainActor () -> Bool = {
             AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -279,7 +283,7 @@ struct IslandFullScreenState {
                         self.checkFailureAudio(session: session, context: context)
                     case .failed(.copiedInstead(.noTextField, _)):
                         self.checkSavedTranscript(session: session, outcome: outcome, context: context)
-                    case .inserted(.unverified) where HaloEdition.isAppStore:
+                    case .inserted(.unverified) where self.sources.isAppStore:
                         self.checkSavedPaste(session: session, outcome: outcome, context: context)
                     default:
                         self.sources.notices.dictationEnded(outcome, sessionID: session, context: context)
@@ -348,13 +352,26 @@ struct IslandFullScreenState {
         }
     }
 
-    /// The store edition's unconfirmed paste names Dictations only once the words are there.
+    /// The store edition's unconfirmed paste: the first few say where the words are, and later ones stay quiet. A failed
+    /// save has its own toast every time instead, even when another dictation has begun (add-macos-testflight D3).
     private func checkSavedPaste(session: UUID, outcome: DictationOutcome, context: NoticeMapping.Context) {
-        let read = sources.hasCommittedTranscript
+        let sources = sources
+        let save = Task {
+            let result = await sources.saveResult(session)
+            if result == .failed(reported: false) { sources.showNotSaved(session) }
+            return result
+        }
         failureNoticeTask = Task { [weak self] in
+            let result = await save.value
+            guard self != nil, !Task.isCancelled, sources.controller.lastOutcomeSessionID == session else { return }
             var context = context
-            context.saved = await read(session)
-            guard let self, !Task.isCancelled, sources.controller.lastOutcomeSessionID == session else { return }
+            context.saved = result == .saved
+            if result == .saved || result == .off,
+                sources.settings.pasteNoticesShown < DictationSettings.pasteNoticeLimit
+            {
+                context.pasteNoticeDue = true
+                sources.settings.pasteNoticesShown += 1
+            }
             sources.notices.dictationEnded(outcome, sessionID: session, context: context)
         }
     }

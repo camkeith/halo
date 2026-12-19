@@ -8,7 +8,7 @@ Each item names a passage in the current text and gives its store wording. Every
 
 1. **Agreement.** The store edition has no Agree step, because App Review guideline 2.4.5(vi) does not allow a license screen at launch. The draft says that using Halo is agreeing. That is weaker than pressing a button, above all for arbitration. The alternative is to leave arbitration out of the store Terms.
 2. **License agreement in App Store Connect.** Apple's standard license applies unless a custom one is added there, and a custom one must include Apple's minimum terms. Decide which applies, and whether the PolyForm license and the App Store's rules fit together.
-3. **Contacts, in both editions.** The Privacy Policy says Contacts is not in this build. The code asks for Contacts when someone connects it in Sources. Check that sentence for the direct edition too.
+3. **Contacts, in both editions.** The Privacy Policy says "Contacts and Notifications are not in this build. Halo does not ask for them." That is wrong for Contacts: Halo asks for it when someone connects Contacts in Sources. The direct edition's sentence is corrected with its other legal changes at release; the store text must match it.
 
 ## Privacy Policy
 
@@ -69,6 +69,13 @@ Replace these five passages (Context read, Around the cursor, Names on screen, L
 ### Permissions, Where Halo appears
 
 Keep the text, and end the second sentence at "to see whether a menu is open or a window fills the screen".
+
+### Permissions, Contacts and Notifications
+
+Replace the bullet "Contacts and Notifications are not in this build. Halo does not ask for them." with:
+
+> - **Contacts:** to read names from the contacts you allow, when you connect Contacts in Sources. Halo asks only then, and keeps what it reads in your library on this Mac.
+> - **Notifications** are not in this build. Halo does not ask for them.
 
 ### Permissions, Teach Halo
 

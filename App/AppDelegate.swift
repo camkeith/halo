@@ -1191,7 +1191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             environment: DictationsModel.Environment(
                 chord: { [weak monitor = healthMonitor] voiceOverRunning in
                     DictationsModel.chordName(
-                        key: settings.key, globeFree: (monitor?.report.globe ?? .doNothing) == .doNothing,
+                        key: settings.key, globeFree: monitor?.report.globe.acts != true,
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
@@ -1789,7 +1789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let dictation else { return nil }
         let globe = healthMonitor?.report.globe ?? .doNothing
         return ShortcutSheetInputs.make(
-            settings: dictation.settings, globeActs: globe != .doNothing, lookup: DictationShortcuts.live.lookup,
+            settings: dictation.settings, globeActs: globe.acts, lookup: DictationShortcuts.live.lookup,
             registry: .shipping, voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled,
             quickAskRegistered: quickAskShortcut?.isRegistered == true)
     }
@@ -2204,6 +2204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hasRetryAudio: { [weak self] session in await self?.history?.hasRetryAudio(session: session) ?? false },
                 hasCommittedTranscript: { [weak self] session in
                     await self?.history?.hasCommittedTranscript(session: session) ?? false
+                },
+                saveResult: { [weak self] session in
+                    await self?.history?.saveResult(session: session) ?? .failed(reported: false)
+                },
+                showNotSaved: { [weak self] session in
+                    guard let self else { return }
+                    showNotSaved(id: DictationHistory.key(session), outOfSpace: localStore?.isLowOnSpace ?? false)
                 },
                 quickAsk: { [weak self] in self?.dialQuickAsk },
                 gettingReady: gettingReady,
