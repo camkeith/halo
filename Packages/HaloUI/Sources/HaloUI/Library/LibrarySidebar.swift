@@ -30,7 +30,7 @@ struct LibrarySidebar: View {
                 SidebarRow(
                     title: section.title, systemImage: section.systemImage,
                     count: section == .ask ? state.askWorkingCount : section == .inbox ? state.inboxCount : nil,
-                    countKind: section == .ask ? .chat : nil, selected: state.destination == .section(section)
+                    countKind: section == .ask ? .chat : nil
                 )
                 .sidebarHover(selected: state.destination == .section(section))
                 .help(help(for: section))
@@ -44,8 +44,7 @@ struct LibrarySidebar: View {
                     if library.contains(.trash), state.showsTrash {
                         SidebarRow(
                             title: LibrarySection.trash.title, systemImage: LibrarySection.trash.systemImage,
-                            count: state.trash.count, countKind: nil,
-                            selected: state.destination == .section(.trash)
+                            count: state.trash.count, countKind: nil
                         )
                         .sidebarHover(selected: state.destination == .section(.trash))
                         .tag(LibraryDestination.section(.trash))
@@ -110,15 +109,19 @@ struct LibrarySidebar: View {
     }
 }
 
+/// A sidebar count: ink-2, or on-graphite while the row draws the prominent selection.
+struct SidebarCountInk: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        (environment.backgroundProminence == .increased ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink2).color
+    }
+}
+
 /// A sidebar row with an optional ink-2 count on the trailing edge.
 private struct SidebarRow: View {
     let title: String
     let systemImage: String
     let count: Int?
     var countKind: ItemKind? = .note
-
-    /// Ink-2 disappears on the focused selection's graphite; the list inverts `.primary` there.
-    var selected = false
 
     var body: some View {
         HStack {
@@ -128,9 +131,7 @@ private struct SidebarRow: View {
                 Text(count.formatted())
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .monospacedDigit()
-                    .foregroundStyle(
-                        selected ? AnyShapeStyle(.primary) : AnyShapeStyle(HaloTokens.Color.ink2.color)
-                    )
+                    .foregroundStyle(SidebarCountInk())
                     .accessibilityLabel(countKind?.count(count) ?? "\(count) \(count == 1 ? "item" : "items")")
             }
         }
@@ -164,8 +165,7 @@ private struct FolderRow: View {
 
     private var row: some View {
         SidebarRow(
-            title: folder.name, systemImage: "folder", count: folder.noteCount,
-            selected: state.destination == .folder(folder.id)
+            title: folder.name, systemImage: "folder", count: folder.noteCount
         )
         .sidebarHover(selected: state.destination == .folder(folder.id))
         .tag(LibraryDestination.folder(folder.id))

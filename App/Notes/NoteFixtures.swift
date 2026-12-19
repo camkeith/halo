@@ -20,6 +20,7 @@
             case propertyTypeMenu, refusedType, refusedSize, embedSelf, pdfSheet, remoteConfirm, remoteLoadAllConfirm
             case remoteOffline
             case schemeConfirm, removeHistoryConfirm
+            case insert, insertSearch, insertEmpty, moreMenu
         }
 
         /// Monday 7 December 2026, 14:20 in Los Angeles, the library fixtures' time zone.
@@ -233,6 +234,13 @@
                 await host.openAsOf(NoteFixtures.local(day: 1, hour: 9, minute: 0))
             case .saveVersion:
                 host.savingVersion = true
+            case .insert, .insertSearch, .insertEmpty:
+                host.showInsert()
+                guard let picker = host.insertPicker else { throw NoteFixtureError.missingControl }
+                if scene != .insert { picker.query = scene == .insertSearch ? "budget" : "zeppelin" }
+                await picker.reload()
+            case .moreMenu:
+                try await popUpMoreMenu()
             case .removeHistoryConfirm:
                 host.inspectorTab = .history
                 try await wait { host.inspector.history.rows.count > 1 }
@@ -376,6 +384,38 @@
             button.perform(#selector(NSButton.performClick(_:)), with: nil, afterDelay: 0, inModes: [.default])
         }
 
+        /// The toolbar's More menu, opened by a click sent to this window once it is key: taking activation would
+        /// close a menu opened sooner. SwiftUI draws the button itself, so there is no `NSPopUpButton` to press.
+        private func popUpMoreMenu() async throws {
+            var item: NSToolbarItem?
+            try await wait {
+                item = self.window.toolbar?.items.first { $0.label == NoteModePicker.more }
+                return item?.view?.window != nil
+            }
+            guard let view = item?.view else { throw NoteFixtureError.missingControl }
+            Task { [weak self, window] in
+                guard (try? await self?.wait { window.isKeyWindow }) != nil else { return }
+                let opened = NotificationCenter.default.addObserver(
+                    forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+                ) { note in
+                    nonisolated(unsafe) let menu = note.object as? NSMenu
+                    MainActor.assumeIsolated { self?.menu = menu }
+                }
+                defer { NotificationCenter.default.removeObserver(opened) }
+                let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    guard
+                        let event = NSEvent.mouseEvent(
+                            with: type, location: point, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                    else { return }
+                    NSApp.postEvent(event, atStart: false)
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+
         private static func popUpButton(titled title: String, in view: NSView) -> NSPopUpButton? {
             if let button = view as? NSPopUpButton, button.titleOfSelectedItem == title || button.title == title {
                 return button
@@ -434,6 +474,14 @@
             try await note("Weekly review", NoteFixtureText.weekly, at: at(4, 16, 30))
             try await note("Launch checklist", NoteFixtureText.launch, at: at(6, 9, 40))
             try await note("Reading list", NoteFixtureText.readingList, at: at(5, 20, 40))
+
+            if [.insert, .insertSearch, .insertEmpty].contains(scene) {
+                try await store.insertMeeting(title: "Q1 planning with Northwind", createdAt: at(3, 15, 0))
+                try await store.insertMeeting(title: "Design weekly", createdAt: at(7, 10, 0))
+                try await store.insertDictation(
+                    rawText: "Move two of the Q4 budget seats to design before the review on Friday.",
+                    cleanedText: nil, bundleID: nil, createdAt: at(7, 13, 12))
+            }
 
             // Today: three dictations spoken with no text field, then the note opens.
             if scene == .today {

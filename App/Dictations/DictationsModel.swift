@@ -1209,7 +1209,7 @@ extension DictationsStore {
                 inserted: before, edited: corrected,
                 commonWords: environment.commonWords(words, Self.language(found.language)),
                 tombstones: environment.glossary().glossary.tombstones)
-            if !pairs.isEmpty, let changeSet = try? await personal.learnCorrection(pairs) {
+            if !pairs.isEmpty, let changeSet = try? await personal.learnCorrection(pairs, from: id) {
                 learned = Learned(dictationID: id, changeSetID: changeSet, pairs: pairs)
             }
         }

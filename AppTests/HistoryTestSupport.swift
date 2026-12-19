@@ -1,10 +1,10 @@
 import Foundation
 import HaloCore
-import HaloData
 import HaloPlatform
 import Synchronization
 
 @testable import Halo
+@testable import HaloData
 
 /// A library in a per-test temporary directory with in-memory keys; never the real store root or the keychain.
 struct TemporaryStore {
@@ -125,4 +125,23 @@ final class ScriptedSpeech: Sendable {
             },
             cancel: { _ in })
     }
+}
+
+/// Runs `body` while `peer` holds a read snapshot, which keeps the library's WAL from being truncated.
+@MainActor func withReadSnapshot(of peer: LocalStore, _ body: () async throws -> Void) async throws {
+    let (snapshot, ready) = AsyncStream<Void>.makeStream()
+    let release = DispatchSemaphore(value: 0)
+    let reading = Task {
+        defer { ready.finish() }
+        try await peer.read { db in
+            try db.execute(sql: "SELECT id FROM note")
+            ready.finish()
+            guard release.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+        }
+    }
+    defer { release.signal() }
+    for await _ in snapshot {}
+    try await body()
+    release.signal()
+    try await reading.value
 }

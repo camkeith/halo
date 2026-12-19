@@ -168,6 +168,9 @@ import Testing
         #expect(LinkPolicy.action(for: URL(string: "https://example.com")!) == .browser)
         #expect(LinkPolicy.action(for: URL(string: "http://example.com")!) == .browser)
         #expect(LinkPolicy.action(for: URL(string: "mailto:sam@example.com")!) == .mail)
+        // Halo's own links stay in Halo, with no question (add-small-requests D3).
+        #expect(LinkPolicy.action(for: URL(string: "halo://meeting/m1")!) == .inHalo)
+        #expect(LinkPolicy.hint(for: URL(string: "halo://meeting/m1")!) == "Opens in Halo")
         #expect(
             LinkPolicy.action(for: URL(fileURLWithPath: "/tmp/report.pdf"))
                 == .ask("Open /tmp/report.pdf? It opens outside Halo."))
@@ -187,5 +190,15 @@ import Testing
                 "browser https://example.com", "mail mailto:sam@example.com",
                 "confirm Open: Open zoommtg://join? It opens outside Halo.", "outside zoommtg://join",
             ])
+
+        // A `halo:` link the App does not know is never silent.
+        var links = opener(recorder)
+        links.openInHalo = { $0.host() == "meeting" }
+        links.say = { recorder.events.append("say \($0)") }
+        recorder.events = []
+        await LinkPolicy(opener: links).open(URL(string: "halo://meeting/m1")!)?.value
+        #expect(recorder.events.isEmpty)
+        await LinkPolicy(opener: links).open(URL(string: "halo://settings")!)?.value
+        #expect(recorder.events == ["say Halo can't open halo://settings. It doesn't lead to a note or a meeting."])
     }
 }

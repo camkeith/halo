@@ -325,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return selfTests.preferredEngine(pin: pin)
                 })
             dictation = wiring
+            wiring.vocabulary.history = history
             // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
             // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
             let selfTests = ModelSelfTests(
@@ -842,6 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.modelEgressSettings.isOffline ?? false
         }
         context.openNote = { [weak self] id in self?.libraryModel.state.open(.item(.note, id)) }
+        context.links.openInHalo = { [weak self] in self?.libraryModel.openHaloLink($0) ?? false }
         context.isOpenInWindow = { [weak self] id in
             self?.libraryModel.state.path.contains(.item(.note, id)) ?? false
         }
@@ -1303,6 +1305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await personal.rebuild()
             observeBoostingModel()
         }
+        if let history { Task { await personal.follow(history.changes()) } }
     }
 
     /// Set once the person closed Home's offer, saved words or finished a session (add-word-calibration D15).
@@ -1367,7 +1370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 save: { [weak self] in
                     guard let store = self?.personalizationStore else { throw StoreError.notOpen }
-                    return try await store.teachWords($0)
+                    return try await store.teachWords($0, known: $1)
                 },
                 undo: { [weak self] in await self?.personalizationStore?.undoTeachWords($0, words: $1) ?? false },
                 boostingMissing: { [weak self] in
@@ -2694,6 +2697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             service: service,
             period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
             haloSources: dictationSource.map { [$0] } ?? [])
+        model.readEventLinks = localStore.map(CalendarEventLinks.reader)
         let section = CalendarSection(
             model: model, settingsStore: settingsStore, clock: clock,
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),

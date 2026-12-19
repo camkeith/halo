@@ -113,7 +113,7 @@ struct PersonalizationJournal {
     /// edited column is written back only while it still holds the set's value; removed rows are inserted again.
     /// Parents are inserted before their aliases. Returns what was kept: the column names, or the table name of a
     /// kept row. The caller marks the set undone.
-    static func revert(_ db: Database, changeSetID: String) throws -> [String] {
+    static func revert(_ db: Database, changeSetID: String, at stamp: String) throws -> [String] {
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -128,6 +128,7 @@ struct PersonalizationJournal {
             return Change(kind: kind, id: row["object_id"], before: row["before_value"], after: row["after_value"])
         }
         var kept: [String] = []
+        var returned: [(kind: PersonalizationKind, id: String)] = []
         func keep(_ name: String) {
             if !kept.contains(name) { kept.append(name) }
         }
@@ -164,7 +165,9 @@ struct PersonalizationJournal {
                 keep(change.kind.table)
                 continue
             }
-            try db.execute(sql: "DELETE FROM \(change.kind.table) WHERE id = ?", arguments: [change.id])
+            // Nothing can bring this row back: an undone set writes nothing, so there is no Redo, and an edit of a missing
+            // row is skipped. Its copies go now, because a row the owner added names no dictation to erase them with.
+            try PersonalizationTrash.erase(db, change.kind, id: change.id)
         }
         for change in edited.reversed() {
             guard let before = change.before, let after = change.after else { continue }
@@ -186,6 +189,7 @@ struct PersonalizationJournal {
                 if change.kind == .learnCandidate {
                     _ = try mergedIntoExisting(db, change.kind, values: old)
                 }
+                try confirmLive(db, change.kind, values: old)
                 keep("trashed_at")
                 restore.removeAll { $0 == "trashed_at" }
             }
@@ -196,12 +200,18 @@ struct PersonalizationJournal {
             arguments += [change.id]
             try db.execute(
                 sql: "UPDATE \(change.kind.table) SET \(assignments) WHERE id = ?", arguments: arguments)
+            if restore.contains("trashed_at"), (old["trashed_at"] ?? .null) == .null {
+                returned.append((change.kind, change.id))
+            }
         }
         for change in removed.sorted(by: { rank($0.kind) < rank($1.kind) }) {
             guard let before = change.before else { continue }
             let values = try decode(before)
             try requireFreeKey(db, change.kind, values: values, id: change.id)
-            guard try !mergedIntoExisting(db, change.kind, values: values) else { continue }
+            guard try !mergedIntoExisting(db, change.kind, values: values) else {
+                try confirmLive(db, change.kind, values: values)
+                continue
+            }
             let columns = values.keys.sorted()
             let names = columns.map(quote).joined(separator: ", ")
             let marks = Array(repeating: "?", count: columns.count).joined(separator: ", ")
@@ -209,7 +219,9 @@ struct PersonalizationJournal {
                 sql: "INSERT INTO \(change.kind.table) (\(names)) VALUES (\(marks))",
                 arguments: StatementArguments(columns.map { values[$0]?.databaseValue ?? .null })
             )
+            returned.append((change.kind, change.id))
         }
+        try LearnedSources.undoBroughtBack(db, returned, at: stamp)
         return kept
     }
 
@@ -274,7 +286,36 @@ struct PersonalizationJournal {
         }
     }
 
-    /// True when putting this row back would collide with a live key. A trashed row does not count.
+    /// Undo asked for a word or spelling that is already back, learned again meanwhile: the live one stays for good
+    /// (add-small-requests D2).
+    private static func confirmLive(
+        _ db: Database, _ kind: PersonalizationKind, values: [String: StoredValue]
+    ) throws {
+        guard case .text(let folded) = values["folded"] else { return }
+        let live: String?
+        switch kind {
+        case .dictionaryEntry:
+            live = try String.fetchOne(
+                db, sql: "SELECT id FROM dictionary_entry WHERE folded = ? AND trashed_at IS NULL", arguments: [folded])
+        case .dictionaryAlias:
+            guard case .text(let entry) = values["entry_id"] else { return }
+            live = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT dictionary_alias.id FROM dictionary_alias
+                    JOIN dictionary_entry ON dictionary_entry.id = entry_id
+                    WHERE dictionary_alias.folded = ? AND dictionary_alias.trashed_at IS NULL
+                      AND dictionary_entry.trashed_at IS NULL
+                      AND dictionary_entry.folded = (SELECT folded FROM dictionary_entry WHERE id = ?)
+                    """,
+                arguments: [folded, entry])
+        case .snippet, .vocabularyTombstone, .learnCandidate: return
+        }
+        if let live { try LearnedSources.confirm(db, kind, id: live) }
+    }
+
+    /// True when putting this row back would collide with a live key, or put a spelling under a trashed word whose key
+    /// another word holds. A trashed row does not count.
     private static func liveKeyTaken(
         _ db: Database, _ kind: PersonalizationKind, values: [String: StoredValue], id: String
     ) throws -> Bool {
@@ -296,9 +337,12 @@ struct PersonalizationJournal {
                     SELECT EXISTS (
                       SELECT 1 FROM dictionary_alias
                       WHERE entry_id = ? AND folded = ? AND id != ? AND trashed_at IS NULL
+                    ) OR EXISTS (
+                      SELECT 1 FROM dictionary_entry old JOIN dictionary_entry live ON live.folded = old.folded
+                      WHERE old.id = ? AND old.trashed_at IS NOT NULL AND live.trashed_at IS NULL
                     )
                     """,
-                arguments: [entry, folded, id]) ?? false
+                arguments: [entry, folded, id, entry]) ?? false
         case .vocabularyTombstone:
             guard let span = text("span_folded"), let term = text("term_folded") else { return false }
             return try Bool.fetchOne(
@@ -499,25 +543,32 @@ enum PersonalizationTrash {
 
     /// Deletes one trashed row. A word's spellings go with it. A live or missing row deletes nothing.
     static func purgeOne(_ db: Database, id: String, kind: TrashKind) throws -> Bool {
-        let table: String
+        let table: PersonalizationKind
         switch kind {
-        case .word: table = "dictionary_entry"
-        case .spelling: table = "dictionary_alias"
-        case .suggestion: table = "learn_candidate"
-        case .snippet: table = "snippet"
+        case .word: table = .dictionaryEntry
+        case .spelling: table = .dictionaryAlias
+        case .suggestion: table = .learnCandidate
+        case .snippet: table = .snippet
         case .note, .meeting, .chat, .dictation: return false
         }
         guard
             try String.fetchOne(
-                db, sql: "SELECT id FROM \(table) WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id]) != nil
+                db, sql: "SELECT id FROM \(table.table) WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
+                != nil
         else { return false }
-        if kind == .word {
+        return try erase(db, table, id: id)
+    }
+
+    /// Deletes one row, live or not, and clears its journal copies. A word's spellings go with it.
+    @discardableResult
+    static func erase(_ db: Database, _ kind: PersonalizationKind, id: String) throws -> Bool {
+        if kind == .dictionaryEntry {
             let aliases = try String.fetchAll(
                 db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ?", arguments: [id])
             try scrubJournal(db, kind: "dictionary_alias", ids: aliases)
         }
-        try scrubJournal(db, kind: table, ids: [id])
-        try db.execute(sql: "DELETE FROM \(table) WHERE id = ?", arguments: [id])
+        try scrubJournal(db, kind: kind.table, ids: [id])
+        try db.execute(sql: "DELETE FROM \(kind.table) WHERE id = ?", arguments: [id])
         return db.changesCount > 0
     }
 

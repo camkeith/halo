@@ -38,6 +38,8 @@ public struct ImportResult: Sendable, Equatable {
 
     /// The rows to add, in file order.
     public var rows: [Row] = []
+    /// Rows skipped because the library already has them, for the caller to keep for good.
+    public var known: [Row] = []
     /// Skipped rows by reason.
     public var skipped: [Skip: Int] = [:]
     /// Rows past the first `VocabularyImport.maximumRows`, left out.
@@ -158,6 +160,7 @@ public enum VocabularyImport {
             case .success(let row):
                 guard seen.insert(key(of: row)).inserted else {
                     result.skipped[.duplicate, default: 0] += 1
+                    if existing.contains(key(of: row)) { result.known.append(row) }
                     continue
                 }
                 if result.rows.count < maximumRows {

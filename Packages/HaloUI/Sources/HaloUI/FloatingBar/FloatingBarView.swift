@@ -5,7 +5,8 @@ import SwiftUI
 /// buttons call `noticeAction`). The level closure is read by the hourglass on a display link while listening or
 /// recording, and is not observed by SwiftUI.
 /// `rehearsal` draws the same shapes and motion without gold, for the onboarding demo and practice, which do not
-/// listen (add-onboarding-shortcuts D6); the live panel never sets it.
+/// listen (add-onboarding-shortcuts D6); the live panel never sets it. `hovered` starts with the pointer over the bar,
+/// for snapshots.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
@@ -24,7 +25,12 @@ public struct FloatingBarView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var hovering = false
+    @Environment(\.colorSchemeContrast) private var contrast
+    /// The bar's lifted tone and shadow.
+    @State private var hovering: Bool
+    /// Pause and Hide, which fade in after the lift.
+    @State private var showsControls: Bool
+    @State private var trace = HoverTrace()
 
     public init(
         model: FloatingBarModel,
@@ -36,8 +42,11 @@ public struct FloatingBarView: View {
         noticeAction: @escaping (MeetingNoticeAction) -> Void = { _ in },
         hostMaterial: Bool = false,
         rehearsal: Bool = false,
-        pauseShortcut: String? = nil
+        pauseShortcut: String? = nil,
+        hovered: Bool = false
     ) {
+        _hovering = State(initialValue: hovered)
+        _showsControls = State(initialValue: hovered)
         self.model = model
         self.level = level
         self.rehearsal = rehearsal
@@ -62,12 +71,29 @@ public struct FloatingBarView: View {
     public var body: some View {
         GlassEffectContainer {
             plate
-                .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 6)
+                .shadow(color: .black.opacity(hovering ? 0.16 : 0.12), radius: 1, y: 1)
+                .shadow(color: .black.opacity(hovering ? 0.26 : 0.18), radius: 10, y: 6)
         }
         .padding(FloatingBarFrame.shadowMargin)
-        .onHover { hovering = $0 }
+        .onHover(perform: hover)
     }
+
+    /// The bar lifts one neutral tone, then its controls fade in (add-small-requests D5). A paused mark also draws its
+    /// figure-eight once; a mark that follows the voice or the streak is never interrupted.
+    private func hover(_ inside: Bool) {
+        if inside {
+            trace.enter(at: Date(), plays: model.kind.tracesOnHover && !motionReduced)
+        } else {
+            trace.leave(at: Date())
+        }
+        let tone =
+            motionReduced
+            ? FloatingBarMotion.reduceMotion : inside ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut
+        withAnimation(.easeOut(duration: tone)) { hovering = inside }
+        withAnimation(.easeOut(duration: tone).delay(inside ? tone : 0)) { showsControls = inside }
+    }
+
+    private var tint: ColorToken { hovering ? HaloTokens.Color.barTintHover : HaloTokens.Color.barTint }
 
     @ViewBuilder private var content: some View {
         switch model.kind {
@@ -105,16 +131,22 @@ public struct FloatingBarView: View {
                         .haloTextStyle(HaloTokens.Typography.monoTimer)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                         .lineLimit(1)
+                        // With no button after it, the timer needs its own air.
+                        .padding(.trailing, model.usesNarrowWidth ? HaloTokens.Spacing.xs : 0)
                 }
-                if model.showsPause(hovering: hovering) {
+                if model.showsPause(hovering: showsControls) {
                     BarIconButton(
                         label: model.pauseAccessibilityLabel, help: model.pauseHelp(shortcut: pauseShortcut),
-                        systemName: pauseSymbol, reduceMotion: motionReduced, action: pause)
+                        systemName: pauseSymbol, reduceMotion: motionReduced, action: pause
+                    )
+                    .transition(.opacity)
                 }
-                if model.showsHide(hovering: hovering) {
+                if model.showsHide(hovering: showsControls) {
                     BarIconButton(
                         label: model.hideAccessibilityLabel, help: model.hideHelp, systemName: "eye.slash",
-                        reduceMotion: motionReduced, action: hide)
+                        reduceMotion: motionReduced, action: hide
+                    )
+                    .transition(.opacity)
                 }
             }
             .accessibilityElement(children: .contain)
@@ -188,15 +220,14 @@ public struct FloatingBarView: View {
 
     private var well: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
-                .fill(HaloTokens.Color.surface.color)
+            Capsule().fill(HaloTokens.Color.surface.color)
             mark
         }
-        .frame(width: 28, height: 28)
+        .frame(width: FloatingBarFrame.wellSize.width, height: FloatingBarFrame.wellSize.height)
         .overlay(alignment: .bottomTrailing) {
             if showsBadge {
                 PauseBadge()
-                    .offset(x: 4, y: 4)
+                    .offset(x: -2, y: 2)
                     .transition(motionReduced ? .opacity : .offset(y: 4).combined(with: .opacity))
             }
         }
@@ -204,7 +235,7 @@ public struct FloatingBarView: View {
     }
 
     private var mark: some View {
-        LiveMarkView(model: model, level: level, rehearsal: rehearsal)
+        LiveMarkView(model: model, level: level, rehearsal: rehearsal, trace: trace.count)
             .frame(width: 28, height: 28)
             .accessibilityHidden(true)
     }
@@ -220,7 +251,7 @@ public struct FloatingBarView: View {
 
     private func showsTimer(at date: Date) -> Bool {
         guard model.showsTimer(at: date) else { return false }
-        if model.usesNarrowWidth, hovering { return false }
+        if model.usesNarrowWidth, showsControls { return false }
         return true
     }
 
@@ -281,16 +312,26 @@ public struct FloatingBarView: View {
             .frame(width: barSize.width, height: barSize.height)
         if reduceTransparency || rehearsal {
             foreground.background {
-                shape.fill(HaloTokens.Color.barTint.color)
+                shape.fill(tint.color)
                     .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
             }
         } else if hostMaterial {
-            foreground.background { shape.fill(HaloTokens.Color.barTint.color.opacity(0.92)) }
+            foreground.background { shape.fill(tint.color.opacity(0.92)) }
+                .overlay { contrastEdge }
         } else {
             foreground
                 .glassEffect(
-                    .regular.tint(HaloTokens.Color.barTint.color.opacity(0.92)).interactive(),
-                    in: shape)
+                    .regular.tint(tint.color.opacity(0.92)).interactive(),
+                    in: shape
+                )
+                .overlay { contrastEdge }
+        }
+    }
+
+    /// Increase Contrast draws the bar's edge on glass too.
+    @ViewBuilder private var contrastEdge: some View {
+        if contrast == .increased {
+            shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1).allowsHitTesting(false)
         }
     }
 }

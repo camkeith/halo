@@ -86,7 +86,7 @@ extension LocalStore {
                     self.vaultPublicationPhase = "fileLease"
                 #endif
                 let lease = try await self.attachmentPublicationLease()
-                defer { try? lease.close() }
+                defer { AskAttachmentCleanup.release(lease) }
                 try self.ensureAttachmentsDirectory()
                 #if DEBUG
                     self.vaultPublicationPhase = "fileSync"

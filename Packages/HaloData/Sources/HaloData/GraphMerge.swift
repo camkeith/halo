@@ -43,7 +43,9 @@ extension LocalStore {
     }
 
     /// Erases a person or company now, with everything Halo derived about it. Notes and meetings keep their words.
-    public func forgetGraphIdentity(id: String, expectedRevision: String, at time: Date) async throws {
+    public func forgetGraphIdentity(
+        id: String, expectedRevision: String, at time: Date, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws {
         let stamp = StoreTime.retrievalStamp(from: time)
         try await exclusiveWithGraphWithdrawal {
             try await self.write { db in
@@ -51,6 +53,7 @@ extension LocalStore {
                     db, nodeKey: id, expected: expectedRevision, visible: false, stamp: stamp)
                 try GraphIdentityJournal.erase(db, nodeKey: id, expected: hidden.identity.revision)
             }
+            await onErase?()
             try await self.requireFullTruncate()
         }
     }
@@ -252,6 +255,12 @@ enum GraphBundleJournal {
         guard states.count == sets.count, erased == 0 || (message == "graph.merge" && erased < sets.count) else {
             try db.execute(sql: "UPDATE change_set SET undo_state='tombstone' WHERE id=?", arguments: [set])
             return UndoResult(changeSetID: set, state: .tombstone, keptFields: [], recordedChangeSetID: nil)
+        }
+        // Another window may have changed the record since the Separate, or hidden the survivor. Merging then could put
+        // two people inside each other, so nothing is merged.
+        if message == "graph.separate", try !sets.allSatisfy({ try GraphIdentityJournal.canMergeAgain(db, set: $0) }) {
+            try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])
+            return UndoResult(changeSetID: set, state: .undone, keptFields: ["state"], recordedChangeSetID: nil)
         }
         var inverses: [String] = []
         var kept: [String] = []

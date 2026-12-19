@@ -366,6 +366,83 @@ extension PurgeScanTests {
     }
 }
 
+extension PurgeScanTests {
+    /// The vectors go in the erase's own transaction. Refused, the note keeps them and nothing is reported erased. When
+    /// only the cleanup after it fails, the erase is reported, and the next retention pass finishes it.
+    @Test(arguments: [true, false])
+    func anEraseThatStopsAtTheVectorsIsReportedTruthfully(refused: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        try await store.open()
+        let token = purgeToken()
+        let id = try await store.createNote(title: "Plan", body: "\(token) roof", at: Date())
+        let vector = try #require(try await indexedVectors(store).first)
+        let reported = EraseReport()
+        func erase() async throws { try await store.deleteNoteNow(id: id, onErase: { reported.count += 1 }) }
+
+        if refused {
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER refuse_delete BEFORE DELETE ON semantic_passage BEGIN
+                          SELECT RAISE(ABORT, 'refused');
+                        END
+                        """)
+            }
+            await #expect(throws: (any Error).self) { try await erase() }
+            #expect(await reported.count == 0)
+            #expect(try await tokensRemain(store, [token]))
+            #expect(try await passageCount(store) == 1)
+            try await store.write { db in try db.execute(sql: "DROP TRIGGER refuse_delete") }
+            try await erase()
+        } else {
+            // An open read in another store keeps the log from being truncated after the erase commits.
+            let peer = fixture.store()
+            try await peer.open()
+            let hold = ReadHold()
+            let reading = Task {
+                try await peer.read { db in
+                    _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM note")
+                    hold.markEntered()
+                    hold.block()
+                }
+            }
+            await hold.waitUntilEntered()
+            await #expect(throws: StoreError.checkpointIncomplete) { try await erase() }
+            #expect(await reported.count == 1)
+            #expect(try await passageCount(store) == 0)
+            let log = URL(filePath: fixture.databaseURL.path + "-wal")
+            #expect(try Data(contentsOf: log).isEmpty == false)
+            hold.unblock()
+            try await reading.value
+            await peer.close()
+            try await store.runRetention(at: Date())
+            #expect(try Data(contentsOf: log).isEmpty)
+        }
+        #expect(await reported.count == 1)
+        #expect(try await passageCount(store) == 0)
+        #expect(!contains(vector, in: try await decryptedPages(store)))
+        await store.close()
+    }
+}
+
+@MainActor private final class EraseReport {
+    var count = 0
+    nonisolated init() {}
+}
+
+/// Indexes every source by meaning and returns the stored vectors, so that a scan can look for their bytes.
+private func indexedVectors(_ store: LocalStore) async throws -> [Data] {
+    try await indexEverything(store, FakePassageEmbedder())
+    return try await store.withDatabase { try Data.fetchAll($0, sql: "SELECT embedding FROM semantic_passage") }
+}
+
+private func passageCount(_ store: LocalStore) async throws -> Int {
+    try await store.withDatabase { try Int.fetchOne($0, sql: "SELECT count(*) FROM semantic_passage") ?? 0 }
+}
+
 /// Every application table the scan reads, from `sqlite_master`.
 private func applicationTables(_ store: LocalStore) async throws -> [String] {
     try await store.withDatabase { db in
@@ -431,4 +508,267 @@ private func isText(_ declared: String) -> Bool {
         return false
     }
     return true
+}
+
+extension PurgeScanTests {
+    /// What the dictations of one learned-word path leave behind once they are erased (add-small-requests D2).
+    enum LearnedPath: String, CaseIterable, Sendable {
+        case correct, promote, add, addThenUndoLast, addAndStar, addTrashedSpelling, calibrate, calibrateKnown,
+            importNew
+        case importKnown, clear, clearThenLearnAgain, remove, edit
+    }
+
+    /// Every path that puts a learned word in the library, undone, and its dictations erased each way: the word and the
+    /// heard spellings are in no text column and no decrypted page, except those the owner kept.
+    @Test(arguments: LearnedPath.allCases, ["delete", "trash, then empty", "trash, then expire", "erase all"])
+    func erasedDictationsLeaveNoLearnedWord(_ path: LearnedPath, _ erasing: String) async throws {
+        try await withStore { store in
+            let (word, heard, other) = (purgeToken(), purgeToken(), purgeToken())
+            let pair = LearnedPair(wrong: heard, right: word)
+            let otherPair = LearnedPair(wrong: other, right: word)
+            let first = try await heardDictation(store, "ask \(heard)")
+            let second = try await heardDictation(store, "ask \(other)")
+            var kept: [String] = []
+            var undoneLast: String?
+
+            func add() async throws -> String {
+                _ = try await store.recordCandidate(wrong: heard, right: word, from: .dictation(first))
+                return try await store.addCandidateAsWord(id: try #require(try await store.learnCandidates().first).id)
+            }
+            func learn(_ pair: LearnedPair, from id: String) async throws -> String {
+                try #require(try await store.learn(pairs: [pair], via: .correction, from: .dictation(id)))
+            }
+            switch path {
+            case .correct:
+                try await store.undoChangeSet(try await learn(pair, from: first))
+            case .promote:
+                _ = try await store.recordCandidate(wrong: heard, right: word, from: .dictation(first))
+                let learned = try #require(try await store.learnInField(pairs: [pair], from: .dictation(second)))
+                try await store.undoChangeSet(learned.changeSetID)
+            case .add:
+                try await store.undoChangeSet(try await add())
+            case .addThenUndoLast:
+                undoneLast = try await add()
+            case .addAndStar:
+                // Changed and changed back, so Undo of the add still removes the word.
+                let added = try await add()
+                let id = try #require(try await store.dictionaryEntries().first).id
+                _ = try await store.setStarred(id: id, starred: true)
+                _ = try await store.setStarred(id: id, starred: false)
+                try await store.undoChangeSet(added)
+            case .addTrashedSpelling:
+                // Clear Learned Words takes the spelling of a word the owner added. Undo of the word takes both.
+                let added = try await store.addWord(term: word)
+                _ = try await learn(pair, from: first)
+                _ = try await store.clearLearned()
+                try await store.undoChangeSet(added)
+            case .calibrate, .calibrateKnown:
+                if path == .calibrateKnown { _ = try await learn(pair, from: first) }
+                let taught = [LocalStore.TaughtWord(term: word, spellings: [.init(text: other, isCommon: false)])]
+                let saved = try #require(try await store.teachWords(taught))
+                _ = try await store.undoTeachWords(changeSetID: saved, words: taught)
+                // Undo there also tells Halo never to learn the pair again, and Clear Learned Words forgets that.
+                #expect(try await textHit(store, token: other) != nil)
+                if path == .calibrateKnown {
+                    kept = [word, other]
+                } else {
+                    _ = try await store.clearLearned()
+                    try await store.emptyTrash()
+                }
+            case .importNew, .importKnown:
+                if path == .importKnown {
+                    _ = try await learn(pair, from: first)
+                    kept = [word]  // The file names it.
+                }
+                let imported = try await store.importWords([.alias(wrong: other, right: word)])
+                try await store.undoChangeSet(try #require(imported))
+            case .clear:
+                _ = try await learn(pair, from: first)
+                _ = try await store.clearLearned()
+            case .clearThenLearnAgain:
+                _ = try await learn(pair, from: first)
+                let cleared = try #require(try await store.clearLearned())
+                _ = try await learn(otherPair, from: second)
+                try await store.undoChangeSet(cleared)
+                kept = [word]  // Undo asked for it.
+            case .remove:
+                _ = try await learn(pair, from: first)
+                _ = try await store.removeWords(ids: try await store.dictionaryEntries().map(\.id))
+            case .edit:
+                _ = try await learn(pair, from: first)
+                let id = try #require(try await store.dictionaryEntries().first).id
+                _ = try await store.editWord(id: id, term: word, aliases: [])
+                kept = [word]
+            }
+            #expect(try await tokensRemain(store, [heard]))
+            let vectors = try await indexedVectors(store)
+            #expect(vectors.count == 2)
+
+            try await erase([first, second], in: store, by: erasing)
+            if let undoneLast { try await store.undoChangeSet(undoneLast) }
+            _ = try await store.walTruncateCounts()
+            let pages = try await decryptedPages(store)
+            #expect(try await passageCount(store) == 0)
+            for vector in vectors { #expect(!contains(vector, in: pages)) }
+            for (name, token) in [("word", word), ("heard", heard), ("other", other)] {
+                let hit = try await textHit(store, token: token)
+                if kept.contains(token) {
+                    #expect(hit != nil, "\(name)")
+                } else {
+                    #expect(hit == nil, "\(name)")
+                    #expect(!contains(Data(token.utf8), in: pages), "\(name)")
+                }
+            }
+        }
+    }
+
+    enum NameReview: CaseIterable, Sendable { case offered, dismissed, answered, answerUndone, linked }
+    enum SourceErasing: CaseIterable, Sendable { case deleteNow, deleteFromTrash, emptyTrash, thirtyDays }
+
+    /// Halo found names in a note and a meeting, and the owner reviewed them. Erasing both leaves none of the words,
+    /// no answer and no code for a name, in any text column or decrypted page (add-knowledge-graph D17).
+    @Test(arguments: NameReview.allCases, SourceErasing.allCases)
+    func erasedSourcesLeaveNoFoundName(_ review: NameReview, _ erasing: SourceErasing) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let store = f.store
+        let (found, shared, said) = (purgeToken(), purgeToken(), purgeToken())
+        var owners: [GraphOwnerIdentity] = []
+        for name in ["Jon Rivera", "Cameron Park"] {
+            owners.append(try await store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity)
+        }
+        // One owner's alias links at once. Two owners' alias is a question for the Inbox.
+        var aliases: [String] = []
+        for owner in review == .linked ? Array(owners.prefix(1)) : owners {
+            aliases.append(try await store.confirmGraphAlias(shared, for: owner, at: f.start).revision)
+        }
+        let note = try await store.createNote(title: "Plan", body: "\(found) and \(shared) \(said)", at: f.start)
+        let meeting = try await f.meeting("\(found) met \(shared) \(said)")
+        try await f.index(.init(detects: [(found, .person)]))
+        while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {}
+        let codes = try await store.read { db in
+            try String.fetchSet(db, sql: "SELECT name_hash FROM graph_name_candidate")
+        }
+        #expect(!codes.isEmpty)
+        switch review {
+        case .offered: #expect(!(try await store.graphNameSuggestions(scope: f.scope).isEmpty))
+        case .linked: #expect(try await f.linked(to: owners[0].id).count == 2)
+        case .dismissed:
+            let suggestion = try #require(
+                try await store.graphNameSuggestions(scope: f.scope).first { $0.name == found })
+            _ = try await store.dismissGraphNameSuggestion(suggestion, at: f.start)
+        case .answered, .answerUndone:
+            let asked = try await store.graphInbox(scope: f.scope)
+            #expect(asked.count == 2)
+            for item in asked {
+                let set = try await store.answerGraphInboxItem(item, with: owners[0], scope: f.scope, at: f.start)
+                if review == .answerUndone { _ = try await store.undoChangeSet(id: set, at: f.start) }
+            }
+            try await f.index(.init(detects: [(found, .person)]))
+        }
+        // The aliases belong to the people, who stay, so only what the sources hold is left to scan.
+        for alias in aliases { _ = try await store.undoChangeSet(id: alias, at: f.start) }
+        let before = try await store.read { db in
+            try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM retrieval_chunk WHERE body LIKE ?", arguments: ["%\(said)%"])
+        }
+        #expect(before == 2)
+        let vectors = try await indexedVectors(store)
+        #expect(vectors.count == 2)
+
+        if erasing != .deleteNow {
+            try await store.trashNote(id: note, at: f.start)
+            try await store.trashMeeting(id: meeting, at: f.start)
+        }
+        switch erasing {
+        case .deleteNow:
+            try await store.deleteNoteNow(id: note)
+            try await store.deleteMeetingNow(id: meeting)
+        case .deleteFromTrash:
+            #expect(try await store.deleteTrashedItem(id: note, kind: .note))
+            #expect(try await store.deleteTrashedItem(id: meeting, kind: .meeting))
+        case .emptyTrash: try await store.emptyTrash()
+        case .thirtyDays: try await store.runRetention(at: f.start.addingTimeInterval(31 * 86_400))
+        }
+        _ = try await store.walTruncateCounts()
+        let pages = try await decryptedPages(store)
+        for token in [found, said] + codes {
+            #expect(try await textHit(store, token: token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages))
+        }
+        for vector in vectors { #expect(!contains(vector, in: pages)) }
+        let rows = try await store.read { db in
+            try [
+                "graph_name_candidate", "graph_name_scan", "graph_name_choice", "graph_name_dismissal",
+                "graph_name_dismissal_source", "mention", "retrieval_chunk", "semantic_passage",
+            ].filter { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") != 0 }
+        }
+        #expect(rows.isEmpty)
+        for owner in owners { #expect(try await store.ownerGraphIdentity(id: owner.id) != nil) }
+        await store.close()
+    }
+
+    /// A learned word can also be a person's name. Each erasure takes its own copy, and after both none is left.
+    @Test(arguments: [true, false])
+    func aLearnedWordAndAPersonAreErasedSeparately(wordFirst: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let store = f.store
+        let (word, heard) = (purgeToken(), purgeToken())
+        let dictation = try await heardDictation(store, "ask \(heard)")
+        _ = try await store.learn(
+            pairs: [LearnedPair(wrong: heard, right: word)], via: .correction, from: .dictation(dictation))
+        let person = try await store.createGraphIdentity(kind: .person, displayName: word, at: f.start).identity
+        let vectors = try await indexedVectors(store)
+        #expect(vectors.count == 1)
+        func forget() async throws {
+            try await store.forgetGraphIdentity(id: person.id, expectedRevision: person.revision, at: f.start)
+        }
+        if wordFirst {
+            try await store.deleteDictation(id: dictation)
+            #expect(try await store.dictionaryEntries().isEmpty)
+            #expect(try await store.ownerGraphIdentity(id: person.id) == person)
+            #expect(try await textHit(store, token: heard) == nil)
+            try await forget()
+        } else {
+            try await forget()
+            #expect(try await store.dictionaryEntries().map(\.term) == [word])
+            try await store.deleteDictation(id: dictation)
+        }
+        _ = try await store.walTruncateCounts()
+        let pages = try await decryptedPages(store)
+        for token in [word, heard] {
+            #expect(try await textHit(store, token: token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages))
+        }
+        #expect(try await passageCount(store) == 0)
+        for vector in vectors { #expect(!contains(vector, in: pages)) }
+        await store.close()
+    }
+
+    private func heardDictation(_ store: LocalStore, _ words: String) async throws -> String {
+        let id = UUID()
+        try await beginJournal(store, id: id, at: Date())
+        try await appendInChunks(store, id: id, samples: sineSamples(16_000))
+        try await store.finishDictationJournal(id: id, text: textFields(words))
+        return LocalStore.key(id)
+    }
+
+    private func erase(_ ids: [String], in store: LocalStore, by path: String) async throws {
+        switch path {
+        case "delete": for id in ids { try await store.deleteDictation(id: id) }
+        case "erase all": _ = try await store.deleteAllDictations()
+        case "trash, then empty":
+            _ = try await store.trashDictations(ids: ids, at: Date())
+            try await store.emptyTrash()
+        default:
+            _ = try await store.trashDictations(ids: ids, at: Date())
+            try await store.write { db in
+                try db.execute(
+                    sql: "UPDATE dictation SET expires_at = ?",
+                    arguments: [StoreTime.string(from: Date().addingTimeInterval(-60))])
+            }
+            try await store.runRetention(at: Date())
+        }
+    }
 }

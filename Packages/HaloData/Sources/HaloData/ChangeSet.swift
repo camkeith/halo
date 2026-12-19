@@ -370,6 +370,7 @@ enum ChangeJournal {
             fields.append(Field(kind: "dictation", objectID: id, name: "trashed_at", afterValue: createdAt))
         }
         guard !fields.isEmpty else { return nil }
+        try LearnedSources.follow(db, dictationIDs: fields.map(\.objectID), at: createdAt)
         let setID = try insertSet(
             db, refs: objectRefs([], count: fields.count), author: .owner, turnID: nil,
             messageKey: "trashed-dictations", createdAt: createdAt, fields: fields)
@@ -393,6 +394,7 @@ enum ChangeJournal {
             fields.append(Field(kind: "dictation", objectID: id, name: "trashed_at", beforeValue: existing))
         }
         guard !fields.isEmpty else { return nil }
+        try LearnedSources.follow(db, dictationIDs: fields.map(\.objectID), at: createdAt)
         let setID = try insertSet(
             db, refs: objectRefs([], count: fields.count), author: .owner, turnID: nil,
             messageKey: "restored-dictations", createdAt: createdAt, fields: fields)
@@ -553,7 +555,7 @@ enum ChangeJournal {
             return try MeetingJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
         }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
-            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
+            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID, at: createdAt)
             try db.execute(
                 sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
             return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: nil)
@@ -1333,6 +1335,7 @@ extension ChangeJournal {
                 }
                 try db.execute(
                     sql: "UPDATE dictation SET trashed_at = ? WHERE id = ?", arguments: [field.beforeValue, id])
+                try LearnedSources.follow(db, dictationIDs: [id], at: createdAt)
                 inverse.append(
                     Field(
                         kind: "dictation", objectID: id, name: "trashed_at", beforeValue: trashedAt,

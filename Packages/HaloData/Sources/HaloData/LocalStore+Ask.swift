@@ -901,7 +901,7 @@ extension LocalStore {
         rows: @escaping @Sendable (Database) throws -> Int
     ) async throws {
         let (pending, lease) = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
-        defer { try? lease?.close() }
+        defer { lease.map(AskAttachmentCleanup.release) }
         let created = StoreTime.string(from: version.sentAt)
         let replyID = startsReply ? Self.newID() : nil
         let commitAttempted = Mutex(false)
@@ -983,7 +983,7 @@ extension LocalStore {
             }
         } catch {
             try? removePurgedAskAttachments(pending.map(\.relativePath), parent: lease)
-            try? lease.close()
+            AskAttachmentCleanup.release(lease)
             throw error
         }
         return (pending, lease)
@@ -1020,7 +1020,7 @@ extension LocalStore {
     func sweepAttachments() async throws {
         askDeleteCleanupPending = true
         guard let lease = try attachmentSweepLease() else { return }
-        defer { try? lease.close() }
+        defer { AskAttachmentCleanup.release(lease) }
         let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
         let candidates =
             try AskAttachmentCleanup.withDirectory(parent: lease) { directory in

@@ -266,7 +266,7 @@ private struct ModelRowView: View {
                     }
                 }
             }
-            Text(row.revision)
+            Text("Revision \(row.revision)")
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .accessibilityLabel("Revision \(row.revisionFull)")
@@ -294,7 +294,7 @@ private struct ModelRowView: View {
         .padding(.vertical, HaloTokens.Spacing.xxs)
     }
 
-    /// "Ready · 0.07 s on this Mac · 0.6 GB" with the time in Martian Mono; a failed check's sentence on its own
+    /// "Ready · 0.07 s on this Mac · 632.2 MB" with the time in Martian Mono; a failed check's sentence on its own
     /// (add-model-self-test D8), with a trailing measured time in Martian Mono.
     private var statusLine: some View {
         let mono = HaloFonts.font(HaloTokens.Typography.monoMeta)

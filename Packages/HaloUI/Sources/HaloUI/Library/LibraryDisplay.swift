@@ -117,6 +117,22 @@ public enum Excerpt {
         flush()
         return runs
     }
+
+    /// The excerpt as a row draws it, on at most two lines of about `line` characters. `snippet()` centers the match,
+    /// which a narrow window would cut off, so the words before it are cut when the whole does not fit.
+    static func drawn(_ runs: [ExcerptRun], line: Int) -> [ExcerptRun] {
+        var runs = runs.map { run in
+            ExcerptRun(text: String(run.text.map { $0.isNewline ? " " : $0 }), isMatch: run.isMatch)
+        }
+        let rest = runs.dropFirst().reduce(0) { $0 + $1.text.count }
+        let room = max(line * 2 / 3, line * 2 - rest)
+        if let lead = runs.first, !lead.isMatch, runs.count > 1, lead.text.count > room {
+            let end = lead.text.suffix(room)
+            let words = end.firstIndex(of: " ").map { end[$0...].drop(while: { $0 == " " }) } ?? end
+            runs[0] = ExcerptRun(text: "\u{2026}" + words, isMatch: false)
+        }
+        return runs
+    }
 }
 
 /// One result row: title, time and the excerpt (nil for a filters-only query, which has none).

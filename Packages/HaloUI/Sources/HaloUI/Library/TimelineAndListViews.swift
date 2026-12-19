@@ -629,21 +629,22 @@ struct LibraryTableView: View {
                         .haloTextStyle(HaloTokens.Typography.headline)
                         .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                         .lineLimit(1)
+                        .help(row.title)
                         .accessibilityLabel(row.accessibilityLabel)
                 }
             }
-            .width(min: 120, ideal: 196)
+            .width(min: 120, ideal: 240)
             if kinds.count > 1 {
                 TableColumn("Kind") { row in
                     cell(row) { descriptionCell(row.kindTitle) }
                 }
-                .width(min: 56, ideal: 64)
+                .width(min: 56, ideal: 72, max: 80)
             }
             if kinds.contains(.dictation) {
                 TableColumn("Details") { row in
-                    cell(row) { descriptionCell(row.details).lineLimit(1) }
+                    cell(row) { descriptionCell(row.details).lineLimit(1).help(row.details) }
                 }
-                .width(min: 90, ideal: 120)
+                .width(min: 132, ideal: 160, max: 220)
             }
             TableColumn("Created", value: \.createdAt) { row in
                 cell(row) {
@@ -662,16 +663,16 @@ struct LibraryTableView: View {
                     }
                 }
             }
-            .width(min: createdWidth, ideal: createdWidth)
+            .width(min: createdWidth, ideal: createdWidth, max: createdWidth)
             if showsNotes {
                 TableColumn("Folder") { row in
-                    cell(row) { descriptionCell(row.folder).lineLimit(1) }
+                    cell(row) { descriptionCell(row.folder).lineLimit(1).help(row.folder) }
                 }
-                .width(min: 64, ideal: 72)
+                .width(min: 64, ideal: 80, max: 160)
                 TableColumn("Tags") { row in
-                    cell(row) { descriptionCell(row.tags).lineLimit(1) }
+                    cell(row) { descriptionCell(row.tags).lineLimit(1).help(row.tags) }
                 }
-                .width(min: 64, ideal: 88)
+                .width(min: 64, ideal: 96, max: 200)
             }
         } rows: {
             ForEach(rows) { row in

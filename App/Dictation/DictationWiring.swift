@@ -128,7 +128,7 @@ final class DictationWiring {
                 glossary: { vocabulary.glossary },
                 snippets: { vocabulary.snippets },
                 snippetClipboard: { inserter.mayReadClipboard ? PasteboardReading.live.read().string : nil },
-                learned: { _, pairs in vocabulary.learned(pairs) },
+                learned: { id, pairs in vocabulary.learned(pairs, from: id) },
                 termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 

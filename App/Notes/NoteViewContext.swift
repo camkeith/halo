@@ -24,7 +24,7 @@ struct NoteDictation {
     let coordinator: NotesCoordinator
     let readingStyle: ReadingStyle
     let paste: NotePasteSupport
-    let links: LinkOpener
+    var links: LinkOpener
     var dictation: NoteDictation
     var clock: @MainActor () -> NoteClock = { NoteClock() }
     /// Pushes a note onto the main window's stack.

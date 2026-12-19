@@ -143,6 +143,7 @@ enum MainMenu {
         if notes {
             items += [
                 .separator(),
+                item("Insert\u{2026}", #selector(MainWindowController.insertInNote(_:))),
                 item("Insert Template\u{2026}", #selector(MainWindowController.insertNoteTemplate(_:))),
                 item(MainWindowController.markAsOwnTitle, #selector(MainWindowController.markAsOwnWriting(_:))),
             ]
@@ -223,6 +224,7 @@ enum MainMenu {
                 chordItem(
                     "Save Version\u{2026}", #selector(MainWindowController.saveNoteVersion(_:)),
                     NoteShortcuts.saveVersion),
+                item(NoteExport.title, #selector(MainWindowController.exportNote(_:))),
                 .separator(),
             ]
         }

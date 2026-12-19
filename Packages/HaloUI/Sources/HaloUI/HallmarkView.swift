@@ -33,7 +33,10 @@ public struct HallmarkView: View {
 
     /// The cartouche's side padding, the mark and the gap after it.
     static let sidePadding = HaloTokens.Spacing.xs + HaloTokens.Spacing.xxs
-    static let markSide: CGFloat = 14
+    /// The small mark's ink, 14 pt tall. The art keeps clear space around it, so the image is drawn larger and only its
+    /// ink takes room: the padding and the gap are then the same on both sides.
+    static let markInk = CGSize(width: 10, height: 14)
+    static let markSide: CGFloat = 18
     static let markGap = HaloTokens.Spacing.sm
 
     /// `compact` is for the onboarding plate's ledger, whose column (220 pt) is narrower than a full hallmark
@@ -59,7 +62,7 @@ public struct HallmarkView: View {
         let type = style == .standard ? HaloTokens.Typography.monoMeta : condensedType
         let font = HaloFonts.ctFont(for: type) as NSFont
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-        let mark = style == .compact ? 0 : markSide + markGap
+        let mark = style == .compact ? 0 : markInk.width + markGap
         return 2 * sidePadding + mark + textWidth
     }
 
@@ -70,6 +73,7 @@ public struct HallmarkView: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: Self.markSide, height: Self.markSide)
+                    .frame(width: Self.markInk.width, height: Self.markInk.height)
                     .accessibilityHidden(true)
             }
             Text(text)

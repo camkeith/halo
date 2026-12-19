@@ -92,11 +92,14 @@ extension LocalStore {
         return rows
     }
 
-    public func deleteGraphIdentityNow(id: String, expectedRevision: String) async throws {
+    public func deleteGraphIdentityNow(
+        id: String, expectedRevision: String, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws {
         try await exclusiveWithGraphWithdrawal {
             try await self.write { db in
                 try GraphIdentityJournal.erase(db, nodeKey: id, expected: expectedRevision)
             }
+            await onErase?()
             try await self.requireFullTruncate()
         }
     }
@@ -406,6 +409,22 @@ enum GraphIdentityJournal {
             let state = try state(row), state.visible
         else { return nil }
         return owner.identity(state)
+    }
+
+    /// Whether taking this edit back merges a record that is still as the edit left it into one that is still shown.
+    /// Edits of anything else do not matter here.
+    static func canMergeAgain(_ db: Database, set: String) throws -> Bool {
+        guard
+            let field = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT object_id,before_value,after_value FROM change_field
+                    WHERE change_set_id=? AND object_kind=?
+                    """, arguments: [set, objectKind]),
+            let survivor = try decode(field["before_value"])?.mergedInto
+        else { return true }
+        return try owner(db, key: "entity:" + (field["object_id"] as String))?.state == decode(field["after_value"])
+            && visibleOwner(db, nodeKey: survivor, asOf: nil) != nil
     }
 
     static func undo(_ db: Database, set: String, stamp: String) throws -> UndoResult {

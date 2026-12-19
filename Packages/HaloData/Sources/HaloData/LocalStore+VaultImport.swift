@@ -249,7 +249,7 @@ extension LocalStore {
                     self.vaultPublicationPhase = "fileLease"
                 #endif
                 let lease = missing.isEmpty ? nil : try await self.attachmentPublicationLease()
-                defer { try? lease?.close() }
+                defer { lease.map(AskAttachmentCleanup.release) }
                 if let lease {
                     try self.ensureAttachmentsDirectory()
                     #if DEBUG

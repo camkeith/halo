@@ -17,13 +17,16 @@
             case noticeD12, noticeB2Long, noticeD5Word, noticeM4, pttHiddenIndicator
             /// A dictation refused at a password field (fix-secure-field-history D5).
             case secureField
-            /// Listening past an hour: the timer reads h:mm:ss and the bar is 256 pt wide.
+            /// Listening past an hour: the timer reads h:mm:ss and the bar is 268 pt wide.
             case listeningHour
+            /// Push-to-talk: the narrow bar.
+            case pushToTalk
         }
 
-        static func window(_ sample: Sample) -> NSWindow {
+        static func window(_ sample: Sample, hovered: Bool = false) -> NSWindow {
             let model = model(sample)
-            let view = FloatingBarView(model: model, level: { level(sample) }, pause: {}, hide: {})
+            let view = FloatingBarView(
+                model: model, level: { level(sample) }, pause: {}, hide: {}, hovered: hovered)
             let size = model.size(at: Date())
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: size.width + 80, height: size.height + 80),
@@ -69,6 +72,8 @@
             case .listeningHour:
                 return FloatingBarModel(
                     kind: .listening(labeled: true), fill: 0.72, startedAt: Date().addingTimeInterval(-3_730))
+            case .pushToTalk:
+                return FloatingBarModel(kind: .listening(labeled: false), fill: 0.72, startedAt: started)
             case .writing:
                 return FloatingBarModel(
                     kind: .writing(labeled: true), fill: 0.72, showStreak: true, startedAt: started)
@@ -116,7 +121,7 @@
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
-            case .listening, .listeningHour, .pttHiddenIndicator: -16
+            case .listening, .listeningHour, .pushToTalk, .pttHiddenIndicator: -16
             case .meeting(.recording(_, let level)): level
             case .paused: -36
             default: -60
