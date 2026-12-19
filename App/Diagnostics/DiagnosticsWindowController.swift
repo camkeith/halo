@@ -31,7 +31,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
         window.setContentSize(size)
-        window.contentMinSize = size
+        // Opens tall enough for a healthy report, but still fits a small screen, where macOS shortens it.
+        window.contentMinSize = NSSize(width: size.width, height: HaloTokens.Layout.diagnosticsWindowMinHeight)
         return window
     }
 
