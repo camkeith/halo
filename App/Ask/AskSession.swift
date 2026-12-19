@@ -36,6 +36,8 @@ import Observation
         )?
     @ObservationIgnored private var webQueryRevision = UUID()
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
+    /// Called when a draft starts, with the model its reply would use (speed-up-answers D2).
+    @ObservationIgnored private let loadModelEarly: (AskRunner.Model) -> Void
     @ObservationIgnored private let qualifiedModelsOverride: (() -> [ModelSpec])?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
     @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
@@ -67,7 +69,10 @@ import Observation
     var webConfigurationRevision: UUID? { liveWebConfiguration?.revision }
 
     var draft = "" {
-        didSet { if hasWebSearch, oldValue != draft { webDraftRevision = UUID() } }
+        didSet {
+            if hasWebSearch, oldValue != draft { webDraftRevision = UUID() }
+            if oldValue.isEmpty, !draft.isEmpty, let model = modelForNextReply() { loadModelEarly(model) }
+        }
     }
     struct DraftFile: Identifiable {
         let id = UUID().uuidString
@@ -156,12 +161,14 @@ import Observation
         readAloud: ReadAloud = ReadAloud(),
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil },
+        loadModelEarly: @escaping (AskRunner.Model) -> Void = { _ in },
         qualifiedModels: (() -> [ModelSpec])? = nil
     ) {
         self.store = store
         self.runner = runner
         self.liveWebConfiguration = liveWebConfiguration
         self.resolveModel = resolveModel
+        self.loadModelEarly = loadModelEarly
         qualifiedModelsOverride = qualifiedModels
         self.chooseFiles = chooseFiles ?? Self.openPanel
         self.languageModels = languageModels

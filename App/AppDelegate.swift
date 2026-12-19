@@ -509,7 +509,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             languageModels: languageModels,
             openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") },
+            loadModelEarly: { [weak self] in self?.loadAskModelEarly($0) })
         askSession?.notices = notices
         VoiceInventory.shared.prepare()
         if let quickAskRegistration {
@@ -644,6 +645,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var meetingIsRecording: Bool {
         if case .recording? = meetings?.activity { return true }
         return false
+    }
+
+    /// A meeting needs the memory more, so then the model loads when the question is sent.
+    private func loadAskModelEarly(_ model: AskRunner.Model) {
+        guard !meetingIsRecording, let askRunner else { return }
+        Task { await askRunner.loadEarly(model) }
     }
 
     private func vaultProtectedRoots(_ store: LocalStore) -> [URL] {
@@ -981,7 +988,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             languageModels: languageModels,
             openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud,
+            loadModelEarly: { [weak self] in self?.loadAskModelEarly($0) })
         session.dictation = dictation?.controller
         session.notices = askSession?.notices
         let settings = askSettings

@@ -611,6 +611,60 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await manager.reservedBytes == 0)
     }
 
+    // MARK: Loading while the owner types (speed-up-answers D2)
+
+    static func load(_ spec: ModelSpec) -> LLMRequest {
+        var request = LLMRequest(role: .agent, messages: userMessage("Hello"), maxTokens: 0)
+        request.expectedModelID = spec.id
+        return request
+    }
+
+    @Test func aRequestForNoTokensOnlyLoadsTheModel() async throws {
+        let h = try await Harness()
+        #expect(await h.manager.activate(ActivateRequest(spec: spec4B)) == .selected)
+        await h.gate.setGuard(held: true, sequence: 1)
+        let manager = h.manager
+        let early = Task { try await manager.generate(Self.load(spec4B)) }
+        try await Task.sleep(for: .milliseconds(50))
+        // Dictation goes first.
+        #expect(h.loader.loads.withLock { $0 }.isEmpty)
+        await h.gate.setGuard(held: false, sequence: 2)
+        #expect(try await early.value.text.isEmpty)
+        #expect(h.loader.loads.withLock { $0 } == [spec4B.id])
+        // The load's own warm-up is the last thing that ran.
+        let steps = h.log.all.count
+        #expect(h.log.steps(of: h.log.runnerCount).isEmpty)
+
+        _ = try await manager.generate(Self.load(spec4B))
+        #expect(h.log.all.count == steps)
+        let reply = try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
+        #expect(reply.text == "OK" && reply.stats.loadMilliseconds == 0)
+        #expect(await h.residency() == [spec4B.id: .main])
+        #expect(h.loader.loads.withLock { $0 } == [spec4B.id])
+    }
+
+    /// It must not hold the turn of the question it was meant to speed up.
+    @Test func aRequestForNoTokensNeverWaitsForMemory() async throws {
+        let clock = ManualClock()
+        let h = try await Harness(clock: clock)
+        #expect(await h.manager.activate(ActivateRequest(spec: spec4B)) == .selected)
+        h.memory.free.withLock { $0 = 2 << 30 }
+        await #expect(throws: LLMServiceError.notEnoughMemory(neededBytes: 3_000_000_000, freeBytes: 2 << 30)) {
+            try await h.manager.generate(Self.load(spec4B))
+        }
+        #expect(clock.sleeperCount == 0)
+
+        // The question itself still waits for memory, as before.
+        let manager = h.manager
+        let question = Task {
+            try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
+        }
+        await eventually { clock.sleeperCount == 1 }
+        h.memory.free.withLock { $0 = 1 << 40 }
+        clock.advance(by: .seconds(1))
+        #expect(try await question.value.text == "OK")
+    }
+
     // MARK: Tools (add-agent-tools D2)
 
     private static let openItem = ToolCallTests.tools[1]

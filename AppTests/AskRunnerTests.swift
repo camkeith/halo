@@ -1572,6 +1572,33 @@ import Testing
         }
     }
 
+    /// Typing a question loads the model; the request says nothing about the question (speed-up-answers D2).
+    @Test func loadingEarlyAsksForNoTokensAndDropsEveryError() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        await runner.loadEarly(model)
+        let request = try #require(await service.requests.first)
+        #expect(await service.requests.count == 1)
+        #expect(request.role == .agent && request.maxTokens == 0 && request.expectedModelID == model.id)
+        #expect(request.messages == [LLMMessage(role: .user, content: "Hello")])
+        #expect(runner.hasWorkBeforeQuit() == false)
+
+        await runner.loadEarly(.init(id: model.id, contextTokens: 8_192, waitUntilReady: { true }))
+        #expect(await service.requests.count == 1)
+
+        struct Refusing: AskStreamingService {
+            func streamAsk(
+                _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+            ) async throws -> LLMResult { throw LLMServiceError.notEnoughMemory(neededBytes: 2, freeBytes: 1) }
+            func cancel(requestID: UUID) async {}
+        }
+        let refused = AskRunner(store: fixture.store, service: Refusing(), tier: .essentials)
+        await refused.loadEarly(model)
+        #expect(refused.hasWorkBeforeQuit() == false)
+    }
+
     @Test func startupRecoveryKeepsPartialTextAndMarksItInterrupted() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
