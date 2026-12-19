@@ -185,8 +185,8 @@ enum MemoryEraser {
         }.map { ($0["reply_id"], $0["number"]) }
     }
 
-    /// A chat title that says the words, or was made from a request, becomes the chat's date. Old titles that Rename kept
-    /// go with it.
+    /// A chat title that says the words, or was made from a request, becomes the chat's date. Old titles that Rename or
+    /// a source card kept go with it.
     private static func eraseTitles(_ db: Database, _ plan: Plan) throws {
         let requests = try Row.fetchAll(
             db,
@@ -203,10 +203,18 @@ enum MemoryEraser {
             let date = StoreTime.date(from: chat["created_at"]) ?? .distantPast
             let title = date.formatted(date: .long, time: .omitted)
             try db.execute(sql: "UPDATE ask_conversation SET title = ? WHERE id = ?", arguments: [title, id])
-            try db.execute(
-                sql: "UPDATE ask_source SET title = ? WHERE kind = 'chat' AND item_id = ? AND title IS NOT NULL",
-                arguments: [title, id])
             chats.insert(id)
+        }
+        // A card keeps the title its chat had when it was cited.
+        for card in try Row.fetchAll(
+            db, sql: "SELECT reply_id, number, item_id, title FROM ask_source WHERE kind = 'chat' AND title IS NOT NULL"
+        )
+        where chats.contains(card["item_id"]) || tells(card["title"]) {
+            try db.execute(
+                sql: """
+                    UPDATE ask_source SET title = (SELECT title FROM ask_conversation WHERE id = item_id)
+                    WHERE reply_id = ? AND number = ?
+                    """, arguments: [card["reply_id"] as String, card["number"] as Int])
         }
         for field in try Row.fetchAll(
             db,

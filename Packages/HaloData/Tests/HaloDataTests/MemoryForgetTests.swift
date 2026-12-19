@@ -471,6 +471,40 @@ import Testing
         }
     }
 
+    /// A card in another chat keeps the title the cited chat had then, whatever the card quotes and however the chat is
+    /// called now (review M2).
+    @Test(arguments: ["as Halo made it", "renamed before", "the chat is deleted"])
+    func anOldTitleGoesFromEveryCard(chatWas: String) async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let sent = try await store.ask(toRemember: words)
+            let chat = try await store.chat(of: sent.version)
+            let id = try await store.save(words, from: .typed(typed(words)))
+            if chatWas != "the chat is deleted" {
+                try await store.save(words, from: .asked(versionID: sent.version.id, range: sent.words))
+            }
+            let title = try #require(try await store.allConversations(before: nil, limit: 5).first?.title)
+            #expect(title.contains(token))
+            let other = try await store.answer("The crane is broken.")
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO ask_source (reply_id, number, kind, item_id, excerpt, title)
+                        VALUES (?, 1, 'chat', ?, 'Is the crane broken?', ?)
+                        """, arguments: [other.replyID, chat, title])
+            }
+            if chatWas == "renamed before" {
+                _ = try await store.renameConversation(id: chat, title: "Plans", at: askEpoch)
+            } else if chatWas == "the chat is deleted" {
+                try await store.deleteConversationNow(id: chat)
+            }
+            try await store.forget(id)
+            #expect(try await remains(of: token, store, fixture) == [])
+            #expect(try await store.replyText(other.replyID) == "The crane is broken.", "only its title held the words")
+        }
+    }
+
     @Test(arguments: [true, false]) func aDeletedChatLeavesTheOtherCopyReachable(deletesTheCopy: Bool) async throws {
         try await withAskStore { store, _ in
             let sent = try await store.ask(toRemember: "Jon leads Harbor")
