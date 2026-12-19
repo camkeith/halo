@@ -695,11 +695,15 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
   .nav-home img { width: 85px; height: 30px; }
   .nav-row { gap: var(--space-sm); }
   .site-nav .button { height: 36px; padding: 0 10px; font-size: 13px; }
-  /* Beside the hero's button on a small screen, the bar's copy of it is the quiet one. */
-  .site-nav.lydite .button { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--ink); }
-  .site-nav.lydite .button::before { background: var(--sunken); }
-  .site-nav.lydite .button::after { background: var(--rule); }
 }
+/* One main action on the stage (D28): light on Lydite, where graphite looks switched off. The bar's copy
+   of it is the quiet one. */
+.site-nav.lydite .button { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--ink); }
+.site-nav.lydite .button::before { background: var(--sunken); }
+.site-nav.lydite .button::after { background: var(--rule); }
+:is(.hero-act, .closing) .button { height: 44px; padding: 0 18px; background: var(--ink); color: var(--ground); font-size: 16px; font-weight: 600; }
+:is(.hero-act, .closing) .button::before { background: var(--on-graphite); }
+:is(.hero-act, .closing) .button::after { background: var(--ink-2); }
 
 /* The stage: words on the left, the vessel on the right, the instrument row under both. On a wide screen
    the island lies over the whole grid and shares its tracks, so the words keep their own clicks. */
@@ -715,8 +719,13 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
 .support { max-width: 44ch; font: 400 var(--type-body-size) / 20px var(--font-ui); color: var(--ink-2); }
 .support .availability { color: var(--ink); }
 .support .sha { display: block; font: var(--f-meta); overflow-wrap: anywhere; }
-.quiet { display: inline-block; margin-block: -12px; padding-block: 12px; font: 400 15px / 20px var(--font-ui); color: var(--ink); }
-.hero-act .button, .closing .button { height: 44px; padding: 0 18px; font-size: 16px; }
+/* What to do on GitHub opens under the button that was pressed. */
+@media (scripting: enabled) {
+  .how-after { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows var(--t-open), opacity var(--t-open), visibility var(--t-open); }
+  .how-after.is-open { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+  .how-after > p { min-height: 0; overflow: hidden; }
+}
+.how > p { padding-top: var(--space-sm); }
 
 /* The vessel: the thick mark in stone, and the gold that lib/hourglass.ts pours into it. The brand file
    keeps 112 of 1024 clear above and below the ribbon, so the box is taller than the cell by that much. */
@@ -765,9 +774,7 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
 .readouts .state { color: var(--ink); }
 .readouts .timer { font-size: 22px; line-height: 28px; }
 .hold-note { grid-column: 1 / -1; font: 400 var(--type-body-size) / 18px var(--font-ui); color: var(--ink-2); }
-/* The note is longer once the page can take a key press; its room is there from the start. */
-@media (max-width: 1023px) and (scripting: enabled) { .hold-note { min-height: 36px; } }
-@media (max-width: 599px) and (scripting: enabled) { .hold-note { min-height: 54px; } }
+@media (max-width: 599px) and (scripting: enabled) { .hold-note { min-height: 36px; } } /* it is longer once the page can take a key press */
 @media (min-width: 960px) {
   .hero-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto auto 1fr auto; min-height: min(calc(100svh - var(--nav-h) - 2 * clamp(28px, 4.5svh, 56px)), 800px); }
   .hero h1 { grid-column: 1 / -1; font-size: min(4.7vw, 68px); }
@@ -1210,6 +1217,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .step { display: grid; grid-template-columns: 28px minmax(0, 1fr); }
 .step-num { font: var(--f-timer); line-height: 26px; color: var(--ink-2); }
 .step h3 { margin-bottom: 4px; }
+.key-note { max-width: 44ch; margin-top: var(--space-2xl); padding-left: 28px; font: 400 15px / 22px var(--font-ui); color: var(--ink-2); }
 
 /* Benchmarks: the button with a plus, and the sheet it opens (D26). */
 .plus-link { display: inline-flex; align-items: center; gap: var(--space-md); min-height: 44px; font-weight: 600; text-decoration: none; }
@@ -1262,9 +1270,6 @@ html:has(.sheet[open]) { overflow: hidden; }
 .closing-row { display: grid; gap: var(--space-3xl) var(--gutter); align-items: end; }
 .closing h2 { font-size: clamp(44px, 7.4vw, 104px); line-height: 0.96; letter-spacing: -0.028em; }
 .closing .support { margin-top: var(--space-lg); }
-.support + .support-how { margin-top: var(--space-sm); }
-/* The hero's own grid spaces these. */
-.hero .support + .support-how { margin-top: calc(-1 * var(--space-sm)); }
 @media (min-width: 960px) { .closing-row { grid-template-columns: repeat(12, minmax(0, 1fr)); } .closing h2 { grid-column: 1 / span 8; } .closing-row > div { grid-column: 9 / span 4; } }
 
 /* Paper is always light (tokens.css keeps the dark values and .lydite to the screen), the mark is drawn by its image, and answers are printed open where the browser can. */
@@ -1272,13 +1277,13 @@ html:has(.sheet[open]) { overflow: hidden; }
   :root { color-scheme: light; }
   h2, h3, .section-head { break-after: avoid; }
   .kept-row { animation: none !important; }
-  .site-nav, .vessel canvas, .replay, .see-how, .dict-bar, .scene-act, .plus-link { display: none; }
+  .site-nav, .vessel canvas, .replay, .dict-bar, .scene-act, .plus-link { display: none; }
   .is-drawn .gold { opacity: 1; }
   .hero, .closing { background: none; }
   .hero-grid { min-height: 0; }
   .band { padding-block: var(--space-3xl); }
   .plate, .win { break-inside: avoid; }
   .faq details::details-content { content-visibility: visible; }
-  .reply { grid-template-rows: 1fr; opacity: 1; }
+  .reply, .how-after { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
   .isl { background: var(--surface); } /* paper is light, and so is its ink */
 }

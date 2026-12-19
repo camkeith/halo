@@ -2,7 +2,7 @@
 // The questions people ask before they install (redesign-website D11): static details and summary,
 // no script: the height opens and closes in CSS (D27). A question has its own address. Every answer follows README.md and docs/legal.
 import Link from './Link.astro';
-import { channel, licensing, repository } from '../site';
+import { channel, licensing, release, repository } from '../site';
 ---
 <section id="questions" tabindex="-1" class="band band-ground faq" aria-labelledby="faq-title">
   <div class="frame faq-grid">
@@ -13,6 +13,7 @@ import { channel, licensing, repository } from '../site';
           <summary>When can I get it?</summary>
         <div class="reply"><div>
           <p>Halo is being tested now, and there is no date yet. Developers can <Link href={repository}>build it from source</Link> today.</p>
+          <p>{release.support}</p>
         </div></div>
         </details>
       )}

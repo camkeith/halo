@@ -7,7 +7,6 @@
 import Base from '../layouts/Base.astro';
 import Plate from '../components/Plate.astro';
 import Download from '../components/Download.astro';
-import Link from '../components/Link.astro';
 import Icons from '../components/Icons.astro';
 import Privacy from '../components/Privacy.astro';
 import Tour from '../components/Tour.astro';
@@ -41,7 +40,6 @@ const steps = [
         <p class="lede">Halo types what you say in any app, keeps your meetings and notes, and answers questions about them. <strong>Your voice never leaves your Mac.</strong></p>
         <div class="hero-act">
           <Download details badge />
-          <p class="see-how"><Link class="quiet" href="#anywhere">See it work</Link></p>
         </div>
         <Hero client:visible={early} />
       </div>
@@ -70,6 +68,7 @@ const steps = [
           <ol class="steps">
             {steps.map(([title, text], i) => <li class="step"><span class="step-num">{i + 1}</span><div><h3>{title}</h3><p>{text}</p></div></li>)}
           </ol>
+          <p class="key-note">In Halo the key is Fn or right Option. The demo at the top uses right Option, because a web page can’t see Fn.</p>
         </div>
         <Plate class="dict-plate" caption="A spoken sentence with two fillers and a corrected day stays as it was said, with those words struck through, and the clean sentence is typed into a message after the key is released; the same text can land in a document, a terminal or Dictations.">
           <Dictation client:visible={early} />

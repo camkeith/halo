@@ -23,7 +23,7 @@ interface Release {
   href: string;
   /** Ends every page description, and stands beside the button. */
   availability: string;
-  /** What to know before pressing the button. */
+  /** What to know before pressing the button; for `soon`, what to do after pressing it. */
   support: string;
 }
 

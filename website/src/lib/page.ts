@@ -135,6 +135,17 @@ if (arrived && visit?.type === 'navigate') go(arrived, 0);
 window.addEventListener('hashchange', () => reveal(location.hash));
 window.addEventListener('popstate', () => halt()); // Back goes where the browser puts it
 
+// The release button opens GitHub in another tab; what to do there is waiting here, under the button that
+// was pressed, or under the one in view when it was the bar's or the footer's (D28).
+for (const cta of document.querySelectorAll<HTMLAnchorElement>('a[data-cta]')) {
+  cta.addEventListener('click', () => {
+    for (const how of document.querySelectorAll<HTMLElement>('.how-after')) {
+      const top = how.getBoundingClientRect().top;
+      if (top > 0 && top < window.innerHeight) how.classList.add('is-open');
+    }
+  });
+}
+
 const shut = (d: HTMLDetailsElement) => (still.matches ? (d.open = false) : fold(d));
 const menu = document.querySelector<HTMLDetailsElement>('.menu');
 document.addEventListener('click', (e) => {

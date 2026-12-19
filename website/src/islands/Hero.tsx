@@ -304,8 +304,8 @@ export default function Hero() {
           </span>
         </p>
         <p className="hold-note" id="hold-note">
-          {input === 'key' && 'Or press and hold the button. In Halo the key is Fn or right Option; a web page can’t see Fn. '}
-          A scripted demo. This page never uses your microphone.
+          {input === 'key' ? 'Hold right Option, or press and hold the button. ' : 'A scripted demo. '}
+          This page never uses your microphone.
         </p>
         <p className="vh" role="status">
           {status}
