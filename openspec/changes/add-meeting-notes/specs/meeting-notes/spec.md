@@ -46,7 +46,7 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 
 #### Scenario: One weak sentence in the opening
 - **WHEN** the model writes an opening line with several sentences and the transcript does not support one of them
-- **THEN** that sentence is left out together with any sentence that needs it to be understood, and the supported ones are shown with their own citations
+- **THEN** that sentence is left out together with any sentence that needs it to be understood or that it limits, and the supported ones are shown with their own citations
 
 #### Scenario: Too little memory for the model
 - **WHEN** the language model cannot load because too little memory is free

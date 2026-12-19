@@ -520,23 +520,59 @@ import Testing
         #expect(topic.sentences(isEnglish: true) == [topic])
     }
 
-    /// Which words point back is known for English only. Elsewhere every sentence needs the one before it.
-    @Test func aSentenceThatPointsBackNeedsTheOneBeforeIt() {
-        func after(_ text: String, isEnglish: Bool) -> [String?] {
-            MeetingSummaryReply.Line(kind: .overview, text: text, refs: [1]).sentences(isEnglish: isEnglish)
-                .map { $0.part?.after }
-        }
-        let first = "The marble was dropped."
-        for next in [
-            "It costs too much.", "Its price rose.", "But they kept the sink.", "This saves a week.", "She's away.",
-            "The shop is closed that day.",
-        ] {
-            #expect(after("\(first) \(next)", isEnglish: true) == [nil, first])
-        }
-        #expect(after("\(first) The sink stays. Italy ships it.", isEnglish: true) == [nil, nil, nil])
+    private func part(_ first: String, _ next: String) -> [MeetingSummaryPart?] {
+        MeetingSummaryReply.Line(kind: .overview, text: first + " " + next, refs: [1]).sentences(isEnglish: true)
+            .map(\.part)
+    }
+
+    /// Both stay or both go.
+    @Test(arguments: [
+        ("The marble was dropped.", "It costs too much."), ("The marble was dropped.", "She's away."),
+        ("The marble was dropped.", "The shop is closed that day."),
+        ("The marble was dropped.", "Jon cancelled them on Monday."),
+        ("The marble was dropped.", "The rent there is four thousand dollars."),
+        ("The marble was dropped.", "After that the price is twenty dollars."),
+        ("The marble was dropped.", "Until then the backups run by hand."),
+    ]) func aSentenceThatPointsBackNeedsTheOneBeforeIt(first: String, next: String) {
+        #expect(part(first, next) == [.init(before: next), .init(after: first)])
+    }
+
+    @Test func aSentenceThatStandsAloneNeedsNoOther() {
+        #expect(part("The marble was dropped.", "Italy ships the sink.") == [.init(), .init()])
+        #expect(part("The marble was dropped.", "There are two sinks.") == [.init(), .init()])
+        // Which words point back is known for English only.
+        let german = MeetingSummaryReply.Line(
+            kind: .overview, text: "Der Umzug ist am Montag. Das kostet 95 Euro.", refs: [1])
+        #expect(german.sentences(isEnglish: false) == [german])
+    }
+
+    /// The review refuses the second sentence, and without it the first one says too much.
+    @Test(arguments: [
+        ("Everyone gets the raise in April.", "Except the interns, who get nothing."),
+        ("The plant in Ohio closes.", "This is only a rumor."),
+        ("The picnic is at the lake.", "Cameron then chose the park."),
+        ("The shop opens in March.", "That needs the permit from the county office in Dayton."),
+        ("Everyone gets the raise in April.", "Interns don\u{2019}t."),
+    ]) func aSentenceGoesWithItsLimit(first: String, next: String) async throws {
+        let said: [(MeetingTrack, String)] = [(.others, first), (.me, next)]
+        let both = try await opening(said, "\(first) \(next)", refs: "[1,2]")
+        #expect(both.shown == [first, next])
+        let refused = try await opening(
+            said, "\(first) \(next)", refs: "[1,2]",
+            verdict: "{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
+        #expect(refused.shown.isEmpty)
+    }
+
+    /// Only three are shown, and the fourth takes the third back.
+    @Test func aLimitBeyondTheThirdSentenceCounts() async throws {
+        let said =
+            kitchen + [(.me, "Everyone gets the raise in April."), (.others, "Except the interns, who get nothing.")]
+        let found = try await opening(
+            said,
+            "The green marble countertop arrived last week. The sink moved to the window wall. Everyone gets the raise in April. Except the interns, who get nothing.",
+            refs: "[1,3,4,5]")
         #expect(
-            after("Der Umzug ist am 16. April. Das kostet 95 Euro.", isEnglish: false)
-                == [nil, "Der Umzug ist am 16. April."])
+            found.shown == ["The green marble countertop arrived last week.", "The sink moved to the window wall."])
     }
 
     private func opening(
