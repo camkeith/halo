@@ -6,9 +6,9 @@
 
     /// The headless gate runner behind `make catalog` (add-llm-service D15), Debug only. `HaloLLM` runs it before
     /// `ServiceHost.run` when launched with `-HaloGateCatalog -HaloGateModels <store root> -HaloGateFixtures <absolute
-    /// path> -HaloGateOut <file> -HaloGateBuild <build settings>` (the store root defaults to Halo's store). For every installed tier default it computes the
-    /// geometry, loads the model with the production loader, runs the quick check, the speed check (optimized builds
-    /// only) and the Ask and notes probes, and writes the catalog after each model. Entries of tier defaults that are
+    /// path> -HaloGateOut <file> -HaloGateBuild <build settings>` (the store root defaults to Halo's store). For every installed registry language model it
+    /// computes the geometry, loads the model with the production loader, runs the quick check, the speed check (optimized builds
+    /// only) and the Ask and notes probes, and writes the catalog after each model. Entries of models that are
     /// not installed are kept from the existing file. `-HaloGateSpec <file>` runs the one model whose `ModelSpec` the
     /// JSON file holds instead, to try a model before the registry pins it; never write the app's catalog that way.
     public enum GateRunner {
@@ -65,13 +65,14 @@
             }
         }
 
-        /// The base model of each tier default.
+        /// The base model of each registry language model.
         static let bases = [
             ModelRegistry.qwen35_4B.id: "Qwen3.5-4B", ModelRegistry.qwen35_9B.id: "Qwen3.5-9B",
             ModelRegistry.qwen36_35BA3B.id: "Qwen3.6-35B-A3B",
+            ModelRegistry.qwen4_35BA3B3bit.id: "Qwen4-35B-A3B", ModelRegistry.qwen4_35BA3B.id: "Qwen4-35B-A3B",
         ]
 
-        /// The tier defaults, or the one model of `-HaloGateSpec`; nil when that file does not hold a `ModelSpec`.
+        /// The registry's language models, or the one model of `-HaloGateSpec`; nil when that file does not hold a `ModelSpec`.
         static func specs(_ arguments: [String]) -> [ModelSpec]? {
             guard let index = arguments.firstIndex(of: "-HaloGateSpec") else { return ModelRegistry.languageModels }
             guard index + 1 < arguments.count, let data = FileManager.default.contents(atPath: arguments[index + 1]),
@@ -170,7 +171,7 @@
             catalog.entries.sort { order($0.spec.id) < order($1.spec.id) }
         }
 
-        /// The entry of an installed tier default without results: spec, license, model type and geometry.
+        /// The entry of an installed model without results: spec, license, model type and geometry.
         static func entry(_ spec: ModelSpec, arguments: Arguments) async throws -> CatalogEntry {
             let directory = ModelStoreLocation.installDirectory(for: spec, root: arguments.models)
             let configData = try Data(contentsOf: directory.appending(path: "config.json"))

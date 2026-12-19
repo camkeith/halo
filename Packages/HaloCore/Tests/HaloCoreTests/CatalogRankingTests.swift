@@ -2,7 +2,7 @@ import Foundation
 import HaloCore
 import Testing
 
-/// Fixture catalog of the three tier defaults. Geometry and scores are labelled fixture values chosen for these
+/// Fixture catalog of the tier defaults. Geometry and scores are labelled fixture values chosen for these
 /// tests, not lab results; specs come from the registry.
 private enum Fixture {
     static let gibibyte = HardwareModelTiers.gibibyte
@@ -16,6 +16,10 @@ private enum Fixture {
         fixedStateBytes: 60_000_000, maxContext: 262_144)
     static let geometry35B = ModelGeometry(
         textWeightBytes: 19_500_000_000, decodeBytesPerToken: 1_640_000_000, kvBytesPerToken: 20_480,
+        fixedStateBytes: 60_000_000, maxContext: 262_144)
+
+    static let geometryCompact = ModelGeometry(
+        textWeightBytes: 16_400_000_000, decodeBytesPerToken: 2_350_000_000, kvBytesPerToken: 23_680,
         fixedStateBytes: 60_000_000, maxContext: 262_144)
 
     static func result(
@@ -47,8 +51,11 @@ private enum Fixture {
     static let qwen9B = entry(
         ModelRegistry.qwen35_9B, base: "Qwen3.5-9B", modelType: "qwen3_5", geometry: geometry9B,
         ask: Score(passed: 16, total: 19), notes: Score(passed: 5, total: 6, f1: 0.83))
-    static let qwen35B = entry(
-        ModelRegistry.qwen36_35BA3B, base: "Qwen3.6-35B-A3B", modelType: "qwen3_5_moe", geometry: geometry35B,
+    static let qwen4Compact = entry(
+        ModelRegistry.qwen4_35BA3B3bit, base: "Qwen4-35B-A3B", modelType: "qwen4_moe", geometry: geometryCompact,
+        ask: Score(passed: 18, total: 19), notes: Score(passed: 6, total: 6, f1: 0.9))
+    static let qwen4 = entry(
+        ModelRegistry.qwen4_35BA3B, base: "Qwen4-35B-A3B", modelType: "qwen4_moe", geometry: geometry35B,
         ask: Score(passed: 18, total: 19), notes: Score(passed: 6, total: 6, f1: 0.9))
 
     static func catalog(_ entries: [CatalogEntry]) -> ModelCatalog {
@@ -57,14 +64,15 @@ private enum Fixture {
             selectionRule: "fixture", entries: entries)
     }
 
-    static let tierDefaults = catalog([qwen4B, qwen9B, qwen35B])
+    static let tierDefaults = catalog([qwen4B, qwen9B, qwen4Compact, qwen4])
 
     /// Memory sizes with a working set of about two thirds below 48 GiB and the measured or 75% figure above.
     static let macs: [(memory: UInt64, workingSet: UInt64, expected: String)] = [
         (16 * gibibyte, 11_453_246_122, HardwareModelTiers.qwen4B),
-        (32 * gibibyte, 22_906_492_245, HardwareModelTiers.qwen9B),
-        (48 * gibibyte, 40_201_000_000, HardwareModelTiers.qwen35B),
-        (64 * gibibyte, 51_539_607_552, HardwareModelTiers.qwen35B),
+        (24 * gibibyte, 17_179_869_184, HardwareModelTiers.qwen9B),
+        (32 * gibibyte, 22_906_492_245, HardwareModelTiers.qwen4Compact),
+        (48 * gibibyte, 40_201_000_000, HardwareModelTiers.qwen4),
+        (64 * gibibyte, 51_539_607_552, HardwareModelTiers.qwen4),
     ]
 
     static func pick(
@@ -90,8 +98,8 @@ private enum Fixture {
 
     @Test func alternativesOnTheDevMac() {
         let pick = Fixture.pick(memory: 48 * Fixture.gibibyte, workingSet: 40_201_000_000)
-        #expect(pick?.alternatives == [HardwareModelTiers.qwen9B, HardwareModelTiers.qwen4B])
-        #expect(pick?.moreCount == 0)
+        #expect(pick?.alternatives == [HardwareModelTiers.qwen4Compact, HardwareModelTiers.qwen9B])
+        #expect(pick?.moreCount == 1)
     }
 
     @Test func noBestWithoutABudget() {
@@ -124,13 +132,13 @@ private enum Fixture {
             ModelRegistry.qwen35_9B, base: "Qwen3.5-9B", modelType: "qwen3_5", geometry: Fixture.geometry9B,
             ask: Score(passed: 19, total: 19), notes: Score(passed: 6, total: 6, f1: 0.923))
         let moe = Fixture.entry(
-            ModelRegistry.qwen36_35BA3B, base: "Qwen3.6-35B-A3B", modelType: "qwen3_5_moe",
+            ModelRegistry.qwen4_35BA3B, base: "Qwen4-35B-A3B", modelType: "qwen4_moe",
             geometry: Fixture.geometry35B, ask: Score(passed: 19, total: 19),
             notes: Score(passed: 5, total: 6, f1: 0.909))
         let pick = Fixture.pick(
             Fixture.catalog([Fixture.qwen4B, nineB, moe]), memory: 48 * Fixture.gibibyte,
             workingSet: 40_201_000_000)
-        #expect(pick?.best == HardwareModelTiers.qwen35B)
+        #expect(pick?.best == HardwareModelTiers.qwen4)
         #expect(pick?.alternatives == [HardwareModelTiers.qwen9B, HardwareModelTiers.qwen4B])
         #expect(pick?.ties == [HardwareModelTiers.qwen9B])
     }
@@ -140,7 +148,7 @@ private enum Fixture {
             ModelRegistry.qwen35_9B, base: "Qwen3.5-9B", modelType: "qwen3_5", geometry: Fixture.geometry9B,
             ask: Score(passed: 19, total: 19), notes: Score(passed: 6, total: 6, f1: 0.923))
         let moe = Fixture.entry(
-            ModelRegistry.qwen36_35BA3B, base: "Qwen3.6-35B-A3B", modelType: "qwen3_5_moe",
+            ModelRegistry.qwen4_35BA3B, base: "Qwen4-35B-A3B", modelType: "qwen4_moe",
             geometry: Fixture.geometry35B, ask: Score(passed: 12, total: 19),
             notes: Score(passed: 5, total: 6, f1: 0.909))
         let pick = Fixture.pick(
@@ -156,21 +164,21 @@ private enum Fixture {
         let catalog = try ModelCatalog.decode(Data(contentsOf: url))
         #expect(catalog.entries.allSatisfy { !$0.results.isEmpty })
         let pick = Fixture.pick(catalog, memory: 48 * Fixture.gibibyte, workingSet: 40_201_000_000)
-        #expect(pick?.best == HardwareModelTiers.qwen35B)
+        #expect(pick?.best == HardwareModelTiers.qwen4)
         #expect(pick?.slowerThanTarget == false)
     }
 
     @Test func baseChipFallsBackToTheFastestCleanPass() {
-        // On an M1 nothing meets the 6 s Ask turn; the 9B ranks first, but the 4B is faster.
+        // On an M1 nothing meets the 6 s Ask turn; the tier default ranks first, but the 4B is faster.
         let pick = Fixture.pick(memory: 32 * Fixture.gibibyte, workingSet: 22_906_492_245, chip: .m1)
         #expect(pick?.best == HardwareModelTiers.qwen4B)
         #expect(pick?.slowerThanTarget == true)
-        #expect(pick?.alternatives == [HardwareModelTiers.qwen9B])
+        #expect(pick?.alternatives == [HardwareModelTiers.qwen4Compact, HardwareModelTiers.qwen9B])
     }
 
     @Test func pythonProxyRowsAreIgnored() {
         let proxy = Fixture.entry(
-            ModelRegistry.qwen36_35BA3B, base: "Qwen3.6-35B-A3B", modelType: "qwen3_5_moe",
+            ModelRegistry.qwen4_35BA3B, base: "Qwen4-35B-A3B", modelType: "qwen4_moe",
             geometry: Fixture.geometry35B, ask: Score(passed: 19, total: 19), notes: Score(passed: 6, total: 6, f1: 1),
             harness: .pythonProxy)
         let pick = Fixture.pick(
@@ -182,7 +190,7 @@ private enum Fixture {
 
     @Test func cleanPassesRankBeforePassesWithALimit() {
         let limited = Fixture.entry(
-            ModelRegistry.qwen36_35BA3B, base: "Qwen3.6-35B-A3B", modelType: "qwen3_5_moe",
+            ModelRegistry.qwen4_35BA3B, base: "Qwen4-35B-A3B", modelType: "qwen4_moe",
             geometry: Fixture.geometry35B, ask: Score(passed: 18, total: 19),
             notes: Score(passed: 6, total: 6, f1: 0.9),
             limits: ["decoy in the reference run"])
@@ -190,20 +198,20 @@ private enum Fixture {
             Fixture.catalog([Fixture.qwen4B, Fixture.qwen9B, limited]), memory: 48 * Fixture.gibibyte,
             workingSet: 40_201_000_000)
         #expect(pick?.best == HardwareModelTiers.qwen9B)
-        #expect(pick?.alternatives == [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen35B])
+        #expect(pick?.alternatives == [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen4])
     }
 
     @Test func aFailedQuickCheckIsIneligible() {
         let pick = Fixture.pick(
             memory: 48 * Fixture.gibibyte, workingSet: 40_201_000_000,
-            quickChecks: [HardwareModelTiers.qwen35B: QuickCheckResult(passed: false, failure: "<think>")])
-        #expect(pick?.best == HardwareModelTiers.qwen9B)
+            quickChecks: [HardwareModelTiers.qwen4: QuickCheckResult(passed: false, failure: "<think>")])
+        #expect(pick?.best == HardwareModelTiers.qwen4Compact)
     }
 
     @Test func catalogRoundTripsThroughItsCoding() throws {
         let decoded = try ModelCatalog.decode(Fixture.tierDefaults.encoded())
         #expect(decoded == Fixture.tierDefaults)
-        #expect(decoded.entries.map(\.architecture) == [.dense, .dense, .moe])
+        #expect(decoded.entries.map(\.architecture) == [.dense, .dense, .moe, .moe])
     }
 
     // MARK: MainModelSelection
@@ -211,50 +219,50 @@ private enum Fixture {
     private static let passed = QuickCheckResult(passed: true)
     private static let failed = QuickCheckResult(passed: false, failure: "<think>")
     private static let pick48 = MainModelPick(
-        best: HardwareModelTiers.qwen35B, alternatives: [HardwareModelTiers.qwen9B, HardwareModelTiers.qwen4B],
+        best: HardwareModelTiers.qwen4, alternatives: [HardwareModelTiers.qwen9B, HardwareModelTiers.qwen4B],
         moreCount: 0, slowerThanTarget: false, ties: [])
 
     @Test func resolveKeepsAReadySelection() {
         let resolved = MainModelSelection.resolve(
-            selected: HardwareModelTiers.qwen4B, installed: [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen35B],
-            quickChecks: [HardwareModelTiers.qwen35B: Self.passed], tierDefault: HardwareModelTiers.qwen35B,
+            selected: HardwareModelTiers.qwen4B, installed: [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen4],
+            quickChecks: [HardwareModelTiers.qwen4: Self.passed], tierDefault: HardwareModelTiers.qwen4,
             pick: Self.pick48)
         #expect(resolved == HardwareModelTiers.qwen4B)
     }
 
     @Test func resolveFallsBackToThePassingTierDefault() {
         let resolved = MainModelSelection.resolve(
-            selected: HardwareModelTiers.qwen9B, installed: [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen35B],
-            quickChecks: [HardwareModelTiers.qwen4B: Self.passed, HardwareModelTiers.qwen35B: Self.passed],
-            tierDefault: HardwareModelTiers.qwen35B, pick: Self.pick48)
-        #expect(resolved == HardwareModelTiers.qwen35B)
+            selected: HardwareModelTiers.qwen9B, installed: [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen4],
+            quickChecks: [HardwareModelTiers.qwen4B: Self.passed, HardwareModelTiers.qwen4: Self.passed],
+            tierDefault: HardwareModelTiers.qwen4, pick: Self.pick48)
+        #expect(resolved == HardwareModelTiers.qwen4)
     }
 
     @Test func resolveFallsBackToTheBestPassingInstalledModel() {
         let resolved = MainModelSelection.resolve(
             selected: nil, installed: [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen9B],
             quickChecks: [HardwareModelTiers.qwen4B: Self.passed, HardwareModelTiers.qwen9B: Self.passed],
-            tierDefault: HardwareModelTiers.qwen35B, pick: Self.pick48)
+            tierDefault: HardwareModelTiers.qwen4, pick: Self.pick48)
         #expect(resolved == HardwareModelTiers.qwen9B)
     }
 
     @Test func resolveGivesNilWithNothingPassing() {
         let resolved = MainModelSelection.resolve(
             selected: nil, installed: [HardwareModelTiers.qwen4B], quickChecks: [:],
-            tierDefault: HardwareModelTiers.qwen35B, pick: nil)
+            tierDefault: HardwareModelTiers.qwen4, pick: nil)
         #expect(resolved == nil)
     }
 
     @Test func resolveNeverPicksAFailedModel() {
         let resolved = MainModelSelection.resolve(
-            selected: HardwareModelTiers.qwen35B, installed: [HardwareModelTiers.qwen35B, HardwareModelTiers.qwen4B],
-            quickChecks: [HardwareModelTiers.qwen35B: Self.failed, HardwareModelTiers.qwen4B: Self.passed],
-            tierDefault: HardwareModelTiers.qwen35B, pick: Self.pick48)
+            selected: HardwareModelTiers.qwen4, installed: [HardwareModelTiers.qwen4, HardwareModelTiers.qwen4B],
+            quickChecks: [HardwareModelTiers.qwen4: Self.failed, HardwareModelTiers.qwen4B: Self.passed],
+            tierDefault: HardwareModelTiers.qwen4, pick: Self.pick48)
         #expect(resolved == HardwareModelTiers.qwen4B)
 
         let none = MainModelSelection.resolve(
-            selected: nil, installed: [HardwareModelTiers.qwen35B],
-            quickChecks: [HardwareModelTiers.qwen35B: Self.failed], tierDefault: HardwareModelTiers.qwen35B,
+            selected: nil, installed: [HardwareModelTiers.qwen4],
+            quickChecks: [HardwareModelTiers.qwen4: Self.failed], tierDefault: HardwareModelTiers.qwen4,
             pick: Self.pick48)
         #expect(none == nil)
     }

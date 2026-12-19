@@ -400,7 +400,7 @@ private final class FakeLanguageModelService: LanguageModelService {
             coordinator.budgetBytes
                 == LLMBudget.bytes(
                     memoryBytes: 48 * HardwareModelTiers.gibibyte, workingSetBytes: 12_884_901_888))
-        #expect(coordinator.tierDefaultID == ModelRegistry.qwen36_35BA3B.id)
+        #expect(coordinator.tierDefaultID == ModelRegistry.qwen4_35BA3B.id)
         #expect(service.calls.isEmpty)
     }
 

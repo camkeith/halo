@@ -24,7 +24,9 @@
 
         /// The smallest Mac of the tier that recommends the model, in GB.
         static let tierMemory: [String: UInt64] = [
-            ModelRegistry.qwen35_4B.id: 16, ModelRegistry.qwen35_9B.id: 24, ModelRegistry.qwen36_35BA3B.id: 48,
+            ModelRegistry.qwen35_4B.id: 16, ModelRegistry.qwen35_9B.id: 24,
+            ModelRegistry.qwen4_35BA3B3bit.id: 32, ModelRegistry.qwen4_35BA3B.id: 48,
+            ModelRegistry.qwen36_35BA3B.id: 48,
         ]
 
         struct Line: Encodable {

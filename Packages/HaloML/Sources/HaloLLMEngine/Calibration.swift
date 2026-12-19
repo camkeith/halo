@@ -46,12 +46,14 @@ public struct Calibration: Sendable {
         // Warm-up: compiles kernels and touches the weights; its timing is discarded.
         let warmUp = try makeRunner()
         try await pause()
+        if try warmUp.prepare(prompt.prefix(Self.warmUpTokens)) { try await pause() }
         try warmUp.prefill(prompt.prefix(Self.warmUpTokens))
         try await pause()
         _ = try warmUp.decode(after: prompt[Self.warmUpTokens])
 
         let runner = try makeRunner()
         try await pause()
+        if try runner.prepare(prompt.prefix(Self.prefillTokens)) { try await pause() }
         let prefillStart = now()
         try runner.prefill(prompt.prefix(Self.prefillTokens))
         let prefill = (now() - prefillStart).seconds * 1_000 / Double(Self.prefillTokens)

@@ -18,6 +18,6 @@
 
 ## 4. Follow-ups
 
-- [ ] 4.0 Keep a cold Qwen4 prefill step as short as a warm one before the model is offered (design.md, Risks). Verify: `latency.py` with the file cache dropped on a quiet Mac.
-- [ ] 4.1 Run `make catalog` on this engine once the engine changes have settled. Verify: `make lint`.
+- [x] 4.0 Keep a cold Qwen4 prefill step as short as a warm one before the model is offered (design.md, Risks). Verify: `latency.py` with the file cache dropped. Done in update-model-picks D2, on a busy Mac with four paired runs.
+- [x] 4.1 Run `make catalog` on this engine once the engine changes have settled. Verify: `make lint`.
 - [ ] 4.2 Move to the first mlx-swift-lm release that contains `qwen4_moe`. Verify: the gate.

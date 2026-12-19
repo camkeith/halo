@@ -71,6 +71,8 @@ Components from other projects keep their own licenses. Models are downloaded on
 | Qwen3.5-4B | `mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ec` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Qwen3.5-9B | `mlx-community/Qwen3.5-9B-4bit@8b2b98c0` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Qwen3.6-35B-A3B | `mlx-community/Qwen3.6-35B-A3B-4bit@38740b84` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
+| Qwen4-35B-A3B, 3-bit | `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq@13405432` | downloaded (optional) | Apache-2.0 | `LICENSE` and the model card on Hugging Face |
+| Qwen4-35B-A3B, 4-bit | `mlx-community/Qwen4-35B-A3B-4bit-text@a273992c` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Website: astro 7.4.13, @astrojs/react 7.1.9, @astrojs/markdown-remark 7.3.10, @astrojs/check 0.9.12, motion 14.14.0, react 19.3.1, react-dom 19.3.1, @types/react 19.3.3, @types/react-dom 19.3.0 | `website/package-lock.json` | React and Motion ship in the site's interactive demonstrations; the rest is build only | MIT | each package's `LICENSE` in `website/node_modules/` |
 | Website: typescript 6.0.3 | `website/package-lock.json` | build only | Apache-2.0 | `website/node_modules/typescript/LICENSE.txt` |
 

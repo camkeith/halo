@@ -989,7 +989,7 @@
 
         static let small = ModelRegistry.qwen35_4B
         static let mid = ModelRegistry.qwen35_9B
-        static let large = ModelRegistry.qwen36_35BA3B
+        static let large = ModelRegistry.qwen4_35BA3B
         static let eight = build("mlx-community/Qwen3-8B-4bit", bytes: 4_610_000_000)
         static let two = build("mlx-community/Qwen3.5-2B-MLX-4bit", bytes: 1_230_000_000)
 

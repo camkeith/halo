@@ -1,8 +1,8 @@
 {
   "engine" : {
-    "mlxSwift" : "0.31.4",
-    "mlxSwiftLM" : "3.31.4",
-    "swiftJinja" : "3.2.1",
+    "mlxSwift" : "0.33.1",
+    "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+    "swiftJinja" : "3.3.0",
     "swiftTransformers" : "1.4.0"
   },
   "entries" : [
@@ -28,9 +28,9 @@
             "total" : 11
           },
           "engine" : {
-            "mlxSwift" : "0.31.4",
-            "mlxSwiftLM" : "3.31.4",
-            "swiftJinja" : "3.2.1",
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
             "swiftTransformers" : "1.4.0"
           },
           "gateVersion" : 1,
@@ -46,40 +46,40 @@
             "total" : 19
           },
           "referenceSetID" : "ask-reference-1",
-          "runDate" : "2026-12-07T15:16:00Z",
+          "runDate" : "2026-12-19T03:50:30Z",
           "speed" : {
             "chip" : "Apple M4 Max",
-            "date" : "2026-12-07T15:14:13Z",
-            "decodeTokPerSec" : 106.42749641108193,
+            "date" : "2026-12-19T03:49:00Z",
+            "decodeTokPerSec" : 121.09364621600464,
             "engine" : {
-              "mlxSwift" : "0.31.4",
-              "mlxSwiftLM" : "3.31.4",
-              "swiftJinja" : "3.2.1",
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
               "swiftTransformers" : "1.4.0"
             },
-            "loadBytesPerSecond" : 3319562256.284475,
-            "loadSeconds" : 0.713,
+            "loadBytesPerSecond" : 2924039592.7545805,
+            "loadSeconds" : 0.809,
             "lowPower" : false,
             "memoryGB" : 48,
             "modelID" : "mlx-community\/Qwen3.5-4B-MLX-4bit",
             "onCharger" : true,
-            "peakBytes" : 3550611828,
-            "prefillTokPerSec" : 1146.0081581578866,
-            "spreadPercent" : 2.1717422546916048
+            "peakBytes" : 3602067558,
+            "prefillTokPerSec" : 1584.5234555804036,
+            "spreadPercent" : 1.2602809490618483
           }
         },
         {
           "build" : "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s",
           "chip" : "Apple M4 Max",
           "deviceProbe" : {
-            "f1" : 0.7142857142857143,
-            "passed" : 5,
+            "f1" : 1,
+            "passed" : 6,
             "total" : 6
           },
           "engine" : {
-            "mlxSwift" : "0.31.4",
-            "mlxSwiftLM" : "3.31.4",
-            "swiftJinja" : "3.2.1",
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
             "swiftTransformers" : "1.4.0"
           },
           "gateVersion" : 1,
@@ -88,34 +88,34 @@
           "limits" : [
 
           ],
-          "passed" : false,
+          "passed" : true,
           "promptVersion" : 1,
           "referenceSet" : {
-            "f1" : 0.8571428571428571,
+            "f1" : 0.8,
             "passed" : 6,
             "total" : 6
           },
           "referenceSetID" : "notes-reference-1",
-          "runDate" : "2026-12-07T15:16:00Z",
+          "runDate" : "2026-12-19T03:50:30Z",
           "speed" : {
             "chip" : "Apple M4 Max",
-            "date" : "2026-12-07T15:14:13Z",
-            "decodeTokPerSec" : 106.42749641108193,
+            "date" : "2026-12-19T03:49:00Z",
+            "decodeTokPerSec" : 121.09364621600464,
             "engine" : {
-              "mlxSwift" : "0.31.4",
-              "mlxSwiftLM" : "3.31.4",
-              "swiftJinja" : "3.2.1",
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
               "swiftTransformers" : "1.4.0"
             },
-            "loadBytesPerSecond" : 3319562256.284475,
-            "loadSeconds" : 0.713,
+            "loadBytesPerSecond" : 2924039592.7545805,
+            "loadSeconds" : 0.809,
             "lowPower" : false,
             "memoryGB" : 48,
             "modelID" : "mlx-community\/Qwen3.5-4B-MLX-4bit",
             "onCharger" : true,
-            "peakBytes" : 3550611828,
-            "prefillTokPerSec" : 1146.0081581578866,
-            "spreadPercent" : 2.1717422546916048
+            "peakBytes" : 3602067558,
+            "prefillTokPerSec" : 1584.5234555804036,
+            "spreadPercent" : 1.2602809490618483
           }
         }
       ],
@@ -181,9 +181,9 @@
             "total" : 11
           },
           "engine" : {
-            "mlxSwift" : "0.31.4",
-            "mlxSwiftLM" : "3.31.4",
-            "swiftJinja" : "3.2.1",
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
             "swiftTransformers" : "1.4.0"
           },
           "gateVersion" : 1,
@@ -199,40 +199,40 @@
             "total" : 19
           },
           "referenceSetID" : "ask-reference-1",
-          "runDate" : "2026-12-07T15:19:24Z",
+          "runDate" : "2026-12-19T03:35:02Z",
           "speed" : {
             "chip" : "Apple M4 Max",
-            "date" : "2026-12-07T15:16:18Z",
-            "decodeTokPerSec" : 72.13921194726974,
+            "date" : "2026-12-19T03:31:37Z",
+            "decodeTokPerSec" : 76.04433025857533,
             "engine" : {
-              "mlxSwift" : "0.31.4",
-              "mlxSwiftLM" : "3.31.4",
-              "swiftJinja" : "3.2.1",
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
               "swiftTransformers" : "1.4.0"
             },
-            "loadBytesPerSecond" : 4432179145.350815,
-            "loadSeconds" : 1.136,
+            "loadBytesPerSecond" : 3834883495.686634,
+            "loadSeconds" : 1.313,
             "lowPower" : false,
             "memoryGB" : 48,
             "modelID" : "mlx-community\/Qwen3.5-9B-4bit",
             "onCharger" : true,
-            "peakBytes" : 6050636808,
-            "prefillTokPerSec" : 635.3925929796608,
-            "spreadPercent" : 3.0513134931789625
+            "peakBytes" : 6055656522,
+            "prefillTokPerSec" : 630.9545515531099,
+            "spreadPercent" : 3.367097581789691
           }
         },
         {
           "build" : "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s",
           "chip" : "Apple M4 Max",
           "deviceProbe" : {
-            "f1" : 1,
-            "passed" : 6,
+            "f1" : 0.9090909090909091,
+            "passed" : 5,
             "total" : 6
           },
           "engine" : {
-            "mlxSwift" : "0.31.4",
-            "mlxSwiftLM" : "3.31.4",
-            "swiftJinja" : "3.2.1",
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
             "swiftTransformers" : "1.4.0"
           },
           "gateVersion" : 1,
@@ -244,31 +244,31 @@
           "passed" : true,
           "promptVersion" : 1,
           "referenceSet" : {
-            "f1" : 0.9090909090909091,
-            "passed" : 5,
+            "f1" : 0.923076923076923,
+            "passed" : 6,
             "total" : 6
           },
           "referenceSetID" : "notes-reference-1",
-          "runDate" : "2026-12-07T15:19:24Z",
+          "runDate" : "2026-12-19T03:35:02Z",
           "speed" : {
             "chip" : "Apple M4 Max",
-            "date" : "2026-12-07T15:16:18Z",
-            "decodeTokPerSec" : 72.13921194726974,
+            "date" : "2026-12-19T03:31:37Z",
+            "decodeTokPerSec" : 76.04433025857533,
             "engine" : {
-              "mlxSwift" : "0.31.4",
-              "mlxSwiftLM" : "3.31.4",
-              "swiftJinja" : "3.2.1",
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
               "swiftTransformers" : "1.4.0"
             },
-            "loadBytesPerSecond" : 4432179145.350815,
-            "loadSeconds" : 1.136,
+            "loadBytesPerSecond" : 3834883495.686634,
+            "loadSeconds" : 1.313,
             "lowPower" : false,
             "memoryGB" : 48,
             "modelID" : "mlx-community\/Qwen3.5-9B-4bit",
             "onCharger" : true,
-            "peakBytes" : 6050636808,
-            "prefillTokPerSec" : 635.3925929796608,
-            "spreadPercent" : 3.0513134931789625
+            "peakBytes" : 6055656522,
+            "prefillTokPerSec" : 630.9545515531099,
+            "spreadPercent" : 3.367097581789691
           }
         }
       ],
@@ -339,9 +339,9 @@
             "total" : 11
           },
           "engine" : {
-            "mlxSwift" : "0.31.4",
-            "mlxSwiftLM" : "3.31.4",
-            "swiftJinja" : "3.2.1",
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
             "swiftTransformers" : "1.4.0"
           },
           "gateVersion" : 1,
@@ -357,26 +357,26 @@
             "total" : 19
           },
           "referenceSetID" : "ask-reference-1",
-          "runDate" : "2026-12-07T15:21:49Z",
+          "runDate" : "2026-12-19T04:12:05Z",
           "speed" : {
             "chip" : "Apple M4 Max",
-            "date" : "2026-12-07T15:19:42Z",
-            "decodeTokPerSec" : 85.71238647703278,
+            "date" : "2026-12-19T04:10:25Z",
+            "decodeTokPerSec" : 94.30240919271436,
             "engine" : {
-              "mlxSwift" : "0.31.4",
-              "mlxSwiftLM" : "3.31.4",
-              "swiftJinja" : "3.2.1",
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
               "swiftTransformers" : "1.4.0"
             },
-            "loadBytesPerSecond" : 3968748948.723474,
-            "loadSeconds" : 4.915,
+            "loadBytesPerSecond" : 5880303654.701798,
+            "loadSeconds" : 3.317,
             "lowPower" : false,
             "memoryGB" : 48,
             "modelID" : "mlx-community\/Qwen3.6-35B-A3B-4bit",
             "onCharger" : true,
-            "peakBytes" : 20259983788,
-            "prefillTokPerSec" : 1597.9097654971843,
-            "spreadPercent" : 0.3731077271646059
+            "peakBytes" : 20286838694,
+            "prefillTokPerSec" : 1764.5196929879446,
+            "spreadPercent" : 6.1047238721779635
           }
         },
         {
@@ -388,9 +388,9 @@
             "total" : 6
           },
           "engine" : {
-            "mlxSwift" : "0.31.4",
-            "mlxSwiftLM" : "3.31.4",
-            "swiftJinja" : "3.2.1",
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
             "swiftTransformers" : "1.4.0"
           },
           "gateVersion" : 1,
@@ -407,26 +407,26 @@
             "total" : 6
           },
           "referenceSetID" : "notes-reference-1",
-          "runDate" : "2026-12-07T15:21:49Z",
+          "runDate" : "2026-12-19T04:12:05Z",
           "speed" : {
             "chip" : "Apple M4 Max",
-            "date" : "2026-12-07T15:19:42Z",
-            "decodeTokPerSec" : 85.71238647703278,
+            "date" : "2026-12-19T04:10:25Z",
+            "decodeTokPerSec" : 94.30240919271436,
             "engine" : {
-              "mlxSwift" : "0.31.4",
-              "mlxSwiftLM" : "3.31.4",
-              "swiftJinja" : "3.2.1",
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
               "swiftTransformers" : "1.4.0"
             },
-            "loadBytesPerSecond" : 3968748948.723474,
-            "loadSeconds" : 4.915,
+            "loadBytesPerSecond" : 5880303654.701798,
+            "loadSeconds" : 3.317,
             "lowPower" : false,
             "memoryGB" : 48,
             "modelID" : "mlx-community\/Qwen3.6-35B-A3B-4bit",
             "onCharger" : true,
-            "peakBytes" : 20259983788,
-            "prefillTokPerSec" : 1597.9097654971843,
-            "spreadPercent" : 0.3731077271646059
+            "peakBytes" : 20286838694,
+            "prefillTokPerSec" : 1764.5196929879446,
+            "spreadPercent" : 6.1047238721779635
           }
         }
       ],
@@ -489,12 +489,388 @@
         "repo" : "mlx-community\/Qwen3.6-35B-A3B-4bit",
         "revision" : "38740b847e4cb78f352aba30aa41c76e08e6eb46"
       }
+    },
+    {
+      "base" : "Qwen4-35B-A3B",
+      "displayName" : "Qwen4-35B-A3B-mlx-3bit-dwq",
+      "geometry" : {
+        "decodeBytesPerToken" : 2349739264,
+        "fixedStateBytes" : 64389120,
+        "kvBytesPerToken" : 23680,
+        "maxContext" : 1048576,
+        "textWeightBytes" : 16415403264
+      },
+      "license" : "Apache-2.0",
+      "modelType" : "qwen4_moe",
+      "openSource" : true,
+      "results" : [
+        {
+          "build" : "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s",
+          "chip" : "Apple M4 Max",
+          "deviceProbe" : {
+            "passed" : 10,
+            "total" : 11
+          },
+          "engine" : {
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
+            "swiftTransformers" : "1.4.0"
+          },
+          "gateVersion" : 1,
+          "harness" : "swiftGate",
+          "job" : "ask",
+          "limits" : [
+
+          ],
+          "passed" : true,
+          "promptVersion" : 1,
+          "referenceSet" : {
+            "passed" : 19,
+            "total" : 19
+          },
+          "referenceSetID" : "ask-reference-1",
+          "runDate" : "2026-12-19T03:42:15Z",
+          "speed" : {
+            "chip" : "Apple M4 Max",
+            "date" : "2026-12-19T03:39:42Z",
+            "decodeTokPerSec" : 52.712460148597664,
+            "engine" : {
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
+              "swiftTransformers" : "1.4.0"
+            },
+            "loadBytesPerSecond" : 4388180813.735591,
+            "loadSeconds" : 3.74,
+            "lowPower" : false,
+            "memoryGB" : 48,
+            "modelID" : "Thuul\/Qwen4-35B-A3B-mlx-3bit-dwq",
+            "onCharger" : true,
+            "peakBytes" : 17577244190,
+            "prefillTokPerSec" : 1478.1682375216342,
+            "spreadPercent" : 13.079097617149941
+          }
+        },
+        {
+          "build" : "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s",
+          "chip" : "Apple M4 Max",
+          "deviceProbe" : {
+            "f1" : 1,
+            "passed" : 6,
+            "total" : 6
+          },
+          "engine" : {
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
+            "swiftTransformers" : "1.4.0"
+          },
+          "gateVersion" : 1,
+          "harness" : "swiftGate",
+          "job" : "notes",
+          "limits" : [
+
+          ],
+          "passed" : true,
+          "promptVersion" : 1,
+          "referenceSet" : {
+            "f1" : 0.8571428571428571,
+            "passed" : 6,
+            "total" : 6
+          },
+          "referenceSetID" : "notes-reference-1",
+          "runDate" : "2026-12-19T03:42:15Z",
+          "speed" : {
+            "chip" : "Apple M4 Max",
+            "date" : "2026-12-19T03:39:42Z",
+            "decodeTokPerSec" : 52.712460148597664,
+            "engine" : {
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
+              "swiftTransformers" : "1.4.0"
+            },
+            "loadBytesPerSecond" : 4388180813.735591,
+            "loadSeconds" : 3.74,
+            "lowPower" : false,
+            "memoryGB" : 48,
+            "modelID" : "Thuul\/Qwen4-35B-A3B-mlx-3bit-dwq",
+            "onCharger" : true,
+            "peakBytes" : 17577244190,
+            "prefillTokPerSec" : 1478.1682375216342,
+            "spreadPercent" : 13.079097617149941
+          }
+        }
+      ],
+      "spec" : {
+        "attribution" : "Qwen4-35B-A3B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 3-bit conversion by Thuul.",
+        "files" : [
+          {
+            "path" : "chat_template.jinja",
+            "sha256" : "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0",
+            "size" : 11897
+          },
+          {
+            "path" : "config.json",
+            "sha256" : "686177748582497374d84ae9b7923d1740b97631c4cc1d3af98379f41f4261a3",
+            "size" : 168723
+          },
+          {
+            "path" : "generation_config.json",
+            "sha256" : "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc",
+            "size" : 201
+          },
+          {
+            "path" : "model-00001-of-00007.safetensors",
+            "sha256" : "b3d3605d58923adac79fc844d995cb4016f146e06ea7d1ce74288dbeafe9d6af",
+            "size" : 4932517367
+          },
+          {
+            "path" : "model-00002-of-00007.safetensors",
+            "sha256" : "39dcfb9c08a49f57c0609c3efdcc40dd7a00fcca2b7745bb42a30fd48f37cbbe",
+            "size" : 4932517385
+          },
+          {
+            "path" : "model-00003-of-00007.safetensors",
+            "sha256" : "7a651a8affb6469672f2e05fb2aca3ff5733aba5726adfd0b3c027b01e280caf",
+            "size" : 4995957759
+          },
+          {
+            "path" : "model-00004-of-00007.safetensors",
+            "sha256" : "e1da7b8f9d9ebf47e8c7ff6ff70e18a1c184291e0c35688c198eb79377e559f5",
+            "size" : 2447870048
+          },
+          {
+            "path" : "model-00005-of-00007.safetensors",
+            "sha256" : "5bbcd682c2b4b4b588013b4b6d72f4d85dd491a3ca80387d1e77b84386449909",
+            "size" : 4320045832
+          },
+          {
+            "path" : "model-00006-of-00007.safetensors",
+            "sha256" : "418e551db3ef1ca2d4e714164dad89764bd31bdcdf953e4550c5d9e8d5badaaf",
+            "size" : 4320096812
+          },
+          {
+            "path" : "model-00007-of-00007.safetensors",
+            "sha256" : "988588331e0361090f508797e1a22d23ea5a9e79d664e1b5352cbfcebb78b112",
+            "size" : 2880086206
+          },
+          {
+            "path" : "model.safetensors.index.json",
+            "sha256" : "258bc439519e80481d184acd6f9541026e1da6f91526ae100d4bc5ce166a3430",
+            "size" : 251324
+          },
+          {
+            "path" : "tokenizer.json",
+            "sha256" : "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e",
+            "size" : 13305274
+          },
+          {
+            "path" : "tokenizer_config.json",
+            "sha256" : "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9",
+            "size" : 8645
+          }
+        ],
+        "id" : "Thuul\/Qwen4-35B-A3B-mlx-3bit-dwq",
+        "license" : "Apache-2.0",
+        "repo" : "Thuul\/Qwen4-35B-A3B-mlx-3bit-dwq",
+        "revision" : "1340543274dcdf88e1f43613c3b801619e3585b1"
+      }
+    },
+    {
+      "base" : "Qwen4-35B-A3B",
+      "displayName" : "Qwen4-35B-A3B-4bit-text",
+      "geometry" : {
+        "decodeBytesPerToken" : 1902042368,
+        "fixedStateBytes" : 64389120,
+        "kvBytesPerToken" : 23680,
+        "maxContext" : 1048576,
+        "textWeightBytes" : 19741269248
+      },
+      "license" : "Apache-2.0",
+      "modelType" : "qwen4_moe",
+      "openSource" : true,
+      "results" : [
+        {
+          "build" : "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s",
+          "chip" : "Apple M4 Max",
+          "deviceProbe" : {
+            "passed" : 11,
+            "total" : 11
+          },
+          "engine" : {
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
+            "swiftTransformers" : "1.4.0"
+          },
+          "gateVersion" : 1,
+          "harness" : "swiftGate",
+          "job" : "ask",
+          "limits" : [
+
+          ],
+          "passed" : true,
+          "promptVersion" : 1,
+          "referenceSet" : {
+            "passed" : 18,
+            "total" : 19
+          },
+          "referenceSetID" : "ask-reference-1",
+          "runDate" : "2026-12-19T03:46:11Z",
+          "speed" : {
+            "chip" : "Apple M4 Max",
+            "date" : "2026-12-19T03:43:48Z",
+            "decodeTokPerSec" : 71.75878545739566,
+            "engine" : {
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
+              "swiftTransformers" : "1.4.0"
+            },
+            "loadBytesPerSecond" : 5350088754.149048,
+            "loadSeconds" : 3.689,
+            "lowPower" : false,
+            "memoryGB" : 48,
+            "modelID" : "mlx-community\/Qwen4-35B-A3B-4bit-text",
+            "onCharger" : true,
+            "peakBytes" : 20760412118,
+            "prefillTokPerSec" : 1506.4039641438108,
+            "spreadPercent" : 2.957281807571798
+          }
+        },
+        {
+          "build" : "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s",
+          "chip" : "Apple M4 Max",
+          "deviceProbe" : {
+            "f1" : 1,
+            "passed" : 6,
+            "total" : 6
+          },
+          "engine" : {
+            "mlxSwift" : "0.33.1",
+            "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            "swiftJinja" : "3.3.0",
+            "swiftTransformers" : "1.4.0"
+          },
+          "gateVersion" : 1,
+          "harness" : "swiftGate",
+          "job" : "notes",
+          "limits" : [
+
+          ],
+          "passed" : true,
+          "promptVersion" : 1,
+          "referenceSet" : {
+            "f1" : 0.923076923076923,
+            "passed" : 6,
+            "total" : 6
+          },
+          "referenceSetID" : "notes-reference-1",
+          "runDate" : "2026-12-19T03:46:11Z",
+          "speed" : {
+            "chip" : "Apple M4 Max",
+            "date" : "2026-12-19T03:43:48Z",
+            "decodeTokPerSec" : 71.75878545739566,
+            "engine" : {
+              "mlxSwift" : "0.33.1",
+              "mlxSwiftLM" : "3e0795833ee882be42b8291e979a27e868f7ab9a",
+              "swiftJinja" : "3.3.0",
+              "swiftTransformers" : "1.4.0"
+            },
+            "loadBytesPerSecond" : 5350088754.149048,
+            "loadSeconds" : 3.689,
+            "lowPower" : false,
+            "memoryGB" : 48,
+            "modelID" : "mlx-community\/Qwen4-35B-A3B-4bit-text",
+            "onCharger" : true,
+            "peakBytes" : 20760412118,
+            "prefillTokPerSec" : 1506.4039641438108,
+            "spreadPercent" : 2.957281807571798
+          }
+        }
+      ],
+      "spec" : {
+        "attribution" : "Qwen4-35B-A3B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community.",
+        "files" : [
+          {
+            "path" : "chat_template.jinja",
+            "sha256" : "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0",
+            "size" : 11897
+          },
+          {
+            "path" : "config.json",
+            "sha256" : "6c98d643d765f5629cde25220040d47a4deced089c567901e10e6a0b3f575f45",
+            "size" : 4273
+          },
+          {
+            "path" : "generation_config.json",
+            "sha256" : "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc",
+            "size" : 201
+          },
+          {
+            "path" : "model-00001-of-00007.safetensors",
+            "sha256" : "5e92b2bce2d6d16b1109e88368a5a9719742e28a30ff00ebe3d8fa8715ffaa46",
+            "size" : 4840536296
+          },
+          {
+            "path" : "model-00002-of-00007.safetensors",
+            "sha256" : "6394247eb54b945dd0d29cd29fc77a26573575d419c73c8b8075d63b89e89cbd",
+            "size" : 5040107375
+          },
+          {
+            "path" : "model-00003-of-00007.safetensors",
+            "sha256" : "677267e5808516df50aacf7ea9b388156901aac6b70c77a781708c6fe4c421bd",
+            "size" : 5309039490
+          },
+          {
+            "path" : "model-00004-of-00007.safetensors",
+            "sha256" : "cab1e494c925968c31be7502034576f4046c26e71fc23ee6f59a40063317c229",
+            "size" : 5269865294
+          },
+          {
+            "path" : "model-00005-of-00007.safetensors",
+            "sha256" : "cce33105d02b5ce64e8d4d45ddda0e90c760be25c1c683255510d903691ba8c2",
+            "size" : 5266925558
+          },
+          {
+            "path" : "model-00006-of-00007.safetensors",
+            "sha256" : "b5d7e2e6108abaa40c663dda2b61ea10a34e82e9e82387db1c611dddbe5213cd",
+            "size" : 5249237216
+          },
+          {
+            "path" : "model-00007-of-00007.safetensors",
+            "sha256" : "e67148039afee90972be78f4b73f0adcdbfc5d78d30561e8c5d018380d0ce8f9",
+            "size" : 286064946
+          },
+          {
+            "path" : "model.safetensors.index.json",
+            "sha256" : "189aef351de2337359ca5f46db86de309162ced960caa1d306a557ce14d20ac2",
+            "size" : 220793
+          },
+          {
+            "path" : "tokenizer.json",
+            "sha256" : "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e",
+            "size" : 13305274
+          },
+          {
+            "path" : "tokenizer_config.json",
+            "sha256" : "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9",
+            "size" : 8645
+          }
+        ],
+        "id" : "mlx-community\/Qwen4-35B-A3B-4bit-text",
+        "license" : "Apache-2.0",
+        "repo" : "mlx-community\/Qwen4-35B-A3B-4bit-text",
+        "revision" : "a273992c21ffb7ce7fdfd67c360a6497d5bb364f"
+      }
     }
   ],
   "gateVersion" : 1,
-  "generatedAt" : "2026-12-07T15:14:03Z",
+  "generatedAt" : "2026-12-19T04:10:12Z",
   "promptVersion" : 1,
   "schema" : 1,
   "selectionRule" : "Main model: eligible entries run on the linked engine, fit the LLM budget at the notes context (40k tokens) and pass Ask and notes on Halo's Swift gate plus a passed or pending local quick check. Clean passes first, then the notes reference F1, the Ask reference score and smaller memory; overlapping 90% Wilson intervals are not distinguishable, and this Mac's tier default leads the entries it ties with. Best is the first entry meeting this chip's speed target, else the fastest clean pass, labelled slower than Halo's target.",
-  "sequence" : 3
+  "sequence" : 10
 }

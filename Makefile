@@ -188,19 +188,23 @@ release-lane-build:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
-# build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
-# default -HaloGateModels root), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+# build, then HaloLLM's headless gate runner over every registry language model installed in Halo's store, or under
+# MODELS (a folder laid out like the store), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+# Only the gate run holds LOCK, never the build.
+MODELS ?=
 CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
 LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
 catalog:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
-	$(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+	@mkdir -p build/llm-latency
+	lockf -k $(LOCK) $(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+		$(if $(MODELS),-HaloGateModels "$(MODELS)") \
 		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
 
 # Maintainers only, never in CI: the same optimized Debug build, then the service's latency bench on one installed
-# tier default, REPEATS times, as JSON lines in build/llm-latency/. Only the runs hold LOCK, never the build.
+# language model, REPEATS times, as JSON lines in build/llm-latency/. Only the runs hold LOCK, never the build.
 # Compare two builds with Evals/llm-gate/latency.py compare.
 MODEL ?= mlx-community/Qwen3.5-4B-MLX-4bit
 REPEATS ?= 5
