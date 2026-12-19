@@ -1,0 +1,14 @@
+{"kind":"overview","text":"The contract is ready for signing by Friday, the budget is on hold until the audit, the press release was handled by Priya, the beta ship date moved to January ninth due to login crashes, and Marcus will present the roadmap at the offsite.","refs":[3,4,5,6,8,12,13,20,21]}
+{"kind":"decision","text":"The signed contract will be sent by Friday.","refs":[3,4]}
+{"kind":"decision","text":"Sending the budget to finance is on hold until the audit is done.","refs":[5,6]}
+{"kind":"decision","text":"The press release was handled by Priya this morning.","refs":[7,8]}
+{"kind":"decision","text":"The weekly email to the beta list is stopped.","refs":[10,11]}
+{"kind":"decision","text":"The beta ship date is moved to January ninth due to login page crashes.","refs":[18,19,20,21]}
+{"kind":"decision","text":"Marcus will present the roadmap at the offsite.","refs":[12,13]}
+{"kind":"action","text":"Send the signed contract to Me","owner":"Others","due":"by Friday","refs":[3,4]}
+{"kind":"action","text":"Review the crash reports and the test plan","owner":"Me","due":"next Friday","refs":[23]}
+{"kind":"action","text":"Send the slides to Tom","owner":"Others","due":"by Wednesday","refs":[14]}
+{"kind":"topic","heading":"Contract and Budget","text":"The contract is on legal's desk and will be sent by Friday. The budget is not yet with finance and must wait for the audit to avoid confusion.","refs":[3,4,5,6]}
+{"kind":"topic","heading":"Press Release and Email","text":"The press release was already sent by Priya this morning. The weekly email to the beta list is being stopped because the open rate was terrible.","refs":[7,8,10,11]}
+{"kind":"topic","heading":"Roadmap and Beta","text":"The roadmap presentation at the offsite is assigned to Marcus because the speaker is travelling. The beta ship date is delayed to January ninth due to an open crash on the login page that affected forty people.","refs":[12,13,18,19,20,21]}
+{"kind":"topic","heading":"Testing","text":"Me will review the crash reports and the test plan next Friday.","refs":[23]}

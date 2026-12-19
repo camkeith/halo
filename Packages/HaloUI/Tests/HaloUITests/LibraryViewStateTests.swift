@@ -74,7 +74,8 @@ import Testing
     @Test func shippingSidebarAndEmptyCopy() {
         #expect(
             LibrarySectionRegistry.shipping.visibleSections.map(\.title) == [
-                "Home", "Calendar", "Ask", "Notes", "Meetings", "Dictations", "People", "Graph", "Inbox", "Folders",
+                "Home", "Calendar", "Ask", "Notes", "Meetings", "Dictations", "People", "Graph", "Action items",
+                "Inbox", "Folders",
                 "Tags",
                 "Trash", "Sources",
             ])

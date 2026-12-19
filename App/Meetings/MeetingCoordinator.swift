@@ -152,6 +152,8 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
     @ObservationIgnored var onOpenSettings: (@MainActor () -> Void)?
     @ObservationIgnored var willCapture: (@MainActor () -> Void)?
+    /// A final transcript was written, so its summary can start (add-meeting-notes).
+    @ObservationIgnored var onTranscript: (@MainActor (String) -> Void)?
     @ObservationIgnored let postPass: MeetingPostPass
 
     @ObservationIgnored private let dependencies: Dependencies
@@ -184,8 +186,10 @@ enum MeetingStartSource: Sendable, Equatable {
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
         postPass = MeetingPostPass(store: dependencies.store, speech: dependencies.speech)
-        postPass.onFinished = { [weak self] id, _ in
-            guard let self, self.activity == .processing(id) else { return }
+        postPass.onFinished = { [weak self] id, written in
+            guard let self else { return }
+            if written { self.onTranscript?(id) }
+            guard self.activity == .processing(id) else { return }
             self.activity = .idle
         }
     }

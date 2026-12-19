@@ -26,7 +26,8 @@ import Testing
         #expect(
             shipping.visibleSections
                 == [
-                    .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .inbox, .folders, .tags,
+                    .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox,
+                    .folders, .tags,
                     .trash, .sources,
                 ])
         #expect(shipping.showsTrashActions)
@@ -47,7 +48,7 @@ import Testing
         #expect(shipping.section(forDigit: 6) == .dictations)
         #expect(shipping.section(forDigit: 7) == .people)
         #expect(shipping.section(forDigit: 8) == .graph)
-        #expect(shipping.section(forDigit: 9) == .inbox)
+        #expect(shipping.section(forDigit: 9) == .actionItems)
         #expect(LibrarySection.calendar.title == "Calendar")
         #expect(LibrarySection.calendar.systemImage == "calendar")
         #expect(LibrarySection.calendar.group == .primary)

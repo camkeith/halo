@@ -105,6 +105,31 @@ import Testing
         #expect(output.prefillSteps == [512, 512, 512, 463])
     }
 
+    @Test func notesRecheckTheGuardAfterTheSchedulerCallback() async throws {
+        let gate = gate
+        let log = log
+        let task = Task {
+            try await Generator(
+                gate: gate,
+                yieldIfPreempted: { progress in
+                    if progress.steps == 1 { await gate.setGuard(held: true, sequence: 1) }
+                    return false
+                }
+            ).run(
+                runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("O")), prompt: [1, 2],
+                parameters: GenerationParameters(maxTokens: 1, stopTokens: [], role: .notes))
+        }
+        defer { task.cancel() }
+        await eventually { await gate.isHeld }
+        // Leave the guard held while the generator reaches its next step boundary.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(log.all == [.prefill(runner: 1, tokens: 1)])
+        await gate.setGuard(held: false, sequence: 2)
+        let output = try await task.value
+        #expect(output.tokens == FixtureTokenizer.tokens("O"))
+        #expect(output.guardWaits == 1)
+    }
+
     @Test func preemptionYieldsAtABoundaryAndCounts() async throws {
         let yields = Mutex(0)
         let output = try await Generator(

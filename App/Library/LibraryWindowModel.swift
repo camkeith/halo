@@ -85,6 +85,8 @@ final class LibraryWindowModel {
     /// What a meeting's page needs (add-meeting-capture D16); set once the library opens meetings, nil before and in
     /// a test host, so a meeting item keeps the built-in view.
     @ObservationIgnored var meetingPages: MeetingPageContext?
+    /// The moment Action items opens a meeting at; its page takes it when it appears (add-meeting-notes).
+    @ObservationIgnored var meetingCitation: (meetingID: String, anchor: MeetingSummaryAnchor)?
     @ObservationIgnored var askRunner: AskRunner?
     /// Adds items close in meaning under the word results; nil without search by meaning.
     @ObservationIgnored var embedder: (any PassageEmbedder)?

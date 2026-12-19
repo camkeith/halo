@@ -342,6 +342,12 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         }
     }
 
+    /// The model summaries use: the main model once it is ready (add-meeting-notes).
+    var summaryModel: MeetingSummaryModel {
+        if let id = mainModelID, let spec = specs.first(where: { $0.id == id }) { return .ready(spec) }
+        return ModelRegistry.languageModels.contains { askReadiness($0.id) == .pending } ? .preparing : .missing
+    }
+
     private enum AskReadiness: Sendable { case pending, ready, checkFailed, unavailable }
 
     private func askReadiness(_ id: ModelSpec.ID) -> AskReadiness {

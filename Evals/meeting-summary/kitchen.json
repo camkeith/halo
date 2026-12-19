@@ -1,0 +1,126 @@
+{
+  "title": "Kitchen remodel",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Hi Jon, hi Elena. Elena, thanks for joining from the site.",
+    "Elena: Of course. The old cabinets are out, and we found some water damage behind the sink.",
+    "Cameron: How bad is it?",
+    "Elena: Not terrible. About a meter of drywall has to come out. I'd want the plumber to look at the pipe before we close the wall again.",
+    "Cameron: Okay. Can you get the plumber in this week?",
+    "Elena: I'll see what I can do, but honestly Thursday is the earliest, and only if he finishes the other house.",
+    "Jon: I could ask my neighbor, he's a plumber too.",
+    "Elena: No, let's stay with ours, he knows the building.",
+    "Jon: Fair.",
+    "Cameron: So the countertop. Jon, you wanted the green marble.",
+    "Jon: I did, until I saw the price. Two hundred and forty a square foot. I'm fine with the quartz now.",
+    "Elena: The quartz is ninety-five a square foot installed.",
+    "Cameron: Then quartz it is. Elena, please order the quartz once I've signed the quote.",
+    "Elena: Will do. I'll send you the updated quote tonight so you can sign it.",
+    "Cameron: Great, I'll sign it as soon as it's here.",
+    "Jon: What about the lights over the island? Elena, you said you'd have samples.",
+    "Elena: The samples are in my truck. I was going to bring them on Monday, and then the truck broke down.",
+    "Cameron: Ha. No rush.",
+    "Elena: My assistant Marta will drop off the samples tomorrow morning.",
+    "Jon: Perfect, I'm home until noon.",
+    "Cameron: Should we repaint the hallway while everything is covered anyway?",
+    "Jon: Please no. I can't take another week of dust.",
+    "Cameron: Okay, okay, the hallway stays as it is.",
+    "Elena: One more thing, the city inspector. Somebody has to be at the house on the twenty-second between nine and eleven.",
+    "Cameron: I'm in Denver that day. Jon?",
+    "Jon: I can be there.",
+    "Elena: Wonderful. And please don't park in the driveway next week, we need it for the dumpster.",
+    "Jon: Got it.",
+    "Cameron: Did anybody tell the neighbors about the noise?",
+    "Elena: I put a note in their mailbox last Friday.",
+    "Cameron: You think of everything. What's the total now, with the damage?",
+    "Elena: Around thirty-one thousand, so about eighteen hundred over the first estimate.",
+    "Cameron: That's still inside what we set aside. Alright, thanks both.",
+    "Jon: Thanks, bye."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Elena",
+      "match": [
+        "send the updated quote",
+        "send the quote",
+        "new quote"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Elena",
+      "match": [
+        "order the quartz",
+        "quartz"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Marta",
+      "due": "2026-12-16",
+      "match": [
+        "samples"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Jon",
+      "due": "2026-12-22",
+      "match": [
+        "inspector",
+        "inspection",
+        "at the house",
+        "be at"
+      ]
+    },
+    {
+      "id": "A5",
+      "owner": "Elena",
+      "match": [
+        "plumber"
+      ]
+    },
+    {
+      "id": "A6",
+      "owner": "Cameron",
+      "match": [
+        "sign the quote",
+        "signs the quote",
+        "sign the updated quote",
+        "signs the updated quote"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "hallway",
+        "repaint"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "neighbor",
+        "mailbox"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "marble"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "quartz"
+      ]
+    }
+  ]
+}

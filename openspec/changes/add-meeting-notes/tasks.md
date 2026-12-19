@@ -5,7 +5,7 @@
 - [x] 1.1 Migrate and document block IDs and revision mappings. Extend MeetingSegmentTests for redo, split, merge, duplicate quotes, concurrent edits and reopen.
 
   The encrypted-store rerun passed 79 focused tests in eight suites. All 15 predecessor SQL resources matched byte for byte. The branch-local suffix adds only `v14-meeting-notes.sql` with its verified digest. Anchor reads remain internal pending Redact and citation integration.
-- [ ] 1.2 Implement Redact and permanent deletion across derived stores before enabling the new citation resolver. Extend MeetingTrashTests and PurgeScanTests for crash recovery, audio, WAL, pinned versions, Ask and Undo. Document deletion limits.
+- [x] 1.2 Implement Redact and permanent deletion across derived stores before enabling the new citation resolver. Extend MeetingTrashTests and PurgeScanTests for crash recovery, audio, WAL, pinned versions, Ask and Undo. Document deletion limits.
 
   Permanent meeting deletion now records pending audio cleanup with the deletion transaction and drains it after a WAL truncate. Reopen retries before journal recovery. The receipt covers both managed locations for each recording, including an interrupted staging rename. The focused run passed 110 tests in 12 suites, including interrupted deletion, unrelated file preservation, unlink failure and retry, Ask-derived data, retention and migrations. All predecessor SQL resources are unchanged. Span Redact and its derived-data and stale-write checks remain open.
 
@@ -18,21 +18,44 @@
   v18 records admitted meeting inputs and inherited reply dependencies before generation. Redaction and permanent deletion clear affected generated text, block later writes, and emit erased reply IDs for the app's live and cached previews. All 75 focused store tests passed, including uncited, inherited, branched and active replies, FTS after reopen, and older cited history. The hosted cancellation test, legacy uncited history and meeting playback invalidation remain open.
 
   v19 holds direct meeting citation writes to the same generation rule and rejects a raw attempt to restore erased text. The 70 focused store tests passed. Ask retires cached generated answers when the erasure observation ends, then starts a new observation before its next admission. The hosted tests cover cancellation and reuse of a runner across store close and reopen. The current meeting page has no player. Meeting playback and its redaction invalidation are tracked by Part B of `add-transcript-player`.
-- [ ] 1.3 Route Ask and Notes through the resolver. Test old offsets, deleted sources and playback jumps on both tracks.
+
+  Done (2026-12-18): summaries, action items, their versions and evidence, and their change history are erased in the same commit as a redaction or a permanent deletion (`MeetingSummaryStoreTests.redactionAndDeletionEraseEveryCopy` checks decrypted pages, the WAL, Undo and a late write). Redact is on the meeting page behind a confirmation (`LibraryMeetingTests.aCitationPlaysItsMomentUntilThePageRedactsIt` checks that loaded audio is cleared and both tracks are silent there afterwards). The rewrite still holds the store's gate: 0.22 s for a 30 minute call and 0.93 s for 90 minutes (Debug build, loaded M4 Max). A dictation's journal writes wait that long in their own queue; insertion does not wait for the journal, so the rewrite stays where it is.
+- [x] 1.3 Route Ask and Notes through the resolver. Test old offsets, deleted sources and playback jumps on both tracks.
+
+  Done for Ask and summaries: both resolve through transcript blocks, an unavailable citation neither jumps nor plays, and a summary citation plays both tracks from its moment. An Ask citation opens the meeting at the words without starting playback. Notes have no transcript citations until embeds exist (3.1).
 
 ## 2. Summaries
 
-- [ ] 2.1 Implement templates and incremental prefill. Test cancellation, tier routing and dictation priority in MeetingCoordinatorTests.
-- [ ] 2.2 Validate JSON, citations and Swift date resolution. Test DST, ambiguous owners, stale results and journal restore. Document the summary schema.
+- [x] 2.1 Implement templates and incremental prefill. Test cancellation, tier routing and dictation priority in MeetingCoordinatorTests.
+
+  Six built-in templates. Incremental prefill is replaced by parts after the call (D4), and custom templates are not built (D10). Tests are in `MeetingSummarizerTests`.
+- [x] 2.2 Validate JSON, citations and Swift date resolution. Test DST, ambiguous owners, stale results and journal restore. Document the summary schema.
 
 ## 3. Workspace
 
 - [ ] 3.1 Wire tabs, split editor and embeds. Verify recovery gating, snapshots, keyboard navigation and VoiceOver.
+
+  Summary and Transcript tabs ship with light and dark snapshots. Open: the Notes tab, split editor and embeds (D8), and spoken VoiceOver.
 - [ ] 3.2 Bind Board checkboxes to action IDs and publish tainted graph evidence. Test both edit directions, Undo, conflicts and third-party suggestions.
-- [ ] 3.3 Export Markdown and PDF. Verify Vault links round-trip and timestamps render. Document supported exports and exclusions.
+
+  The Action items section and the meeting page edit one record in both directions with one Undo stack (D9). Tasks are suggestions until the person adds them (D23). Open: graph relations (D11) and third-party suggestions.
+- [x] 3.3 Export Markdown and PDF. Verify Vault links round-trip and timestamps render. Document supported exports and exclusions.
+
+  Markdown and PDF carry the summary, decisions, action items and the transcript with its timestamps. In Markdown every transcript line ends in a block ID and each citation links to it (`MeetingSummarizerTests.exportsKeepCitationsAndNeverRunSpokenMarkup`). Links from a note to a meeting need embeds (3.1).
 
 ## 4. Acceptance
 
 - [ ] 4.1 Run G0 loads 2 (30k or more KV) and 4 (summary) separately with at least 200 paired trials per condition using the 3 and 6.5 second fixtures on M4 Max. Record synthesis section 7 latency, drain and lock results and repeat on base hardware before release.
 - [ ] 4.2 Publish G4 audit results per tier and verify acceptance remains gated below threshold.
-- [ ] 4.3 Update the README, tracked project and package guides, and canonical and bundled privacy copy where affected. Match the claims to verified app behavior and run `make docs-check`.
+- [x] 4.3 Update the README, tracked project and package guides, and canonical and bundled privacy copy where affected. Match the claims to verified app behavior and run `make docs-check`.
+
+## 5. Follow-ups from the review
+
+- [ ] 5.1 Keep a dismissed task away when Summarize Again words it differently ("Send the deck", then "Email the slides over") without hiding another task of the same sentence. Extend `MeetingSummaryStoreTests.aDismissedTaskHidesNoOther`.
+- [ ] 5.2 Do not count company and place names as people in the filter for overview and topic lines (`MeetingCommitments.promisesWork`). "Acme will host the site from March" and "The Boston office will close in June" stay; "Jon will send the deck" still goes.
+- [ ] 5.3 Keep the other fact when a line is dropped for the task in it. Verify with the forty free tickets in `theater`: "We promised the school forty free tickets and Tessa will design the program booklet" leaves the tickets on the page.
+- [ ] 5.4 Make Add All, Add and Dismiss respect a decision made in another window that this one has not shown yet: Add All skips a task that was just dismissed, and Dismiss leaves one that was just added. Test both with two windows and Undo.
+- [ ] 5.5 Let the model's second request decide where a word list cannot. When an answer may take a task back without naming it ("She can't do it, she's on leave.", "The hotel is too expensive, cancel it."), ask instead of dropping the task. Find decisions the same way ("We switch to Globex in May.", "Fine, Tuesdays it is."): 4 of 14 expected ones are shown today, and "Do we keep the studio?" and "We keep the keys in the drawer." have to stay out. Do not extend the word lists.
+- [ ] 5.6 Keep a requested task when the answer agrees and adds something: "Yes. I already have the address.", "Sure, they can't reach me before noon though.", "Sure. Never mind the price, right?" and "Okay, they can't say no." all lose it today.
+- [ ] 5.7 Refuse "So no decision yet on the gate." as a decision: the word "decision" settles nothing there.
+- [ ] 5.8 Say something in the export of a meeting that has only suggestions. Today the file shows the model line with nothing above it and does not say why.

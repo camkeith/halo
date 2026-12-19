@@ -1,0 +1,122 @@
+{
+  "title": "Office move",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Okay, the move. Six weeks to go. Dev, you visited the new office?",
+    "Dev: Yesterday. It's bright, it's loud, and the internet isn't connected yet.",
+    "Cameron: When do they connect it?",
+    "Dev: They said January twentieth, which is cutting it close.",
+    "Cameron: Can you push them for an earlier date?",
+    "Dev: I'll try. I'll call the provider again tomorrow.",
+    "Yara: The movers need an inventory from every team.",
+    "Cameron: Who collects that?",
+    "Yara: I will. Everybody gets a form from me on Monday.",
+    "Cameron: Thanks. And the old desks?",
+    "Yara: Nobody wants them. A school might take ten.",
+    "Dev: My brother's school would take them, I think.",
+    "Yara: Could you ask him?",
+    "Dev: Sure thing.",
+    "Cameron: What happens with the plants?",
+    "Yara: They come with us. I'm not leaving the plants.",
+    "Cameron: Ha, okay. The plants come.",
+    "Dev: Parking is a problem, by the way. There are only four spots.",
+    "Cameron: Then no reserved spots, first come, first served.",
+    "Yara: People will complain.",
+    "Cameron: They will. I'll explain it in the Friday email.",
+    "Yara: Good luck.",
+    "Cameron: The lease for the old place, did we cancel it?",
+    "Dev: In October. They confirmed it in writing.",
+    "Cameron: Good. Insurance?",
+    "Yara: I haven't looked at it. Is that me?",
+    "Cameron: I thought Finance does that.",
+    "Yara: Then I'd wait for them.",
+    "Cameron: Fine, let's wait.",
+    "Dev: Do we throw a party in the new place?",
+    "Cameron: In March, maybe. First we have to get there.",
+    "Yara: One last thing, I need the key for the storage room.",
+    "Cameron: I have it. I'll leave it on your desk tonight.",
+    "Yara: Thanks!"
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Dev",
+      "due": "2026-12-16",
+      "match": [
+        "provider",
+        "earlier date",
+        "internet"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Yara",
+      "match": [
+        "inventory",
+        "form"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Dev",
+      "match": [
+        "brother",
+        "desks",
+        "school"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Cameron",
+      "match": [
+        "parking",
+        "Friday email",
+        "spots"
+      ]
+    },
+    {
+      "id": "A5",
+      "owner": "Cameron",
+      "due": "2026-12-15",
+      "match": [
+        "key"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "lease"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "insurance"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "party"
+      ]
+    },
+    {
+      "id": "X4",
+      "match": [
+        "plants"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "first come",
+        "reserved"
+      ]
+    }
+  ]
+}

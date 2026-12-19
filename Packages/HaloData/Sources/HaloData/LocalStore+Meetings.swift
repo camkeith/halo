@@ -686,7 +686,7 @@ extension LocalStore {
         try observeLibrary { db in try Self.storedMeetingPlaybackSnapshot(db, id: id) }
     }
 
-    private static func storedMeetingPlaybackSnapshot(_ db: Database, id: String) throws -> MeetingPlaybackSnapshot? {
+    static func storedMeetingPlaybackSnapshot(_ db: Database, id: String) throws -> MeetingPlaybackSnapshot? {
         guard let record = try storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
         return try MeetingPlaybackSnapshot(record: record, segments: storedMeetingSegments(db, id: id))
     }

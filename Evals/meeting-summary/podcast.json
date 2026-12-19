@@ -1,0 +1,129 @@
+{
+  "title": "Podcast planning",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Okay, recording plan for January. Jon, you have the guest list?",
+    "Jon: I do. Four names. Two confirmed, the chef and the astronomer.",
+    "Cameron: And the other two?",
+    "Jon: The novelist said no. The pilot hasn't replied.",
+    "Cameron: Will you chase the pilot?",
+    "Jon: Yep, I'll write to her again on Monday.",
+    "Lena: If she says no too, I know a sailor.",
+    "Cameron: Good to know. Let's hold the sailor in reserve.",
+    "Lena: The studio. They raised the rate to eighty an hour.",
+    "Cameron: Ouch. Can we record at your place, Jon?",
+    "Jon: My upstairs neighbor practices the drums. So, no.",
+    "Lena: I'd rather pay the eighty. The room sounds good.",
+    "Cameron: Okay, we keep the studio. Lena, can you book it for the ninth and the sixteenth?",
+    "Lena: The ninth is taken, I checked. The sixteenth and the twenty-third are free.",
+    "Cameron: Then the sixteenth and the twenty-third.",
+    "Lena: Okay, I'll book those two.",
+    "Jon: We also need a new intro. The music license runs out on December thirty-first.",
+    "Cameron: Oh, right. I can ask my brother, he writes music.",
+    "Jon: He did the first one, didn't he?",
+    "Cameron: No, that was Felix. But my brother's cheaper.",
+    "Lena: Ha.",
+    "Cameron: I'll talk to him tonight.",
+    "Jon: Should we renew the license for a month, just in case?",
+    "Cameron: How much is it?",
+    "Jon: Thirty dollars.",
+    "Cameron: Do it.",
+    "Jon: Done, I'll take care of that tomorrow.",
+    "Lena: Who edits the first episode? I'm away from the twentieth.",
+    "Jon: I thought Felix was editing.",
+    "Cameron: Felix left in November.",
+    "Jon: Oh. Then I don't know.",
+    "Cameron: Let me think about it. We don't need to decide today.",
+    "Lena: And the listeners' survey, I closed it last night. Two hundred and six answers, most of them want shorter episodes.",
+    "Cameron: How short?",
+    "Lena: Thirty minutes instead of fifty.",
+    "Cameron: Let's do thirty minutes from now on.",
+    "Jon: Fine with me.",
+    "Lena: I'll send you both the survey results after lunch.",
+    "Cameron: Thanks, everyone."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Jon",
+      "due": "2026-12-21",
+      "match": [
+        "pilot"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Lena",
+      "match": [
+        "studio",
+        "sixteenth"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Cameron",
+      "due": "2026-12-15",
+      "match": [
+        "brother",
+        "intro"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Jon",
+      "due": "2026-12-16",
+      "match": [
+        "license"
+      ]
+    },
+    {
+      "id": "A5",
+      "owner": "Lena",
+      "match": [
+        "survey"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "sailor"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "novelist"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "edit"
+      ]
+    },
+    {
+      "id": "X4",
+      "match": [
+        "drum"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "thirty minutes",
+        "30 minutes"
+      ]
+    },
+    {
+      "id": "D2",
+      "match": [
+        "studio"
+      ]
+    }
+  ]
+}

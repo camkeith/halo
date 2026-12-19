@@ -387,7 +387,7 @@ private struct LibraryDetailRoot: View {
         } else if state.isSearching && !state.showsOwnedChat {
             // A query over a library that could not be read: why, with Try Again (D20).
             collection
-        } else if let owned, state.section == .ask {
+        } else if let owned, state.section == .ask || state.section == .actionItems {
             owned
         } else if let owned, state.mode == .timeline || !hasCollection {
             ownedTimeline(owned)

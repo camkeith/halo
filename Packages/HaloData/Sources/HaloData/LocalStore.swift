@@ -2392,6 +2392,7 @@ public actor LocalStore {
         let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
         let graphInboxSeed = try migrationSQL(name: "v36-graph-inbox-seed")
         let graphNameReview = try migrationSQL(name: "v37-graph-name-review")
+        let meetingSummaries = try migrationSQL(name: "v39-meeting-summaries")
         let semanticIndex = try migrationSQL(name: "v41-semantic-index")
         let learnedSources = try migrationSQL(name: "v43-learned-sources")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
@@ -2412,6 +2413,7 @@ public actor LocalStore {
         let blocks = try migrationSQL(name: "v14-meeting-notes")
         let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
+        let summariesDigest = SHA256.hash(data: Data(meetingSummaries.utf8)).map { String(format: "%02x", $0) }.joined()
         let semanticIndexDigest = SHA256.hash(data: Data(semanticIndex.utf8)).map { String(format: "%02x", $0) }
             .joined()
         let publicationDigest = SHA256.hash(data: Data(publication.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -2452,6 +2454,7 @@ public actor LocalStore {
         let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
+            summariesDigest == "41bd8862039e6fae7735aceffdb66f398efb1be3f8a8538f89b7b67791901c4e",
             semanticIndexDigest == "f1f8e7cf1ec60937471520889949e2e05b76256bd7c4a246e90f9a3a8ac82963",
             publicationDigest == "bd22eaa25fb442fabfa37be9d3ee4dba81bb0f71135b429c2c154efa3bd94ead",
             calendarGraphGrantDigest == "6866f0d335d6d80de8461b9869aac2b74fdd46f1aba6621340fb13e35475c332",
@@ -2652,6 +2655,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v37-graph-name-review") { db in
                 try db.execute(sql: graphNameReview)
+            }
+            migrator.registerMigration("v39-meeting-summaries") { db in
+                try db.execute(sql: meetingSummaries)
             }
             migrator.registerMigration("v41-semantic-index") { db in
                 try db.execute(sql: semanticIndex)

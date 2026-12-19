@@ -34,14 +34,21 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public var askWhenCallStarts: Bool
     public var autoStopSilence: Bool
     public var consentReminder: Bool
+    public var summarizes: Bool
+    public var template: String
+    public var templates: [MeetingSummaryViewState.Template]
     public var meetingAudio: Permission
     public var calendar: Permission
     public var models: [MeetingModelRow]
 
     public init(
-        askWhenCallStarts: Bool, autoStopSilence: Bool, consentReminder: Bool, meetingAudio: Permission,
+        askWhenCallStarts: Bool, autoStopSilence: Bool, consentReminder: Bool, summarizes: Bool = true,
+        template: String = "general", templates: [MeetingSummaryViewState.Template] = [], meetingAudio: Permission,
         calendar: Permission, models: [MeetingModelRow]
     ) {
+        self.summarizes = summarizes
+        self.template = template
+        self.templates = templates
         self.askWhenCallStarts = askWhenCallStarts
         self.autoStopSilence = autoStopSilence
         self.consentReminder = consentReminder
@@ -58,6 +65,11 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public static let silenceTitle = "Stop after 15 minutes without speech"
     public static let silenceNeedsModel = "Needs the voice detector (1 MB)."
     public static let reminderTitle = "Remind me to tell people I'm recording"
+    public static let summariesTitle = "Summaries"
+    public static let summarizesTitle = "Summarize meetings when they end"
+    public static let summarizesFooter =
+        "Written on this Mac by the language model in Models. Dictation always goes first."
+    public static let templateTitle = "Template"
     public static let permissionsTitle = "Permissions"
     public static let meetingAudioTitle = "Meeting audio"
     public static let calendarTitle = "Calendar"
@@ -80,6 +92,8 @@ public struct MeetingsSettingsActions: Sendable {
     public var setAskWhenCallStarts: @MainActor @Sendable (Bool) -> Void
     public var setAutoStopSilence: @MainActor @Sendable (Bool) -> Void
     public var setConsentReminder: @MainActor @Sendable (Bool) -> Void
+    public var setSummarizes: @MainActor @Sendable (Bool) -> Void
+    public var setTemplate: @MainActor @Sendable (String) -> Void
     public var meetingAudio: @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void
     public var calendar: @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void
     public var setUp: @MainActor @Sendable () -> Void
@@ -89,6 +103,8 @@ public struct MeetingsSettingsActions: Sendable {
         setAskWhenCallStarts: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setAutoStopSilence: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setConsentReminder: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setSummarizes: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setTemplate: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         meetingAudio: @escaping @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void = { _ in },
         calendar: @escaping @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void = { _ in },
         setUp: @escaping @MainActor @Sendable () -> Void = {},
@@ -97,6 +113,8 @@ public struct MeetingsSettingsActions: Sendable {
         self.setAskWhenCallStarts = setAskWhenCallStarts
         self.setAutoStopSilence = setAutoStopSilence
         self.setConsentReminder = setConsentReminder
+        self.setSummarizes = setSummarizes
+        self.setTemplate = setTemplate
         self.meetingAudio = meetingAudio
         self.calendar = calendar
         self.setUp = setUp
@@ -141,6 +159,17 @@ public struct MeetingsSettingsView: View {
                 Toggle(S.reminderTitle, isOn: binding(state.consentReminder, actions.setConsentReminder))
             } header: {
                 Text(S.recordingTitle)
+            }
+            Section {
+                Toggle(isOn: binding(state.summarizes, actions.setSummarizes)) {
+                    Text(S.summarizesTitle)
+                    Text(S.summarizesFooter)
+                }
+                Picker(S.templateTitle, selection: binding(state.template, actions.setTemplate)) {
+                    ForEach(state.templates) { Text($0.title).tag($0.id) }
+                }
+            } header: {
+                Text(S.summariesTitle)
             }
             Section {
                 permission(S.meetingAudioTitle, state.meetingAudio, perform: actions.meetingAudio)
