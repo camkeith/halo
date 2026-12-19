@@ -1,4 +1,9 @@
-<p align="center"><img src="Design/Brand/logo/halo-banner.png" alt="Halo" width="640"></p>
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="Design/Brand/logo/halo-banner-phone-dark.png">
+  <source media="(max-width: 600px)" srcset="Design/Brand/logo/halo-banner-phone-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="Design/Brand/logo/halo-banner-dark.png">
+  <img src="Design/Brand/logo/halo-banner-light.png" alt="Halo. Say it once. Your Mac remembers. A dictated sentence, an answer that cites a meeting, a note and that dictation, and a map of the people in them." width="830">
+</picture>
 
 # Halo
 
