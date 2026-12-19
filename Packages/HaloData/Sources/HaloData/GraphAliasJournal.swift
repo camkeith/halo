@@ -19,9 +19,11 @@ extension LocalStore {
         let alias = GraphOwnerAlias(id: UUID().uuidString, ownerID: owner.id, spelling: name, revision: "")
         return try await exclusive {
             try await self.write { db in
-                try GraphAliasJournal.apply(
+                let edit = try GraphAliasJournal.apply(
                     db, owner: owner, alias: alias, active: true,
                     stamp: StoreTime.retrievalStamp(from: time))
+                try GraphWorkPriority.raise(db, matching: [name])
+                return edit
             }
         }
     }
@@ -139,6 +141,23 @@ enum GraphAliasJournal {
         ).map(alias)
     }
 
+    /// Every alias active at one instant, for matching text. Owner visibility is the caller's check.
+    static func active(_ db: Database, asOf instant: Date?) throws -> [GraphOwnerAlias] {
+        guard try db.tableExists("graph_alias_revision") else { return [] }
+        let cutoff = instant.map { StoreTime.retrievalStamp(from: $0, rounding: .down) }
+        return try Row.fetchAll(
+            db,
+            sql: """
+                WITH eligible AS (\(revisions) AND (?1 IS NULL OR c.created_at<=?1)),
+                ranked AS (
+                    SELECT *,row_number() OVER (PARTITION BY entity_id,lookup_key ORDER BY seq DESC) AS rank
+                    FROM eligible
+                )
+                SELECT * FROM ranked WHERE rank=1 AND active=1 ORDER BY node_key,lookup_key
+                """, arguments: [cutoff]
+        ).map(alias)
+    }
+
     static func apply(
         _ db: Database, owner: GraphOwnerIdentity, alias value: GraphOwnerAlias, active: Bool,
         stamp: String
@@ -164,6 +183,14 @@ enum GraphAliasJournal {
         return try record(
             db, owner: owner, id: id, before: head.map(state),
             after: State(revision: UUID().uuidString, spelling: value.spelling, active: active), stamp: stamp)
+    }
+
+    static func add(_ db: Database, _ spelling: String, to owner: GraphOwnerIdentity, stamp: String) throws -> String {
+        try apply(
+            db, owner: owner,
+            alias: GraphOwnerAlias(id: UUID().uuidString, ownerID: owner.id, spelling: spelling, revision: ""),
+            active: true, stamp: stamp
+        ).revision
     }
 
     // Undo restores the logical state. Direct editor operations still compare the physical change ID.

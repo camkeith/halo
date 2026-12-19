@@ -209,6 +209,99 @@ import Testing
         #expect(try await rig.entries().map(\.term) == ["pgvector"])
     }
 
+    /// Halo learned the word and its spelling from a dictation; the owner then asks for them by hand, and the
+    /// dictation is deleted (add-small-requests D2).
+    @Test(arguments: ["add", "add the word only", "edit", "import", "import with a new word", "cancelled import"])
+    func aWordAskedForByHandOutlivesTheDictationThatTaughtIt(_ path: String) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let dictation = try await rig.library.store.insertDictation(
+            rawText: "ask Shivon", cleanedText: nil, bundleID: nil, createdAt: Date())
+        _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Shivon", right: "Siobhan")], from: dictation)
+        await rig.model.reload()
+        switch path {
+        case "add":
+            #expect(await !rig.model.add("siobhan", aliases: ["Shivon"]))
+            #expect(rig.model.state.duplicate?.word == "Siobhan")
+        case "add the word only":
+            #expect(await !rig.model.add("Siobhan", aliases: []))
+        case "edit":
+            #expect(await rig.model.add("Shiobhan", aliases: []))
+            let typo = try #require(rig.model.state.rows.first { $0.word == "Shiobhan" })
+            #expect(await !rig.model.edit(typo.id, word: "Siobhan", aliases: ["Shivon"]))
+        case "import":
+            rig.model.importData(Data("Siobhan\nShivon,Siobhan".utf8), format: .csv)
+            #expect(rig.model.state.pendingImport == nil)
+            await rig.model.importWork?.value
+        default:
+            rig.model.importData(Data("Shivon,Siobhan\npgvector".utf8), format: .csv)
+            let pending = try #require(rig.model.state.pendingImport)
+            #expect(pending.adding == 1)
+            if path == "cancelled import" {
+                rig.model.cancelImport(pending.confirmationID)
+            } else {
+                await rig.model.confirmImport(pending.confirmationID)?.value
+            }
+        }
+        try await rig.library.store.deleteDictation(id: dictation)
+        let words = try await rig.entries().map(\.term)
+        #expect(words.contains("Siobhan") == (path != "cancelled import"))
+        let spellings = try await rig.library.store.aliases().map(\.text)
+        #expect(spellings == (["add the word only", "cancelled import"].contains(path) ? [] : ["Shivon"]))
+    }
+
+    /// Undo of a removal is the owner asking for the word back, so it no longer follows its dictation
+    /// (add-small-requests D2).
+    @Test(arguments: ["remove", "clear learned", "take off the spelling"])
+    func aWordBroughtBackByUndoStays(_ removal: String) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let dictation = try await rig.library.store.insertDictation(
+            rawText: "ask Shivon", cleanedText: nil, bundleID: nil, createdAt: Date())
+        _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Shivon", right: "Siobhan")], from: dictation)
+        await rig.model.reload()
+        let row = try #require(rig.model.state.rows.first)
+        switch removal {
+        case "remove": await rig.model.remove([row.id])
+        case "clear learned": await rig.model.clearLearned()
+        default: #expect(await rig.model.edit(row.id, word: "Siobhan", aliases: []))
+        }
+        _ = try await rig.library.store.trashDictations(ids: [dictation], at: Date())
+        await rig.undoLast()
+        #expect(rig.model.state.rows.map(\.word) == ["Siobhan"])
+        try await rig.library.store.deleteDictation(id: dictation)
+        #expect(try await rig.entries().map(\.term) == ["Siobhan"])
+        #expect(try await rig.library.store.aliases().map(\.text) == ["Shivon"])
+    }
+
+    /// Dismiss holds after the dictation behind the suggestion is deleted (add-small-requests D2).
+    @Test(arguments: [false, true]) func aDismissedSuggestionStaysDismissed(_ erased: Bool) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        func dictation(_ words: String) async throws -> String {
+            try await rig.library.store.insertDictation(
+                rawText: words, cleanedText: nil, bundleID: nil, createdAt: Date())
+        }
+        let pair = LearnedPair(wrong: "Shivon", right: "Siobhan")
+        let first = try await dictation("ask Shivon")
+        await rig.store.learnedInField([pair], from: .dictation(first))
+        await rig.model.reload()
+        let suggestion = try #require(rig.model.state.suggestions.first)
+        await rig.model.dismissSuggestion(suggestion.id)
+        #expect(rig.model.state.suggestions.isEmpty)
+        if erased {
+            try await rig.library.store.deleteDictation(id: first)
+        } else {
+            _ = try await rig.library.store.trashDictations(ids: [first], at: Date())
+        }
+        for words in ["tell Shivon", "call Shivon"] {
+            await rig.store.learnedInField([pair], from: .dictation(try await dictation(words)))
+        }
+        await rig.model.reload()
+        #expect(rig.model.state.suggestions.isEmpty)
+        #expect(try await rig.entries().isEmpty)
+    }
+
     @Test func reimportOfAnExistingAliasHasNoPreviewOrUndo() async throws {
         var notices: [HaloNotice] = []
         let rig = try await rig(post: { notices.append($0.notice) })
@@ -298,8 +391,8 @@ import Testing
     @Test func aSuggestionIsAddedOrDismissed() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        _ = try await rig.library.store.recordCandidate(wrong: "Shivon", right: "Siobhan")
-        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh")
+        _ = try await rig.library.store.recordCandidate(wrong: "Shivon", right: "Siobhan", from: .notKept)
+        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh", from: .notKept)
         await rig.model.reload()
         rig.model.filter = .learned
         #expect(rig.model.state.visibleSuggestions.count == 2)
@@ -322,7 +415,7 @@ import Testing
         let candidates = try await rig.library.store.learnCandidates()
         #expect(candidates.map(\.dismissed) == [true])
         // A dismissed pair is never counted again.
-        #expect(try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh") == 0)
+        #expect(try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh", from: .notKept) == 0)
     }
 
     @Test func aDuplicateSelectsTheEntryAndWritesNothing() async throws {
@@ -356,8 +449,9 @@ import Testing
         defer { rig.library.remove() }
         #expect(await rig.model.add("pgvector", aliases: []))
         _ = try await rig.library.store.learn(
-            pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, author: .owner, turnID: nil)
-        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh")
+            pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept, author: .owner,
+            turnID: nil)
+        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh", from: .notKept)
         await rig.model.reload()
 
         await rig.model.clearLearned()

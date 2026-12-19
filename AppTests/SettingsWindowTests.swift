@@ -54,7 +54,7 @@ import Testing
         // What VoiceOver reads: on macOS 27 the pickers' values reach an accessibility client but not an in-process
         // walk of the pane's views (issue #209).
         let client = AccessibilityClientWindow(window)
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         var copy = client.texts().joined(separator: "\n")
         while !copy.contains("Chats use 2 MB on this Mac"), window.isOnActiveSpace, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -361,7 +361,7 @@ import Testing
         controller.copyReport()
         #expect(world.reportCopies == 1)
         #expect(controller.reportCopied)
-        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + waitLimit(.seconds(3))
         while controller.reportCopied && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -685,7 +685,7 @@ import Testing
                 + " tab=\(selected?.label ?? "nil") sameTab=\(selected === tab) paneWindow=\(pane.window?.windowNumber ?? -1)"
                 + " attached=\(pane.window === window) hasScroll=\(outermostScrollView(in: pane) != nil)"
         }
-        let deadline = ContinuousClock.now + .seconds(8)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(8))
         while !(mounted() && outermostScrollView(in: pane) != nil) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(30))
             window.contentView?.layoutSubtreeIfNeeded()
@@ -984,10 +984,10 @@ import Testing
 
 /// Polls `condition` on the main actor for up to 5 s.
 @MainActor private func waitUntil(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
     while !condition() {
         guard ContinuousClock.now < deadline else {
-            Issue.record("condition not met within 5 s")
+            Issue.record("condition not met in time")
             return
         }
         try await Task.sleep(for: .milliseconds(10))

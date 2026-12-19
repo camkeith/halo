@@ -210,7 +210,7 @@ import Testing
         store.createInstallParent = { parent in
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
             checked.yield()
-            guard release.wait(timeout: .now() + .seconds(5)) == .success else {
+            guard release.wait(timeout: .now() + waitLimit(.seconds(5)) / .seconds(1)) == .success else {
                 throw CocoaError(.fileReadUnknown)
             }
         }
@@ -313,7 +313,7 @@ import Testing
     }
 
     @MainActor private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while !condition() && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -405,7 +405,7 @@ import Testing
                     reached = true
                     return true
                 }
-                if firstDiscard, release.wait(timeout: .now() + .seconds(5)) != .success {
+                if firstDiscard, release.wait(timeout: .now() + waitLimit(.seconds(5)) / .seconds(1)) != .success {
                     throw CocoaError(.fileWriteUnknown)
                 }
             })

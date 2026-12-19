@@ -59,6 +59,8 @@ colors:
   info-dark: "#7cb0e5"
   bar-tint: "#e2e7e4"
   bar-tint-dark: "#202522"
+  bar-tint-hover: "#eaeeec"
+  bar-tint-hover-dark: "#282d2a"
   island-hull: "#000000"
   island-hull-dark: "#000000"
   highlight: "#cdd3d0"
@@ -305,10 +307,13 @@ components:
     height: 36px
     padding: 4px
     tintOpacity: 0.92
+  floating-bar-hover:
+    backgroundColor: "{colors.bar-tint-hover}"
   floating-bar-well:
-    backgroundColor: "{colors.sunken}"
-    rounded: "{rounded.lg}"
-    size: 28px
+    backgroundColor: "{colors.surface}"
+    rounded: 14px
+    width: 40px
+    height: 28px
   floating-bar-well-badge-error:
     backgroundColor: "{colors.error}"
     glyphColor: "{colors.on-error}"
@@ -549,7 +554,7 @@ Strata month bands are fills under text too (month labels in caption ink-3, node
 
 Also measured: white on graphite 10.44 / hover 13.09 / pressed 15.97 (light) and 5.06 / 4.77 / 5.53 (dark; hover and pressed were retuned from 4.52 and 6.24 so hover keeps a margin and pressed stays at 3:1 or better against ground and surface); gold-ink on gold-wash 4.98 light, 5.58 dark; warning versus gold-ink 40.5 dE76 light, 43.6 dark. The gold recording dot is 1.68:1 on light graphite and 2.44:1 on dark graphite, which is why it turns on-graphite on a focused row. On-error (#ffffff light, #101412 dark) is the glyph on an error fill, such as the X on the bar well's error badge: 6.58:1 light and 6.47:1 dark (white on dark error would be 2.87:1, so dark uses the ground colour).
 
-**Floating bar ground: targets to verify on device.** The bar's glass carries the bar-tint at 92 percent. A simple alpha-over model predicts these worst cases: over pure black the light bar reads about #d0d5d2 (ink 12.06, ink-2 5.82, gold-ink 4.17 as a non-text dot), over pure white the dark bar about #323634 (ink 10.17, ink-2 5.73, gold-ink 5.91). `.glassEffect(.regular.tint(...))` does not composite as plain alpha-over (it blurs, adapts and adds its own highlights), so treat these numbers as targets that the on-device test matrix (Elevation & Depth) must confirm, not as guarantees. What is guaranteed is the well: the mark always sits in an opaque sunken well (mark stops 7.79 and 3.16 light, 3.79 and 9.66 dark), so its legibility never depends on the app beneath. Labels in the bar use ink or ink-2 only, never ink-3 or gold text. If a device test misses 4.5:1 for a label, raise the tint opacity for that appearance before changing any color.
+**Floating bar ground: targets to verify on device.** The bar's glass carries the bar-tint at 92 percent. A simple alpha-over model predicts these worst cases: over pure black the light bar reads about #d0d5d2 (ink 12.06, ink-2 5.82, gold-ink 4.17 as a non-text dot), over pure white the dark bar about #323634 (ink 10.17, ink-2 5.73, gold-ink 5.91). `.glassEffect(.regular.tint(...))` does not composite as plain alpha-over (it blurs, adapts and adds its own highlights), so treat these numbers as targets that the on-device test matrix (Elevation & Depth) must confirm, not as guarantees. What is guaranteed is the well: the mark always sits in an opaque `surface` pill (`nontext_3` holds both mark stops at 3:1 on it), so its legibility never depends on the app beneath. Labels in the bar use ink or ink-2 only, never ink-3 or gold text. If a device test misses 4.5:1 for a label, raise the tint opacity for that appearance before changing any color.
 
 **One gold set, three renditions.** Every gold pixel Halo ships comes from these values and nothing else:
 - Matte (in-UI marks, glyphs, the bar's live mark): a vertical two-stop fill, mark-light at the top and mark-shadow at the bottom. Light #9e763e to #5f390d, dark #e4c98c to #9e763e. Every stop is 3:1 or better on its ground.
@@ -618,7 +623,7 @@ These sizes are fixed on the Mac. Halo's own text scaling is ReadingStyle.
 
 **Persuade surfaces.** Asymmetric and left-weighted on a 12-column grid (max width 1200, 24 gutters, 64 to 80 section rhythm, 32 between headline and body). A stone plate holding the mark takes the left 5 columns; headline, one paragraph and the actions take the right 7. Nothing is centered. Onboarding is a titlebar-only window, 760 by 520, with a 280pt left plate.
 
-**Utility windows.** The Diagnostics window is 640 by 560. The Settings guide, the small panel that floats beside System Settings while a permission is being turned on, is 320 wide.
+**Utility windows.** The Diagnostics window is 640 by 720, so a healthy report fits without scrolling. The Settings guide, the small panel that floats beside System Settings while a permission is being turned on, is 320 wide.
 
 **Spacing.** 4pt base: 2, 4, 8, 12, 16, 20, 24, 32, 48, 64, 80 (64 and 80 are for Persuade). The bar uses 4 and 8 only. Large rhythm (32 to 80) separates ideas; small rhythm (4 to 12) binds a label to its control.
 
@@ -653,7 +658,7 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 - composer 24: the Ask composer and the Quick Ask panel. Its controls are 32pt capsules and Send is a 32pt circle at an 8pt inset, concentric by the rule below (24 - 8 = 16, half of 32).
 - Windows: system. Never hard-code a window radius; use `ConcentricRectangle()` and `.containerShape(...)`.
 
-**Concentric rule.** A nested shape's radius is the outer radius minus the inset, never below 4: inner = max(outer - inset, 4). The bar is the reference case: 12 outer, 4 inset, 8 inner well and buttons. A popover (12) with controls inset 6 gives 6 (md). When the inset is 12 or more, the child uses its own role radius.
+**Concentric rule.** A nested shape's radius is the outer radius minus the inset, never below 4: inner = max(outer - inset, 4). The bar is the reference case: 12 outer, 4 inset, 8 inner buttons. The pill under the mark is the one exception: a full capsule (see the bar's Anatomy). A popover (12) with controls inset 6 gives 6 (md). When the inset is 12 or more, the child uses its own role radius.
 
 **Shape as meaning.** In the graph, shape encodes type: circle = person, square = project, chamfered diamond = decision, hexagon = organization, ring = topic. Color never carries type on its own.
 
@@ -673,7 +678,9 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 
 ### Floating dictation bar
 
-**Anatomy.** A 36pt-tall rounded rectangle (radius 12; deliberately not a capsule) on stone-tinted glass. Leading: a 28pt opaque well (radius 8, inset 4) holding the 18pt mark. Middle: state label in SF Pro 13 Regular, ink-2 (secondary: the mark's motion carries the state, the word stays for VoiceOver and Differentiate Without Color), then the timer in Martian Mono 12 Medium, ink-2. Trailing: 28pt Pause and Hide buttons (radius 8). Width follows the state (table) and never resizes while you speak. The pause badge deliberately overhangs the well's corner (the well is 28pt, radius 8), so the glyph and badge are never clipped to the well shape; draw the bar glyphs unclipped.
+**Anatomy.** A 36pt-tall rounded rectangle (radius 12; deliberately not a capsule) on stone-tinted glass. Leading: an opaque `surface` pill, 40 by 28 (a full capsule, inset 4), holding the 18pt mark. A pill that holds the mark alone is always at least 1.4 times as wide as it is tall, with at least 4 pt more beside the mark than above it (owner, 2026-12-07: a tall pill around a tall mark looks squeezed). Middle: state label in SF Pro 13 Regular, ink-2 (secondary: the mark's motion carries the state, the word stays for VoiceOver and Differentiate Without Color), then the timer in Martian Mono 12 Medium, ink-2. Trailing: 28pt Pause and Hide buttons (radius 8). Width follows the state (table) and never resizes while you speak. The pause badge deliberately overhangs the pill's lower trailing curve, so the glyph and badge are never clipped to the well shape; draw the bar glyphs unclipped.
+
+**Hover.** The bar lifts one neutral tone (`bar-tint-hover`) and its shadow deepens in `hoverIn` (110 ms); leaving reverses it in `hoverOut` (160 ms). Pause and Hide fade in after the lift. While Paused, the hourglass also draws its figure-eight once in ink over 420 ms, then returns to rest; Listening, Writing and Ready already move, so they take the tone only. The trace plays again only after the pointer has been away for a second. Reduce Motion keeps the tone and drops the trace. Never gold, no glow, no scale, no loop. Increase Contrast draws a 1 pt `border` edge on every material.
 
 **Panel behavior.** `NSPanel`, non-activating, never key, level `.statusBar` (above other apps' floating panels and the Dock, below pop-up menus and the screen saver; `.screenSaver` is higher than a dictation HUD needs and can cover system UI), `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]` so it appears over full-screen apps. The panel ignores mouse events outside its own controls; clicks pass through to the app beneath. Every bar action has a global shortcut because the bar never takes focus.
 
@@ -694,13 +701,13 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 |---|---|---|---|
 | Idle (resting, optional) | 36 by 36 | Well only; mark static in ink-3 | Off by default. Never gold, never animates. |
 | Warming up | 220 by 36 | The ribbon draws on determinately from the waist as the model loads; "Warming up"; timer | Audio is pre-armed, so words spoken now are kept. |
-| Listening, push-to-talk | 112 by 36 | Live mark; timer appears after 5 s | No visible label while holding the key; the start cue follows the output route and Notices setting, below. Pause and Hide appear on hover. |
-| Listening, toggle, hands-free or always-on | 236 by 36 (256 by 36 once the timer reads h:mm:ss) | Live mark, "Listening", timer, Pause, Hide | Pause and Hide morph in with `glassEffectID`. Always-on at rest draws no meter. |
-| Paused | 236 by 36 (256 by 36 past an hour) | Mark frozen, then ink-3, with a pause badge on the well; "Paused"; frozen timer; Resume replaces Pause | The meter freezes and fades to ink-3 in 180 ms. Paused itself is still. State is never carried by opacity alone. VoiceOver: "Dictation paused". |
+| Listening, push-to-talk | 124 by 36 | Live mark; timer appears after 5 s | No visible label while holding the key; the start cue follows the output route and Notices setting, below. Pause and Hide appear on hover. |
+| Listening, toggle, hands-free or always-on | 248 by 36 (268 by 36 once the timer reads h:mm:ss) | Live mark, "Listening", timer, Pause, Hide | Pause and Hide morph in with `glassEffectID`. Always-on at rest draws no meter. |
+| Paused | 248 by 36 (268 by 36 past an hour) | Mark frozen, then ink-3, with a pause badge on the well; "Paused"; frozen timer; Resume replaces Pause | The meter freezes and fades to ink-3 in 180 ms. Paused itself is still. State is never carried by opacity alone. VoiceOver: "Dictation paused". |
 | Writing (processing) | same width | Ink-3 hourglass; after 150 ms one gold streak loops the figure-eight; "Writing" | The streak has a tapered tail and no glow, and runs only while the bar is visible. Sub-second results never flicker. The loop runs for exactly the real processing time. |
 | Inserted (ready) | same width, then hides | Lower lobe fills gold and the mark makes one 180 degree turn in 240 ms, then the bar hides in 180 ms | No toast. Success is the text appearing in the field. |
 | Halo notice | 320 by 56 to 96 | Ink-3 still mark with a role badge, title, optional detail and one optional 28 pt icon action | The same `HaloNotice` as the notch. Leave room for up to two lines each of title and detail without truncation. The action's verb is its caption, help tag and VoiceOver label. |
-| Meeting recording (planned) | 300 by 36 | Solid gold dot (8pt, no pulse); "Recording"; timer; Pause; Stop; Open note | Explicit label so consent is never ambiguous. Clicking the body opens the note. |
+| Meeting recording (planned) | 312 by 36 | Solid gold dot (8pt, no pulse); "Recording"; timer; Pause; Stop; Open note | Explicit label so consent is never ambiguous. Clicking the body opens the note. |
 | Hidden (1 hour, until Halo relaunches, or while presenting) | none at rest | Menu bar item remains, with the capture dot while dictating | A hotkey blocker can still show during a timed hide, but not in Hide While Presenting. See the mark-only fallback above. |
 
 **Pause and hide.** Pause freezes capture and the timer (Control-Shift-Space by default, configurable); Resume continues the same dictation. Hide Halo offers "For 1 Hour" and "Until Halo Relaunches"; Hide While Presenting is a separate toggle. Dictation still works with the hotkey, and the menu bar item shows a small monochrome dot while capturing. The bar's icon buttons (Pause, Resume, Hide and a notice's action) step from surface to sunken on hover and to control-pressed when pressed, and carry a help tag naming the action and, for Pause, its chord ("Pause dictation (⌃⇧Space)"); the panel shows tags while Halo is inactive, which it is while you dictate into another app.
@@ -1020,5 +1027,6 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 | 2026-12-14 | Notch membrane (`add-notch-membrane`): band 72, swell 7, sigma 26, lean 4 and 1, `membrane` 0.24 s, bounce 0; clicks pass through the band and only the drawn swell takes one; the Increase Contrast edge is `island-membrane-edge`; no membrane under Reduce Motion | Owner-approved mockup 2026-12-14 (issue #206, ships in v0.0.1); the spike measured a click-through approach window at zero cost outside the band, where a global mouse monitor cost 2.2 to 2.8 percent of a core |
 | 2026-12-15 | The Settings window is 850 points wide (`settingsWindow.width`, was 800 on develop and 780 on `add-calendar-views`): with Calendar, Ask and Meetings all shipped the toolbar holds eleven tabs, and at 800 points the leftmost tab ran under the zoom button | `add-calendar-views` D38 at the merge with `add-meeting-capture`; `SettingsWindowTests.everyTabIsVisibleInTheToolbar` measures the eleven-pane window |
 | 2026-12-18 | Website hero (`redesign-website`): the hero is a Lydite stage with the live mark at full size. It fills from the bottom with the loudness of a scripted voice while the visitor holds right Option or the button, with the liquid surface of `motion.live.surface`; one gold streak traces the figure eight while writing; then the lower lobe is full and the glass turns, with the gold's surface level. At this size the turn takes 620 ms, not 240 ms. At rest no frame runs. Reduce Motion and no JavaScript show the stills. It replaces a twisted gold band the owner found odd. Nothing is linked to the scroll position. The notch, Quick Ask and the floating bar share one drawn desktop, and the app's window is drawn from the app's layout. On a dark surface the main button is ink with ground text, not graphite, which looks switched off there; one filled button is in view at a time. Parts open and close in 280 ms, views change in 220 ms, hover and press take 140 ms, all ease-out. The generated `tokens.css` keeps dark values and `.lydite` to screens, so paper is always light | Owner: "the web page should feel really techy and modern" and "this animation seems a little weird". A visitor who makes the product's own gesture and sees the product's own mark learns what Halo does faster than one who watches an abstract picture |
+| 2026-12-18 | The floating bar's well is a 40 by 28 capsule on `surface` (was a 28 pt square, radius 8), every dictation and meeting width grows 12 pt, and the bar answers the pointer: `bar-tint-hover`, a deeper shadow, and one ink figure-eight while Paused (`add-small-requests` D5) | Owner, 2026-12-07: the tall white pill around the mark looked squeezed, and the bar should move on hover. The front matter said `sunken` for the well while the app drew `surface`; `sunken` equals `bar-tint` in dark, so the app's choice stands and the document now matches |
 | 2026-12-18 | Action items is one list grouped To do, Waiting and Done (`add-meeting-notes`), not a drag board: every item stays readable at the narrowest window and reachable from the keyboard. A finished meeting has Summary and Transcript tabs | `add-meeting-notes` D8, D9 |
 | 2026-12-19 | A task Halo finds is a row under Suggested action items with the words it came from and plain Add and Dismiss buttons; it joins Action items only when the person adds or changes it. Rows have no border, and a soft `sidebar-selection` fill on hover | `add-meeting-notes` D23 |

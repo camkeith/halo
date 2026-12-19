@@ -90,10 +90,9 @@ import Testing
         let window = MainWindowController(model: model, graphStore: store)
         defer { window.window.close() }
         #expect(model.state.ownedSections.contains(.people))
-        var shipping = LibraryWindowState(registry: .shipping)
-        shipping.open(.graphIdentity("unavailable"))
-        #expect(shipping.path.isEmpty)
-        #expect(!LibrarySectionRegistry.shipping.shipped.contains(.people))
+        var unowned = LibraryWindowState(registry: .shipping)
+        unowned.open(.graphIdentity("unavailable"))
+        #expect(unowned.path.isEmpty)
         let owner = LibraryOwnerViews.make(library: model, dictations: nil, graphStore: store)
         #expect(owner(.section(.people)) != nil)
 

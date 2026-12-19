@@ -16,7 +16,7 @@ struct CleanupSettingsSection: View {
         Section {
             Toggle(isOn: binding(state.enabled, actions.setCleanupEnabled)) {
                 Text(S.enabledTitle)
-                Text(S.enabledFootnote)
+                Text(S.enabledFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
             }
             Picker(S.styleTitle, selection: binding(state.style, actions.setCleanupStyle)) {
                 ForEach(S.Style.allCases) { style in
@@ -36,7 +36,7 @@ struct CleanupSettingsSection: View {
             .disabled(!state.controlsEnabled)
             Toggle(isOn: binding(state.lists, actions.setCleanupLists)) {
                 dimmed(Text(S.listsTitle), state.listsEnabled)
-                Text(S.listsFootnote)
+                footnote(S.listsFootnote, state.listsEnabled)
             }
             .disabled(!state.listsEnabled)
             // The reason Format lists is off, directly under it.
@@ -46,7 +46,7 @@ struct CleanupSettingsSection: View {
             if !HaloEdition.isAppStore {
                 Toggle(isOn: binding(state.matchContext, actions.setCleanupMatchContext)) {
                     dimmed(Text(S.matchContextTitle), state.controlsEnabled)
-                    Text(S.matchContextFootnote)
+                    footnote(S.matchContextFootnote, state.controlsEnabled)
                 }
                 .disabled(!state.controlsEnabled)
             }
@@ -56,7 +56,7 @@ struct CleanupSettingsSection: View {
                 }
             } label: {
                 Text(S.profileName)
-                Text(state.profileLine)
+                Text(state.profileLine).foregroundStyle(HaloTokens.Color.ink2.color)
             }
         } header: {
             Text(S.title)
@@ -89,6 +89,11 @@ struct CleanupSettingsSection: View {
     /// draws the footnote in its own secondary color).
     private func dimmed(_ text: Text, _ enabled: Bool) -> Text {
         enabled ? text : text.foregroundStyle(HaloTokens.Color.ink3.color)
+    }
+
+    /// A toggle's second line, never brighter than its title.
+    private func footnote(_ text: String, _ enabled: Bool) -> Text {
+        Text(text).foregroundStyle((enabled ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3).color)
     }
 }
 

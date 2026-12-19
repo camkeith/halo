@@ -51,6 +51,8 @@ import Observation
     var savingVersion = false
     var choosingAsOf = false
     var confirmingRemoveHistory = false
+    /// The plus button's popover while it shows (add-small-requests D3).
+    var insertPicker: InsertPickerModel?
     /// Bumped to focus the title field with its text selected (a new note, D7).
     private(set) var focusTitleRequest = 0
     /// This view started the dictation that is listening (D18).
@@ -261,6 +263,9 @@ import Observation
                     title: MainWindowController.markAsOwnTitle,
                     action: #selector(MainWindowController.markAsOwnWriting(_:)), keyEquivalent: ""))
         }
+        items.append(
+            NSMenuItem(
+                title: NoteExport.title, action: #selector(MainWindowController.exportNote(_:)), keyEquivalent: ""))
         items.append(
             NSMenuItem(
                 title: NoteInspectorCopy.openAsOf, action: #selector(MainWindowController.openNoteAsOf(_:)),

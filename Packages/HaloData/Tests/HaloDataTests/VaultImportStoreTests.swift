@@ -462,7 +462,7 @@ import Testing
                     try await store.finishDictationJournal(id: dictation, text: textFields(transcript))
                     try await store.setDictationOutcome(id: dictation, .inserted)
                 }
-                let deadline = ContinuousClock.now + .seconds(3)
+                let deadline = ContinuousClock.now + waitLimit(.seconds(3))
                 while !(await store.hasQueuedStoreOperation("begin")), ContinuousClock.now < deadline {
                     try await Task.sleep(for: .milliseconds(1))
                 }
@@ -649,7 +649,7 @@ private final class PausedVaultNoteIndex: NoteIndexing {
     func index(title: String, body: String) -> NoteIndexInput {
         if body == self.body {
             started.continuation.yield()
-            if resume.wait(timeout: .now() + 5) == .timedOut {
+            if resume.wait(timeout: .now() + waitLimit(.seconds(5)) / .seconds(1)) == .timedOut {
                 timedOut.withLock { $0 = true }
             }
         }
@@ -673,7 +673,9 @@ private final class PausedVaultNoteIndex: NoteIndexing {
 
         func hold() throws {
             started.continuation.yield()
-            guard resume.wait(timeout: .now() + 5) == .success else { throw StoreError.fileSystem }
+            guard resume.wait(timeout: .now() + waitLimit(.seconds(5)) / .seconds(1)) == .success else {
+                throw StoreError.fileSystem
+            }
         }
     }
 

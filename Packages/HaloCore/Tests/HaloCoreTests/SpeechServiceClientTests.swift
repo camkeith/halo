@@ -732,7 +732,8 @@ extension SpeechServiceClient {
         _ = try await client.status()
         await client.latest.note(SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]))
         await client.interrupt()
-        for _ in 0..<1_000 where await client.latest.value?.isLoading != true {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
+        while await client.latest.value?.isLoading != true, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await client.latest.value?.engines == [.ultra: .loading, .parakeetV2: .loading])

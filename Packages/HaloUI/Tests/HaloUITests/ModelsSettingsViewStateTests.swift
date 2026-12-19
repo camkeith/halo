@@ -34,6 +34,12 @@ import Testing
         #expect(ModelsSettingsViewState.ByteWords.gigabytes(12_400_000_000) == "12 GB")
     }
 
+    @Test func aModelsSizeReadsTheSameInOnboardingAndSettings() {
+        let state = ModelsSettingsViewState.make(input(models: [model(bytes: 632_190_000)]))
+        #expect(state.speechRows[0].size == ModelDownloadCopy.size(632_190_000))
+        #expect(state.storageItems.first?.size == "632.2 MB")
+    }
+
     @Test func aReadyRequiredModelKeepsItsHallmarkAndCannotBeRemoved() {
         let state = ModelsSettingsViewState.make(input(models: [model()]))
         let row = state.speechRows[0]
@@ -331,7 +337,7 @@ import Testing
             id: "parakeet-tdt-v2", name: "Parakeet TDT v2", role: "English fallback", required: nil, inUse: false,
             phase: .partial(stagedBytes: 300_000_000))
         let pausedRow = ModelsSettingsViewState.make(input(models: [paused])).speechRows[0]
-        #expect(pausedRow.checkNote == "Paused. 0.3 GB of 0.6 GB kept.")
+        #expect(pausedRow.checkNote == "Paused. 300.0 MB of 632.0 MB kept.")
         #expect(pausedRow.removeTitle == ModelsSettingsViewState.discardTitle)
         #expect(pausedRow.verifyTitle == nil)
 
@@ -355,7 +361,7 @@ import Testing
         let state = ModelsSettingsViewState.make(input(free: 100_000_000, models: [paused]))
         #expect(state.downloadEnabled)
         #expect(state.downloadNotice == nil)
-        #expect(state.speechRows[0].checkNote == "Paused. 0.6 GB of 0.6 GB kept.")
+        #expect(state.speechRows[0].checkNote == "Paused. 600.0 MB of 632.0 MB kept.")
         // Parakeet Ultra paused: no Discard, which Settings would refuse for a model Halo needs.
         let required = ModelsSettingsViewState.make(input(models: [model(phase: .partial(stagedBytes: 1))]))
         #expect(required.speechRows[0].removeTitle == nil)

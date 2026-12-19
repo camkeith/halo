@@ -61,7 +61,7 @@ import Testing
 
     /// Calls `prepare` until the fake Ultra is ready.
     private func ultraReady() async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while try await client.prepare().engines[.ultra] != .ready {
             #expect(ContinuousClock.now < deadline, "ultra never became ready")
             try await Task.sleep(for: .milliseconds(10))
@@ -92,7 +92,7 @@ import Testing
 
         try await ultraReady()
         // Parakeet v2 is not installed: once its check ends, `status` reads it so on every call.
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while try await client.status().engines[.parakeetV2] != .notInstalled {
             #expect(ContinuousClock.now < deadline, "v2 never settled")
             try await Task.sleep(for: .milliseconds(10))
@@ -455,7 +455,7 @@ import Testing
     private func boostingReady() async throws {
         try store.installBoost()
         await client.prepareBoosting(enabled: true)
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while try await client.prepare().boosting != .ready {
             #expect(ContinuousClock.now < deadline, "boosting never became ready")
             try await Task.sleep(for: .milliseconds(10))
@@ -513,7 +513,7 @@ import Testing
         defer { tearDown() }
         try await boostingReady()
         await client.prepareBoosting(enabled: false)
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while try await client.prepare().boosting != .notInstalled {
             #expect(ContinuousClock.now < deadline, "boosting never unloaded")
             try await Task.sleep(for: .milliseconds(10))

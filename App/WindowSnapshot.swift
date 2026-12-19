@@ -212,6 +212,11 @@
                 popover("calendar-popover-invited-tentative", open: C.openEvent("lunch")),
                 popover("calendar-popover-canceled", open: C.openEvent("vendor-demo")),
                 popover("calendar-popover-repeating", open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recorded", with { $0.eventLinks = D.eventLinks }, open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recording-now", with { $0.eventLinks = D.eventLinks },
+                    open: C.openEvent("customer-call")),
                 popover("calendar-popover-read-only", open: C.openEvent("holiday")),
                 popover("calendar-popover-birthday", open: C.openEvent("mom-birthday")),
                 popover("calendar-popover-long-title", open: C.openEvent("alex-sync")),
@@ -405,10 +410,28 @@
             ("ask-all-chats", { askAllChatsWindow() }),
             ("ask-landing", { askLandingWindow(chats: true) }),
             ("ask-landing-first-chat", { askLandingWindow(chats: false) }),
+            ("library-vault-sources", { L.vaultSources(.idle, graphSources: true) }),
             ("library-vault-review", { L.vaultSources(.review) }),
             ("library-vault-importing", { L.vaultSources(.importing) }),
             ("library-vault-interrupted", { L.vaultSources(.interrupted) }),
             ("library-vault-changed", { L.vaultSources(.changed) }),
+            // ship-graph: the live sections over a temporary library per window (`GraphFixtures`).
+            ("graph-people", { GraphFixtures.window(.people) }),
+            ("graph-people-new", { GraphFixtures.window(.newPeople) }),
+            ("graph-companies", { GraphFixtures.window(.companies) }),
+            ("graph-person", { GraphFixtures.window(.person) }),
+            ("graph-person-new", { GraphFixtures.window(.newPerson) }),
+            ("graph-company", { GraphFixtures.window(.company) }),
+            ("graph-person-merge", { GraphFixtures.window(.merge) }),
+            ("graph-person-forget", { GraphFixtures.window(.forget) }),
+            ("graph-person-split", { GraphFixtures.window(.split) }),
+            ("graph-inbox", { GraphFixtures.window(.inbox) }),
+            ("graph-inbox-empty", { GraphFixtures.window(.emptyInbox) }),
+            ("graph-web", { GraphFixtures.window(.web) }),
+            ("graph-strata", { GraphFixtures.window(.strata) }),
+            ("graph-as-of", { GraphFixtures.window(.asOf) }),
+            ("graph-list", { GraphFixtures.window(.list) }),
+            ("graph-new", { GraphFixtures.window(.newGraph) }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
@@ -423,6 +446,7 @@
             ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
             ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
             ("library-shipping-search-capped", { L.window(L.searchCapped) }),
+            ("library-shipping-search-narrow", { L.searchNarrow }),
             ("library-shipping-lens-empty", { L.window(L.lensEmpty) }),
             ("library-shipping-lens-custom", { L.customRange }),
             ("library-shipping-palette", { L.window(L.overlay(.palette, registry: L.shipping)) }),
@@ -650,6 +674,8 @@
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
+            ("floating-bar-push-to-talk", { FloatingBarFixtures.window(.pushToTalk) }),
+            ("floating-bar-paused-hover", { FloatingBarFixtures.window(.paused, hovered: true) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
@@ -883,6 +909,7 @@
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-erasure-incomplete", { erasureToastWindow() }),
             ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),
             ("notification-toast-paste-sent-saved", { pasteSentToastWindow(saved: true) }),
             ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
@@ -918,6 +945,10 @@
             ("notes-templates", { N.window(.templates) }),
             ("notes-template-chooser", { N.window(.templateChooser) }),
             ("notes-insert-template", { N.window(.insertTemplate) }),
+            ("notes-insert-picker", { N.window(.insert) }),
+            ("notes-insert-picker-search", { N.window(.insertSearch) }),
+            ("notes-insert-picker-empty", { N.window(.insertEmpty) }),
+            ("notes-more-menu", { N.window(.moreMenu) }),
             ("notes-today", { N.window(.today) }),
             ("notes-dictate-rest", { N.window(.dictateRest) }),
             ("notes-dictate-listening", { N.window(.dictateListening) }),
@@ -962,6 +993,17 @@
             let notice = SettingsPaneOutcome.refused(.words, .unsupportedFormat).notice
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
+            return window
+        }
+
+        /// Empty Trash stopped partway (add-small-requests D7).
+        private static func erasureToastWindow() -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.library(.erasureIncomplete(.trash))
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.accessibilityDetail, actionTitle: nil, onAction: {}, onDismiss: {}
+            )
             precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
             return window
         }
@@ -1440,6 +1482,7 @@
                     NSApp.appearance = NSAppearance(named: appearance)
                     // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
                     try await NoteFixtures.prepare(window)
+                    try await GraphFixtures.prepare(window)
                     let closePopover = try await show(window, entry: entry, appearance: appearance)
                     defer { closePopover?() }
                     if !isGuide(window) {
@@ -1476,6 +1519,7 @@
                 }
             }
             NoteFixtures.removeStores()
+            GraphFixtures.removeStores()
         }
 
         private static func requiredChildCount(for name: String) -> Int {

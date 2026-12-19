@@ -135,7 +135,7 @@ enum GraphRelationshipJournal {
 
     static func create(
         _ db: Database, person: GraphOwnerIdentity, company: GraphOwnerIdentity,
-        start: GraphRelationshipBound, stamp: String
+        start: GraphRelationshipBound, end: GraphRelationshipBound? = nil, stamp: String
     ) throws -> GraphRelationshipEdit {
         guard
             let source = try GraphIdentityJournal.endpointMember(
@@ -145,7 +145,7 @@ enum GraphRelationshipJournal {
         else { throw StoreError.conflict }
         let id = LocalStore.newID()
         let relation = GraphOwnerRelationship(
-            id: id, revision: LocalStore.newID(), personID: person.id, companyID: company.id, start: start, end: nil)
+            id: id, revision: LocalStore.newID(), personID: person.id, companyID: company.id, start: start, end: end)
         try checkOverlap(db, relation)
         let set = try record(
             db, before: nil, after: State(relationship: relation, hidden: false),
@@ -153,9 +153,13 @@ enum GraphRelationshipJournal {
         try db.execute(
             sql: """
                 INSERT INTO edge(id,src_key,dst_key,type,layer,valid_from,valid_from_zone,valid_from_phrase,
-                    recorded_at,status,author,change_set_id,scope_key)
-                VALUES (?,?,?,'WORKS_AT','E',?,?,?,?,'accepted','owner',?,'owner')
-                """, arguments: [id, person.id, company.id, start.stamp, start.zone, start.phrase, stamp, set])
+                    valid_to,valid_to_zone,valid_to_phrase,recorded_at,status,author,change_set_id,scope_key)
+                VALUES (?,?,?,'WORKS_AT','E',?,?,?,?,?,?,?,?,'owner',?,'owner')
+                """,
+            arguments: [
+                id, person.id, company.id, start.stamp, start.zone, start.phrase, end?.stamp, end?.zone, end?.phrase,
+                stamp, end == nil ? "accepted" : "ended", set,
+            ])
         let member = LocalStore.newID()
         let lineage = LocalStore.newID()
         let evidence = LocalStore.newID()
@@ -226,6 +230,17 @@ enum GraphRelationshipJournal {
             if let upper = relation.end?.instant, upper <= lower { continue }
             throw StoreError.conflict
         }
+    }
+
+    /// Every workplace the owner stated for one person or company, past ones too.
+    static func relationships(_ db: Database, of key: String) throws -> [GraphOwnerRelationship] {
+        try String.fetchAll(
+            db,
+            sql: """
+                SELECT id FROM edge WHERE (src_key=?1 OR dst_key=?1) AND type='WORKS_AT' AND layer='E'
+                  AND expired_at IS NULL ORDER BY valid_from,id
+                """, arguments: [key]
+        ).compactMap { try current(db, id: $0) }
     }
 
     static func current(_ db: Database, id: String) throws -> GraphOwnerRelationship? {

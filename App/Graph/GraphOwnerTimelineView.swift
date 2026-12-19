@@ -14,6 +14,7 @@ struct GraphOwnerTimelineView: View {
     let open: (LibraryRoute) -> Void
 
     @Environment(\.graphPresentationAccess) private var access
+    @Environment(\.graphAdmission) private var admission
     @State private var timeline: GraphOwnerTimelineModel
     @State private var showingDates = false
     @State private var retry = 0
@@ -99,15 +100,20 @@ struct GraphOwnerTimelineView: View {
             } else if timeline.loading {
                 ProgressView("Loading relationships…")
             } else if timeline.rows.isEmpty, calendarSnapshot == nil {
-                Text("No matching relationships.")
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                Text(
+                    usesSharedDates || timeline.time != .during(nil)
+                        ? "No matching relationships."
+                        : "Nothing links here yet. Notes and finished meetings that use this name appear with their dates."
+                )
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize(horizontal: false, vertical: true)
             } else if timeline.hasMore {
                 Button("Load More") { timeline.loadMore() }
             }
         }
         .task(id: retry) { await timeline.observe(store) }
         .task(id: timeline.request) { [request = timeline.request] in
-            await timeline.load(request, from: store, identityID: identityID)
+            await timeline.load(request, from: store, identityID: identityID, admission: admission)
         }
         .onDisappear { timeline.suspend() }
     }
@@ -158,12 +164,13 @@ struct GraphRelationshipLabels {
         let date: String
         switch time {
         case .point(let point):
-            date = point.formatted(date: .abbreviated, time: .shortened)
+            date = Self.moment(point)
         case .interval(let start, let end):
-            let first = start.formatted(date: .abbreviated, time: .shortened)
+            let first = Self.moment(start)
             if let end {
-                let last = end.formatted(date: .abbreviated, time: .shortened)
-                date = String(localized: "\(first) to \(last)")
+                // A mention in a meeting lasts for its line: the minute it was said is enough.
+                let last = Self.moment(end)
+                date = first == last ? first : String(localized: "\(first) to \(last)")
             } else {
                 date = String(localized: "From \(first)")
             }
@@ -183,6 +190,12 @@ struct GraphRelationshipLabels {
         case .meeting: provenance = String(localized: "From a meeting")
         case .owner: provenance = String(localized: "Added in People")
         }
+    }
+
+    /// A day's start stands for the whole day: workplaces are entered as dates, and "12:00 AM" was never said.
+    private static func moment(_ date: Date) -> String {
+        let wholeDay = Calendar.current.startOfDay(for: date) == date
+        return date.formatted(date: .abbreviated, time: wholeDay ? .omitted : .shortened)
     }
 }
 
@@ -329,7 +342,9 @@ final class GraphOwnerTimelineModel {
         request += 1
     }
 
-    func load(_ requested: Int, from store: LocalStore, identityID: String) async {
+    func load(
+        _ requested: Int, from store: LocalStore, identityID: String, admission: GraphCanvasAdmission? = nil
+    ) async {
         guard observing, loading, requested == request else { return }
         let query = GraphNeighborQuery(
             nodeID: identityID, scope: readScope, time: time, includeMentions: true)
@@ -337,6 +352,7 @@ final class GraphOwnerTimelineModel {
         var restarts = 0
         while requested == request, !Task.isCancelled {
             do {
+                try await admission?.wait()
                 let page = try await store.graphTimeline(query, after: cursor)
                 guard requested == request, !Task.isCancelled else { return }
                 cursor = page.next

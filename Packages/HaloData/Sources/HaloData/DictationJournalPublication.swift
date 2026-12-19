@@ -147,6 +147,16 @@ extension LocalStore {
         try await finishRemainingPublications(ids: ids, recordingID: recordingID)
     }
 
+    /// Whether the dictation is still in the journal, so the library has no row for it yet.
+    func isJournaled(_ id: String) async throws -> Bool {
+        guard let journal = dictationJournalDatabase else { return false }
+        return try await journalExclusive("inventory") {
+            try await journal.read { db in
+                try String.fetchOne(db, sql: "SELECT id FROM dictation WHERE id = ?", arguments: [id])
+            } != nil
+        }
+    }
+
     private func publishDictationNow(
         id: String, journal: DictationJournalDatabase, original: String? = nil, includeStale: Bool = false
     ) async throws {

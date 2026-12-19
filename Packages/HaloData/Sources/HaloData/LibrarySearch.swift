@@ -124,12 +124,12 @@ enum LibrarySearch {
         let wherePart = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         let meetings = kind == .meeting
         let ranked = plan.match != nil && !meetings
-        var excerpt = ranked ? "snippet(\(fts), -1, char(57344), char(57345), '…', 12)" : "NULL"
+        var excerpt = ranked ? "snippet(\(fts), -1, char(57344), char(57345), '…', 40)" : "NULL"
         var excerptArguments: [(any DatabaseValueConvertible)?] = []
         if meetings, let match = plan.match, !match.contains("{title}") {
             // The first spoken match, as notes show their body's.
             excerpt = """
-                (SELECT snippet(transcript_fts, -1, char(57344), char(57345), '…', 12) FROM transcript_fts \
+                (SELECT snippet(transcript_fts, -1, char(57344), char(57345), '…', 40) FROM transcript_fts \
                 JOIN transcript_segment AS segment ON segment.rowid = transcript_fts.rowid \
                 WHERE transcript_fts MATCH ? AND segment.meeting_id = meeting.id AND \(shownSegment) \
                 ORDER BY segment.start_ms LIMIT 1)
@@ -350,7 +350,7 @@ enum LibrarySearch {
         // MATERIALIZED keeps bm25() and snippet() inside the full-text query: a flattened subquery cannot call them.
         let with = """
             WITH matched AS MATERIALIZED (SELECT rowid, bm25(ask_fts) AS score, \
-            snippet(ask_fts, -1, char(57344), char(57345), '…', 12) AS excerpt \
+            snippet(ask_fts, -1, char(57344), char(57345), '…', 40) AS excerpt \
             FROM ask_fts WHERE ask_fts MATCH ?)
             """
         let from = """

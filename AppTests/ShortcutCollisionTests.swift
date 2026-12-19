@@ -108,7 +108,8 @@ import Testing
         #expect(withoutNotes.contains(LibraryShortcuts.moveToTrash))
         #expect(fixture.contains(LibraryShortcuts.moveToTrash))
         // Command-digits follow the visible primary sections.
-        // withoutNotes is Home and Dictations. Shipping is Home, Calendar, Ask, Notes, Meetings, Dictations.
+        // withoutNotes is Home and Dictations. Shipping adds People, Graph and Inbox after Dictations, so digits 1 to
+        // 6 keep their sections.
         // The notes fixture has no Calendar: Home, Notes, Meetings, Dictations.
         #expect(Self.withoutNotes.section(forDigit: 2) == .dictations)
         #expect(withoutNotes.contains(LibraryShortcuts.section(digit: 2)))
@@ -116,6 +117,10 @@ import Testing
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 2) == .calendar)
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 4) == .notes)
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 6) == .dictations)
+        #expect(LibrarySectionRegistry.shipping.section(forDigit: 7) == .people)
+        #expect(LibrarySectionRegistry.shipping.section(forDigit: 8) == .graph)
+        #expect(LibrarySectionRegistry.shipping.section(forDigit: 9) == .inbox)
+        #expect(LibrarySectionRegistry.shipping.primaryShortcutDigit(for: .sources) == nil)
         #expect(LibraryFixtures.registry.section(forDigit: 2) == .notes)
         #expect(LibraryFixtures.registry.section(forDigit: 4) == .dictations)
         #expect(fixture.contains(LibraryShortcuts.section(digit: 4)))

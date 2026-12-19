@@ -222,7 +222,9 @@ import Testing
                     Issue.record(error)
                 }
             }
-            guard swept.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+            guard swept.wait(timeout: .now() + waitLimit(.seconds(15)) / .seconds(1)) == .success else {
+                throw StoreError.fileSystem
+            }
             #expect(attachmentFiles(fixture).contains(where: files.contains))
         }
         let sender = LocalStore(
@@ -272,7 +274,7 @@ import Testing
             defer { sent.withLock { $0 = true } }
             try await askChat(store, text: "send", drafts: [(draft, "sent.txt")])
         }
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(15))
         while !sent.withLock({ $0 }) {
             guard ContinuousClock.now < deadline else {
                 Issue.record("The send waited on the store's own writer lease")
@@ -286,6 +288,26 @@ import Testing
         #expect(!(await store.askDeleteCleanupPending))
         #expect(!FileManager.default.fileExists(atPath: orphan.path))
         #expect(try await store.blobData(hash: draft.hash) == Data("sent under the writer lease".utf8))
+        await store.close()
+    }
+
+    /// A child process that is starting holds a copy of every open descriptor until its exec. A lease that was only
+    /// closed stayed locked through that copy, and the next sweep was refused and left the files behind.
+    @Test func aDescriptorCopyDoesNotKeepTheAttachmentLease() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let copies = Mutex<[Int32]>([])
+        defer { copies.withLock { for fd in $0 { _ = close(fd) } } }
+        let store = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: true,
+            beforeAskAttachmentDirectorySync: { fd in copies.withLock { $0.append(dup(fd)) } })
+        try await store.open()
+        try await askChat(store, text: "send", drafts: [(askDraft("sent"), "sent.txt")])
+        #expect(copies.withLock { $0.count } == 2)
+        let orphan = try writeOrphan(in: fixture.root.appending(path: "Attachments"))
+        try await store.sweepAttachments()
+        #expect(!(await store.askDeleteCleanupPending))
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
         await store.close()
     }
 
@@ -307,7 +329,9 @@ import Testing
             try await peer.withDatabase { db in
                 _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ask_conversation")
                 ready.finish()
-                guard release.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+                guard release.wait(timeout: .now() + waitLimit(.seconds(15)) / .seconds(1)) == .success else {
+                    throw StoreError.fileSystem
+                }
             }
         }
         defer { release.signal() }

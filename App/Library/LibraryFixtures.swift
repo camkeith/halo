@@ -26,7 +26,8 @@
 
         /// What users get in this build: Home, Calendar, Meetings and Dictations (Ask needs a library, which fixtures
         /// have not).
-        static let shipping = LibraryOwnerViews.liveRegistry
+        static let shipping = LibrarySectionRegistry(
+            shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
 
         static let folders = [
             LibraryFolder(id: "folder-work", parentID: nil, name: "Work", noteCount: 4),
@@ -152,17 +153,31 @@
                 keys: MemoryKeyStore())
         }
 
-        @MainActor static func vaultSources(_ phase: VaultImportCoordinator.Phase) -> NSWindow {
-            let registry = LibrarySectionRegistry(shipped: shipping.shipped.union([.sources]))
-            var state = state(registry: registry, destination: .section(.sources))
+        /// `graphSources` adds the Calendar History and Contacts rows, as the app shows them.
+        @MainActor static func vaultSources(
+            _ phase: VaultImportCoordinator.Phase, graphSources: Bool = false
+        ) -> NSWindow {
+            var state = state(registry: shipping, destination: .section(.sources))
             state.ownedSections.insert(.sources)
-            let coordinator = VaultImportCoordinator.snapshot(phase, store: vaultStore())
-            return window(state) { ref in
+            let store = vaultStore()
+            let coordinator = VaultImportCoordinator.snapshot(phase, store: store)
+            var connected: VaultGraphSources?
+            if graphSources {
+                let sources = VaultGraphSources(
+                    store: store,
+                    calendar: CalendarService(store: CalendarStore(backend: CalendarFixtureBackend(events: []))),
+                    contacts: .init(access: { .full }, request: {}, enumerate: { _ in }), gate: NotesWorkGate(),
+                    verifyRecovery: { false }, civilCalendar: { LibraryFixtures.calendar },
+                    notifications: NotificationCenter())
+                sources.showSnapshot()
+                connected = sources
+            }
+            return window(state) { [connected] ref in
                 guard ref == .section(.sources) else { return nil }
                 return AnyView(
                     VaultSourcesView(
                         coordinator: coordinator, pick: {}, appleNotesHelp: {}, verifyRecovery: { false },
-                        forget: { _ in }))
+                        forget: { _ in }, graphSources: connected))
             }
         }
 
@@ -337,6 +352,35 @@
             return searchState(shipped(mode: .list), text: "the", range: nil, hits: hits, total: 1_204)
         }
 
+        /// Forty-word excerpts at the narrowest window: the match in the middle, as `snippet()` centers it, and in a
+        /// meeting's or note's second line.
+        @MainActor static var searchNarrow: NSWindow {
+            let words = """
+                Before we close the quarter I want the numbers in one place, so start with the renewals, then the two \
+                new accounts, then pricing for the larger teams, and finish with what Jon needs from finance before \
+                the board sees any of it on Thursday afternoon.
+                """
+            let hits: [(ItemKind, String)] = [(.note, "Quarter close"), (.dictation, preview(dictationSeeds[0]))]
+            let groups = hits.map { kind, title in
+                SearchGroupValue(
+                    kind: kind,
+                    hits: [
+                        SearchHitValue(
+                            id: "narrow", kind: kind, title: title, createdAt: dictationSeeds[0].at,
+                            excerpt: marked(words, "pricing"))
+                    ], total: 1)
+            }
+            var state = shipped(mode: .list)
+            state.lens.query = "pricing"
+            state.search = SearchResultsState(
+                query: "pricing", groups: groups, problems: [], section: state.section, registry: state.registry,
+                kinds: state.currentKinds, range: nil, calendar: calendar, now: now)
+            let window = window(state)
+            window.setContentSize(
+                NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
+            return window
+        }
+
         @MainActor private static func searchState(
             _ state: LibraryWindowState, text: String, range: DateInterval?, hits: [SearchHitValue], total: Int
         ) -> LibraryWindowState {
@@ -353,7 +397,7 @@
             return state
         }
 
-        /// What the store's `snippet()` returns: about 12 words around the first whole-word, case-insensitive
+        /// What the store's `snippet()` returns: about 40 words around the first whole-word, case-insensitive
         /// `word`, the match between the excerpt markers and an ellipsis where the text goes on.
         private static func marked(_ text: String, _ word: String) -> String {
             guard let found = wordRange(word, in: text) else { return text }
@@ -362,8 +406,8 @@
                 + String(Excerpt.matchEnd) + String(text[found.upperBound...])
             let words = marked.split(whereSeparator: \.isWhitespace)
             let hit = words.firstIndex { $0.contains(Excerpt.matchStart) } ?? 0
-            let start = max(0, min(hit - 4, words.count - 12))
-            let end = min(words.count, start + 12)
+            let start = max(0, min(hit - 20, words.count - 40))
+            let end = min(words.count, start + 40)
             return (start > 0 ? "…" : "") + words[start..<end].joined(separator: " ") + (end < words.count ? "…" : "")
         }
 

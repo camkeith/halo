@@ -17,7 +17,38 @@ public struct NoteRecord: Sendable, Equatable {
     public var createdAt: Date
 }
 
+/// What a link to a note needs, read together when it is inserted (add-small-requests D3).
+public struct NoteLinkTarget: Sendable, Equatable {
+    public var title: String
+    /// Whether the title leads back to this note. Another note can hold it in a library from before titles were unique.
+    public var holdsTitle: Bool
+    /// Third-party when the note was imported or its current version holds text from outside Halo.
+    public var label: TaintLabel
+}
+
 extension LocalStore {
+    /// Nil when the note is gone or in Trash.
+    public func noteLinkTarget(id: String) async throws -> NoteLinkTarget? {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT title, current_version_id FROM note WHERE id = ? AND trashed_at IS NULL",
+                        arguments: [id])
+                else { return nil }
+                let title: String? = row["title"]
+                let versionID: String? = row["current_version_id"]
+                let isImported =
+                    try Bool.fetchOne(
+                        db, sql: "SELECT EXISTS (SELECT 1 FROM source_item WHERE note_id = ?)", arguments: [id]) ?? true
+                let isOwn = try versionID.map { try TaintRuns.load(db, versionID: $0).isEmpty } ?? false
+                return NoteLinkTarget(
+                    title: title ?? "", holdsTitle: try NoteTitles.noteID(db, key: NoteTitles.key(title)) == id,
+                    label: isImported || !isOwn ? .thirdParty : .firstParty)
+            }
+        }
+    }
+
     /// The note, Trash included, or nil when it is gone.
     public func noteRecord(id: String) async throws -> NoteRecord? {
         try await exclusive {

@@ -7,6 +7,7 @@ import SwiftUI
 struct GraphContactNamesView: View {
     let store: LocalStore
     let access: VaultContactsReadAccess
+    let library: LibraryWindowModel
 
     @Environment(\.graphPresentationAccess) private var presentation
     @State private var names: [GraphContactCandidate] = []
@@ -15,6 +16,8 @@ struct GraphContactNamesView: View {
     @State private var loading = false
     @State private var failed = false
     @State private var request = 0
+    @State private var added: Set<Int> = []
+    @State private var adding = false
 
     var body: some View {
         Group {
@@ -25,8 +28,22 @@ struct GraphContactNamesView: View {
                         .haloTextStyle(HaloTokens.Typography.body)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(names, id: \.position) { candidate in
-                        Text(candidate.name)
-                            .haloTextStyle(HaloTokens.Typography.body)
+                        HStack {
+                            Text(candidate.name)
+                                .haloTextStyle(HaloTokens.Typography.body)
+                            Spacer()
+                            if added.contains(candidate.position) {
+                                Text("Added").foregroundStyle(HaloTokens.Color.ink2.color)
+                            } else {
+                                Button("Add Person") {
+                                    guard isCurrent, !adding else { return }
+                                    adding = true
+                                    Task { await add(candidate) }
+                                }
+                                .accessibilityLabel("Add \(candidate.name) to People")
+                                .disabled(adding)
+                            }
+                        }
                     }
                     if loading {
                         ProgressView("Loading contact names…")
@@ -49,6 +66,19 @@ struct GraphContactNamesView: View {
 
     private var isCurrent: Bool {
         presentation?.isCurrent != false && access.mayProceed()
+    }
+
+    /// The owner's own record from here on: Forget in Sources removes the imported names, not this person.
+    private func add(_ candidate: GraphContactCandidate) async {
+        defer { adding = false }
+        do {
+            let edit = try await store.createGraphIdentity(kind: .person, displayName: candidate.name, at: Date())
+            added.insert(candidate.position)
+            library.registerGraphIdentityUndo(changeSetID: edit.changeSetID, name: "Add Person")
+            library.readNames(24)
+        } catch {
+            library.host.postOutcome(.changeNotMade(LibraryWindowModel.refusal(error)))
+        }
     }
 
     private func readPage() async {
@@ -74,6 +104,7 @@ struct GraphContactNamesView: View {
             }
             if generation != active {
                 names = []
+                added = []
                 generation = active
             }
             let offset = names.last.map { $0.position + 1 } ?? 0

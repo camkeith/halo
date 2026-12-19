@@ -25,10 +25,13 @@ folder = pathlib.Path(sys.argv[2])
 expected = {"aboveGrant": "refused", "review": "review", "import": "completed notes=2",
             "protectedTop": "VaultPathError.protectedStorage", "protectedInside": "VaultPathError.protectedStorage"}
 expected.update({f"{kind}{run}": "ok" for kind in ("obsidian", "obsidianHistory", "everything") for run in (1, 2)})
+expected.update({name: "ok" for name in ("noteFile", "noteFileAgain", "noteFolder")})
 wrong = {key: answer.get(key) for key, value in expected.items() if answer.get(key) != value}
 notes = sorted(path.name for path in (folder / "Halo Notes").rglob("*.md"))
 if not {"One.md", "Two.md"} <= set(notes):
     wrong["Halo Notes"] = notes
+if not (folder / "Single.md").is_file() or len(list((folder / "Single").iterdir())) != 2:
+    wrong["Single"] = "not written"
 if not list((folder / "Halo Export").glob("*.jsonl")):
     wrong["Halo Export"] = "no JSONL"
 print(f"FAIL store-probe: {wrong}" if wrong else "ok store-probe")

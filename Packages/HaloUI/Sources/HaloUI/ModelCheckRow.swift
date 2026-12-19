@@ -43,7 +43,12 @@ private struct ModelCheckStyle: ToggleStyle {
                 HStack(alignment: .center, spacing: HaloTokens.Spacing.sm) {
                     Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
                         .font(.system(size: 16))
-                        .foregroundStyle(HaloTokens.Color.graphite.color)
+                        .symbolRenderingMode(.palette)
+                        // The check, then its box; an empty box has one layer.
+                        .foregroundStyle(
+                            (configuration.isOn ? HaloTokens.Color.onGraphite : HaloTokens.Color.graphite).color,
+                            HaloTokens.Color.graphite.color
+                        )
                         .accessibilityHidden(true)
                     configuration.label
                     Spacer(minLength: 0)

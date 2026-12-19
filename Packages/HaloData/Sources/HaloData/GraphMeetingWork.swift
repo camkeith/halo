@@ -5,6 +5,15 @@ public protocol GraphMeetingMentionIndexing: Sendable {
     /// Matches one original final block in nonoverlapping UTF-16 source order.
     func matches(in snapshot: GraphMeetingMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
         -> [GraphNoteMentionMatch]
+    /// Names this block's own words hold, known or not, for suggestions the owner reviews.
+    func detectedNames(in snapshot: GraphMeetingMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphDetectedName]
+}
+
+extension GraphMeetingMentionIndexing {
+    public func detectedNames(in snapshot: GraphMeetingMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphDetectedName]
+    { [] }
 }
 
 extension LocalStore {
@@ -12,23 +21,42 @@ extension LocalStore {
         indexer: any GraphMeetingMentionIndexing, mayProceed: @escaping @Sendable () -> Bool
     ) async throws -> RetrievalBackfillStep {
         do {
-            if try await seedGraphMeetingWork(mayProceed: mayProceed) { return .projected }
             let session = vaultExportSession
-            guard let work = try await read({ db in try GraphMeetingWork.next(db) }) else { return .idle }
+            var work = try await read { db in try GraphMeetingWork.next(db, waiting: true) }
+            if work == nil {
+                if try await seedGraphMeetingWork(mayProceed: mayProceed) { return .projected }
+                work = try await read { db in try GraphMeetingWork.next(db) }
+            }
+            guard let work else { return .idle }
             guard session == vaultExportSession else { return .stale }
-            let current = try await snapshotGraphMeetingMentions(
-                id: work.id, afterBlock: work.block, offset: work.offset, mayProceed: mayProceed)
+            let current = try await graphMeetingSnapshot(
+                id: work.id, afterBlock: work.block, offset: work.offset, includeTies: true, mayProceed: mayProceed)
             guard session == vaultExportSession else { return .stale }
+            let source = "meeting:\(work.id)"
             guard let snapshot = current else {
+                try await finishGraphNameScan(source: source, revision: work.revision, mayProceed: mayProceed)
                 try await finishGraphMeetingWork(work, session: session, next: nil, mayProceed: mayProceed)
                 return .projected
             }
             guard String(snapshot.revision) == work.revision else { return .stale }
-            let matches = try indexer.matches(in: snapshot, mayProceed: mayProceed)
-                .filter { snapshot.blockID != work.block || $0.range.lowerBound >= work.offset }
+            let matches = try await readingNames {
+                try indexer.matches(in: snapshot, mayProceed: mayProceed)
+                    .filter { snapshot.blockID != work.block || $0.range.lowerBound >= work.offset }
+            }
             let page = Array(matches.prefix(64))
             try await publishGraphMeetingMentions(snapshot, matches: page, mayProceed: mayProceed)
             let nextOffset = matches.count > page.count ? page.last?.range.upperBound ?? 0 : 0
+            if nextOffset == 0, try await needsGraphNameScan(source: source, revision: work.revision) {
+                let names = try await readingNames {
+                    GraphSuggestionJournal.group(
+                        try indexer.detectedNames(in: snapshot, mayProceed: mayProceed), in: snapshot.text)
+                }
+                try await publishGraphNames(
+                    names,
+                    in: .meeting(
+                        id: work.id, revision: snapshot.revision, block: snapshot.blockID, range: 0..<0),
+                    text: snapshot.text, mayProceed: mayProceed)
+            }
             try await finishGraphMeetingWork(
                 work, session: session, next: (snapshot.blockID, nextOffset), mayProceed: mayProceed)
             return .projected
@@ -102,13 +130,13 @@ private struct GraphMeetingWork: Sendable {
     let block: String
     let offset: Int
 
-    static func next(_ db: Database) throws -> GraphMeetingWork? {
+    static func next(_ db: Database, waiting: Bool = false) throws -> GraphMeetingWork? {
         try Row.fetchOne(
             db,
             sql: """
                 SELECT source_id,revision,generation,block_id,cursor
-                FROM graph_work WHERE kind='meeting' ORDER BY source_id LIMIT 1
-                """
+                FROM graph_work WHERE kind='meeting' AND priority>=? ORDER BY priority DESC,source_id LIMIT 1
+                """, arguments: [waiting ? 1 : 0]
         ).map {
             GraphMeetingWork(
                 id: $0["source_id"], revision: $0["revision"], generation: $0["generation"],

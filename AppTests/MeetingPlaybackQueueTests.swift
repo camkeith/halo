@@ -80,7 +80,7 @@ import Testing
     }
 
     private func wait(_ condition: () async -> Bool) async throws {
-        let until = ContinuousClock.now + .seconds(4)
+        let until = ContinuousClock.now + waitLimit(.seconds(4))
         while !(await condition()), ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(5)) }
         let satisfied = await condition()
         try #require(satisfied)

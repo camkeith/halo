@@ -71,6 +71,26 @@ import Testing
         #expect(offsets == [400, 48])
     }
 
+    /// A busy main thread lays out the table as late as it polls it, so the time it was busy is not patience spent.
+    /// Each read here comes 300 ms after the last, the page takes 40 reads and its rows 20 more.
+    @Test func pagingOutlastsABusyMainThread() async {
+        var time = ContinuousClock.now
+        var reads = 0
+        var offsets: [CGFloat] = []
+        await LibraryTimelineView.keepPagingAnchor(rowTop: 100) {
+            time
+        } measure: {
+            time += .milliseconds(300)
+            reads += 1
+            return reads < 40 ? nil : reads < 60 ? 500 : 548
+        } measured: {
+            reads >= 60
+        } scrollBy: {
+            offsets.append($0)
+        }
+        #expect(offsets == [400, 48])
+    }
+
     /// A page that reaches the table later than the patience (the canary's VM takes about 2 s) is still followed
     /// through both of its corrections.
     @Test func pagingWaitsForASlowPage() async {

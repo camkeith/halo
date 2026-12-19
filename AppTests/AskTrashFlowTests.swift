@@ -89,7 +89,7 @@ import Vision
         controller.show()
         let undo = try #require(controller.window.undoManager)
         try await runner.enqueue(chatID: id, versionID: first.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -254,7 +254,7 @@ import Vision
         let id = try await store.createConversation(id: thread.id, firstVersion: first, attachments: [], at: .now)
         try await runner.enqueue(
             chatID: id, versionID: first.id, model: .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192))
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -280,7 +280,7 @@ import Vision
             let chatRow = "Harbor question Chat " + retention
             let noteRow = "Orchard plan Note " + retention
             var text = ""
-            let deadline = ContinuousClock.now + timingBudget(.seconds(3))
+            let deadline = ContinuousClock.now + waitLimit(.seconds(3))
             // Both rows show the retention, and Vision sometimes drops a word: retry until every row reads (#221).
             repeat {
                 try await Task.sleep(for: .milliseconds(150))
@@ -424,7 +424,7 @@ import Vision
     }
 
     /// When the check after the purge fails with a note in Trash, the window still lets go of the erased chat: its
-    /// view closes and its toast retires, and the refusal is still reported (add-ask D58).
+    /// view closes and its toast retires, and the toast says the erasure is incomplete (add-ask D58, add-small-requests D7).
     @Test func emptyTrashForgetsErasedChatsWhenTheCheckAfterThePurgeFails() async throws {
         let support = FileManager.default.temporaryDirectory.appending(
             path: "halo-empty-trash-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -457,8 +457,91 @@ import Vision
         #expect(try await store.conversation(id: chatID) == nil)
         #expect(!library.state.path.contains(.item(.chat, chatID)))
         #expect(!notices.unread.contains(chatID))
-        #expect(outcomes.count == 1)
+        try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(outcomes == [.erasureIncomplete(.trash)])
         await store.close()
+    }
+
+    /// A refusal before anything was erased says so. One after that never does, because a purge cannot be undone.
+    @Test(arguments: [true, false])
+    func emptyTrashSaysWhetherAnythingWasErased(refusedAtFirst: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let noteID = try await store.insertNote(title: "Trashed note", body: "", createdAt: now)
+        try await store.trashNote(id: noteID, at: now)
+        _ = try await store.addWord(term: "Siobhan", at: now)
+        _ = try await store.deleteAllWords(at: now)
+        try await refuseDelete(store, from: refusedAtFirst ? "note" : "dictionary_entry")
+        let library = await model(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        library.host.postOutcome = { outcomes.append($0) }
+        try #require(library.state.trashRows.count == 2)
+
+        library.makeActions().emptyTrash()
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [refusedAtFirst ? .changeNotMade(.failed) : .erasureIncomplete(.trash)])
+        #expect(try await store.trashRows().count == (refusedAtFirst ? 2 : 1))
+        try await waitUntil { library.state.trashRows.count == (refusedAtFirst ? 2 : 1) }
+    }
+
+    @Test(arguments: [true, false])
+    func deleteNowSaysWhetherTheItemWasErased(refused: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let noteID = try await store.insertNote(title: "Trashed note", body: "", createdAt: now)
+        try await store.trashNote(id: noteID, at: now)
+        let library = await model(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        library.host.postOutcome = { outcomes.append($0) }
+        let row = try #require(library.state.trashRows.first)
+        library.state.selection = [row.id]
+        if refused { try await refuseDelete(store, from: "note") }
+        let peer = try await fixture.reopened()
+        // A read snapshot in another store keeps the WAL from being truncated after the purge commits.
+        try await withReadSnapshot(of: peer) {
+            library.makeActions().deleteNow(row.id)
+            try await waitUntil(seconds: 10) { !outcomes.isEmpty }
+        }
+        #expect(outcomes == [refused ? .changeNotMade(.failed) : .erasureIncomplete(.item)])
+        #expect(try await store.trashRows().isEmpty == !refused)
+        #expect(library.state.selection.isEmpty == !refused)
+        await peer.close()
+    }
+
+    @Test(arguments: [0, 1])
+    func deleteImmediatelySaysWhetherAnythingWasErased(refusedIndex: Int) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        var ids: [String] = []
+        for title in ["First", "Second"] {
+            ids.append(try await store.insertNote(title: title, body: "", createdAt: .now))
+        }
+        try await refuseDelete(store, from: "note", id: ids[refusedIndex])
+        let library = await model(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        library.host.postOutcome = { outcomes.append($0) }
+
+        library.makeActions().deleteImmediately(ids.map { LibraryWindowState.rowID(.note, $0) })
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [refusedIndex == 0 ? .changeNotMade(.failed) : .erasureIncomplete(.selection)])
+        #expect(try await store.libraryRows(.note).count == 2 - refusedIndex)
+    }
+
+    private func refuseDelete(_ store: LocalStore, from table: String, id: String? = nil) async throws {
+        let filter = id.map { "WHEN OLD.id = '\($0)'" } ?? ""
+        try await store.write { db in
+            try db.execute(
+                sql: """
+                    CREATE TRIGGER refuse_delete BEFORE DELETE ON \(table) \(filter) BEGIN
+                      SELECT RAISE(ABORT, 'refused');
+                    END
+                    """)
+        }
     }
 
     @Test func trashConfirmationKeepsAChatRestoredByAnotherStore() async throws {
@@ -537,7 +620,7 @@ import Vision
         library.askRunner = runner
         let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         try await runner.enqueue(chatID: id, versionID: first.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -603,7 +686,7 @@ import Vision
 
         let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         try await runner.enqueue(chatID: id, versionID: first.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -743,7 +826,7 @@ import Vision
         let version = try #require(original.selectedPath().first)
         let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         try await runner.enqueue(chatID: id, versionID: version.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -825,8 +908,10 @@ import Vision
         return library
     }
 
-    private func waitUntil(at location: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
+    private func waitUntil(
+        seconds: Double = 2, at location: SourceLocation = #_sourceLocation, _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(seconds))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(condition(), sourceLocation: location)
     }
@@ -839,7 +924,7 @@ import Vision
         {
             requestCount += 1
             onEvent(.init(requestID: request.id, sequence: 1, kind: .text("Original partial")))
-            try await Task.sleep(for: .seconds(10))
+            try await Task.sleep(for: waitLimit(.seconds(10)))
             throw LLMServiceError.cancelled
         }
 

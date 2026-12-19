@@ -58,7 +58,7 @@ import Testing
 
         /// Lets the off-main pop-up read answer.
         func settleRead() async throws {
-            try await waitUntil(timeout: timingBudget(.seconds(2))) { host.membraneCost.readInFlight == false }
+            try await waitUntil(timeout: waitLimit(.seconds(2))) { host.membraneCost.readInFlight == false }
             await NotchRig.turn()
         }
 

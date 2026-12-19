@@ -448,7 +448,7 @@ import Testing
 
     private func waitFor(_ message: Comment, _ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
+        let deadline = clock.now.advanced(by: waitLimit(.seconds(2)))
         while !condition() && clock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
