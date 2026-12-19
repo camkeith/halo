@@ -154,11 +154,16 @@ Setup recommends speech and cleanup. Choose an assistant model separately in **S
 |---|---|---|---|
 | 8 to under 16 GB | Parakeet Ultra (Core ML) | s1-mini | Qwen3.5-4B when enough memory is free |
 | 16 to under 24 GB | Parakeet Ultra | s1-mini | Qwen3.5-4B |
-| 24 to under 32 GB | Parakeet Ultra | s1-mini | Qwen3.5-9B |
-| 32 to under 48 GB | Parakeet Ultra | s1-mini | Qwen4-35B-A3B, 3-bit |
+| 24 to under 48 GB | Parakeet Ultra | s1-mini | Qwen3.5-9B |
 | 48 GB or more | Parakeet Ultra | s1-mini | Qwen4-35B-A3B, 4-bit |
 
-**32 GB and up.** Both tiers use Qwen4-35B-A3B. `A3B` means about 3 billion parameters are active per token. At 48 GB and up Halo uses the 4-bit MLX build: 31.3 GB on disk, of which 19.7 GB stays in memory and 11.5 GB are lookup tables that Halo reads from the file as it needs them. At 32 GB it uses a build with 3-bit experts: 28.8 GB on disk, 16.4 GB in memory, and 18.6 GB at its peak with a 40,000-token prompt. Qwen3.6-35B-A3B, the earlier 48 GB model, can still be installed and an installed copy keeps working. [How the models were chosen](research/16-model-selection.md#picks-of-2026-12-18) · [Model catalog](../App/Resources/ModelCatalog.json) · [Whole-stack budget](research/gap-whole-stack-budget-min-hardware.md)
+**Best for this Mac** in Settings also counts the speed of your chip, because an answer should take about 6 seconds. Halo has figures for M1 to M5 and the M4 Max, and counts every other Pro, Max or Ultra chip as the base chip of its family. On M1 to M4 it names Qwen3.5-4B at every memory size, and on M5 below 48 GB. Once a model is installed, its measured speed on your Mac counts instead.
+
+**48 GB and up.** Halo recommends the 4-bit MLX build of Qwen4-35B-A3B. `A3B` means about 3 billion parameters are active per token. It is 31.3 GB on disk, of which 19.7 GB stays in memory and 11.5 GB are lookup tables that Halo reads from the file as it needs them.
+
+**32 GB, by choice.** You can install a build of Qwen4-35B-A3B with 3-bit experts yourself: 28.8 GB on disk and 16.4 GB in memory. It needs about 19.2 GB of free memory to load. Halo does not recommend it, because it has not been run on a 32 GB Mac yet.
+
+Qwen3.6-35B-A3B, the earlier 48 GB model, can still be installed and an installed copy keeps working. [How the models were chosen](research/16-model-selection.md#picks-of-2026-12-18) · [Model catalog](../App/Resources/ModelCatalog.json) · [Whole-stack budget](research/gap-whole-stack-budget-min-hardware.md)
 
 Models download when you choose them. About lists each model's license and attribution, including "S1-mini by Superwhisper" (Apache-2.0 with its naming term).
 

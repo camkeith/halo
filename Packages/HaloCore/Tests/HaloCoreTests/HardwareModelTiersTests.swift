@@ -52,9 +52,9 @@ import Testing
         #expect(twentyFour.modelID(for: .notes) == HardwareModelTiers.qwen9B)
 
         let thirtyTwo = HardwareModelTiers.recommend(memoryBytes: 32 * gibibyte)
-        #expect(thirtyTwo.assistantModelID == HardwareModelTiers.qwen4Compact)
-        #expect(thirtyTwo.assistantName == "Qwen4-35B-A3B")
-        #expect(thirtyTwo.modelID(for: .agent) == HardwareModelTiers.qwen4Compact)
+        #expect(thirtyTwo.assistantModelID == HardwareModelTiers.qwen9B)
+        #expect(thirtyTwo.assistantName == "Qwen3.5-9B")
+        #expect(thirtyTwo.modelID(for: .agent) == HardwareModelTiers.qwen9B)
 
         let fortyEight = HardwareModelTiers.recommend(memoryBytes: 48 * gibibyte)
         #expect(fortyEight.assistantModelID == HardwareModelTiers.qwen4)

@@ -8,12 +8,16 @@ Scores, gate results, measurements and rejected models are in [report 16](../../
 
 ### D1. Picks by tier
 
-8 and 16 GB keep Qwen3.5-4B, 24 GB keeps Qwen3.5-9B, 32 GB moves to the 3-bit DWQ build of Qwen4-35B-A3B, and 48 GB and up moves to the 4-bit build.
+8 and 16 GB keep Qwen3.5-4B, 24 and 32 GB keep Qwen3.5-9B, and 48 GB and up moves to the 4-bit build of Qwen4-35B-A3B.
+
+- 32 GB first moved to the 3-bit DWQ build. That was taken back on 2026-12-19: the build needs 19.2 GB of free memory to load (the 9B needs 7.9 GB), and nobody has run it on a 32 GB Mac. A run there can change the pick.
+- On a 32 GB Mac the 3-bit build stays a choice by hand: it is in See All with its Download button, and it counts in "more fit this Mac". No 35B build is named there as Best or as an alternative. Without this rule the ranking listed the 3-bit build as an alternative at 32 GB, and named the 4-bit build as Best for a 36 GB Mac with the speed of a base M5, where it fits the budget.
+- The two Qwen4 builds are shown as "Qwen4-35B-A3B (3-bit)" and "Qwen4-35B-A3B (4-bit)". Ids and repositories are unchanged.
 
 - Both Qwen4 builds keep their 11.5 GB of lookup tables in the file (upgrade-llm-engine D3). At 40,000 tokens the 3-bit build peaked at 18.56 GB against a 32 GB Mac's budget of 20.76 GB. The 4-bit build peaked at 21.83 GB, so it needs 48 GB.
 - "No worse on the Ask and Notes sets" is read over both sets together. Qwen4 4-bit has 41 of 42 in every run; Qwen3.6 has 40 or 41, and 35 once. On Ask alone Qwen4 is one task worse (29 against 30, C07, every run). A strict reading per set would keep Qwen3.6 on 48 GB.
 - The 3-bit build would also qualify on 48 GB, with the same totals and 3.3 GB less memory. The 4-bit build was preferred for its publisher and its older commit.
-- The ranking is unchanged. On base M1 to M4 chips it names Qwen3.5-4B as Best, because no larger model meets the 6 s target there.
+- Elsewhere the ranking is unchanged. On base M1 to M4 chips it names Qwen3.5-4B as Best, because no larger model meets the 6 s target there.
 
 ### D2. Table rows are read before the GPU step
 
@@ -44,7 +48,10 @@ Quick checks are kept per engine, so the update makes every installed model due 
 
 - The model a question waits for is checked first, then Ask's chosen model, then the main model, then the others.
 - Ask waits for the chosen model's check. It does not answer with another model that was checked sooner.
-- A check that a question waits for also runs in Low Power Mode and on a hot Mac. After an error that is not the model's fault, such as too little free memory, it is tried again after 30 s.
+- A check that a question waits for also runs in Low Power Mode and on a hot Mac.
+- With no model loaded, a check waits 15 s for memory and then ends with `notEnoughMemory`. The question ends with Ask's usual sentence instead of waiting without end, after at most two such waits (another model's check, then its own). The other models get their checks in the same pass, so the owner can choose one.
+- Too little memory is never a failed check. The refused check runs again by itself after a full 30 s pause, as often as needed, so a summary that waits for it is written once there is memory. Other errors still hold until the next question or launch.
+- Not changed: while another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and a question for the unchecked model waits as long.
 
 Nothing is deleted and nothing is selected for the owner. Qwen4 becomes the main model only through Use as Main Model.
 
@@ -53,7 +60,7 @@ Nothing is deleted and nothing is selected for the owner. Qwen4 becomes the main
 - **New publisher and a young pin.** `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq` comes from an individual account, and its commit is from 2026-12-13. It is 7 days old on 2026-12-20; do not release before then. Its tokenizer and chat template match mlx-community's build, and every file is pinned by SHA-256.
 - **Small gate.** 42 checks cannot separate models that differ by one or two.
 - **Scores are for full precision.** Artificial Analysis did not test either quantized build.
-- **One Mac.** Everything was measured on a busy M4 Max. The 32 GB pick has not run on a 32 GB Mac, nor beside the dictation models there.
+- **One Mac.** Everything was measured on a busy M4 Max. No 35B build has run on a 32 GB Mac, nor beside the dictation models there.
 - **Memory pressure.** macOS may drop the table pages, and decode then waits for the disk.
 - **A slow first request.** One request right after a load, while the Mac was swapping, had a 2.9 s step with the 3-bit build, and one had a 3.3 s step with the 4-bit build. The cause is unknown.
 - **Larger downloads.** 28.8 and 31.3 GB, against 6.0 and 20.4 GB.

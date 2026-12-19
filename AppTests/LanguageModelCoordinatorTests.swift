@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import HaloCore
 import HaloModels
+import HaloPlatform
 import HaloUI
 import Observation
 import Synchronization
@@ -25,7 +26,11 @@ private final class FakeLanguageModelService: LanguageModelService {
         var live = false
         var quickCheck = QuickCheckResult(passed: true, stages: ["B": 1, "B0": 1, "C": 1])
         var outcome: SwitchOutcome = .selected
+        /// Models whose quick check finds too little memory.
+        var tooLarge: Set<String> = []
     }
+
+    static let refusal = LLMServiceError.notEnoughMemory(neededBytes: 22_000_000_000, freeBytes: 9_000_000_000)
 
     let state = Mutex(State())
 
@@ -51,6 +56,7 @@ private final class FakeLanguageModelService: LanguageModelService {
 
     func quickCheck(_ spec: ModelSpec) async throws -> QuickCheckResult {
         record(.quickCheck(spec.id))
+        if state.withLock({ $0.tooLarge.contains(spec.id) }) { throw Self.refusal }
         return state.withLock { $0.quickCheck }
     }
 
@@ -457,7 +463,11 @@ private final class FakeLanguageModelService: LanguageModelService {
         facts.memoryBytes = 48 * HardwareModelTiers.gibibyte
         facts.budgetBytes = coordinator.budgetBytes
         facts.catalog = catalog
-        facts.pick = coordinator.pick
+        // `coordinator.pick` counts with the chip of the Mac that runs the test, and a slow one gets a smaller model.
+        facts.pick = CatalogRanking.mainModel(
+            catalog: catalog, memoryBytes: 48 * HardwareModelTiers.gibibyte, budgetBytes: coordinator.budgetBytes,
+            chip: LanguageModelCoordinator.chipProfile("Apple M4 Max"), quickChecks: coordinator.quickChecks,
+            speeds: coordinator.speeds)
         facts.tierDefaultID = coordinator.tierDefaultID
         let state = LanguageModelsViewState.make(facts.input)
         let current = try #require(state.rows.first { $0.id == Self.model36 })
@@ -481,6 +491,70 @@ private final class FakeLanguageModelService: LanguageModelService {
         await settle()
         // Only the check the question needs; the others still wait for power.
         #expect(service.connectingCalls == [.quickCheck(Self.model36)])
+    }
+
+    /// After an engine update the chosen model needs a check that this Mac has no memory for: the question hears it,
+    /// the other models get their checks, the choice stays, and the check runs again by itself, never in a loop.
+    @Test func aCheckWithoutMemoryEndsTheQuestionAndRunsAgainByItself() async throws {
+        try settingsOfTheEarlierEngine()
+        service.state.withLock { $0.tooLarge = [Self.model36] }
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        let wait = try #require(coordinator.askModel()?.waitUntilReady)
+        await #expect(throws: FakeLanguageModelService.refusal) { _ = try await wait() }
+        let first: [ServiceCall] = [
+            .quickCheck(Self.model36), .quickCheck(Self.model4B), .speedCheck(Self.model4B), .quickCheck(Self.model9B),
+            .speedCheck(Self.model9B),
+        ]
+        #expect(await eventually { coordinator.runningCheck == nil && service.calls.count >= first.count })
+        #expect(service.calls == first)
+        #expect(Set(coordinator.qualifiedAskModels.map(\.id)) == [Self.model4B, Self.model9B])
+        // Another model being ready changes nothing the owner chose.
+        #expect(coordinator.mainModelID == Self.model36 && coordinator.askModel()?.id == Self.model36)
+        #expect(defaults.string(forKey: LanguageModelCoordinator.mainModelKey) == Self.model36)
+
+        for attempt in 1...2 {
+            #expect(await eventually { clock.sleepers == 1 })
+            clock.advance(by: LanguageModelCoordinator.conditionRetry - .seconds(1))
+            // Download progress and other readiness changes do not ask sooner.
+            installs.readiness[ModelRegistry.qwen4_35BA3B.id] = .queued(position: 1)
+            await settle()
+            installs.readiness[ModelRegistry.qwen4_35BA3B.id] = .missing
+            await settle()
+            #expect(service.calls.count == first.count + attempt - 1)
+            if attempt == 2 { service.state.withLock { $0.tooLarge = [] } }
+            clock.advance(by: .seconds(1))
+            #expect(await eventually { service.calls.count >= first.count + attempt })
+            #expect(service.calls[first.count + attempt - 1] == .quickCheck(Self.model36))
+        }
+        #expect(await eventually { coordinator.quickChecks[Self.model36]?.passed == true })
+        #expect(coordinator.askModel()?.waitUntilReady == nil)
+    }
+
+    /// A question that gave up for lack of memory must not leave the summary without its check until the next launch.
+    @Test func aSummaryIsWrittenOnceTheRefusedCheckFindsMemory() async throws {
+        installs.install(Self.model36)
+        service.state.withLock { $0.tooLarge = [Self.model36] }
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        coordinator.start()
+        let temporary = try await TemporaryStore()
+        let writer = FakeSummaryService([.reply(MeetingSummarizerTests.reply)])
+        let summarizer = MeetingSummarizer(
+            .init(
+                store: temporary.store, service: writer, model: { coordinator.summaryModel }, isRecording: { false },
+                settings: MeetingSettings(defaults: defaults)))
+        let id = try await temporary.store.finishedMeeting(at: Date(), turns: MeetingSummarizerTests.turns)
+        await summarizer.transcriptWritten(id)
+        let wait = try #require(coordinator.askModel()?.waitUntilReady)
+        await #expect(throws: FakeLanguageModelService.refusal) { _ = try await wait() }
+        #expect(await eventually { summarizer.activities[id] == .waitingForModel })
+        #expect(writer.requests.isEmpty)
+
+        service.state.withLock { $0.tooLarge = [] }
+        #expect(await eventually { clock.sleepers == 1 && coordinator.runningCheck == nil })
+        clock.advance(by: LanguageModelCoordinator.conditionRetry)
+        #expect(await eventually { coordinator.summaryModel == .ready(ModelRegistry.qwen36_35BA3B) })
+        await summarizer.settle()
+        #expect(try await temporary.store.meetingSummary(meetingID: id) != nil)
     }
 
     @Test func theBudgetNeverAsksTheService() {

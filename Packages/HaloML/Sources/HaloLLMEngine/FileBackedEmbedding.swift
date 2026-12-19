@@ -42,6 +42,15 @@ enum LookupTable {
             return tables.reduce(total) { $0 + $1.byteCount }
         }
     }
+
+    /// Whether a build with lookup tables has nothing but its text model in its files.
+    static func isTextOnly(spec: ModelSpec, directory: URL) -> Bool {
+        !spec.files.contains { file in
+            guard file.path.hasSuffix(".safetensors") else { return false }
+            let header = try? SafetensorsHeader.read(directory.appending(path: file.path), label: file.path)
+            return header?.tensors.keys.contains { $0.contains("vision_tower") } ?? false
+        }
+    }
 }
 
 /// One tensor of a weight file, mapped instead of read. MLX sees bytes, because a safetensors offset need not be a

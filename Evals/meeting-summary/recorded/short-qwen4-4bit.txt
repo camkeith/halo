@@ -1,0 +1,13 @@
+{"kind":"overview","text":"The sign-up page went live on Saturday with 412 sign-ups by Monday night. Pricing is settled at one plan, twelve dollars a month. The launch date remains the twelfth of January.","refs":[4,9,36]}
+{"kind":"decision","text":"Go with one plan at twelve dollars a month instead of two plans.","refs":[9,10]}
+{"kind":"decision","text":"No video for launch day; screenshots say the same thing.","refs":[16,17]}
+{"kind":"decision","text":"Leave the help page link where it is for now and revisit after the launch.","refs":[26,27]}
+{"kind":"decision","text":"The four-second first search on an old laptop stays as is for the launch and will be looked at in February.","refs":[31,32]}
+{"kind":"action","text":"Update the pricing page to match the one-plan, twelve-dollar pricing","owner":"Me","due":"by Friday","refs":[11]}
+{"kind":"action","text":"Fix the second paragraph of the press note to remove the reference to two plans and send the new draft","owner":null,"due":"tomorrow morning","refs":[13,14]}
+{"kind":"action","text":"Ask the hosting company whether they can handle a spike on launch day","owner":null,"due":null,"refs":[18]}
+{"kind":"topic","heading":"Sign-up page","text":"The form on phones was cutting off the last field; a fix was shipped yesterday afternoon and has been clean since. Three people wrote in about it and all were already answered."}
+{"kind":"topic","heading":"Pricing","text":"Seven out of nine interviewees could not say what the bigger plan was for, which led to choosing a single plan."}
+{"kind":"topic","heading":"Support inbox","text":"Messages dropped from thirty-one on Monday to nine yesterday. About half ask whether old notes come across when switching, and a help page already exists but sits at the very bottom of the sign-up page under the footer."}
+{"kind":"topic","heading":"Performance on old laptop","text":"The app opened in under two seconds with ten thousand notes. The first search took about four seconds before the index was warm, but this only happens once after import."}
+{"kind":"topic","heading":"Interviews","text":"All nine interviews are done. Recordings and notes were placed in the shared folder last Thursday."}

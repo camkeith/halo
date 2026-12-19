@@ -175,6 +175,10 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     @ObservationIgnored private var queuedSwitchTask: Task<Void, Never>?
     /// Checks that ended with an error other than a dropped connection; not retried in this run.
     @ObservationIgnored private var erroredChecks: Set<String> = []
+    /// Checks that found too little memory; the others go first, and these run again after `conditionRetry`.
+    @ObservationIgnored private var memoryRefusedChecks: Set<String> = []
+    /// Why the check that a question waits for could not run, by model id, until the next question waits.
+    private var awaitedErrors: [ModelSpec.ID: LLMServiceError] = [:]
     /// Questions waiting for a model's quick check, by model id.
     @ObservationIgnored private var askWaits: [ModelSpec.ID: Int] = [:]
 
@@ -370,10 +374,15 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     private func waitForAskModel(_ id: ModelSpec.ID) async throws -> Bool {
         askWaits[id, default: 0] += 1
         defer { askWaits[id, default: 1] -= 1 }
-        if let spec = specs.first(where: { $0.id == id }) { erroredChecks.remove("quick|\(Self.checkKey(spec))") }
+        if let spec = specs.first(where: { $0.id == id }) {
+            erroredChecks.remove("quick|\(Self.checkKey(spec))")
+            memoryRefusedChecks.remove("quick|\(Self.checkKey(spec))")
+        }
+        awaitedErrors[id] = nil
         runDueChecks()
-        for await readiness in Observations({ self.askReadiness(id) }) {
+        for await (readiness, error) in Observations({ (self.askReadiness(id), self.awaitedErrors[id]) }) {
             try Task.checkCancellation()
+            if let error { throw error }
             switch readiness {
             case .pending: continue
             case .ready: return true
@@ -553,14 +562,18 @@ private nonisolated final class PressureSource: @unchecked Sendable {
             guard case .ready = installs.readiness[spec.id] else { continue }
             let key = Self.checkKey(spec)
             guard let result = quickCheckRecords[key] else {
-                if erroredChecks.contains("quick|\(key)") { continue }
+                if isSkipped("quick|\(key)") { continue }
                 return (spec, .quick(spec.id))
             }
-            if result.passed, speeds[spec.id] == nil, !erroredChecks.contains("speed|\(key)") {
+            if result.passed, speeds[spec.id] == nil, !isSkipped("speed|\(key)") {
                 return (spec, .speed(spec.id))
             }
         }
         return nil
+    }
+
+    private func isSkipped(_ check: String) -> Bool {
+        erroredChecks.contains(check) || memoryRefusedChecks.contains(check)
     }
 
     private func isAwaited(_ id: ModelSpec.ID) -> Bool { askWaits[id, default: 0] > 0 }
@@ -604,13 +617,20 @@ private nonisolated final class PressureSource: @unchecked Sendable {
                 retryLater()
                 return
             } catch {
-                if isAwaited(spec.id) {
-                    // For example not enough memory right now: the question still waits, so look again later.
-                    retryLater()
-                    return
-                }
                 let kind = if case .quick = check { "quick" } else { "speed" }
-                erroredChecks.insert("\(kind)|\(Self.checkKey(spec))")
+                let key = "\(kind)|\(Self.checkKey(spec))"
+                // The question ends with the reason instead of waiting on.
+                if isAwaited(spec.id) { awaitedErrors[spec.id] = error as? LLMServiceError ?? .cancelled }
+                if case LLMServiceError.notEnoughMemory = error {
+                    // Not the model's fault: the other models get their checks, and this one runs again by itself
+                    // after a full pause, so a summary that waits for it is written once there is memory.
+                    memoryRefusedChecks.insert(key)
+                    retryTask?.cancel()
+                    retryTask = nil
+                    retryLater()
+                } else {
+                    erroredChecks.insert(key)
+                }
                 HaloLog.llm.notice("llm check failed model=\(spec.id, privacy: .public) kind=\(kind, privacy: .public)")
             }
             if Task.isCancelled { return }
@@ -625,6 +645,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
             try? await sleep(Self.conditionRetry)
             guard let self, !Task.isCancelled else { return }
             retryTask = nil
+            memoryRefusedChecks = []
             runDueChecks()
         }
     }

@@ -425,6 +425,78 @@ import Testing
         #expect(await plain.prompts.count == 1)
     }
 
+    /// A model may leave out the line numbers, and without them nothing shows that a line is true. Then it is asked once
+    /// for the numbers, and only the numbers are taken from its answer.
+    @Test func aReplyWithoutLineNumbersIsAskedForThem() async throws {
+        let turns = long(20)
+        func topic(_ station: Int, refs: String = "", text: String = "Crates to station") -> String {
+            #"{"kind":"topic","heading":"Crates","text":"\#(text) \#(station)"\#(refs)}"#
+        }
+        func write(_ texts: [String]) async throws -> (
+            lines: [MeetingSummaryLineDraft], dropped: Int, prompts: [String]
+        ) {
+            let replies = Replies(texts)
+            let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+                .write(source(turns), template: .general)
+            return (output.lines, output.droppedLines, await replies.prompts)
+        }
+        let whole = #"{"kind":"overview","text":"Shipping crates to harbor station","refs":[1]}"#
+        let first = [whole, topic(7), topic(9, refs: #","refs":[]"#), topic(11, refs: #","refs":[99]"#)]
+            .joined(separator: "\n")
+
+        let asked = try await write([
+            first, [7, 9, 11].map { topic($0, refs: #","refs":[\#($0 + 1)]"#) }.joined(separator: "\n"),
+        ])
+        #expect(asked.lines.map(\.segmentIDs) == [["s1"], ["s8"], ["s10"], ["s12"]] && asked.dropped == 0)
+        #expect(asked.prompts.count == 2)
+        // Only the lines without numbers go back, as they were written.
+        #expect(
+            asked.prompts.last
+                == MeetingSummaryPrompt.refsOnly + "\n"
+                + first.split(separator: "\n").dropFirst().joined(separator: "\n"))
+
+        // Other words, another kind, a line it never wrote, numbers of no line and still no numbers: all dropped.
+        let poor = try await write([
+            first,
+            [
+                topic(7, refs: #","refs":[8]"#, text: "Every crate to station"),
+                #"{"kind":"overview","text":"Crates to station 7","refs":[8]}"#,
+                topic(13, refs: #","refs":[14]"#), topic(9, refs: #","refs":[0,21]"#), topic(11),
+            ].joined(separator: "\n"),
+        ])
+        #expect(poor.lines.map(\.kind) == [.overview] && poor.dropped == 3)
+        // It is not asked a second time, and no answer leaves the summary as it was.
+        #expect(poor.prompts.count == 2)
+        #expect(try await write([first, "Sorry."]).lines == poor.lines)
+
+        let full = try await write([whole + "\n" + topic(7, refs: #","refs":[8,99]"#)])
+        #expect(full.lines.count == 2 && full.prompts.count == 1)
+    }
+
+    /// Asked for the tasks and for the numbers: one request each. An English task without a number stays out of the
+    /// second, because the checks find its lines themselves.
+    @Test func theNumbersAreAskedForAfterTheTasks() async throws {
+        let turns = long(20)
+        let hidden = #"{"kind":"topic","heading":"Crates","text":"Crates to station 7 will be sent"}"#
+        let task = #"{"kind":"action","text":"\#(turns[7].text)"}"#
+        let replies = Replies([hidden, task + "\n" + hidden, ""])
+        _ = try? await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+            .write(source(turns), template: .general)
+        #expect(
+            await Array(replies.prompts.dropFirst())
+                == [MeetingSummaryPrompt.tasksOnly, MeetingSummaryPrompt.refsOnly + "\n" + hidden])
+    }
+
+    /// A part that was too long is read again in halves. That is its second request already, so no third kind follows.
+    @Test func halvesAreNotAskedForLineNumbers() async throws {
+        let turns = long(20)
+        let topic = #"{"kind":"topic","heading":"Crates","text":"Crates to station 7"}"#
+        let replies = Replies(["not json", topic, topic])
+        _ = try? await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+            .write(source(turns), template: .general)
+        #expect(await replies.prompts.count == 3)
+    }
+
     @Test func aLongTranscriptIsReadInPartsThatCoverEveryLine() async throws {
         let turns = long(700)
         let parts = MeetingSummaryWriter.parts(turns)
