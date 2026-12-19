@@ -534,6 +534,31 @@ import Testing
         #expect(new.passages.contains { $0.text.contains("Paint the fence.") })
     }
 
+    /// Reading every date has neither words nor a first day, and still reads the owner's messages in other chats.
+    @Test(arguments: ["What's new?", "what did I say except yesterday"])
+    func aQuestionThatReadsEveryDateReadsOtherChats(question: String) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let scope = AskScope(shipped: [.dictations, .chats])
+        var ids: [String: String] = [:]
+        for (text, day) in [("Older chat words.", 3), ("Trashed chat words.", 16), ("Current chat words.", 18)] {
+            let sentAt = try at(12, day)
+            let chat = AskThread.start(text: text, lookIn: scope, at: sentAt)
+            let version = try #require(chat.selectedPath().first)
+            try await fixture.store.createConversation(
+                id: chat.id, firstVersion: version, attachments: [], at: sentAt)
+            ids[text] = chat.id
+        }
+        try await fixture.store.trashConversation(id: try #require(ids["Trashed chat words."]), at: try at(12, 17))
+        try await fixture.store.insertDictation(
+            rawText: "Rain.", cleanedText: nil, bundleID: nil, createdAt: try at(12, 17))
+        let current = try #require(ids["Current chat words."])
+        let result = try await AskRetriever(store: fixture.store).retrieve(
+            question, scope: scope, excluding: current, now: try at(12, 18), calendar: calendar)
+        #expect(Set(result.passages.map(\.text)) == ["Older chat words.", "Rain."])
+        #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil))
+    }
+
     /// Something always lies a little near in meaning. It must not pass for the answer when another day has it, and it
     /// may be the answer, so the model gets both.
     @Test func aWeakMatchInsideTheDatesDoesNotHideTheAnswer() async throws {
