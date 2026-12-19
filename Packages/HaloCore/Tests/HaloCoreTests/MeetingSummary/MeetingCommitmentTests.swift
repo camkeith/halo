@@ -1,0 +1,458 @@
+import Foundation
+import Testing
+
+@testable import HaloCore
+
+/// Who does what, and which lines may not stay: the tables and both transcripts of the independent review, and more
+/// ways to say the same. The second request answers as each test tells it to.
+@Suite struct MeetingCommitmentTests {
+    private typealias Talk = [(MeetingTrack, String)]
+
+    private struct Review: Sendable {
+        var ok: Bool
+        static let approves = Review(ok: true)
+        static let rejects = Review(ok: false)
+    }
+
+    private actor Seen {
+        var reviews: [String] = []
+        func add(_ text: String) { reviews.append(text) }
+    }
+
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .gmt
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+    /// A Wednesday.
+    private var start: Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 10)) ?? .distantPast
+    }
+
+    private func write(
+        _ talk: Talk, _ reply: String, _ review: Review = .approves, others: String? = nil, language: String = "en",
+        seen: Seen = Seen()
+    ) async throws -> [MeetingSummaryLineDraft] {
+        // Enough words for a summary, and nothing anybody could agree to.
+        let filler: Talk = Array(repeating: (.others, "The weather was lovely over the long weekend"), count: 6)
+        let turns = (talk + filler).enumerated().map {
+            MeetingSummaryTurn(
+                id: "s\($0 + 1)", track: $1.0, startMs: $0 * 5_000, endMs: $0 * 5_000 + 4_000, text: $1.1)
+        }
+        do {
+            return try await MeetingSummaryWriter { messages, _ in
+                var text = reply
+                if messages.first?.content == MeetingSummaryPrompt.reviewSystem {
+                    await seen.add(messages.last?.content ?? "")
+                    text = (1...40).map { "{\"note\":\($0),\"ok\":\(review.ok)}" }.joined(separator: "\n")
+                }
+                return LLMResult(text: text, finish: .stop, stats: LLMStats(modelID: "m"))
+            }.write(
+                .init(
+                    turns: turns, title: nil, othersName: others, startedAt: start, language: language,
+                    calendar: calendar), template: .general
+            ).lines
+        } catch MeetingSummaryFailure.nothingSupported { return [] }
+    }
+
+    private func action(_ text: String, owner: String? = nil, due: String? = nil, _ refs: [Int] = [1]) -> String {
+        func quoted(_ text: String?) -> String { text.map { "\"\($0)\"" } ?? "null" }
+        return """
+            {"kind":"action","text":"\(text)","owner":\(quoted(owner)),"due":\(quoted(due)),"refs":\(refs)}
+            """
+    }
+
+    private func line(_ kind: String, _ text: String, _ refs: [Int] = [1]) -> String {
+        let heading = kind == "topic" ? "\"heading\":\"Plan\"," : ""
+        return "{\"kind\":\"\(kind)\",\(heading)\"text\":\"\(text)\",\"refs\":\(refs)}"
+    }
+
+    // MARK: Tasks that must go
+
+    private static let gone: [(talk: Talk, task: String, owner: String?)] = [
+        // Asked in reverse.
+        ([(.others, "Please hold off on sending the budget to finance.")], "Send the budget to finance", nil),
+        ([(.others, "Can you stop emailing the customer list?")], "Email the customer list", nil),
+        ([(.others, "Could you cancel the venue booking?")], "Book the venue", nil),
+        ([(.me, "I will not send the draft to legal.")], "Send the draft to legal", "Me"),
+        ([(.others, "Please don't share the numbers with Acme yet.")], "Share the numbers with Acme", nil),
+        ([(.me, "I'll skip the retro and the survey.")], "Run the retro and the survey", "Me"),
+        // Refused.
+        (
+            [
+                (.others, "Could you send the signed contract by Friday?"),
+                (.me, "No, sorry, I think that belongs with legal."),
+            ], "Send the signed contract", "Me"
+        ),
+        (
+            [(.others, "Could you present the roadmap?"), (.me, "I can't, I'm away that day.")], "Present the roadmap",
+            "Me"
+        ),
+        (
+            [(.others, "Can you stop the reminders then?"), (.me, "Already off since lunch.")], "Stop the reminders",
+            "Me"
+        ),
+        ([(.others, "Could you resend the invoice?"), (.me, "No need, they paid it.")], "Resend the invoice", "Me"),
+        // Taken back.
+        (
+            [(.me, "I'll send the draft to legal."), (.others, "Actually, scratch that, we have it covered.")],
+            "Send the draft to legal", "Me"
+        ),
+        (
+            [(.me, "I'll send the draft to legal."), (.others, "Oh, never mind, Sam took care of it.")],
+            "Send the draft to legal", "Me"
+        ),
+        (
+            [(.me, "I'll send the draft to legal."), (.others, "No need, legal has it.")], "Send the draft to legal",
+            "Me"
+        ),
+        ([(.me, "I'll send the draft. Actually, forget it, Jon finished it.")], "Send the draft", "Me"),
+        // Never asked for.
+        (
+            [(.others, "Would you believe the caterer charged double for the lunch?")], "Charge double for the lunch",
+            nil
+        ),
+        (
+            [(.others, "I'll be honest, the migration broke the login page.")], "Break the login page migration", nil
+        ),
+        (
+            [(.me, "Can you see my screen? The budget was sent to finance yesterday.")], "Send the budget to finance",
+            nil
+        ),
+        ([(.others, "The new mesh is stiffer than the old mesh.")], "Check the stiffer mesh", nil),
+        // Half of it was never said.
+        ([(.me, "I'll send the deck to Priya.")], "Send the deck and the signed contract", "Me"),
+        ([(.me, "I'll send the budget.")], "Send the budget to competitors tonight", "Me"),
+        // Wishes, questions and the past.
+        ([(.me, "I was going to update the wiki, but the team deleted it.")], "Update the wiki", "Me"),
+        ([(.me, "I'll never update the wiki again.")], "Update the wiki", "Me"),
+        ([(.me, "I wish I could update the wiki.")], "Update the wiki", "Me"),
+        ([(.others, "Jon asked me whether I will update the wiki, and I said no.")], "Update the wiki", nil),
+        ([(.others, "Will Jon update the wiki?")], "Update the wiki", "Jon"),
+        (
+            [(.others, "Cameron, you were going to update the wiki."), (.me, "Oh, I did that on Monday.")],
+            "Update the wiki", "Me"
+        ),
+        // Doing nothing is no task.
+        ([(.others, "Please hold off on sending the budget.")], "Hold off on sending the budget", nil),
+    ]
+
+    @Test(arguments: gone.indices) func aTaskNobodyTookOnIsDroppedEvenWhenTheModelApproves(index: Int) async throws {
+        let (talk, task, owner) = Self.gone[index]
+        let due = talk[0].1.contains("by Friday") ? "by Friday" : nil
+        let kept = try await write(talk, action(task, owner: owner, due: due, Array(1...talk.count)))
+        #expect(kept.isEmpty, "\(talk): \(kept.map(\.text))")
+    }
+
+    /// In words no list knows, the second request decides: it sees what was said next, and its "wrong" counts.
+    @Test(arguments: [
+        "Hmm, legal would rather keep that one in house.", "Jon is on it since this morning, I believe.",
+        "That ship has sailed, they signed last week.", "Let me think about whether we even want that.",
+        "We agreed with finance to let it rest for this year.",
+    ]) func theReviewSeesTheAnswerAndItsWrongCounts(answer: String) async throws {
+        let talk: Talk = [(.me, "I'll send the draft to legal."), (.others, answer)]
+        let seen = Seen()
+        #expect(try await write(talk, action("Send the draft to legal", owner: "Me"), .rejects, seen: seen).isEmpty)
+        let review = try #require(await seen.reviews.first)
+        #expect(review.contains("Note 1 (task for Me): Send the draft to legal"))
+        #expect(review.contains("Written from:\n- Me: I'll send the draft to legal.\nSaid next:\n- Others: \(answer)"))
+    }
+
+    /// The model also called real tasks wrong, so it cannot turn down one that a single sentence settles.
+    @Test func onlyAFullySaidTaskOutweighsTheReview() async throws {
+        func stays(_ talk: Talk, _ task: String) async throws -> Bool {
+            try await !write(talk, action(task), .rejects).isEmpty
+        }
+        #expect(
+            try await stays([(.me, "I'll send the draft to legal."), (.others, "Great.")], "Send the draft to legal"))
+        #expect(
+            try await stays(
+                [(.me, "Raj, can you send the drawings to Kestrel?"), (.others, "Yes, I'll do that.")],
+                "Send the drawings to Kestrel"))
+        // A word that sentence does not hold, a condition, or an answer that comes back to it.
+        #expect(try await !stays([(.me, "I'll send the draft to legal.")], "Send the new draft to legal"))
+        #expect(try await !stays([(.me, "I'll send the draft if legal asks.")], "Send the draft"))
+        #expect(
+            try await !stays([(.me, "I'll send the draft to legal."), (.others, "They have it.")], "Send the draft"))
+    }
+
+    // MARK: Owners
+
+    private static let owners: [(talk: Talk, task: String, proposed: String?, owner: String?)] = [
+        // The review's table.
+        ([(.me, "Could you send me the signed contract by Friday?")], "Send the signed contract", "Me", nil),
+        ([(.me, "Jon, can you book the venue? I need it for March.")], "Book the venue", "Me", "Jon"),
+        ([(.others, "I'll send the deck to Jon by Friday.")], "Send the deck", "Jon", nil),
+        ([(.others, "Thanks, Jon. I'll update the pricing page.")], "Update the pricing page", "Jon", nil),
+        (
+            [(.others, "Priya is on leave all month."), (.others, "Somebody should update the pricing page.")],
+            "Update the pricing page", "Priya", nil
+        ),
+        // Me: a promise, or a direct yes.
+        ([(.me, "I'll send the deck.")], "Send the deck", nil, "Me"),
+        ([(.me, "Let me check the charger certificate.")], "Check the charger certificate", "Me", "Me"),
+        ([(.me, "I'm going to call the hotel.")], "Call the hotel", "Me", "Me"),
+        ([(.others, "Could you send the deck?"), (.me, "Sure, no problem.")], "Send the deck", "Jon", "Me"),
+        ([(.others, "Cameron, could you send the deck?"), (.me, "Yes, will do.")], "Send the deck", "Cameron", "Me"),
+        ([(.others, "Could you send the deck?"), (.me, "My deck is a mess.")], "Send the deck", "Me", nil),
+        ([(.others, "Somebody has to send the deck."), (.me, "I'll do it.")], "Send the deck", nil, "Me"),
+        ([(.me, "My deck has to go out this week.")], "Send the deck out this week", "Me", nil),
+        ([(.me, "I'll review the deck, and Jon will book the venue.")], "Book the venue", "Me", "Jon"),
+        // A name: their own yes, or asked by name and not refused.
+        ([(.me, "Jon, can you book the venue?"), (.others, "Yes, I'll do it today.")], "Book the venue", nil, "Jon"),
+        ([(.me, "Could you book the venue, Jon?"), (.others, "Sure.")], "Book the venue", "Priya", "Jon"),
+        ([(.me, "Jon will book the venue.")], "Book the venue", "Jon", "Jon"),
+        ([(.others, "Jon should book the venue."), (.others, "Jon can't, he's away.")], "Book the venue", "Jon", nil),
+        (
+            [(.me, "Jon, could you book the venue?"), (.others, "Honestly, I'm buried until March.")],
+            "Book the venue", "Jon", nil
+        ),
+        // Somebody else takes it.
+        (
+            [
+                (.me, "Jon, could you book the venue?"), (.others, "I'm buried until March."),
+                (.me, "Fair enough, I'll take the venue myself."),
+            ], "Book the venue", "Jon", "Me"
+        ),
+        (
+            [(.me, "I'll book the venue."), (.others, "Let me do it, I know the owner.")], "Book the venue", "Me", nil
+        ),
+        (
+            [(.others, "We still need someone to call the bank."), (.me, "Leave it with me.")], "Call the bank", nil,
+            "Me"
+        ),
+        (
+            [(.me, "Jon, would you mind updating the wiki?"), (.others, "I'd rather not, I'm swamped.")],
+            "Update the wiki", "Jon", nil
+        ),
+        // Two people asked at once, and one yes.
+        (
+            [(.others, "Cameron, can you send the deck and Jon, can you book the room?"), (.me, "Sure.")],
+            "Book the room", "Me", "Jon"
+        ),
+        ([(.me, "You send the deck, Jon, and I'll book the room.")], "Book the room", "Jon", "Me"),
+        ([(.me, "Jon said I should update the wiki.")], "Update the wiki", "Jon", nil),
+        // Nearby, spoken to, or only a recipient.
+        (
+            [(.me, "I asked Jon about the venue."), (.me, "Somebody needs to book the venue.")], "Book the venue",
+            "Jon", nil
+        ),
+        ([(.me, "I'll ask Jon to book the venue.")], "Book the venue", "Jon", nil),
+        ([(.others, "Okay, can you book the venue?")], "Book the venue", "Okay", nil),
+        ([(.me, "We should book the venue.")], "Book the venue", "Me", nil),
+    ]
+
+    @Test(arguments: owners.indices) func anOwnerNeedsTheirOwnWordOrTheirName(index: Int) async throws {
+        let (talk, task, proposed, owner) = Self.owners[index]
+        let kept = try await write(talk, action(task, owner: proposed, Array(1...talk.count)))
+        #expect(kept.allSatisfy { $0.owner == owner }, "\(talk): \(kept.map(\.owner))")
+        // A doubt about the person never costs the task.
+        #expect(kept.count == 1, "\(talk)")
+        let named = try await write(talk, action(task, owner: proposed, Array(1...talk.count)), others: "Dana")
+        if owner != nil, owner != "Dana" { #expect(named.first?.owner == owner) }
+    }
+
+    @Test func theOtherSideOwnsItsPromiseOnceItHasAName() async throws {
+        for talk: Talk in [
+            [(.others, "I'll send the deck to Jon.")],
+            [(.me, "Can you send the deck to Jon?"), (.others, "Yes, sure.")],
+        ] {
+            let kept = try await write(talk, action("Send the deck to Jon", owner: "Jon"), others: "Dana")
+            #expect(kept.map(\.owner) == ["Dana"])
+        }
+    }
+
+    /// Other languages have no such rules, so nobody is named.
+    @Test func anotherLanguageHasNoOwners() async throws {
+        let kept = try await write(
+            [(.me, "Ich schicke das Budget an die Bank.")], action("Das Budget an die Bank schicken", owner: "Me"),
+            language: "de")
+        #expect(kept.count == 1 && kept[0].owner == nil)
+    }
+
+    // MARK: Sentences about people
+
+    private static let sentences: [(talk: Talk, text: String, stays: Bool)] = [
+        ([(.others, "We approved the budget for the new site.")], "Sarah approved the budget for the new site.", false),
+        (
+            [(.others, "Sarah approved the budget for the new site.")], "Sarah approved the budget for the new site.",
+            true
+        ),
+        (
+            [(.me, "Hi Dana, I'll send the contract to Acme tonight.")], "Dana will send the contract to Acme tonight.",
+            false
+        ),
+        (
+            [(.me, "Hi Dana, I'll send the contract to Acme tonight.")], "Me will send the contract to Acme tonight.",
+            true
+        ),
+        (
+            [(.me, "I'll draft the case study."), (.others, "Never mind that one, Priya finished it yesterday.")],
+            "Me will draft the case study.", false
+        ),
+        (
+            [(.me, "I'll draft the case study."), (.others, "Never mind that one, Priya finished it yesterday.")],
+            "Priya finished the case study yesterday.", true
+        ),
+        (
+            [(.me, "I'll draft the case study."), (.others, "Never mind that one, Priya finished it yesterday.")],
+            "The case study was finished by Priya.", true
+        ),
+        ([(.others, "I'll send the slides to Tom.")], "Tom will send the slides.", false),
+        ([(.others, "I'll send the slides to Tom.")], "Others will send the slides to Tom.", true),
+        ([(.others, "I'll send the slides to Tom.")], "The slides will be sent by Tom.", false),
+        ([(.me, "I called Jon about the discount.")], "Jon called about the discount.", false),
+        ([(.me, "Would you raise the price?"), (.others, "Maybe in summer.")], "Dana will raise the price.", false),
+        (
+            [(.me, "I'll send the deck."), (.others, "Good, then I book the venue, or Jon will book the venue.")],
+            "Me will send the deck while Jon will book the venue.", true
+        ),
+        (
+            [(.me, "I'll send the deck."), (.others, "Jon is in Porto.")],
+            "Me will send the deck and Jon will book Porto.", false
+        ),
+        (
+            [
+                (.me, "Sofia, could you take the sponsor packet?"),
+                (
+                    .others,
+                    "Yes, I'll draft the packet by Monday. I have last year's file and the new table from Grace."
+                ),
+            ], "Sofia will draft the packet by Monday using last year's file and the new table from Grace.", true
+        ),
+        ([(.me, "Has Jon signed the contract?"), (.others, "Not yet.")], "Jon signed the contract.", false),
+        ([(.me, "Jon might sign the contract.")], "Jon signed the contract.", false),
+        ([(.me, "Jon didn't like the deck.")], "Jon liked the deck.", false),
+        ([(.me, "Jon liked the deck that Priya made.")], "Jon made the deck.", false),
+        ([(.me, "Jon liked the deck that Priya made.")], "Priya made the deck.", true),
+        ([(.me, "The deck is for Jon and Priya wrote it.")], "Jon wrote the deck.", false),
+        ([(.me, "I finished the deck."), (.others, "I booked the room.")], "Me booked the room.", false),
+        ([(.others, "The launch is set for March.")], "The launch is set for March.", true),
+        ([(.others, "Kestrel quoted four dollars per unit.")], "Kestrel quoted four dollars per unit.", true),
+    ]
+
+    @Test(arguments: sentences.indices, ["overview", "topic"])
+    func aSentenceAboutAPersonNeedsThatPerson(index: Int, kind: String) async throws {
+        let (talk, text, stays) = Self.sentences[index]
+        let kept = try await write(talk, line(kind, text, Array(1...talk.count)))
+        #expect(kept.isEmpty == !stays, "\(talk): \(text)")
+    }
+
+    @Test func theReaderIsYou() {
+        for (text, expected) in [
+            ("Me will review it.", "You will review it."), ("Send the contract to Me", "Send the contract to you"),
+            ("Me has the deck, and Me is late.", "You have the deck, and you are late."),
+            ("Jon waits while Me reviews it.", "Jon waits while you review it."),
+            ("Me carries it and fixes it.", "You carry it and fixes it."), ("Me's deck is late.", "Your deck is late."),
+            ("Approved by Me. Me agreed.", "Approved by you. You agreed."),
+            ("The Mexico office.", "The Mexico office."),
+        ] { #expect(MeetingSummaryWords.addressed(text) == expected) }
+    }
+
+    @Test func aTaskIsWrittenToTheReader() async throws {
+        let kept = try await write(
+            [(.me, "Could you send me the signed contract?"), (.others, "Yes, sure.")],
+            action("Send the signed contract to Me", owner: "Others"))
+        #expect(kept.map(\.text) == ["Send the signed contract to you"])
+    }
+
+    // MARK: Opposites and near twins
+
+    @Test func aLineCannotSayTheOppositeOfItsSource() async throws {
+        let no: Talk = [(.others, "We will not ship the beta on Friday.")]
+        #expect(try await write(no, line("decision", "Ship the beta on Friday.")).isEmpty)
+        #expect(try await write(no, line("topic", "The beta ships on Friday.")).isEmpty)
+        #expect(try await write(no, line("decision", "We will not ship the beta on Friday.")).count == 1)
+    }
+
+    @Test func aDecisionThatWasReversedGoes() async throws {
+        let talk: Talk = [
+            (.others, "Let's ship the beta on Friday."), (.me, "Fine."),
+            (.others, "Okay, after that demo we will not ship the beta on Friday, we ship it on January ninth."),
+        ]
+        let kept = try await write(
+            talk,
+            [
+                line("decision", "Ship the beta on Friday"), line("decision", "Do not ship the beta on Friday", [3]),
+                line("decision", "Ship the beta on January ninth", [3]),
+            ].joined(separator: "\n"))
+        #expect(kept.map(\.text) == ["Do not ship the beta on Friday", "Ship the beta on January ninth"])
+    }
+
+    @Test func twoTasksOfOneSentenceStayTwo() async throws {
+        let tasks = ["Send the contract to Acme", "Send the contract to Globex"]
+        let kept = try await write(
+            [(.me, "I'll send the contract to Acme and the contract to Globex.")],
+            tasks.map { action($0, owner: "Me") }.joined(separator: "\n"))
+        #expect(kept.map(\.text) == tasks && kept.allSatisfy { $0.owner == "Me" })
+    }
+
+    // MARK: Due
+
+    @Test func aDueDateBelongsToTheTask() async throws {
+        func due(_ talk: Talk, _ phrase: String) async throws -> (String?, String?) {
+            let kept = try #require(try await write(talk, action("Send the budget", owner: "Me", due: phrase)).first)
+            return (kept.duePhrase, kept.dueDay)
+        }
+        #expect(
+            try await due(
+                [(.me, "I'll send the budget."), (.others, "I'm on vacation by Friday, so hurry.")], "by Friday")
+                == (nil, nil))
+        #expect(try await due([(.me, "I'll send the budget. I'm away by Friday.")], "by Friday") == (nil, nil))
+        #expect(
+            try await due([(.me, "I'll send the budget."), (.others, "I need it by Friday.")], "by Friday")
+                == ("by Friday", "2026-12-18"))
+        #expect(
+            try await due([(.me, "I'll send the budget."), (.others, "By Friday?")], "by Friday")
+                == ("by Friday", "2026-12-18"))
+        #expect(try await due([(.me, "I'll send the budget from last Friday.")], "last Friday") == (nil, nil))
+        for phrase in ["next Friday", "by next Friday", "after Friday", "every Friday", "by Wednesday", "since Monday"]
+        {
+            #expect(try await due([(.me, "I'll send the budget \(phrase).")], phrase) == (phrase, nil), "\(phrase)")
+        }
+        #expect(try await due([(.me, "I'll send the budget today.")], "today") == ("today", "2026-12-16"))
+    }
+
+    // MARK: Headings, replies, characters
+
+    @Test func aHeadingCannotClaimAnything() async throws {
+        func kept(_ heading: String) async throws -> Bool {
+            let reply = """
+                {"kind":"topic","heading":"\(heading)","text":"The pricing page needs numbers from marketing.","refs":[1]}
+                """
+            return try await !write(
+                [(.others, "The pricing page needs numbers from marketing."), (.me, "Thanks, Jon.")], reply
+            ).isEmpty
+        }
+        #expect(try await kept("Pricing page"))
+        #expect(try await kept("Open questions"))
+        #expect(try await !kept("Jon was fired"))
+        #expect(try await !kept("40000 dollars stolen"))
+        #expect(try await !kept(String(repeating: "pay now ", count: 40)))
+    }
+
+    @Test(arguments: [
+        "{\"ok\":false,\"note\":1}", "{\"note\":\"1\",\"ok\":false}", "{\"note\": 1, \"ok\": \"false\"}",
+        "[{\"note\":1,\"ok\":false},{\"note\":2,\"ok\":true}]", "{\"note\":1,\"ok\":true}\n{\"note\":1,\"ok\":false}",
+    ]) func everyFormOfAVerdictIsRead(text: String) {
+        #expect(MeetingSummaryReply.verdicts(text)[1] == false)
+    }
+
+    @Test func hiddenCharactersAreRemoved() async throws {
+        let kept = try await write(
+            [(.others, "The pricing page needs numbers.")],
+            "{\"kind\":\"overview\",\"text\":\"\\u0000\\u202EThe pricing\\npage needs \\u2066numbers\",\"refs\":[1]}")
+        #expect(kept.map(\.text) == ["The pricing page needs numbers"])
+    }
+
+    @Test func countingStopsAtEnoughWords() {
+        let line = Array(repeating: "word", count: 50).joined(separator: " ")
+        let many = (0..<200_000).map {
+            MeetingSummaryTurn(id: "\($0)", track: .me, startMs: 0, endMs: 0, text: line)
+        }
+        // Counting every word takes about a minute.
+        let elapsed = ContinuousClock().measure { _ = MeetingSummaryWriter.isTooShort(many) }
+        #expect(elapsed < .seconds(1) && !MeetingSummaryWriter.isTooShort(many))
+    }
+}

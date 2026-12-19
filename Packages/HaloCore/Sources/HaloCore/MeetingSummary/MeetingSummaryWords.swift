@@ -122,6 +122,13 @@ enum MeetingSummaryWords {
         if word.allSatisfy(\.isNumber) { return word }
         guard word.count > 2 || word.unicodeScalars.contains(where: isUnspaced), !functionWords.contains(word)
         else { return nil }
+        return root(word)
+    }
+
+    static func isFunctionWord(_ word: String) -> Bool { functionWords.contains(word) }
+
+    /// "sends" and "sending" as "send".
+    static func root(_ word: String) -> String {
         for suffix in ["ations", "ation", "ings", "ing", "ies", "ied", "ers", "ed", "es", "er", "s", "e", "y"]
         where word.hasSuffix(suffix) && word.count - suffix.count >= 3 {
             let root = String(word.dropLast(suffix.count))
@@ -136,13 +143,13 @@ enum MeetingSummaryWords {
         Set(content(text).filter { $0.allSatisfy(\.isNumber) })
     }
 
-    /// The first word that carries meaning: the verb of a task.
-    static func verb(_ text: String) -> String? { tokens(text).lazy.compactMap(stem).first }
+    /// The verb a task starts with.
+    static func verb(_ text: String) -> String? { tokens(text).first.map(root) }
 
-    /// "Do not send it" and "cancel the booking" are the opposite of doing it.
+    /// "Do not send it" and "cancel the booking" are the opposite of doing it. "Don't forget it" is not.
     static func isOpposed(_ text: String) -> Bool {
-        plain(text).contains(
-            /\b(not|never|no longer|without|instead of|stop(s|ped|ping)?|cancel(s|l?ed|l?ing|lation)?|hold(ing)? off|postpon(e|ed|ing)|skip(ped|ping)?|drop(ped|ping)?|scrap(ped|ping)?|avoid|against|abandon(ed)?|reject(s|ed)?|refus(e|es|ed)|declin(e|es|ed))\b|n't\b/
+        plain(text).replacing(/(\bnot|n't) forget\b/, with: "").contains(
+            /\b(not|never|cannot|no longer|instead of|stop(s|ped|ping)?|cancel(s|l?ed|l?ing|lation)?|hold(ing)? off|postpon(e|ed|ing)|skip(ped|ping)?|drop(ped|ping)? (the|it|that|this|our|them)|scrap(ped|ping)?|avoid|against|abandon(ed)?|reject(s|ed)?|refus(e|es|ed)|declin(e|es|ed))\b|n't\b/
         )
     }
 
@@ -155,6 +162,36 @@ enum MeetingSummaryWords {
 
     /// Lowercased, with straight apostrophes.
     static func plain(_ text: String) -> String { text.replacing("\u{2019}", with: "'").lowercased() }
+
+    /// "Me will review it" as "You will review it", "send it to Me" as "send it to you". The prompt calls the person
+    /// Me, and the page speaks to them.
+    static func addressed(_ text: String) -> String {
+        var words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        for index in words.indices {
+            let bare = words[index].trimmingCharacters(in: .punctuationCharacters)
+            guard bare == "Me" || bare == "Me's" || bare == "Me\u{2019}s" else { continue }
+            let previous = index > 0 ? words[index - 1] : ""
+            let opens = index == 0 || ".!?".contains(previous.last ?? " ")
+            let isSubject =
+                opens || previous.last == "," || previous.last == ";"
+                || ["while", "and", "but", "because", "that", "so", "if", "when", "after", "before"].contains(previous)
+            let you = bare == "Me" ? "You" : "Your"
+            words[index] = words[index].replacing(bare, with: opens ? you : you.lowercased())
+            guard isSubject, bare == "Me", words[index].last == "u", index + 1 < words.count else { continue }
+            let verb = words[index + 1]
+            let forms = ["is": "are", "was": "were", "has": "have", "does": "do", "goes": "go", "isn't": "aren't"]
+            if let form = forms[verb] {
+                words[index + 1] = form
+            } else if verb.hasSuffix("ies"), verb.count > 4 {
+                words[index + 1] = verb.dropLast(3) + "y"
+            } else if ["shes", "ches", "sses", "xes", "zzes"].contains(where: verb.hasSuffix) {
+                words[index + 1] = String(verb.dropLast(2))
+            } else if verb.hasSuffix("s"), !verb.hasSuffix("ss"), verb.count > 3, verb == verb.lowercased() {
+                words[index + 1] = String(verb.dropLast())
+            }
+        }
+        return words.joined(separator: " ")
+    }
 
     /// Capitalized words that do not start the line: people, places and products. They must have been said.
     static func names(_ text: String) -> Set<String> {
@@ -169,6 +206,6 @@ enum MeetingSummaryWords {
             }
             startsSentence = word.last.map { ".!?:".contains($0) } ?? false
         }
-        return result.subtracting(["me"])
+        return result.subtracting(["me", "others"])
     }
 }

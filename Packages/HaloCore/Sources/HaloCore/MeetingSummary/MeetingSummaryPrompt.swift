@@ -49,22 +49,41 @@ enum MeetingSummaryPrompt {
     }
 
     static let reviewSystem = """
-        You check notes of a meeting against its transcript. Each note is followed by the transcript lines it was written from. Reply with JSON lines and nothing else, one object per note without a code fence:
+        You check notes of a meeting against its transcript. Under each note stand the transcript lines it was written from, then the lines that were said next. Reply with JSON lines and nothing else, one object per note without a code fence:
         {"note":number,"ok":true or false}
 
-        "ok" is true only when the lines say what the note says. It is false when the note adds something, changes an amount, says who or what wrongly, says the opposite (cheaper for dearer, cannot for can), or calls something settled, confirmed or finished that the lines leave open. A note marked as a task is true when someone in its lines says they will do it, is asked to do it, or says that somebody has to do it. It is false when nobody took it on, or when it is done, turned down or only for a case that may not happen.
+        "ok" is true only when the lines it was written from say what the note says. It is false when the note adds something, changes an amount, says who or what wrongly, says the opposite (cheaper for dearer, cannot for can), or calls something settled, confirmed or finished that the lines leave open.
+        A note marked as a task is true when someone in its lines says they will do it, is asked to do it, or says that somebody has to do it. It is false when nobody took it on, or when it is done, turned down or only for a case that may not happen.
+        Read what was said next. The note is also false when somebody there takes it back, refuses it, says it is already done or not needed, changes it, or gives it to another person, in any words. Lines about something else change nothing.
         """
 
-    static func reviewMessages(_ notes: [(line: MeetingSummaryLineDraft, quotes: String)]) -> [LLMMessage] {
+    struct Note {
+        var line: MeetingSummaryLineDraft
+        var said: [MeetingSummaryTurn]
+        var next: [MeetingSummaryTurn]
+    }
+
+    static func reviewMessages(_ notes: [Note], othersName: String?) -> [LLMMessage] {
         let text = notes.enumerated().map { index, note in
-            "Note \(index + 1)\(mark(note.line)): \(singleLine(note.line.text))\n\(note.quotes)"
+            var text = "Note \(index + 1)\(mark(note.line)): \(singleLine(note.line.text))\n"
+            text += "Written from:\n" + spoken(note.said, othersName: othersName)
+            if !note.next.isEmpty { text += "\nSaid next:\n" + spoken(note.next, othersName: othersName) }
+            return text
         }.joined(separator: "\n\n")
         return [LLMMessage(role: .system, content: reviewSystem), LLMMessage(role: .user, content: text)]
     }
 
+    private static func spoken(_ turns: [MeetingSummaryTurn], othersName: String?) -> String {
+        let others = othersName.map(singleLine) ?? "Others"
+        return turns.map { "- \($0.track == .me ? "Me" : others): \(singleLine($0.text))" }.joined(separator: "\n")
+    }
+
     private static func mark(_ line: MeetingSummaryLineDraft) -> String {
+        if let heading = line.heading { return " (about \(singleLine(heading)))" }
         guard line.kind == .action else { return "" }
-        return line.owner.map { " (task for \(singleLine($0)))" } ?? " (task)"
+        let owner = line.owner.map { " for \(singleLine($0))" } ?? ""
+        let due = line.duePhrase.map { ", due \(singleLine($0))" } ?? ""
+        return " (task\(owner)\(due))"
     }
 
     static let combineSystem = """

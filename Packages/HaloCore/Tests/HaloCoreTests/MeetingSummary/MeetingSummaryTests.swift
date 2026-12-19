@@ -98,7 +98,7 @@ import Testing
         let deep = "{\"kind\":\"topic\",\"refs\":" + String(repeating: "[", count: 100_000) + "}"
         #expect(MeetingSummaryReply(deep) == nil)
         let note = "{\"note\":\(String(repeating: "9", count: 5_000)),\"ok\":false}"
-        #expect(MeetingSummaryReply.rejectedNotes(note).isEmpty)
+        #expect(MeetingSummaryReply.verdicts(note).isEmpty)
     }
 
     @Test func aDueDayFarAwayIsNoDay() {
@@ -190,9 +190,11 @@ import Testing
         #expect(try task("Check the speaker mesh and the grille", "1") == nil)
         #expect(try task("Change the routing", "5") == nil)
         #expect(try task("Borrow the power strips of the venue", "6") == nil)
-        #expect(try task("Draft the battery spec", "2") != nil)
-        // The review cannot turn down a plain request, only one that hangs on a condition.
-        #expect(check.isPlainlyAgreed(try #require(try task("Draft the battery spec", "2"))))
+        // Jon said neither yes nor no, so the review may turn it down.
+        #expect(!check.isPlainlyAgreed(try #require(try task("Draft the battery spec", "2"))))
+        let plain = self.check([(.me, "Jon, could you draft the battery spec by Thursday?"), (.others, "Sure.")])
+        let asked = try reply("{\"kind\":\"action\",\"text\":\"Draft the battery spec\",\"refs\":[1]}")
+        #expect(plain.isPlainlyAgreed(try #require(plain.lines(asked).kept.first)))
         let waits = self.check([(.others, "If people still ask after the launch, I will move the help link then.")])
         let moved = try reply("{\"kind\":\"action\",\"text\":\"Move the help link\",\"refs\":[1]}")
         #expect(!waits.isPlainlyAgreed(try #require(waits.lines(moved).kept.first)))
@@ -201,35 +203,47 @@ import Testing
         #expect(mine.owner == "Me" && mine.segmentIDs == ["s2", "s4"])
     }
 
-    /// From the first meeting notes branch: what is said later can take a promise back.
+    enum Later: Sendable { case ends, isWeighed, changesNothing }
+
+    /// From the first meeting notes branch: what is said later can take a promise back. Plain words end it, others are
+    /// read by the review, whose "wrong" then counts.
     @Test(arguments: [
-        ("Sam will send the draft instead.", true), ("We decided not to send the draft.", true),
-        ("I will send the draft only if legal signs off.", true), ("I already sent the draft.", true),
-        ("Let's skip it.", true), ("I completed it.", true), ("The draft has nine pages.", false),
-        ("I opened the window.", false), ("Good point. Let's not forget that.", false),
-        ("Don't forget it, the draft is due soon.", false), ("That projector is not working.", false),
-    ]) func aLaterLineCanCastDoubtOnAPromise(later: String, doubts: Bool) async throws {
-        let lines: [(MeetingTrack, String)] = [(.me, "I will send the draft."), (.others, later)]
+        ("We decided not to send the draft.", Later.ends), ("I already sent the draft.", .ends),
+        ("Let's skip it.", .ends), ("I completed it.", .ends),
+        ("I will send the draft only if legal signs off.", .isWeighed), ("The draft has nine pages.", .isWeighed),
+        ("Jon has been on that since Monday.", .isWeighed), ("I opened the window.", .changesNothing),
+        ("Good, thank you.", .changesNothing),
+    ]) func aLaterLineCanTakeAPromiseBack(later: String, effect: Later) async throws {
+        let said =
+            turns([(.me, "I will send the draft."), (.others, later)])
+            + turns(Array(repeating: (.others, "The weather was lovely over the long weekend"), count: 8)).dropFirst(2)
         let sent = "{\"kind\":\"action\",\"text\":\"Send the draft\",\"owner\":\"Me\",\"refs\":[1]}"
-        let check = check(lines)
-        let line = try #require(check.lines(try reply(sent)).kept.first)
-        #expect(check.doubts(line).map(\.text) == (doubts ? [later] : []))
-        #expect(check.isPlainlyAgreed(line) != doubts)
+        func tasks(_ verdict: String?) async throws -> Int {
+            let replies = Replies(
+                ["{\"kind\":\"overview\",\"text\":\"Lovely weather over the weekend\",\"refs\":[3]}\n" + sent],
+                verdict: verdict)
+            let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+                .write(source(said), template: .general)
+            if effect == .isWeighed { #expect(await replies.reviews[0].contains("- Others: \(later)")) }
+            return output.lines.count { $0.kind == .action }
+        }
+        #expect(try await tasks(nil) == (effect == .ends ? 0 : 1))
+        #expect(
+            try await tasks("{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
+                == (effect == .changesNothing ? 1 : 0))
         // Said in a later part of a long meeting, it counts the same.
         let first = MeetingSummaryCheck(
-            turns: Array(turns(lines)[..<1]), othersName: nil, startedAt: start, isEnglish: true, calendar: calendar,
-            later: Array(turns(lines)[1...]))
-        #expect(first.isPlainlyAgreed(line) != doubts)
-        // The review reads it beside the note, and only then its "wrong" counts. Evidence stays what was cited.
-        let said = turns(lines + Array(repeating: (.others, "The weather was lovely over the long weekend"), count: 6))
-        let replies = Replies(
-            ["{\"kind\":\"overview\",\"text\":\"Lovely weather over the weekend\",\"refs\":[3]}\n" + sent],
-            verdict: "{\"note\":2,\"ok\":false}")
-        let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
-            .write(source(said), template: .general)
-        #expect(output.lines.filter { $0.kind == .action }.map(\.segmentIDs) == (doubts ? [] : [["s1"]]))
-        let review = try #require(await replies.reviews.first)
-        #expect(review.contains(later) == doubts)
+            turns: Array(said[..<1]), othersName: nil, startedAt: start, isEnglish: true, calendar: calendar,
+            later: Array(said[1...]))
+        let line = first.lines(try reply(sent)).kept.first
+        #expect((line == nil) == (effect == .ends))
+        if let line { #expect(first.isPlainlyAgreed(line) == (effect == .changesNothing)) }
+    }
+
+    @Test func somebodyElseTakesItLater() throws {
+        let check = check([(.me, "I will send the draft."), (.others, "Jon will send the draft instead.")])
+        let sent = try reply("{\"kind\":\"action\",\"text\":\"Send the draft\",\"owner\":\"Me\",\"refs\":[1]}")
+        #expect(check.lines(sent).kept.first?.owner == "Jon")
     }
 
     @Test func aLaterLineAboutSomethingElseCastsNoDoubt() {
@@ -261,8 +275,9 @@ import Testing
         }
         let asked = try task("Jon books the venue", 3)
         #expect(asked.text == "Books the venue" && asked.owner == "Jon")
+        // The speaker promised it, not the one they spoke to.
         let wrong = try task("Jon updates the pricing page", 2)
-        #expect(wrong.text == "Updates the pricing page" && wrong.owner == nil)
+        #expect(wrong.text == "Updates the pricing page" && wrong.owner == "Me")
         #expect(try task("Me to update the pricing page", 2).owner == "Me")
         #expect(try task("Update the pricing page by Friday", 2).text == "Update the pricing page by Friday")
     }
@@ -323,9 +338,9 @@ import Testing
         private(set) var reviews: [String] = []
         /// The answer to every review of the written lines.
         let verdict: String
-        init(_ texts: [String], verdict: String = "") {
+        init(_ texts: [String], verdict: String? = nil) {
             self.texts = texts
-            self.verdict = verdict
+            self.verdict = verdict ?? (1...40).map { "{\"note\":\($0),\"ok\":true}" }.joined(separator: "\n")
         }
         func next(_ messages: [LLMMessage]) -> LLMResult {
             if messages.first?.content == MeetingSummaryPrompt.reviewSystem {
@@ -378,8 +393,9 @@ import Testing
         }
         let checked = try await output("{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
         #expect(checked.lines.map(\.kind) == [.overview] && checked.droppedLines == 1)
-        // A verdict nobody can read drops nothing.
-        #expect(try await output("All good.").lines.count == 2)
+        // A line the review passed over is asked about once more and then dropped.
+        #expect(try await output("{\"note\":1,\"ok\":true}").lines.count == 2)
+        await #expect(throws: MeetingSummaryFailure.nothingSupported) { _ = try await output("All good.") }
     }
 
     @Test func aLongTranscriptIsReadInPartsThatCoverEveryLine() async throws {

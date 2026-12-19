@@ -61,7 +61,12 @@ public struct MeetingSummaryWriter: Sendable {
     }
 
     public static func isTooShort(_ turns: [MeetingSummaryTurn]) -> Bool {
-        turns.reduce(0) { $0 + MeetingSummaryWords.tokens($1.text).count } < minimumWords
+        var words = 0
+        for turn in turns {
+            words += MeetingSummaryWords.tokens(turn.text).count
+            if words >= minimumWords { return false }
+        }
+        return true
     }
 
     public func write(_ source: Source, template: MeetingSummaryTemplate) async throws -> Output {
@@ -83,7 +88,7 @@ public struct MeetingSummaryWriter: Sendable {
         }
         if parts.count > 1 {
             let body = lines.filter { $0.kind != .overview }
-            if let overview = try await overview(of: body, title: source.title) {
+            if let overview = try await overview(of: body, source: source, turns: turns) {
                 lines = overview.lines + body
                 dropped += overview.droppedLines
             } else {
@@ -92,8 +97,13 @@ public struct MeetingSummaryWriter: Sendable {
         }
         lines = Self.merged(lines, order: Dictionary(uniqueKeysWithValues: turns.enumerated().map { ($1.id, $0) }))
         guard !lines.isEmpty else { throw MeetingSummaryFailure.nothingSupported }
+        if Self.isEnglish(source) {
+            for index in lines.indices { lines[index].text = MeetingSummaryWords.addressed(lines[index].text) }
+        }
         return Output(lines: lines, droppedLines: dropped)
     }
+
+    private static func isEnglish(_ source: Source) -> Bool { source.language?.hasPrefix("en") == true }
 
     private func write(
         _ turns: [MeetingSummaryTurn], source: Source, template: MeetingSummaryTemplate,
@@ -122,7 +132,7 @@ public struct MeetingSummaryWriter: Sendable {
         }
         let check = MeetingSummaryCheck(
             turns: turns, othersName: source.othersName, startedAt: source.startedAt,
-            isEnglish: source.language?.hasPrefix("en") == true, calendar: source.calendar,
+            isEnglish: Self.isEnglish(source), calendar: source.calendar,
             later: source.turns.lastIndex { $0.id == turns.last?.id }.map { Array(source.turns[($0 + 1)...]) } ?? [])
         let checked = check.lines(reply)
         let reviewed = try await reviewed(checked.kept, by: check)
@@ -130,53 +140,57 @@ public struct MeetingSummaryWriter: Sendable {
     }
 
     /// The word check cannot tell "about a third" from "most": the model reads every line again beside the words it
-    /// cites and the ones it calls wrong are dropped. An unreadable verdict drops nothing.
+    /// cites and what was said next, and the ones it calls wrong are dropped. A line it passed over is asked about once
+    /// more and then dropped too.
     private func reviewed(_ lines: [MeetingSummaryLineDraft], by check: MeetingSummaryCheck)
         async throws -> [MeetingSummaryLineDraft]
     {
-        guard !lines.isEmpty else { return [] }
-        try Task.checkCancellation()
-        let notes = lines.map { line in
-            (
-                line: line,
-                quotes: MeetingSummaryPrompt.transcript(
-                    check.turns.filter { line.segmentIDs.contains($0.id) } + check.doubts(line),
-                    othersName: check.othersName)
-            )
+        var verdicts: [Int: Bool] = [:]
+        for _ in 0..<2 {
+            let open = lines.indices.filter { verdicts[$0] == nil }
+            guard !open.isEmpty else { break }
+            try Task.checkCancellation()
+            let notes = open.map { index in
+                MeetingSummaryPrompt.Note(
+                    line: lines[index], said: check.turns.filter { lines[index].segmentIDs.contains($0.id) },
+                    next: check.next(lines[index]))
+            }
+            let result = try await generate(
+                MeetingSummaryPrompt.reviewMessages(notes, othersName: check.othersName), 40 + open.count * 20)
+            if result.finish == .cancelled { throw CancellationError() }
+            for (note, ok) in MeetingSummaryReply.verdicts(result.text) where (1...open.count).contains(note) {
+                verdicts[open[note - 1]] = ok
+            }
         }
-        let result = try await generate(MeetingSummaryPrompt.reviewMessages(notes), 40 + lines.count * 20)
-        if result.finish == .cancelled { throw CancellationError() }
-        let wrong = MeetingSummaryReply.rejectedNotes(result.text)
-        return lines.enumerated().filter { !wrong.contains($0.offset + 1) || check.isPlainlyAgreed($0.element) }
+        return lines.enumerated().filter { verdicts[$0.offset] == true || check.isPlainlyAgreed($0.element) }
             .map(\.element)
     }
 
-    /// The opening of a long meeting, written from its checked lines and held to them in turn. A poor reply leaves the
-    /// first opening of each part in place.
-    private func overview(of lines: [MeetingSummaryLineDraft], title: String?) async throws -> Output? {
+    /// The opening of a long meeting, written from its checked lines and held to the transcript like every other line.
+    /// A poor reply leaves the first opening of each part in place.
+    private func overview(
+        of lines: [MeetingSummaryLineDraft], source: Source, turns: [MeetingSummaryTurn]
+    ) async throws -> Output? {
         guard !lines.isEmpty else { return nil }
         try Task.checkCancellation()
-        let result = try await generate(MeetingSummaryPrompt.combineMessages(lines, title: title), 400)
+        let result = try await generate(MeetingSummaryPrompt.combineMessages(lines, title: source.title), 400)
         if result.finish == .cancelled { throw CancellationError() }
         guard result.finish == .stop, let reply = MeetingSummaryReply(result.text) else { return nil }
-        let turns = lines.enumerated().map {
-            MeetingSummaryTurn(id: String($0), track: .me, startMs: 0, endMs: 0, text: $1.text)
-        }
+        // First against the lines it was written from, then against what those lines cite.
+        let notes = MeetingSummaryCheck(
+            turns: lines.enumerated().map { .init(id: String($0), track: .me, startMs: 0, endMs: 0, text: $1.text) },
+            othersName: nil, startedAt: .distantPast, isEnglish: false, calendar: source.calendar)
         let check = MeetingSummaryCheck(
-            turns: turns, othersName: nil, startedAt: .distantPast, isEnglish: false, calendar: .current)
-        var output = Output(lines: [], droppedLines: 0)
-        for line in reply.lines where line.kind == .overview {
-            guard let cited = check.citations(for: line) else {
-                output.droppedLines += 1
-                continue
-            }
-            var segments: [String] = []
-            for id in cited.compactMap({ lines[$0].segmentIDs.first }) where !segments.contains(id) {
-                segments.append(id)
-            }
-            output.lines.append(MeetingSummaryLineDraft(kind: .overview, text: line.text, segmentIDs: segments))
+            turns: turns, othersName: source.othersName, startedAt: source.startedAt,
+            isEnglish: Self.isEnglish(source), calendar: source.calendar)
+        let written = reply.lines.filter { $0.kind == .overview }
+        let openings = written.compactMap { line -> MeetingSummaryLineDraft? in
+            guard let cited = notes.citations(for: line) else { return nil }
+            let segments = Set(cited.flatMap { lines[$0].segmentIDs })
+            return check.opening(line.text, cited: turns.indices.filter { segments.contains(turns[$0].id) })
         }
-        return output.lines.isEmpty ? nil : output
+        let kept = try await reviewed(openings, by: check)
+        return kept.isEmpty ? nil : Output(lines: kept, droppedLines: written.count - kept.count)
     }
 
     /// Cuts a long transcript at the longest silence near each limit, with a few lines of overlap so a promise and
@@ -216,6 +230,8 @@ public struct MeetingSummaryWriter: Sendable {
             if let index = kept.firstIndex(where: { other in
                 guard (other.kind == .action) == (line.kind == .action), other.kind != .overview, line.kind != .overview
                 else { return other.kind == line.kind && other.text.lowercased() == line.text.lowercased() }
+                // Acme's contract is not Globex's, and a plan is not its opposite.
+                guard !MeetingSummaryWords.differ(line.text, other.text) else { return false }
                 let theirs = MeetingSummaryWords.content(other.text)
                 let shared = Double(words.intersection(theirs).count) / Double(max(1, min(words.count, theirs.count)))
                 let sameEvidence = !Set(line.segmentIDs).isDisjoint(with: other.segmentIDs)
