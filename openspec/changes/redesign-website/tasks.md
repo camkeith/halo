@@ -43,6 +43,15 @@
 - [x] 6.8 `site-check` rules for promises, limits, the sheet and the page script.
 - [x] 6.9 One main action on the stage, one line under it, the Watch steps after the press, and a shorter hint (D28). Verify: press it in three engines, with Reduce Motion and without JavaScript.
 
+## 7. Before the merge, 2026-12-18
+
+- [x] 7.1 Light main button on dark surfaces, one filled button in view (D28). Verify: list the filled buttons at five scroll positions in three engines, light and dark.
+- [x] 7.2 Scenes start filled (D30). Verify: jump to each at 390 and 1440 px and look at the first frames.
+- [x] 7.3 Word accuracy first, derived and checked (D29). Verify: change each figure in the built page; `site-check` fails.
+- [x] 7.4 What learning reads, and Teach Halo Your Words (D31). Verify against Learning in the Privacy Policy.
+- [x] 7.5 No `flushSync` inside an effect (D30). Verify: no error in the development console, and no frame before the start frame.
+- [x] 7.6 Shorter footer; the Ask model is one constant.
+
 ## 4. Release (owner and lead)
 
 - [ ] 4.1 Review in Safari and with VoiceOver on a Mac, and on a phone.

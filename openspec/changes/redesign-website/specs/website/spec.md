@@ -126,12 +126,15 @@ A link to a place on the same page SHALL scroll there smoothly in 0.4 to 0.6 s w
 - **WHEN** the visitor turns the wheel while the page is on its way
 - **THEN** the page follows the wheel and does not go on to the target
 
-### Requirement: Measurement sheet
-The Benchmarks section SHALL state its figure in plain words with its limits, and a button SHALL open a `dialog` with the table, the Mac, the date, what the numbers mean and a link to How Halo is measured. Escape, the close button and a press outside SHALL close it and return the focus to the button, and the page behind SHALL NOT scroll or shift. Without JavaScript the button SHALL be a link to How Halo is measured. No limit and no privacy fact SHALL be only in the sheet.
+### Requirement: Word accuracy
+The Benchmarks section SHALL lead with the word accuracy and say right below that it is 100 minus the word error rate, with that rate, the number of recordings and that it is before cleanup. Each figure SHALL be worked out from `docs/benchmarks/results.json`.
 
 #### Scenario: Limits in view
-- **WHEN** the built page does not say "lower is better", "before cleanup" and that the visitor's own voice will differ outside the sheet
+- **WHEN** the built page does not show the accuracy, the error rate, "before cleanup" and that the visitor's own voice will differ outside the sheet, or a figure differs from the results file
 - **THEN** `make site-check` fails
+
+### Requirement: Measurement sheet
+In the Benchmarks section a button SHALL open a `dialog` with the table, the Mac, the date, what the numbers mean and a link to How Halo is measured. Escape, the close button and a press outside SHALL close it and return the focus to the button, and the page behind SHALL NOT scroll or shift. Without JavaScript the button SHALL be a link to How Halo is measured. No limit and no privacy fact SHALL be only in the sheet.
 
 ### Requirement: Hero stage
 The hero SHALL be a full-width Lydite stage with Halo's thick hourglass at large scale and a key the visitor holds. While it is held the mark SHALL fill with gold from the bottom with the scripted voice's loudness. On release the state SHALL read Writing while one gold streak traces the figure eight; then the sentence and the hallmark "on this Mac · Parakeet" SHALL land in one piece as the mark settles on its lower lobe.
@@ -252,11 +255,22 @@ Printed pages SHALL use the light values whatever the screen's color scheme, wit
 - **THEN** the text is dark on light, the hero shows the mark, the typed line and its hallmark, and the open dial of the notch can be read
 
 ### Requirement: One main action in view
-On the hero and the closing band the release button SHALL be light on Lydite and the strongest control in view, never gold, and the features page's nav SHALL show its copy as an outline. Under the hero's button SHALL stand only the availability line and, in a live channel, its support line.
+On a dark surface the release button SHALL be light with dark text, never gold, with a visible hover and press. One filled release button SHALL be in view at a time: the features page's nav SHALL show an outline while the hero's or the closing band's button is in view, and the footer always. Under the hero's button SHALL stand only the availability line and, in a live channel, its support line.
 
 #### Scenario: First screen
 - **WHEN** the hero is in view
 - **THEN** one control has a light fill, the release button
+
+#### Scenario: Past the hero
+- **WHEN** the hero's button has scrolled under the nav
+- **THEN** the nav's button is filled, and it is an outline again once the closing band's button is in view
+
+### Requirement: Scenes start filled
+A demonstration that has not played SHALL stand on a frame with content, and SHALL reach its useful state within about a second of coming into view. Ask SHALL start with the question and its first claim, the map with at least six items and Jon's connections listed, the desktop with a written sentence and the dial open, and dictation with the spoken sentence. Starting SHALL NOT show another frame first or log an error.
+
+#### Scenario: Scrolling fast
+- **WHEN** the visitor jumps to the map at 390 or 1440 px
+- **THEN** the first frame shows six connected items and three connections of Jon's
 
 ### Requirement: What to do after following
 While the channel is `soon`, how to watch the repository SHALL open under the release button once it is pressed, and SHALL also be in the first question. Without JavaScript it SHALL show from the start.
@@ -442,7 +456,7 @@ The site SHALL describe only what the current build does, or label it as planned
 
 #### Scenario: Footer disclosure
 - **WHEN** the footer is read
-- **THEN** it contains "Figures in the demonstrations are examples, not measurements; figures under Benchmarks are measurements, explained in How Halo is measured." and "This page sets no cookies and loads nothing from other sites."
+- **THEN** it contains "Figures in the demonstrations are examples, not measurements; How Halo is measured explains the accuracy figures." and "No cookies, and nothing loaded from other sites."
 
 #### Scenario: Score after cleanup
 - **WHEN** the features page and How Halo is measured are read

@@ -207,15 +207,29 @@ Rules changed for D27, each still enforced: `requestAnimationFrame` is allowed i
 
 ### D28. One main action on the stage
 
-Graphite on Lydite is mid grey on near black, and the main button looked switched off. On the hero and the closing band it is now the stage's ink with ground-colored text, the strongest neutral contrast the tokens have. The bar's copy is an outline at every width. Gold stays for listening and provenance.
+Graphite on Lydite is mid grey on near black, and the main button looked switched off. On every dark surface it is now ink with ground-colored text, the strongest neutral contrast the tokens have; hover and press lay 16 and 32 percent of the ground over it. On a light surface it stays graphite. One filled button is in view at a time: the bar's is an outline until the hero's has left the screen and again beside the closing band's, and the footer's is always an outline. An `IntersectionObserver` in `lib/page.ts` decides, so there is no scroll listener. Gold stays for listening and provenance.
 
 Under the button stands one line: when, and which Macs. The GitHub Watch steps are of use only after the press, so they open under the button that was pressed, in 280 ms, and are there when the visitor comes back from the new tab. The first question holds them for good, and without JavaScript they always show. In the live channels the line under the button stays visible, because a download's size matters before the press. "See it work" went: the next section starts just below.
 
 The hint under the key has two sentences. Why the page uses right Option and not Fn is said in "Hold Fn. Speak. Let go.", where Fn is introduced.
 
+### D29. Accuracy first, with its arithmetic
+
+"6.33% of words wrong." was honest and read as a complaint. The headline is "93.7% word accuracy.", and the line below it says what that is: 100 minus the word error rate of 6.33%, on how many recordings, before cleanup. The table in the sheet keeps the error rates under that name. Neither figure is typed in: `accuracy()` in `lib/benchmarks.ts` works the headline out of `results.json`, `site-check` works it out again, and a percentage anywhere else on the page without `data-measured` fails.
+
+### D30. A scene starts with something to read
+
+People who scroll fast met a dark box. Each demonstration now starts from a frame that already says something, and is complete in about a second: Ask with the question, the first claim and its source; the map on October 19, with six items and Jon's connections; the desktop with the sentence written and the dial open; dictation with the sentence said and the key about to go up. Replay plays the whole of it. `first` in `useDemo` names the step a scene starts from. The server's frame is unchanged.
+
+Arming used `flushSync` inside an effect, which React reports as an error. It runs in a microtask now: after the effect, before the next paint.
+
+### D31. What learning reads
+
+"It never learns by watching you type" left out that, with Learn from my corrections on, Halo reads the same text box once at the next dictation there. The section says both, and that it can be turned off. It also names Teach Halo Your Words, whose recordings are not kept.
+
 ## Risks
 
-- **The page must follow the app.** `next` in `site.ts`, the story, the lists in D24 and the FAQ go stale when features ship. CLAUDE.md says to update them in the same change.
+- **The page must follow the app.** The model in the Ask scene is `askModel` in `site.ts`. `next` in `site.ts`, the story, the lists in D24 and the FAQ go stale when features ship. CLAUDE.md says to update them in the same change.
 - **Drawing cost.** The mark is drawn on a 2D canvas at up to 2x pixel density, and only while it moves. Measured while it fills and writes: a median frame of 8.3 ms in Chromium and 8 ms in Firefox on a 120 Hz screen, and 17 ms in WebKit, which runs at 60 Hz.
 - **Unarchived deltas.** `add-asr-benchmarks` and `add-license` also modify "One features page", "Honest content" or the footer. Archive them before this change.
 
