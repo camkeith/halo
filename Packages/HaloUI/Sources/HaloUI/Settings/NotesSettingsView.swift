@@ -108,7 +108,7 @@ public struct NotesSettingsView: View {
                     recorder()
                 } label: {
                     Text(S.shortcutTitle)
-                    Text(S.shortcutFootnote)
+                    Text(S.shortcutFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
             } header: {
                 Text(S.dailyTitle)
@@ -118,7 +118,7 @@ public struct NotesSettingsView: View {
             Section(S.pasteTitle) {
                 Toggle(isOn: binding(state.keepsFormatting, actions.setKeepsFormatting)) {
                     Text(S.keepFormattingTitle)
-                    Text(S.keepFormattingFootnote)
+                    Text(S.keepFormattingFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
             }
         }

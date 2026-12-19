@@ -100,7 +100,7 @@ private struct LanguageModelRowView: View {
                 Text(row.size)
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
-                Text(row.revision)
+                Text("Revision \(row.revision)")
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .accessibilityLabel("Revision \(row.revisionFull)")

@@ -295,7 +295,8 @@ extension ModelsSettingsViewState {
         }
     }
 
-    /// Decimal gigabytes for model and disk figures (1 GB = 1,000,000,000 bytes), and marketed memory.
+    /// Decimal gigabytes for totals and disk figures (1 GB = 1,000,000,000 bytes), and marketed memory. One model's
+    /// size is `ModelDownloadCopy.size`, as onboarding shows it.
     public enum ByteWords {
         public static func gigabytes(_ bytes: Int64) -> String {
             let value = Double(bytes) / 1_000_000_000
@@ -357,7 +358,7 @@ extension ModelsSettingsViewState {
             role: model.role,
             fit: fit(model, freeBytes: freeBytes),
             status: status(model),
-            size: ByteWords.gigabytes(model.bytes),
+            size: ModelDownloadCopy.size(model.bytes),
             revision: String(model.revision.prefix(12)),
             revisionFull: model.revision,
             hallmark: ready ? model.hallmark : nil,
@@ -441,9 +442,9 @@ extension ModelsSettingsViewState {
         switch model.phase {
         case .missing: "Not downloaded"
         case .partial(let staged):
-            "Paused. \(ByteWords.gigabytes(staged)) of \(ByteWords.gigabytes(model.bytes)) kept."
+            "Paused. \(ModelDownloadCopy.size(staged)) of \(ModelDownloadCopy.size(model.bytes)) kept."
         case .downloading(let completed, let total):
-            "Downloading \(ByteWords.gigabytes(completed)) of \(ByteWords.gigabytes(total))"
+            "Downloading \(ModelDownloadCopy.size(completed)) of \(ModelDownloadCopy.size(total))"
         case .verifying: "Checking the SHA-256"
         case .ready:
             switch model.check {
@@ -498,9 +499,9 @@ extension ModelsSettingsViewState {
     private static func item(_ model: ModelsSettingsInput.Model) -> StorageItem {
         let size =
             switch model.phase {
-            case .ready: ByteWords.gigabytes(model.bytes)
-            case .partial(let staged): "\(ByteWords.gigabytes(staged)) kept"
-            case .downloading(let completed, _): "\(ByteWords.gigabytes(completed)) downloading"
+            case .ready: ModelDownloadCopy.size(model.bytes)
+            case .partial(let staged): "\(ModelDownloadCopy.size(staged)) kept"
+            case .downloading(let completed, _): "\(ModelDownloadCopy.size(completed)) downloading"
             case .missing, .verifying, .failed: "Not on disk"
             }
         return StorageItem(id: model.id, name: model.name, size: size)

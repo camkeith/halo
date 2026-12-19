@@ -31,3 +31,9 @@
 - [x] 5.3 Lift the bar under the pointer and draw the figure-eight once while Paused, with Reduce Motion and the one second rest (`FloatingBarHoverTests`).
 - [x] 5.4 Review the `floating-bar-*` entries in light and dark, with push-to-talk and the hovered paused bar.
 - [ ] 5.5 Watch the hover motion on the real bar over another app (owner check).
+
+## 6. Small UX problems (sweep.md)
+
+- [x] 6.1 Check all 22 entries against the code and record each result in `sweep.md`.
+- [x] 6.2 Fix the ones still broken outside other changes' files (`LedgerSelectionCornersTests`, `HallmarkFitTests`, `ModelsSettingsViewStateTests`, `DictationSettingsViewStateTests`, `DiagnosticsReportTests`, `SettingsInputsTests`).
+- [x] 6.3 Review the library list, palette, Settings, Diagnostics and Welcome entries in light and dark.

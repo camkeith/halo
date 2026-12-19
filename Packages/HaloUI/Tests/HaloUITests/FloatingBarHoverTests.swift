@@ -61,4 +61,10 @@ import Testing
         view.traceCount = 1
         #expect(view.trace.animation(forKey: "trace") == nil)
     }
+
+    @Test func theMeterDropsTo60InLowPowerMode() {
+        #expect(FloatingBarMotion.meterRate(lowPower: true).maximum == 60)
+        #expect(FloatingBarMotion.meterRate(lowPower: true).preferred == 60)
+        #expect(FloatingBarMotion.meterRate(lowPower: false) == .default)
+    }
 }

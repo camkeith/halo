@@ -82,7 +82,7 @@ public enum HaloTokens {
         public static let contentListIdeal: CGFloat = 320
         public static let contentListMax: CGFloat = 420
         public static let contentListMin: CGFloat = 280
-        public static let diagnosticsWindowHeight: CGFloat = 560
+        public static let diagnosticsWindowHeight: CGFloat = 720
         public static let diagnosticsWindowWidth: CGFloat = 640
         public static let inspectorIdeal: CGFloat = 320
         public static let inspectorMax: CGFloat = 420

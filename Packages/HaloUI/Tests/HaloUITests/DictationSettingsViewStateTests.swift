@@ -58,7 +58,7 @@ import Testing
         }.statusRows
         #expect(rows.map(\.text) == ["Holding Fn in other apps won't start dictation."])
         #expect(rows.first?.action == .openInputMonitoring)
-        #expect(rows.first?.action?.title == "Open System Settings")
+        #expect(rows.first?.action?.title == "Open Input Monitoring Settings")
     }
 
     @Test func listenerFailedWhileThePermissionReadsGranted() {
@@ -94,7 +94,7 @@ import Testing
         let denied = state { $0.microphone = .denied }.statusRows
         #expect(denied.map(\.text) == ["Halo can't use the microphone, so dictation can't start."])
         #expect(denied.first?.action == .openMicrophone)
-        #expect(denied.first?.action?.title == "Open System Settings")
+        #expect(denied.first?.action?.title == "Open Microphone Settings")
         #expect(state { $0.microphone = .notDetermined }.statusRows.first?.action?.title == "Allow Microphone")
         #expect(!state { $0.microphone = .denied }.showsMeter)
     }

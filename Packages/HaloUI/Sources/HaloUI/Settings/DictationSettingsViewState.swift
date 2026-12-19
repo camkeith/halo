@@ -138,7 +138,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
         public var title: String {
             switch self {
-            case .openInputMonitoring, .openMicrophone, .openTyping: "Open System Settings"
+            case .openInputMonitoring: "Open Input Monitoring Settings"
+            case .openMicrophone: "Open Microphone Settings"
+            // macOS names this pane differently by version.
+            case .openTyping: "Open System Settings"
             case .showDiagnostics: "Diagnostics…"
             case .allowMicrophone: "Allow Microphone"
             }

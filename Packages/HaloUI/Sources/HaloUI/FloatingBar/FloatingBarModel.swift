@@ -33,6 +33,10 @@ public enum FloatingBarMotion {
     /// Writing says why it is slow only after this long, so a normal dictation never shows the words
     /// (add-model-self-test D16).
     public static let gettingReadyDelay: TimeInterval = 1
+    /// The meter's frame rates: the display's own, or at most 60 in Low Power Mode (DESIGN.md, 2026-12-05).
+    static func meterRate(lowPower: Bool) -> CAFrameRateRange {
+        lowPower ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60) : .default
+    }
     /// Hovering a paused bar draws the hourglass's figure-eight once in ink (add-small-requests D5).
     public static let hoverTrace: TimeInterval = 0.42
     /// The pointer must be away this long before the figure-eight draws again, so jitter at the edge never flickers.

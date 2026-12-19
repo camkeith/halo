@@ -732,6 +732,9 @@ final class HourglassMarkView: NSView {
         guard link == nil, !holdingFill else { return }
         // The view's display link does not fire while the view is hidden or off any display.
         let link = displayLink(target: self, selector: #selector(tick(_:)))
+        // Each recording starts a link, so this reads the mode as it is now.
+        link.preferredFrameRateRange = FloatingBarMotion.meterRate(
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         link.add(to: .main, forMode: .common)
         self.link = link
         meterActivity?.onWake = { [weak self] in

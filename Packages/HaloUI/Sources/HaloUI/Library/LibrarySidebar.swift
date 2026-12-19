@@ -108,6 +108,13 @@ struct LibrarySidebar: View {
     }
 }
 
+/// A sidebar count: ink-2, or on-graphite while the row draws the prominent selection.
+struct SidebarCountInk: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        (environment.backgroundProminence == .increased ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink2).color
+    }
+}
+
 /// A sidebar row with an optional ink-2 count on the trailing edge.
 private struct SidebarRow: View {
     let title: String
@@ -123,7 +130,7 @@ private struct SidebarRow: View {
                 Text(count.formatted())
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .monospacedDigit()
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .foregroundStyle(SidebarCountInk())
                     .accessibilityLabel(countKind?.count(count) ?? "\(count) \(count == 1 ? "item" : "items")")
             }
         }

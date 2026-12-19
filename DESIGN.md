@@ -623,7 +623,7 @@ These sizes are fixed on the Mac. Halo's own text scaling is ReadingStyle.
 
 **Persuade surfaces.** Asymmetric and left-weighted on a 12-column grid (max width 1200, 24 gutters, 64 to 80 section rhythm, 32 between headline and body). A stone plate holding the mark takes the left 5 columns; headline, one paragraph and the actions take the right 7. Nothing is centered. Onboarding is a titlebar-only window, 760 by 520, with a 280pt left plate.
 
-**Utility windows.** The Diagnostics window is 640 by 560. The Settings guide, the small panel that floats beside System Settings while a permission is being turned on, is 320 wide.
+**Utility windows.** The Diagnostics window is 640 by 720, so a healthy report fits without scrolling. The Settings guide, the small panel that floats beside System Settings while a permission is being turned on, is 320 wide.
 
 **Spacing.** 4pt base: 2, 4, 8, 12, 16, 20, 24, 32, 48, 64, 80 (64 and 80 are for Persuade). The bar uses 4 and 8 only. Large rhythm (32 to 80) separates ideas; small rhythm (4 to 12) binds a label to its control.
 
