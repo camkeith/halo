@@ -199,6 +199,6 @@ public enum MemoryError: Error, Equatable {
     case endsBeforeStart
     /// No current memory with that id.
     case notFound
-    /// The number of answers Forget would clear is now this one, so the owner is asked again.
-    case answersChanged(Int)
+    /// Something changed since the owner was shown it: "This memory changed. Check it again."
+    case changed
 }

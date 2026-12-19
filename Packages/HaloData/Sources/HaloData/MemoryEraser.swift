@@ -76,14 +76,8 @@ enum MemoryEraser {
                         """, arguments: [ids, requests, try list(citing)]))
         }
         plan.replies = Array(replies)
+        plan.answers = try answers(db, of: [plan])
         let cleared = try list(plan.replies)
-        plan.answers =
-            try Int.fetchOne(
-                db,
-                sql: """
-                    SELECT count(*) FROM ask_reply
-                    WHERE meeting_inputs_erased = 0 AND id IN (SELECT value FROM json_each(?))
-                    """, arguments: [cleared]) ?? 0
         plan.chats = try String.fetchAll(
             db,
             sql: """
@@ -93,6 +87,16 @@ enum MemoryEraser {
                   OR ask_reply.id IN (SELECT value FROM json_each(?))
                 """, arguments: [requests, cleared])
         return plan
+    }
+
+    /// How many replies that still say something these plans clear together.
+    static func answers(_ db: Database, of plans: [Plan]) throws -> Int {
+        try Int.fetchOne(
+            db,
+            sql: """
+                SELECT count(*) FROM ask_reply
+                WHERE meeting_inputs_erased = 0 AND id IN (SELECT value FROM json_each(?))
+                """, arguments: [try list(plans.flatMap(\.replies))]) ?? 0
     }
 
     static func erase(_ db: Database, _ plan: Plan) throws {

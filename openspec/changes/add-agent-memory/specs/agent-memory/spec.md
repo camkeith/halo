@@ -139,7 +139,11 @@ Ask SHALL read at most 100 tokens of preferences, and facts only on a clear matc
 - **THEN** Halo shows the sentence, when and how it was learned, and a way to its source
 
 ### Requirement: Forget says what it will do
-Forget SHALL ask once and SHALL have no Undo. The question SHALL show how many answers will be cleared, which of the owner's items still say it, and that restoring an older backup brings it back. When the request was spoken, it SHALL offer to erase that dictation and its audio, with that choice selected.
+Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the whole message is erased, how many answers will be cleared, which of the owner's items still say it, that an answer in other words can be missed, and that restoring an older backup brings it back. When the request was spoken, it SHALL offer to erase that whole dictation and its audio, with that choice selected, and SHALL count the other facts, answers and learned words that go with it. When any of this changed while the question was open, Forget SHALL write nothing and ask again. Afterwards Halo SHALL say "Forgotten" and SHALL NOT claim that nothing is left anywhere.
+
+#### Scenario: A dictation that said more
+- **WHEN** the owner forgets a fact with its dictation, and another fact and a learned word came only from that dictation
+- **THEN** the question counted both and the answers that used that fact, and they go too. With the box not ticked they stay
 
 #### Scenario: Ask again after Forget
 - **WHEN** the owner forgets a fact with its dictation, and one of the owner's notes also says it

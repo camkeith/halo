@@ -234,6 +234,40 @@ enum LearnedSources {
         try follow(db, left.reversed(), at: stamp)
     }
 
+    /// The words and spellings that `willDelete` erases with these dictations, for the question before it.
+    static func wordsTaught(_ db: Database, onlyBy dictationIDs: [String]) throws -> [String] {
+        let gone = try objects(db, dictationIDs: dictationIDs).filter {
+            try Set(dictations(db, $0.kind, id: $0.id)).isSubset(of: dictationIDs)
+        }
+        let spellings = gone.filter { $0.kind == .dictionaryAlias }.map(\.id)
+        var words: Set<String> = []
+        var entries: Set<String> = []
+        // Words come before their spellings. A word with a spelling that stays is not forgotten.
+        for object in gone {
+            switch object.kind {
+            case .dictionaryEntry:
+                let left = try String.fetchAll(
+                    db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND trashed_at IS NULL",
+                    arguments: [object.id])
+                guard left.allSatisfy(spellings.contains) else { continue }
+                entries.insert(object.id)
+                words.formUnion(
+                    try String.fetchAll(
+                        db, sql: "SELECT term FROM dictionary_entry WHERE id = ?", arguments: [object.id]))
+            case .dictionaryAlias:
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT entry_id, text FROM dictionary_alias WHERE id = ?", arguments: [object.id])
+                if let row, !entries.contains(row["entry_id"]) { words.insert(row["text"]) }
+            case .learnCandidate:
+                words.formUnion(
+                    try String.fetchAll(
+                        db, sql: "SELECT right_text FROM learn_candidate WHERE id = ?", arguments: [object.id]))
+            case .snippet, .vocabularyTombstone: continue
+            }
+        }
+        return words.sorted()
+    }
+
     /// False only in a test library opened before v43.
     private static func isReady(_ db: Database) throws -> Bool { try db.tableExists("learned_source") }
 

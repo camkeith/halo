@@ -283,10 +283,15 @@ Nothing here needs the assistant (D10).
 Forget asks once and cannot be undone. The question holds everything that will happen:
 
 > **Forget "Jon leads the Harbor project"?**
-> 4 answers that used it will be cleared.
-> [x] Also erase the dictation where you said it, and its audio.
+> The whole message where you said this will be erased, in every copy of the chat. 4 answers will be cleared.
+> [x] Also erase the whole dictation where you said it, and its audio.
+> This also forgets 2 other facts that came only from that dictation, and 1 word it taught Halo. **Show**
 > Also said in 1 note and 1 call. Halo keeps those and may answer from them. **Show**
+> Halo finds answers that used this memory or repeat its words. It can miss one that says it in other words.
 > Backups made before today still hold it, and restoring one brings it back.
+> This cannot be undone.
+
+A count appears only when it is not zero. The number of answers and the line about other facts follow the box. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere".
 
 **One transaction, so never half forgotten.** Everything that can refuse comes first, and then one commit erases:
 
@@ -303,12 +308,12 @@ The store reports the commit before the cleanup that can still fail, as `deleteD
 - **answers.** For a fact: every reply that read any version, cited or not, or that cites the request; every later reply in that chat; and every reply after a request message in its chat and in each copied chat, found through the parent links. The fact rule holds when any version was ever a fact. For a memory that was always a preference: only replies that repeat its words. The line "This answer used something you asked Halo to forget" stays (`erased_for`). A cleared reply also gets `meeting_inputs_erased`, the bit that Ask's windows watch and that refuses every later write, so a running answer stops without new code. Excerpts and titles that quote the memory or a request message go too;
 - **answers elsewhere that repeat the words,** or whose cited excerpt came from a request message or from the dictation that spoke it, also when that dictation is kept. Both are found by reading the stored text. A passage that an answer read from another chat and did not cite is not recorded by Ask, so a reworded answer of that kind can be missed;
 - **titles.** A chat title that holds the words becomes the chat's date. The old titles kept by Rename in those chats are cleared, so those renames can no longer be undone. Every source card that points to a chat with an erased request gets the chat's present title, whatever it quotes;
-- **the dictation,** when the box stayed ticked. It starts ticked. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words;
+- **the dictation,** when the box stayed ticked. It starts ticked. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words. Facts taken only from it, the answers that used them and the words only it taught Halo go too, so the question counts them;
 - the journal's sets for this memory become tombstones. They hold ids only and can no longer be undone.
 
 `copyReply` copies named columns, so it must also copy `ask_reply_memory` and `erased_for`. A branch copies a message's marks before `copyReply` runs, because marks are refused once a reply exists.
 
-If the number of answers changed while the question was open, Halo asks again with the new number.
+Forget gets the question back and checks it in the same transaction: the answers, the dictations, and with the box ticked also the other facts and the learned words. If anything changed while it was open, nothing is written and Halo asks again.
 
 The commit also stops a reply being written from the memory, and its report clears the composer's recall, open cards, loaded chats and Last Transcript in RAM, also when the box is not ticked. Each model run has its own cache (`MLXStepRunner`), so the service keeps nothing.
 

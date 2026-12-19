@@ -84,15 +84,14 @@ extension LocalStore {
         return LocalStore.key(session)
     }
 
-    /// Asks, then forgets as the owner would with the number just shown.
+    /// Asks, then forgets as the owner would with the question just shown.
     @discardableResult
     func forget(
         _ id: String, version: String? = nil, eraseDictation: Bool = true,
         onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
     ) async throws -> Bool {
-        let answers = try await memoryForgetQuestion(id: id, version: version).answers
-        return try await forgetMemory(
-            id: id, version: version, eraseDictation: eraseDictation, expectedAnswers: answers, onCommit: onCommit)
+        let question = try await memoryForgetQuestion(id: id, version: version)
+        return try await forgetMemory(question, eraseDictation: eraseDictation, onCommit: onCommit)
     }
 
     /// The open version's id.

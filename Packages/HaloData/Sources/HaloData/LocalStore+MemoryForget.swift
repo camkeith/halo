@@ -28,9 +28,23 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public let id: String
     }
 
+    /// What erasing the dictations takes as well.
+    public struct DictationLoss: Equatable, Sendable {
+        /// Every answer that goes, those without the box included.
+        public let answers: Int
+        /// The facts that came only from these dictations.
+        public let memories: [MemoryVersion]
+        /// The words and spellings that only these dictations taught Halo.
+        public let learnedWords: [String]
+    }
+
+    public let memoryID: String
+    /// The version that Remove This Version erases. Nil is Forget.
+    public let version: String?
     public let answers: Int
-    /// The kept dictations that spoke the request, which the owner can erase with it.
+    /// The dictations that spoke the request, which the owner can erase with it.
     public let dictationIDs: [String]
+    public let withDictations: DictationLoss
     /// The owner's other items and messages that hold the same words, or all the main ones near each other.
     public let alsoIn: [Place]
     /// Other memories with the same main words. Each has its own Forget.
@@ -60,54 +74,56 @@ extension LocalStore {
     public func memoryForgetQuestion(id: String, version: String? = nil) async throws -> MemoryForgetQuestion {
         try await exclusive {
             try await self.reconcileDictationJournals()
+            let journaled = try await self.journaledRequests(of: id, version: version)
             return try await self.read { db in
-                let plan = try MemoryEraser.plan(db, versions: try Self.forgettable(db, id: id, version: version))
-                let dictations = try plan.dictations.filter { id in
-                    try Bool.fetchOne(
-                        db, sql: "SELECT EXISTS (SELECT 1 FROM dictation WHERE id = ?)", arguments: [id]) == true
-                }
-                let mentions = MemoryMentions(plan.words)
+                let scope = try ForgetScope(db, id: id, version: version, journaled: journaled)
+                let mentions = MemoryMentions(scope.plan.words)
                 let others = try MemoryStore.versions(
                     db, where: "expired_at IS NULL AND valid_to IS NULL AND memory_id != ?", [id])
                 return MemoryForgetQuestion(
-                    answers: plan.answers, dictationIDs: dictations,
-                    alsoIn: try mentions.places(db, except: Set(plan.requests + plan.dictations)),
+                    memoryID: id, version: version, answers: scope.plan.answers, dictationIDs: scope.dictations,
+                    withDictations: .init(
+                        answers: scope.answersWithDictations,
+                        memories: try MemoryStore.versions(
+                            db, where: "memory.id IN (SELECT value FROM json_each(?))",
+                            [try MemoryEraser.list(scope.taken.versions)]), learnedWords: scope.learnedWords),
+                    alsoIn: try mentions.places(db, except: Set(scope.plan.requests + scope.plan.dictations)),
                     similar: others.filter { mentions.matches($0.words) })
             }
         }
     }
 
     /// Erases a memory and what Halo made from it, without Undo, in one transaction (add-agent-memory D6). When it
-    /// throws, nothing is forgotten. `version` erases only the past rows with that version's words. Throws
-    /// `answersChanged` when the question showed another number of answers.
+    /// throws, nothing is forgotten: `changed` when it would erase anything else than the question showed.
     ///
     /// False when the log or an audio file could not be cleaned yet. The words are gone from the library either way, and
     /// the next open or retention tries again.
     @discardableResult
     public func forgetMemory(
-        id: String, version: String? = nil, eraseDictation: Bool, expectedAnswers: Int,
+        _ question: MemoryForgetQuestion, eraseDictation: Bool,
         onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
     ) async throws -> Bool {
         try await exclusive {
             // Everything that can refuse comes before the one commit.
-            if eraseDictation {
-                let spoken = try await self.read { db in
-                    try MemoryEraser.plan(db, versions: try Self.forgettable(db, id: id, version: version)).dictations
-                }
-                try await self.reconcileDictationJournals(ids: Set(spoken))
-                for id in spoken where try await self.isJournaled(id) { throw StoreError.conflict }
-            }
+            if eraseDictation { try await self.reconcileDictationJournals(ids: Set(question.dictationIDs)) }
+            let journaled = try await self.journaledRequests(of: question.memoryID, version: question.version)
+            if eraseDictation, !journaled.isEmpty { throw StoreError.conflict }
             try self.afterForgetStep?(.prepared)
-            let (plan, paths) = try await self.write { db in
-                let plan = try MemoryEraser.plan(db, versions: try Self.forgettable(db, id: id, version: version))
-                guard plan.answers == expectedAnswers else { throw MemoryError.answersChanged(plan.answers) }
-                try MemoryEraser.erase(db, plan)
-                guard eraseDictation else { return (plan, [String]()) }
-                return (plan, try Self.deleteDictationRows(db, ids: plan.dictations, erasing: true))
+            let (report, paths) = try await self.write { db in
+                let scope = try ForgetScope(
+                    db, id: question.memoryID, version: question.version, journaled: journaled)
+                guard scope.matches(question, eraseDictation: eraseDictation) else { throw MemoryError.changed }
+                try MemoryEraser.erase(db, scope.plan)
+                let paths =
+                    eraseDictation ? try Self.deleteDictationRows(db, ids: scope.dictations, erasing: true) : []
+                let chats = Set(scope.plan.chats + (eraseDictation ? scope.taken.chats : []))
+                return (
+                    MemoryForgetReport(
+                        dictationIDs: scope.dictations, erasesDictations: eraseDictation, chatIDs: chats.sorted()),
+                    paths
+                )
             }
-            await onCommit?(
-                MemoryForgetReport(
-                    dictationIDs: plan.dictations, erasesDictations: eraseDictation, chatIDs: plan.chats))
+            await onCommit?(report)
             let isLogClean = await self.deferringCleanup("memory") {
                 try self.afterForgetStep?(.committed)
                 try await self.requireFullTruncate()
@@ -124,8 +140,18 @@ extension LocalStore {
         }
     }
 
+    /// The spoken requests that cannot leave the dictation journal yet.
+    private func journaledRequests(of id: String, version: String?) async throws -> Set<String> {
+        let spoken = try await read { db in
+            try MemoryEraser.plan(db, versions: try Self.forgettable(db, id: id, version: version)).dictations
+        }
+        var journaled: Set<String> = []
+        for id in spoken where try await isJournaled(id) { journaled.insert(id) }
+        return journaled
+    }
+
     /// The versions that Forget erases: all of them, or every past row with the words of one.
-    private static func forgettable(_ db: Database, id: String, version: String?) throws -> [String] {
+    fileprivate static func forgettable(_ db: Database, id: String, version: String?) throws -> [String] {
         let rows = try MemoryStore.versions(db, where: "memory_id = ?", [id])
         guard !rows.isEmpty else { throw MemoryError.notFound }
         guard let version else { return rows.map(\.id) }
@@ -162,6 +188,39 @@ extension LocalStore {
                 }
             }
         }
+    }
+}
+
+/// Everything one Forget reaches, read for the question and again in the transaction that erases it.
+private struct ForgetScope {
+    let plan: MemoryEraser.Plan
+    /// The spoken requests that still exist.
+    let dictations: [String]
+    /// The facts that came only from those dictations. Erasing the dictations erases them.
+    let taken: MemoryEraser.Plan
+    let answersWithDictations: Int
+    let learnedWords: [String]
+
+    init(_ db: Database, id: String, version: String?, journaled: Set<String>) throws {
+        plan = try MemoryEraser.plan(db, versions: try LocalStore.forgettable(db, id: id, version: version))
+        dictations = try plan.dictations.filter { id in
+            try journaled.contains(id)
+                || Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM dictation WHERE id = ?)", arguments: [id]) == true
+        }
+        let own = Set(plan.versions)
+        taken = try MemoryEraser.plan(
+            db, versions: try MemorySources.lost(db, to: [.dictations(dictations)]).filter { !own.contains($0) })
+        answersWithDictations = try MemoryEraser.answers(db, of: [plan, taken])
+        learnedWords = try LearnedSources.wordsTaught(db, onlyBy: dictations)
+    }
+
+    func matches(_ question: MemoryForgetQuestion, eraseDictation: Bool) -> Bool {
+        guard plan.answers == question.answers, Set(dictations) == Set(question.dictationIDs) else { return false }
+        guard eraseDictation else { return true }
+        let shown = question.withDictations
+        return answersWithDictations == shown.answers && learnedWords == shown.learnedWords
+            && Set(taken.versions) == Set(shown.memories.map(\.id))
     }
 }
 

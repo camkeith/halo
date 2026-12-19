@@ -258,9 +258,9 @@ import Testing
         let token = memoryToken()
         let dictation = try await store.journaledDictation("Remember that Jon leads \(token)", settled: false)
         let id = try await store.tell("Jon leads \(token)", dictation: dictation)
-        await #expect(throws: StoreError.conflict) {
-            try await store.forgetMemory(id: id, eraseDictation: true, expectedAnswers: 0)
-        }
+        let question = try await store.memoryForgetQuestion(id: id)
+        #expect(question.dictationIDs == [dictation], "the owner can choose to keep it")
+        await #expect(throws: StoreError.conflict) { try await store.forgetMemory(question, eraseDictation: true) }
         #expect(try await store.memories().count == 1)
         #expect(try await store.search(.chat, query: token).count == 1)
         await store.close()
@@ -468,15 +468,18 @@ import Testing
         try await withAskStore { store, _ in
             let id = try await store.tell("Jon leads Harbor")
             let version = try await store.openVersion(id)
-            let shown = try await store.memoryForgetQuestion(id: id).answers
+            let shown = try await store.memoryForgetQuestion(id: id)
             try await store.answer("It is Jon.", reading: [version])
-            await #expect(throws: MemoryError.answersChanged(1)) {
-                try await store.forgetMemory(id: id, eraseDictation: true, expectedAnswers: shown)
+            for erases in [true, false] {
+                await #expect(throws: MemoryError.changed) {
+                    try await store.forgetMemory(shown, eraseDictation: erases)
+                }
             }
             #expect(try await store.memories().count == 1, "nothing was written")
-            await #expect(throws: MemoryError.notFound) {
-                try await store.forgetMemory(id: "missing", eraseDictation: true, expectedAnswers: 0)
-            }
+            await #expect(throws: MemoryError.notFound) { try await store.memoryForgetQuestion(id: "missing") }
+            let now = try await store.memoryForgetQuestion(id: id)
+            try await store.forgetMemory(now, eraseDictation: true)
+            await #expect(throws: MemoryError.notFound) { try await store.forgetMemory(now, eraseDictation: true) }
         }
     }
 
@@ -588,6 +591,52 @@ import Testing
             let report = try #require(await reports.all.first)
             #expect(report.dictationIDs == [dictation], "Last Transcript in RAM goes either way")
             #expect(!report.erasesDictations && report.chatIDs.count == 1)
+        }
+    }
+
+    /// Erasing the dictation takes what only it said or taught, so the question counts that too, and Forget checks it
+    /// again (review M5).
+    @Test(arguments: [true, false]) func theQuestionCountsWhatGoesWithTheDictation(erases: Bool) async throws {
+        try await withAskStore { store, _ in
+            let dictation = try await store.insertDictation(
+                rawText: "Remember that Jon leads Harbor. The crane at pear seven is broken.", cleanedText: nil,
+                bundleID: nil, createdAt: askEpoch)
+            let id = try await store.tell("Jon leads Harbor", dictation: dictation)
+            let crane = try await store.save("The crane is broken", from: .taken(MemoryItem(.dictation, id: dictation)))
+            let told = try await store.tell("The crane is red", dictation: dictation)
+            let both = try await store.save("Pier seven is open", from: .taken(MemoryItem(.dictation, id: dictation)))
+            let note = try await store.createNote(title: "Piers", body: "Pier seven is open", at: askEpoch)
+            try await store.save("Pier seven is open", from: .taken(MemoryItem(.note, id: note)))
+            let broken = try await store.answer("It is broken.", reading: [try await store.openVersion(crane)])
+            let jon = try await store.answer("It is Jon.", reading: [try await store.openVersion(id)])
+            let early = try await store.memoryForgetQuestion(id: id)
+
+            _ = try await store.learn(
+                pairs: [LearnedPair(wrong: "pear seven", right: "Pier Seven")], via: .correction,
+                from: .dictation(dictation))
+            _ = try await store.addWord(term: "Hull")
+            _ = try await store.learn(
+                pairs: [LearnedPair(wrong: "hall", right: "Hull")], via: .correction, from: .dictation(dictation))
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.answers == 1 && question.withDictations.answers == 2)
+            #expect(question.withDictations.memories.map(\.memoryID) == [crane])
+            #expect(question.withDictations.learnedWords == ["Pier Seven", "hall"], "the owner added Hull")
+
+            if erases {
+                await #expect(throws: MemoryError.changed) { try await store.forgetMemory(early, eraseDictation: true) }
+                #expect(try await store.memories().count == 4)
+            }
+            let reports = Reports()
+            // Without the box, what only the box takes does not matter.
+            try await store.forgetMemory(erases ? question : early, eraseDictation: erases) { reports.all.append($0) }
+            #expect(Set(try await store.memories().map(\.memoryID)) == (erases ? [told, both] : [crane, told, both]))
+            #expect(try await store.replyText(jon.replyID) == "")
+            #expect(try await store.replyText(broken.replyID) == (erases ? "" : "It is broken."))
+            let chats = [try await store.chat(of: jon.version), try await store.chat(of: broken.version)]
+            let reported = try #require(await reports.all.first?.chatIDs)
+            #expect(chats.map(reported.contains) == [true, erases])
+            let words = Set(try await store.dictionaryEntries().map(\.term))
+            #expect(words == (erases ? ["Hull"] : ["Hull", "Pier Seven"]))
         }
     }
 
