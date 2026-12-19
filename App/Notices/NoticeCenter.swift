@@ -117,7 +117,7 @@ import QuartzCore
     /// Live feature toasts by their queue key (`postToast`).
     private var features: [String: (id: UUID, toast: FeatureToast)] = [:]
     /// The newest settled dictation, and the one whose transcription failed (D10's Retry and Open).
-    private var latestSession: UUID?
+    private(set) var latestSession: UUID?
     private var savedSession: UUID?
     private var failedSession: UUID?
     private var retriesInFlight: Set<UUID> = []

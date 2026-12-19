@@ -213,7 +213,7 @@ public struct ShortcutsStepState: Sendable, Equatable {
     // MARK: Conflicts (D7)
 
     public var keyConflict: KeyConflict? {
-        if selectedKey == .fn, globe != .doNothing { return .globe(globe) }
+        if selectedKey == .fn, globe != .doNothing, globe != .notRead { return .globe(globe) }
         if selectedKey == .controlOption, voiceOver { return .voiceOver }
         return nil
     }

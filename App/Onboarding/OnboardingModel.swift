@@ -249,8 +249,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             sheet: sheet, shortcuts: step == .shortcuts ? shortcutsInputs : nil, openAtLogin: openAtLogin)
     }
 
-    /// The Globe key does something other than Do Nothing.
-    private var globeActs: Bool { monitor.report.globe != .doNothing }
+    /// The Globe key is known to do something other than Do Nothing.
+    private var globeActs: Bool { monitor.report.globe.acts }
 
     /// The key the steps name. VoiceOver reserves Control and Option, including the Fn fallback, so a working
     /// stored key is named instead. A stored Control and Option key stays, and the steps say it is reserved
@@ -971,15 +971,16 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
 
     // MARK: Shortcuts step (add-onboarding-shortcuts D3 to D8, D20)
 
-    /// On a first run, before Try it uses a key: Control and Option when the Globe key acts or no keyboard with Fn
-    /// is attached, Fn otherwise. Never replaces a stored key (D20).
+    /// On a first run, before Try it uses a key: Control and Option when the Globe key acts, or may because it is
+    /// not read, or no keyboard with Fn is attached, Fn otherwise. Never replaces a stored key (D20).
     private func storeStartingKey() {
         let settings = dictation.settings
         guard !settings.hasStoredKey else { return }
         let hasFnKeyboard = dictation.hasFnKeyboard()
-        let key = DictationKey.starting(globeActs: globeActs, hasFnKeyboard: hasFnKeyboard)
+        let globeMayAct = monitor.report.globe != .doNothing
+        let key = DictationKey.starting(globeActs: globeMayAct, hasFnKeyboard: hasFnKeyboard)
         settings.key = key
-        let reason = globeActs ? "globe" : hasFnKeyboard == false ? "noFnKeyboard" : "default"
+        let reason = globeMayAct ? "globe" : hasFnKeyboard == false ? "noFnKeyboard" : "default"
         HaloLog.app.notice(
             "onboarding starting key=\(key.rawValue, privacy: .public) reason=\(reason, privacy: .public)")
     }
