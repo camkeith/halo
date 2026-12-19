@@ -73,10 +73,10 @@ import Testing
     private static let gone: [(talk: Talk, task: String, owner: String?)] = [
         // Asked in reverse.
         ([(.others, "Please hold off on sending the budget to finance.")], "Send the budget to finance", nil),
-        ([(.others, "Can you stop emailing the customer list?")], "Email the customer list", nil),
-        ([(.others, "Could you cancel the venue booking?")], "Book the venue", nil),
         ([(.me, "I will not send the draft to legal.")], "Send the draft to legal", "Me"),
         ([(.others, "Please don't share the numbers with Acme yet.")], "Share the numbers with Acme", nil),
+        ([(.others, "Can you stop emailing the customer list?")], "Email the customer list", nil),
+        ([(.others, "Could you cancel the venue booking?")], "Book the venue", nil),
         ([(.me, "I'll skip the retro and the survey.")], "Run the retro and the survey", "Me"),
         // Refused.
         (
@@ -125,6 +125,13 @@ import Testing
             "Me"
         ),
         ([(.me, "I'll send the draft. Actually, forget it, Jon finished it.")], "Send the draft", "Me"),
+        ([(.me, "I'll never update the wiki again.")], "Update the wiki", "Me"),
+        // Doing nothing is no task.
+        ([(.others, "Please hold off on sending the budget.")], "Hold off on sending the budget", nil),
+    ]
+
+    /// Nobody took these on, in words that are no refusal. The second request decides, and no one gets an owner.
+    private static let doubtful: [(talk: Talk, task: String, owner: String?)] = [
         // Never asked for.
         (
             [(.others, "Would you believe the caterer charged double for the lunch?")], "Charge double for the lunch",
@@ -145,7 +152,6 @@ import Testing
         ([(.me, "My boss always says I'll update the wiki myself.")], "Update the wiki", "Me"),
         ([(.others, "Nobody should update the wiki yet.")], "Update the wiki", nil),
         ([(.me, "I was going to update the wiki, but the team deleted it.")], "Update the wiki", "Me"),
-        ([(.me, "I'll never update the wiki again.")], "Update the wiki", "Me"),
         ([(.me, "I wish I could update the wiki.")], "Update the wiki", "Me"),
         ([(.others, "Jon asked me whether I will update the wiki, and I said no.")], "Update the wiki", nil),
         ([(.others, "Will Jon update the wiki?")], "Update the wiki", "Jon"),
@@ -153,23 +159,26 @@ import Testing
             [(.others, "Cameron, you were going to update the wiki."), (.me, "Oh, I did that on Monday.")],
             "Update the wiki", "Me"
         ),
-        // Doing nothing is no task.
-        ([(.others, "Please hold off on sending the budget.")], "Hold off on sending the budget", nil),
     ]
 
-    @Test(arguments: gone.indices) func aTaskNobodyTookOnIsDroppedEvenWhenTheModelApproves(index: Int) async throws {
+    @Test(arguments: gone.indices) func aRefusedTaskIsDroppedEvenWhenTheModelApproves(index: Int) async throws {
         let (talk, task, owner) = Self.gone[index]
         let due = talk[0].1.contains("by Friday") ? "by Friday" : nil
         let kept = try await write(talk, action(task, owner: owner, due: due, Array(1...talk.count)))
         #expect(kept.isEmpty, "\(talk): \(kept.map(\.text))")
     }
 
-    /// In words no list knows, the second request decides: it sees what was said next, and its "wrong" counts.
-    @Test(arguments: [
-        "Hmm, legal would rather keep that one in house.", "Jon is on it since this morning, I believe.",
-        "That ship has sailed, they signed last week.", "Let me think about whether we even want that.",
-        "We agreed with finance to let it rest for this year.",
-    ]) func theReviewSeesTheAnswerAndItsWrongCounts(answer: String) async throws {
+    @Test(arguments: doubtful.indices) func theReviewDecidesATaskNobodyTookOn(index: Int) async throws {
+        let (talk, task, owner) = Self.doubtful[index]
+        let reply = action(task, owner: owner, Array(1...talk.count))
+        let kept = try await write(talk, reply)
+        #expect(kept.allSatisfy { $0.owner == nil }, "\(talk): \(kept.map(\.owner))")
+        #expect(try await write(talk, reply, .rejects).isEmpty, "\(talk)")
+    }
+
+    /// The second request sees what was said next when its words may take the task back.
+    @Test func theReviewSeesTheAnswer() async throws {
+        let answer = "Great, Priya sent the draft to them already."
         let talk: Talk = [(.me, "I'll send the draft to legal."), (.others, answer)]
         let seen = Seen()
         #expect(try await write(talk, action("Send the draft to legal", owner: "Me"), .rejects, seen: seen).isEmpty)
@@ -180,8 +189,9 @@ import Testing
             ))
     }
 
-    /// The model also called real tasks wrong, so it cannot turn down one that a single sentence settles.
-    @Test func onlyAFullySaidTaskOutweighsTheReview() async throws {
+    /// The models called 23 real tasks wrong and no false one, so the review cannot turn down a task that somebody took
+    /// on unless the words after it may take it back.
+    @Test func aTaskSomebodyTookOnOutweighsTheReview() async throws {
         func stays(_ talk: Talk, _ task: String) async throws -> Bool {
             try await !write(talk, action(task), .rejects).isEmpty
         }
@@ -235,11 +245,16 @@ import Testing
             try await !stays(
                 [(.others, poster), (.me, "Thank you."), (.others, "Actually, I won't do it.")],
                 "Write the text for the poster"))
-        // A word that sentence does not hold, a condition, or an answer that comes back to it.
-        #expect(try await !stays([(.me, "I'll send the draft to legal.")], "Send the new draft to legal"))
+        // An "if", or an offer nobody answered, leaves it to the review.
         #expect(try await !stays([(.me, "I'll send the draft if legal asks.")], "Send the draft"))
         #expect(
-            try await !stays([(.me, "I'll send the draft to legal."), (.others, "They have it.")], "Send the draft"))
+            try await !stays(
+                [(.me, "I could send the draft to legal."), (.others, "Good to know.")], "Send the draft to legal"))
+        // Words no list knows take nothing back. The person reads the line and decides.
+        #expect(
+            try await stays(
+                [(.me, "I'll send the draft to legal."), (.others, "That ship has sailed, they signed last week.")],
+                "Send the draft to legal"))
     }
 
     // MARK: Owners
@@ -478,13 +493,13 @@ import Testing
         #expect(try await write(talk, line("topic", "The budget is late.", [])).isEmpty)
     }
 
-    /// "Light samples": the lights were said just before the promise. A word nobody said near it is no proof.
+    /// "Light samples": the lights were said just before the promise. A word nobody said near it names nobody.
     @Test func aDescribingWordMayComeFromJustBefore() async throws {
         let talk: Talk = [
             (.me, "What about the lights over the island?"), (.others, "My assistant Marta will drop off the samples."),
         ]
         #expect(try await write(talk, action("Drop off the light samples", [2])).first?.owner == "Marta")
-        #expect(try await write(talk, action("Drop off the marble samples", [2])).isEmpty)
+        #expect(try await write(talk, action("Drop off the marble samples", [2])).first?.owner == nil)
         let inspector: Talk = [
             (.others, "One more thing, the city inspector. Somebody has to be at the house on the twenty-second."),
             (.me, "I'm in Denver that day."),
@@ -547,17 +562,18 @@ import Testing
         #expect(try await write(talk, action("Forward the allergy list to Me", [2])).count == 1)
     }
 
-    /// An offer is a task once somebody says "please do". Until then it is an idea.
+    /// An offer is a task until somebody declines it. Whoever made it owns it only after a "please do".
     @Test(arguments: [
-        ("Yes, please do that.", true), ("Good to know.", false), ("How long would that take?", false),
+        ("Yes, please do that.", true), ("Good to know.", true), ("How long would that take?", true),
         ("No need, we have one.", false),
-    ]) func anOfferNeedsAGoAhead(answer: String, isKept: Bool) async throws {
+    ]) func anOfferIsATaskUntilItIsDeclined(answer: String, isKept: Bool) async throws {
         let talk: Talk = [(.others, "I could also put a callback form on the website."), (.me, answer)]
         let kept = try await write(talk, action("Put a callback form on the website", [1]))
         #expect(kept.isEmpty != isKept)
+        if answer.hasPrefix("Good") { #expect(kept.first?.owner == nil) }
     }
 
-    @Test(arguments: [("Yes, I'd love that.", true), ("No, thanks.", false), ("What does it cost?", false)])
+    @Test(arguments: [("Yes, I'd love that.", true), ("No, thanks.", false), ("What does it cost?", true)])
     func anOfferMayBeAQuestion(answer: String, isKept: Bool) async throws {
         let talk: Talk = [(.others, "We have a new rye from Oregon. Shall I send you a sample?"), (.me, answer)]
         #expect(try await write(talk, action("Send a sample of the rye", [1])).isEmpty != isKept)

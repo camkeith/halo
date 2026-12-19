@@ -187,17 +187,22 @@ import Testing
                 try reply("{\"kind\":\"action\",\"text\":\"\(text)\",\"owner\":\"\(owner)\",\"refs\":[\(refs)]}")
             ).kept.first
         }
-        #expect(try task("Check the speaker mesh and the grille", "1") == nil)
-        #expect(try task("Change the routing", "5") == nil)
-        #expect(try task("Borrow the power strips of the venue", "6") == nil)
-        // Jon said neither yes nor no, so the review may turn it down.
-        #expect(!check.isPlainlyAgreed(try #require(try task("Draft the battery spec", "2"))))
+        // Nobody took these on, so the review decides, and nobody is named.
+        for (text, refs) in [
+            ("Check the speaker mesh and the grille", "1"), ("Change the routing", "5"),
+            ("Borrow the power strips of the venue", "6"),
+        ] {
+            let open = try #require(try task(text, refs, owner: "Me"))
+            #expect(open.owner == nil && !check.isTakenOn(open))
+        }
+        // Jon said neither yes nor no, and somebody else took it.
+        #expect(try #require(try task("Draft the battery spec", "2")).owner == "Me")
         let plain = self.check([(.me, "Jon, could you draft the battery spec by Thursday?"), (.others, "Sure.")])
         let asked = try reply("{\"kind\":\"action\",\"text\":\"Draft the battery spec\",\"refs\":[1]}")
-        #expect(plain.isPlainlyAgreed(try #require(plain.lines(asked).kept.first)))
+        #expect(plain.isTakenOn(try #require(plain.lines(asked).kept.first)))
         let waits = self.check([(.others, "If people still ask after the launch, I will move the help link then.")])
         let moved = try reply("{\"kind\":\"action\",\"text\":\"Move the help link\",\"refs\":[1]}")
-        #expect(!waits.isPlainlyAgreed(try #require(waits.lines(moved).kept.first)))
+        #expect(!waits.isTakenOn(try #require(waits.lines(moved).kept.first)))
         // The promise that settles who does it is cited too.
         let mine = try #require(try task("Draft the battery spec by Thursday", "2,4", owner: "Me"))
         #expect(mine.owner == "Me" && mine.segmentIDs == ["s2", "s4"])
@@ -210,8 +215,9 @@ import Testing
     @Test(arguments: [
         ("We decided not to send the draft.", Later.ends), ("I already sent the draft.", .ends),
         ("Let's skip it.", .ends), ("I completed it.", .ends),
-        ("I will send the draft only if legal signs off.", .isWeighed), ("The draft has nine pages.", .isWeighed),
-        ("Jon has been on that since Monday.", .isWeighed), ("I opened the window.", .changesNothing),
+        ("I will send the draft only if legal signs off.", .isWeighed),
+        ("The draft is not ready, so that has to wait.", .isWeighed),
+        ("The draft has nine pages.", .changesNothing), ("I opened the window.", .changesNothing),
         ("Good, thank you.", .changesNothing),
     ]) func aLaterLineCanTakeAPromiseBack(later: String, effect: Later) async throws {
         let said =
@@ -241,7 +247,7 @@ import Testing
             later: Array(said[1...]))
         let line = first.lines(try reply(sent)).kept.first
         #expect((line == nil) == (effect == .ends))
-        if let line { #expect(first.isPlainlyAgreed(line) == (effect == .changesNothing)) }
+        if let line { #expect(first.isTakenOn(line) == (effect == .changesNothing)) }
     }
 
     @Test func somebodyElseTakesItLater() throws {
@@ -263,7 +269,7 @@ import Testing
         for text in ["I will not send the draft.", "I won't send the draft, I will wait."] {
             let check = check([(.me, text)])
             let line = MeetingSummaryLineDraft(kind: .action, text: "Send the draft", segmentIDs: ["s1"])
-            #expect(!check.isPlainlyAgreed(line), "\(text)")
+            #expect(!check.isTakenOn(line), "\(text)")
         }
     }
 

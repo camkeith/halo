@@ -141,15 +141,19 @@ public struct MeetingSummaryWriter: Sendable {
 
     /// The word check cannot tell "about a third" from "most": the model reads every line again beside the words it
     /// cites and what was said next, and the ones it calls wrong are dropped. A line it passed over is asked about once
-    /// more and then dropped too. Tasks are judged on their own: beside a dozen topics a model called plain promises
-    /// wrong.
+    /// more and then dropped too. A task that somebody took on needs no second opinion unless a later line raises a
+    /// doubt: of 81 recorded ones the models called 23 wrong, and every one of those was real.
     private func reviewed(
         _ lines: [MeetingSummaryLineDraft], by check: MeetingSummaryCheck
     ) async throws -> [MeetingSummaryLineDraft] {
         let isKept = try await verdicts(on: lines.filter { $0.kind != .action }, by: check)
-        let isTaken = try await verdicts(on: lines.filter { $0.kind == .action }, by: check)
-        var (rest, tasks) = (isKept[...], isTaken[...])
-        return lines.filter { $0.kind == .action ? tasks.removeFirst() : rest.removeFirst() }
+        let isOpen = { $0.kind == .action && !check.isTakenOn($0) }
+        let isTask = try await verdicts(on: lines.filter(isOpen), by: check)
+        var (rest, tasks) = (isKept[...], isTask[...])
+        return lines.filter { line in
+            if line.kind != .action { return rest.removeFirst() }
+            return isOpen(line) ? tasks.removeFirst() : true
+        }
     }
 
     private func verdicts(on lines: [MeetingSummaryLineDraft], by check: MeetingSummaryCheck) async throws -> [Bool] {
@@ -168,7 +172,7 @@ public struct MeetingSummaryWriter: Sendable {
                 verdicts[open[note - 1]] = ok
             }
         }
-        return lines.enumerated().map { verdicts[$0.offset] == true || check.isPlainlyAgreed($0.element) }
+        return lines.indices.map { verdicts[$0] == true }
     }
 
     /// The opening of a long meeting, written from its checked lines and held to the transcript like every other line.

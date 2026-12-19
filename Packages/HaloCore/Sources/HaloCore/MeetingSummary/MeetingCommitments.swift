@@ -45,6 +45,8 @@ struct MeetingCommitments: Sendable {
         var said: Set<String>
         /// Asked for, and the answer was neither yes nor no. Nobody took it on unless somebody does so later.
         var isOpen = false
+        /// Said with an "if", or offered and left unanswered.
+        var isDoubtful = false
     }
 
     let turns: [MeetingSummaryTurn]
@@ -159,7 +161,13 @@ struct MeetingCommitments: Sendable {
     /// takes it later. Nil when nobody asked for it or it was refused or taken back. `wide` looks for the words of the
     /// work in the whole turn: only the person is in question.
     func commitment(to work: Work, near cited: [Int], wide: Bool = false) -> Commitment? {
-        guard let first = cited.min() else { return nil }
+        trace(work, near: cited, wide: wide).commitment
+    }
+
+    /// The commitment, and whether the last thing said about the work was a no, or neither a yes nor a no.
+    func trace(_ work: Work, near cited: [Int], wide: Bool = false) -> (commitment: Commitment?, isRefused: Bool) {
+        guard let first = cited.min() else { return (nil, false) }
+        var isRefused = false
         let near = Set(cited.flatMap { ($0 - 1)...($0 + 3) })
         var found: Commitment?
         for index in max(0, first - 1)..<turns.count {
@@ -177,15 +185,19 @@ struct MeetingCommitments: Sendable {
                     // "Yes, I'll book it" was read with its request.
                     if found?.answer == index, found?.party != nil, act.kind == .promise { continue }
                     guard var next = settle(act, sentence, place: place, at: index, match) else {
-                        found = nil
+                        (found, isRefused) = (nil, true)
                         continue
                     }
                     if next.party == .others, let name = asked(work, said: match.said, before: index) {
                         next.party = .person(name)
                         next.turns.append(index - 1)
                     }
-                    // "It has to go out this week" does not undo "I'll send it".
-                    if act.kind == .need || act.kind == .plan, found?.party != nil { continue }
+                    // "It has to go out this week" and "I could add a chart" do not undo "I'll send it".
+                    if act.kind == .need || act.kind == .plan || act.kind == .offer, next.party == nil,
+                        found?.party != nil
+                    {
+                        continue
+                    }
                     var taken = next
                     // Two people who each promised the same words far apart may mean two tasks.
                     if let last = found, let before = last.party, let after = next.party, before != after, !next.leans,
@@ -193,11 +205,11 @@ struct MeetingCommitments: Sendable {
                     {
                         taken.party = nil
                     }
-                    found = taken
+                    (found, isRefused) = (taken, false)
                 }
             }
         }
-        return found?.isOpen == true ? nil : found
+        return found?.isOpen == true ? (nil, true) : (found, isRefused)
     }
 
     /// "Sofia, could you take the packet?" before "Yes, I'll draft it": the one who promises is Sofia.
@@ -225,6 +237,7 @@ struct MeetingCommitments: Sendable {
         var result = Commitment(
             party: nil, alias: nil, turns: [index], answer: nil, share: match.share, leans: match.leans,
             namesVerb: match.namesVerb, said: match.said)
+        result.isDoubtful = sentence.isConditional
         let speaker: Party = turns[index].track == .me ? .me : .others
         // "I'll send it. Actually, scratch that."
         let rest = talk[index][(place + 1)...].map { $0.text.lowercased() }
@@ -239,10 +252,18 @@ struct MeetingCommitments: Sendable {
         case .offer:
             // "I could add a form." "Yes, please do that."
             let answers = (index + 1..<min(index + 5, turns.count)).filter { turns[$0].track != turns[index].track }
-            guard !answers.contains(where: { MeetingAnswer.withdraws(opening($0)) }),
+            if answers.contains(where: { MeetingAnswer.withdraws(opening($0)) })
+                || (sentence.isQuestion && answers.contains { MeetingAnswer(turns[$0].text) == .refuses })
+            {
+                return nil
+            }
+            guard
                 let yes = answers.first(where: { welcomes($0) })
                     ?? (sentence.isQuestion ? answers.first { MeetingAnswer(turns[$0].text) == .accepts } : nil)
-            else { return nil }
+            else {
+                result.isDoubtful = true
+                return result
+            }
             result.turns.append(yes)
             result.answer = yes
             if match.namesVerb, !sentence.isConditional { result.party = speaker }
@@ -465,57 +486,32 @@ struct MeetingCommitments: Sendable {
             ? Match(namesVerb: namesVerb, share: share, leans: leans, said: said, isFar: isFar) : nil
     }
 
-    /// Nothing is left to judge: one sentence promises or calls for every word of the work without a condition, and what
-    /// follows does not come back to the subject, or it asks for it and the answer is yes.
-    func isPlain(_ text: String, in index: Int) -> Bool {
-        let work = Work(text)
-        let every = MeetingSummaryWords.content(text)
-        return talk[index].enumerated().contains { place, sentence in
-            guard !sentence.isConditional, every.isSubset(of: MeetingSummaryWords.content(sentence.text)),
-                !MeetingSummaryWords.isOpposed(sentence.text)
-            else { return false }
-            guard
-                let act = sentence.acts.first(where: {
-                    match($0, in: sentence, place: place, at: index, work)?.namesVerb == true
-                }), !talk[index][(place + 1)...].contains(where: { !$0.isConditional && returns(to: work, $0.text) })
-            else { return false }
-            let next = index + 1 < turns.count ? turns[index + 1].text : ""
-            let isAccepted = MeetingAnswer(next) == .accepts || isGlad(next)
-            // "I was thinking I'll do it, but", "I told them I'll do it and I did": a plain promise opens its sentence.
-            let lead = sentence.words[..<max(0, act.body.lowerBound - 1)].map(\.plain)
-            // "Thank you. And the food?" closes the subject: "he won't do it again" then answers about the food.
-            let movesOn =
-                isAccepted && index + 1 < turns.count && talk[index + 1].last?.isQuestion == true
-                && MeetingSummaryWords.content(next).isDisjoint(with: work.things)
-            let isDirect =
-                lead.count <= 4 && !sentence.words.contains { ["but", "did", "told", "would"].contains($0.plain) }
-            return switch act.kind {
-            case .promise:
-                isDirect && (isAccepted || !returns(to: work, next))
-                    && (movesOn || !(index + 2 < turns.count && undoes(work, turns[index + 2].text)))
-            case .request: MeetingAnswer(next) == .accepts
-            case .need: !sentence.isQuestion && (isAccepted || !returns(to: work, next))
-            case .assignment, .plan, .offer: false
-            }
+    /// Somebody promised the work, asked for it or said yes to it, without an "if", and what was said next has none of
+    /// the words that take a thing back.
+    func isTakenOn(_ text: String, due: String?, near cited: [Int]) -> Bool {
+        let work = Work(text, due: due)
+        guard let found = commitment(to: work, near: cited), !found.isDoubtful, let last = found.turns.max() else {
+            return false
         }
+        // "I told them I'll send it and I did."
+        guard !MeetingSummaryWords.plain(turns[found.turns[0]].text).contains(/\bi told\b.*\bi did\b/) else {
+            return false
+        }
+        if last + 1 < turns.count, found.answer == nil, undoes(work, turns[last + 1].text) { return false }
+        // "Thank you." "Actually, I won't do it."
+        return
+            !(last + 2 < turns.count
+            && MeetingSummaryWords.plain(turns[last + 2].text).contains(/^(actually|no)\b/)
+            && undoes(work, turns[last + 2].text))
     }
 
-    /// "Great, the deck looks much better now" welcomes the promise. "Great, Jon sent it already" does not.
-    private func isGlad(_ text: String) -> Bool {
-        let plain = MeetingSummaryWords.plain(text)
-        return plain.contains(
-            /^((oh|ah|okay|ok|yes) )?(good|great|perfect|thanks|thank|nice|cool|awesome|wonderful|lovely|excellent|brilliant)\b/
-        )
-            && !plain.contains(/\b(already|instead|did|done|finished|took|sent|but|though|before|except)\b/)
-            && !MeetingSummaryWords.isOpposed(plain) && !MeetingAnswer.withdraws(plain)
-            && !text.split(whereSeparator: \.isWhitespace).contains {
-                isPerson($0.trimmingCharacters(in: .punctuationCharacters))
-            }
-    }
-
+    /// "Priya sent the deck already" takes it back. "The deck looks much better now" does not.
     private func undoes(_ work: Work, _ text: String) -> Bool {
-        MeetingAnswer.withdraws(MeetingSummaryWords.plain(text))
-            || (MeetingSummaryWords.isOpposed(text) && returns(to: work, text))
+        let plain = MeetingSummaryWords.plain(text)
+        return MeetingAnswer.withdraws(plain)
+            || (returns(to: work, text)
+                && (MeetingSummaryWords.isOpposed(text)
+                    || plain.contains(/\b(already|instead|did|done|finished|took|sent)\b/)))
     }
 
     private func returns(to work: Work, _ text: String) -> Bool {

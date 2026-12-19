@@ -75,14 +75,19 @@ struct MeetingSummaryCheck {
         if line.kind == .action {
             due = line.due.flatMap { duePhrase($0, of: line, cited: &cited) }
             if let commitments {
-                guard !isIdle(line.text), commitments.relationsHold(line.text, cited: cited),
-                    let found = commitments.commitment(to: .init(line.text, due: line.due), near: cited)
+                // The person decides about a task that nobody clearly took on, but one without line numbers has no other
+                // proof.
+                let (found, isRefused) = commitments.trace(.init(line.text, due: line.due), near: cited)
+                let shown = found?.turns ?? []
+                guard !isIdle(line.text), commitments.relationsHold(line.text, cited: cited), !isRefused,
+                    found != nil
+                        || (!line.refs.isEmpty && !isReversed(line.text, cited: cited, takenBack: true, half: true)),
+                    !isTakenBack(line.text, after: (cited + shown).max() ?? 0)
                 else { return nil }
-                guard !isTakenBack(line.text, after: (cited + found.turns).max() ?? 0) else { return nil }
                 // What shows who takes it is cited too.
-                for index in found.turns where index < turns.count && !cited.contains(index) { cited.append(index) }
+                for index in shown where index < turns.count && !cited.contains(index) { cited.append(index) }
                 owner =
-                    switch found.turns.contains(where: { $0 >= turns.count }) ? nil : found.party {
+                    switch shown.contains(where: { $0 >= turns.count }) ? nil : found?.party {
                     case .me: "Me"
                     case .others: othersName
                     case .person(let name): name
@@ -133,13 +138,15 @@ struct MeetingSummaryCheck {
         return MeetingSummaryLineDraft(kind: .overview, text: text, segmentIDs: cited.map { turns[$0].id })
     }
 
-    /// The line says the opposite of the clause it comes from, or somebody later said the opposite of it.
-    private func isReversed(_ text: String, cited: [Int], takenBack: Bool) -> Bool {
+    /// The line says the opposite of the clause it comes from, or somebody later said the opposite of it. With `half`,
+    /// a question or a clause with half of the words counts too: "Can you stop emailing them?" is no "Email them".
+    private func isReversed(_ text: String, cited: [Int], takenBack: Bool, half: Bool = false) -> Bool {
         let words = MeetingSummaryWords.content(text)
         let isOpposed = MeetingSummaryWords.isOpposed(text)
         guard !words.isEmpty else { return false }
-        let sources = cited.flatMap { clauses(turns[$0]) }.filter {
-            5 * MeetingSummaryWords.content($0).intersection(words).count >= 4 * words.count
+        let sources = cited.flatMap { clauses(turns[$0], questions: half) }.filter {
+            let shared = MeetingSummaryWords.content($0).intersection(words).count
+            return half ? 2 * shared >= words.count : 5 * shared >= 4 * words.count
         }
         if !sources.isEmpty, !sources.contains(where: { MeetingSummaryWords.isOpposed($0) == isOpposed }) {
             return true
@@ -159,8 +166,8 @@ struct MeetingSummaryCheck {
         }
     }
 
-    private func clauses(_ turn: MeetingSummaryTurn) -> [String] {
-        MeetingTalk.split(turn.text).filter { !$0.isQuestion }.flatMap { sentence in
+    private func clauses(_ turn: MeetingSummaryTurn, questions: Bool = false) -> [String] {
+        MeetingTalk.split(turn.text).filter { questions || !$0.isQuestion }.flatMap { sentence in
             var parts: [[String]] = [[]]
             for word in sentence.words {
                 if ["but", "because", "so", "since", "while"].contains(word.plain) { parts.append([]) }
@@ -285,13 +292,11 @@ struct MeetingSummaryCheck {
         return near + doubts(line).filter { !near.contains($0) }
     }
 
-    /// True when one cited sentence asks for or promises every word of the task, without a condition, and nothing said
-    /// later casts doubt on it. The review cannot turn down such a task: it also called real ones wrong.
-    func isPlainlyAgreed(_ line: MeetingSummaryLineDraft) -> Bool {
-        guard let commitments, line.kind == .action, doubts(line).isEmpty else { return false }
-        return turns.indices.contains {
-            line.segmentIDs.contains(turns[$0].id) && commitments.isPlain(line.text, in: $0)
-        }
+    /// Somebody promised the task, accepted it or asked for it, and nothing said later casts doubt on it.
+    func isTakenOn(_ line: MeetingSummaryLineDraft) -> Bool {
+        guard let commitments, doubts(line).isEmpty else { return false }
+        let cited = turns.indices.filter { line.segmentIDs.contains(turns[$0].id) }
+        return commitments.isTakenOn(line.text, due: line.duePhrase, near: cited)
     }
 
     /// A suggestion, an offer or a fact is not a decision. In English one cited line has to settle it.
