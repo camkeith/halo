@@ -1,18 +1,38 @@
 ---
-// The features page's measurement (redesign-website D14): one figure, where it was measured, and the way
-// to the rest. The tables, every set and the score after cleanup are on How Halo is measured. Every
-// figure comes from docs/benchmarks/results.json through lib/benchmarks.ts and carries data-measured,
-// the JSON pointer site-check resolves. Neutral only: a measurement is neither listening nor provenance.
+// The features page's measurement (redesign-website D14, D26): one plain statement, and a sheet with the
+// table behind it. The sheet's button is a link to How Halo is measured, which is what it does without
+// JavaScript. The score after cleanup and the reason it is higher stay on that page; the sheet says so.
+// Every figure comes from docs/benchmarks/results.json through lib/benchmarks.ts and carries
+// data-measured, the JSON pointer site-check resolves.
 import Link from './Link.astro';
 import { results, show } from '../lib/benchmarks';
 ---
-<section id="benchmarks" class="band band-ground benchmarks" aria-labelledby="benchmarks-title">
+<section id="benchmarks" tabindex="-1" class="band band-sunken benchmarks" aria-labelledby="benchmarks-title">
   <div class="frame bench-top">
     <p class="bench-big"><span class="bench-figure" data-measured="/short/werRaw">{show('/short/werRaw')}</span></p>
     <div class="bench-why">
-      <h2 id="benchmarks-title">Measured, not promised.</h2>
-      <p>That is the share of words Halo got wrong on <span data-measured="/short/clips">{show('/short/clips')}</span> short public English recordings, before cleanup; lower is better. It ran on <span data-measured="/mac/chip">{show('/mac/chip')}</span> with no network use on <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>. Your voice, room and microphone will differ, so read what matters.</p>
-      <p><Link href="/benchmarks/">How Halo is measured</Link></p>
+      <h2 id="benchmarks-title">of words wrong.</h2>
+      <p>Measured on <span data-measured="/short/clips">{show('/short/clips')}</span> short public English recordings, before cleanup; lower is better. Your voice, room and microphone will differ.</p>
+      <p><Link class="plus-link" href="/benchmarks/" data-sheet="measured"><i class="plus" aria-hidden="true"></i>See how it was measured</Link></p>
     </div>
   </div>
+  <dialog id="measured" class="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-body">
+      <button class="sheet-close" type="button" aria-label="Close"><i class="plus" aria-hidden="true"></i></button>
+      <h2 id="sheet-title">How accuracy was measured.</h2>
+      <p>Halo transcribed recordings that researchers use to compare speech recognition, and we counted the words that differ from the published transcripts. One wrong word in twenty is 5%.</p>
+      <table class="bench-table">
+        <caption>Share of words wrong before cleanup. The figure on the page covers the first row.</caption>
+        <thead><tr><th scope="col">Recordings</th><th scope="col" class="num">How many</th><th scope="col" class="num">Words wrong</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Short clips, the length of a dictation</th><td class="num fig" data-measured="/short/clips">{show('/short/clips')}</td><td class="num fig fig-strong" data-measured="/short/werRaw">{show('/short/werRaw')}</td></tr>
+          {results.sets.map((set, i) => (
+            <tr><th scope="row">{set.name}</th><td class="num fig" data-measured={`/sets/${i}/clips`}>{show(`/sets/${i}/clips`)}</td><td class="num fig" data-measured={`/sets/${i}/werRaw`}>{show(`/sets/${i}/werRaw`)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <p>It ran on <span data-measured="/mac/chip">{show('/mac/chip')}</span> with no network use on <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>. We have not published a speed yet: the Mac was busy during this run, and we will time it on one that is not.</p>
+      <p>These scores are for speech recognition alone. Cleanup is scored separately, because it removes words on purpose. <Link href="/benchmarks/">Read how Halo is measured</Link></p>
+    </div>
+  </dialog>
 </section>

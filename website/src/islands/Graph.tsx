@@ -30,9 +30,8 @@ const ITEMS: Item[] = [
   { id: 'pricing', title: 'Pricing review', kind: 'meeting', x: 60, row: 0, months: [null, null, null, 1, 1, 1] },
   { id: 'plan', title: 'Launch plan', kind: 'note', x: 69, row: 1, months: [null, null, null, null, 0, 0] },
   { id: 'review', title: 'Launch review', kind: 'meeting', x: 50, row: 0, months: [null, null, null, null, null, 0] },
-  { id: 'priya', title: 'Priya Shah', kind: 'person', x: 17, row: 0, months: [3, 3, 3, 3, 3, 0] },
-  { id: 'dev', title: 'Dev Rao', kind: 'person', x: 84, row: 0, months: [null, null, null, 1, 1, 0] },
-  { id: 'maya', title: 'Maya Chen', kind: 'person', x: 33, row: 1, months: [null, 3, 2, 1, 0, 0] },
+  { id: 'cameron', title: 'Cameron', kind: 'person', x: 17, row: 0, months: [3, 3, 3, 3, 3, 0] },
+  { id: 'jon', title: 'Jon', kind: 'person', x: 33, row: 1, months: [null, 3, 2, 1, 0, 0] },
 ];
 const item = (id: string) => ITEMS.find((i) => i.id === id) as Item;
 const KIND: Record<Kind, string> = { person: 'Person', company: 'Company', note: 'Note', meeting: 'Meeting' };
@@ -46,18 +45,16 @@ interface Link {
   ended?: number;
 }
 const LINKS: Link[] = [
-  { from: 'idea', to: 'priya', how: 'mentions', since: 0 },
-  { from: 'kickoff', to: 'priya', how: 'mentions', since: 1 },
-  { from: 'kickoff', to: 'maya', how: 'mentions', since: 1 },
-  { from: 'maya', to: 'fieldhouse', how: 'member of', since: 1, ended: 2 },
-  { from: 'maya', to: 'northwind', how: 'member of', since: 2 },
-  { from: 'pricing', to: 'maya', how: 'mentions', since: 3 },
-  { from: 'pricing', to: 'dev', how: 'mentions', since: 3 },
-  { from: 'plan', to: 'maya', how: 'mentions', since: 4 },
+  { from: 'idea', to: 'cameron', how: 'mentions', since: 0 },
+  { from: 'kickoff', to: 'cameron', how: 'mentions', since: 1 },
+  { from: 'kickoff', to: 'jon', how: 'mentions', since: 1 },
+  { from: 'jon', to: 'fieldhouse', how: 'member of', since: 1, ended: 2 },
+  { from: 'jon', to: 'northwind', how: 'member of', since: 2 },
+  { from: 'pricing', to: 'jon', how: 'mentions', since: 3 },
+  { from: 'plan', to: 'jon', how: 'mentions', since: 4 },
   { from: 'plan', to: 'idea', how: 'links to', since: 4 },
-  { from: 'review', to: 'maya', how: 'mentions', since: 5 },
-  { from: 'review', to: 'dev', how: 'mentions', since: 5 },
-  { from: 'review', to: 'priya', how: 'mentions', since: 5 },
+  { from: 'review', to: 'jon', how: 'mentions', since: 5 },
+  { from: 'review', to: 'cameron', how: 'mentions', since: 5 },
 ];
 
 const rowY = (row: number) => (row === 0 ? 42 : 90);
@@ -78,7 +75,7 @@ function detail(link: Link, at: number) {
 
 export default function Graph() {
   const [at, setAt] = useState(LAST);
-  const [chosen, setChosen] = useState('maya');
+  const [chosen, setChosen] = useState('jon');
   const build = (t: Timeline) => {
     for (let k = 1; k <= LAST; k++) t.at(700 + (k - 1) * 900, () => setAt(k));
     t.at(700 + LAST * 900, () => undefined);
@@ -88,7 +85,7 @@ export default function Graph() {
     build,
     onStep: (k) => {
       setAt(k === 0 ? 0 : LAST);
-      setChosen('maya');
+      setChosen('jon');
     },
   });
 

@@ -18,8 +18,6 @@ export interface DemoConfig {
   steps?: number;
   /** Sets React state to the start frame of `step` (0 is the start of the demo). */
   onStep?: (step: number) => void;
-  /** When true, an outside driver (the sticky dictation scene) plays the steps. */
-  driven?: () => boolean;
   /** When true, replay from step 1 after a natural finish while still in view. Skip parks on the end frame until Replay. */
   loop?: boolean;
 }
@@ -32,9 +30,7 @@ export interface Demo {
   act: (fn: () => void) => void;
   /** The corner control: Skip while playing, Replay when done (hidden under Reduce Motion). */
   control: ReactNode;
-  /** For a driver: shows the end frame of `step` with nothing playing. */
-  show: (step: number) => void;
-  /** For a driver: plays `step` from the end frame of step - 1. */
+  /** Plays `step` from its start frame at once, for a control that starts a part of the demonstration. */
   playStep: (step: number) => void;
   /** True once motion is allowed and the island is armed or has played. */
   motion: () => boolean;
@@ -123,13 +119,12 @@ export function useDemo(cfg: DemoConfig): Demo {
         state('playing');
         await tl?.play();
         if (mine !== gen) return;
-        if (k >= steps || cfgRef.current.driven?.()) {
+        if (k >= steps) {
           show(k);
           const loopGen = gen;
           if (
             cfgRef.current.loop &&
             !holdEnd &&
-            !cfgRef.current.driven?.() &&
             !mq.matches &&
             meetsThreshold(plate)
           ) {
@@ -153,7 +148,6 @@ export function useDemo(cfg: DemoConfig): Demo {
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
-          if (cfgRef.current.driven?.()) return;
           if (phase === 'armed' && meetsThreshold(plate)) void run(Number(root.dataset.step) + 1);
           else if (!e.isIntersecting && phase === 'playing') arm(1);
         }
@@ -184,11 +178,10 @@ export function useDemo(cfg: DemoConfig): Demo {
           finish();
         } else {
           holdEnd = false;
-          arm(cfgRef.current.driven?.() ? Number(root.dataset.step) || 1 : 1);
+          arm(1);
           void run(Number(root.dataset.step) + 1);
         }
       },
-      show,
       playStep: (k) => {
         if (mq.matches) return;
         holdEnd = false;
@@ -199,10 +192,7 @@ export function useDemo(cfg: DemoConfig): Demo {
     };
 
     try {
-      if (!mq.matches && !meetsThreshold(plate)) {
-        if (!cfgRef.current.driven?.()) arm(1);
-        else armed = true;
-      }
+      if (!mq.matches && !meetsThreshold(plate)) arm(1);
     } catch {
       finish();
     }
@@ -244,7 +234,6 @@ export function useDemo(cfg: DemoConfig): Demo {
     playing,
     control,
     act: (fn) => (api.current ? api.current.act(fn) : fn()),
-    show: (k) => api.current?.show(k),
     playStep: (k) => api.current?.playStep(k),
     motion: () => api.current?.motion() ?? false,
   };

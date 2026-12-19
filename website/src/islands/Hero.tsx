@@ -1,7 +1,7 @@
 // Hero island (redesign-website D4, D19, D20): the instrument. A visitor holds right Option anywhere on
 // the page while the hero is in view, or holds the button with a pointer, a finger, Space or Return. The
 // hourglass fills with a scripted voice while it is held; letting go strikes what cleanup takes out,
-// types the clean sentence in one piece and stamps its hallmark. Left alone, it plays once, as soon as
+// types the clean sentence in one piece, and the sentence is then a row in the library with its hallmark. Left alone, it plays once, as soon as
 // the hourglass and the typed line are both in view. The page never uses a microphone. The server
 // renders the end frame; under Reduce Motion the mark changes between the app's stills instead.
 import { useEffect, useRef, useState } from 'react';
@@ -288,8 +288,13 @@ export default function Hero() {
               {phase === 'typed' && <span className="caret" aria-hidden="true" />}
             </span>
           </p>
-          <p className="hallmark-slot">
-            <Hallmark text="on this Mac · Parakeet" />
+          <p className="kept">
+            <span className="lane">In your library</span>{' '}
+            <span className="kept-row">
+              <i className="rail-mark" aria-hidden="true" />
+              <span className="kept-text">{LINES[line].typed}</span>
+              <Hallmark text="on this Mac · Parakeet" />
+            </span>
           </p>
         </div>
         <p className="readouts" aria-hidden="true">

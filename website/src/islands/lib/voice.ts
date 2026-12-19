@@ -10,7 +10,7 @@ export interface Line {
 }
 
 export const LINES: readonly Line[] = [
-  { said: '-um can you send Maya the deck on -Thursday -no -wait Friday', typed: 'Can you send Maya the deck on Friday?' },
+  { said: '-um can you send Jon the deck on -Thursday -no -wait Friday', typed: 'Can you send Jon the deck on Friday?' },
   {
     said: '-um let’s move the launch to -Monday -no -wait Tuesday and -uh tell the team',
     typed: 'Let’s move the launch to Tuesday and tell the team.',

@@ -1,4 +1,4 @@
-// Ask (redesign-website D21): one question across everything, drawn as the app's Quick Ask. The answer
+// Ask (redesign-website D21): one question across everything, drawn as the app's own thread. The answer
 // is written in New York, with a numbered citation after each claim, and the source beside it opens at
 // the exact passage. Choosing a number, or a source's card, opens that one. The three sources are the
 // page's own story: the call, the note, and the sentence dictated in the hero. Nothing here edits.
@@ -8,11 +8,11 @@ import { Hallmark } from './lib/marks';
 import { Split } from './lib/Split';
 import { reveal, rise, stamp, type Timeline } from './lib/timeline';
 
-const QUESTION = 'What do I still need to do before the launch?';
+const QUESTION = 'What did we decide about the launch?';
 const CLAIMS = [
-  'The launch moved to Tuesday, because support needed one more day.',
-  'Put the pricing slide first in the deck,',
-  'then make sure Maya gets it on Friday.',
+  'You moved it from Monday to Tuesday, because support needed one more day.',
+  'It starts with ten percent of people on the first day.',
+  'Jon gets the deck on Friday.',
 ];
 interface Source {
   kind: string;
@@ -35,18 +35,18 @@ const SOURCES: Source[] = [
   {
     kind: 'Note',
     title: 'Launch plan',
-    when: 'Edited Mon 2:31 PM',
+    when: 'Edited Mon 10:51 AM',
     lines: [
-      { text: 'Ten percent on the first day, then everyone.' },
-      { text: 'The pricing slide goes first in the deck.', cited: true },
+      { text: 'The pricing slide goes first in the deck.' },
+      { text: 'Ten percent on the first day, then everyone.', cited: true },
       { text: 'Support gets the help page before we start.' },
     ],
   },
   {
     kind: 'Dictation',
-    title: 'Can you send Maya the deck…',
+    title: 'Can you send Jon the deck…',
     when: 'Mon 9:12 AM',
-    lines: [{ text: 'Can you send Maya the deck on Friday?', cited: true }],
+    lines: [{ text: 'Can you send Jon the deck on Friday?', cited: true }],
   },
 ];
 const TOKEN = 45; // ms between answer words

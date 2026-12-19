@@ -1,0 +1,78 @@
+---
+// The calendar (redesign-website D25): five days, and for the day you choose its events and what you
+// dictated, the way the app's Day view lists them. Events come from the calendars on the Mac and the only
+// Halo items there today are dictations (App/Calendar/CalendarHaloItems.swift), so recorded meetings and
+// notes are named as Home's. Radio buttons and CSS; a place in the grid is a class, because the page's
+// policy allows no style attribute.
+interface Day {
+  name: string;
+  date: number;
+  /** Title, start as half hours after 9 AM (from 1), length in half hours, the time in words. */
+  events: Array<[string, number, number, string]>;
+  said: Array<[string, number, string]>;
+}
+const days: Day[] = [
+  {
+    name: 'Mon', date: 7,
+    events: [['Standup', 2, 1, '9:30 AM'], ['Launch review', 11, 2, '2:00 PM'], ['Call with Jon', 15, 1, '4:00 PM']],
+    said: [['9:12 AM', 1, 'Can you send Jon the deck on Friday?'], ['2:31 PM', 12, 'Let’s move the launch to Tuesday and tell the team.']],
+  },
+  {
+    name: 'Tue', date: 8,
+    events: [['Standup', 2, 1, '9:30 AM'], ['Launch', 3, 4, '10:00 AM'], ['Support check-in', 12, 1, '2:30 PM']],
+    said: [['10:04 AM', 3, 'We’re live. Ten percent today, everyone tomorrow.'], ['3:10 PM', 13, 'Write up what support heard on day one.']],
+  },
+  {
+    name: 'Wed', date: 9,
+    events: [['Standup', 2, 1, '9:30 AM'], ['Design review', 5, 3, '11:00 AM']],
+    said: [['12:48 PM', 8, 'The search field should keep its place when the sidebar closes.']],
+  },
+  {
+    name: 'Thu', date: 10,
+    events: [['Standup', 2, 1, '9:30 AM'], ['Dentist', 9, 2, '1:00 PM']],
+    said: [['9:52 AM', 2, 'Remind me to ask about the deposit.'], ['4:20 PM', 15, 'Book the room for the planning day.']],
+  },
+  {
+    name: 'Fri', date: 11,
+    events: [['Standup', 2, 1, '9:30 AM'], ['Send the deck to Jon', 6, 1, '11:30 AM'], ['Team lunch', 8, 2, '12:30 PM']],
+    said: [['11:36 AM', 6, 'Here’s the deck. Pricing is the first slide now.']],
+  },
+];
+const hours = ['9 AM', '10 AM', '11 AM', '12 PM', '1 PM', '2 PM', '3 PM', '4 PM'];
+---
+<section id="calendar" tabindex="-1" class="band band-ground cal" aria-labelledby="cal-title">
+  <div class="frame cal-grid">
+    <div class="cal-copy">
+      <h2 id="cal-title">What was on, and what you said.</h2>
+      <p>Halo’s calendar shows the calendars already on your Mac, such as iCloud, Google and Exchange, and lists what you dictated that day beside them. Choose a day.</p>
+      <p>It asks before it reads them, keeps event details only while they’re in use, and can’t change an event. Your notes and recorded meetings are in Home’s timeline.</p>
+    </div>
+    <fieldset class="plate cal-demo">
+      <legend class="vh">Days of one week, with example events</legend>
+      <div class="cal-days">
+        {days.map((d, i) => (
+          <label><input class="vh" type="radio" name="day" id={`d-${d.date}`} checked={i === 0} aria-label={`${d.name}, December ${d.date}`} /><span>{d.name}</span><b>{d.date}</b></label>
+        ))}
+      </div>
+      <div class="cal-faces">
+        {days.map((d) => (
+          <div class="cal-face" id={`f-${d.date}`}>
+            <div class="cal-hours" aria-hidden="true">
+              {hours.map((h) => <span>{h}</span>)}
+              <div class="cal-slots">
+                {d.events.map(([title, at, long]) => <i class={`s${at} n${long}`}>{title}</i>)}
+                {d.said.map(([, at]) => <em class={`s${at}`}></em>)}
+              </div>
+            </div>
+            <div class="cal-list">
+              <p class="tile-label">Agenda</p>
+              <ul>{d.events.map(([title, , , time]) => <li>{title}<small>{time}</small></li>)}</ul>
+              <p class="tile-label">You said</p>
+              <ul>{d.said.map(([time, , text]) => <li>{text}<small>{time}</small></li>)}</ul>
+            </div>
+          </div>
+        ))}
+      </div>
+    </fieldset>
+  </div>
+</section>

@@ -76,7 +76,7 @@ export const requirement = 'Apple silicon, macOS 26 or later';
 // Each page's own description sentence; description() adds the availability sentence.
 const descriptions = {
   index:
-    'Hold a key and talk. Halo types clean text into the app you’re using, and your voice never leaves your Mac.',
+    'Halo types what you say in any app, keeps your meetings and notes, and answers questions about them. Your voice never leaves your Mac.',
   notFound: 'Halo is a Mac app for local dictation.',
   privacy: 'How Halo handles your data: what stays on your Mac and what can leave it.',
   terms: 'The terms for using the Halo app and this website.',

@@ -1,16 +1,17 @@
 ---
-// The features page (redesign-website D2): the hero the visitor drives, four facts, how dictation works,
-// the second brain, the small everyday things, names, what leaves the Mac, the path of a voice, the bar
-// and notch, the measurement, the price, the questions and the same one action again. Each demonstration
-// is a React island hydrated about one viewport before it scrolls in (add-website D31), whose server
-// render is its end frame.
+// The features page (redesign-website D2): the hero the visitor drives, Halo in whatever app is in front,
+// privacy, the app and its calendar, the second brain, how dictation and names work, the small things, the
+// measurement, the price, the questions and the same one action again. Demonstrations that play are
+// React islands hydrated about one viewport before they scroll in (add-website D31), whose server render
+// is the end frame; views the visitor only switches are radio buttons and CSS (D25).
 import Base from '../layouts/Base.astro';
 import Plate from '../components/Plate.astro';
 import Download from '../components/Download.astro';
 import Link from '../components/Link.astro';
-import ProofStrip from '../components/ProofStrip.astro';
-import Leaves from '../components/Leaves.astro';
-import Pipeline from '../components/Pipeline.astro';
+import Icons from '../components/Icons.astro';
+import Privacy from '../components/Privacy.astro';
+import Tour from '../components/Tour.astro';
+import Calendar from '../components/Calendar.astro';
 import Names from '../components/Names.astro';
 import Brain from '../components/Brain.astro';
 import Everyday from '../components/Everyday.astro';
@@ -19,83 +20,71 @@ import Price from '../components/Price.astro';
 import Faq from '../components/Faq.astro';
 import Closing from '../components/Closing.astro';
 import Hero from '../islands/Hero';
+import Anywhere from '../islands/Anywhere';
 import Dictation from '../islands/Dictation';
-import BarNotch from '../islands/BarNotch';
 
 // Hydrate about one viewport early, so arming happens out of view (D31, K20).
 const early = { rootMargin: '100% 0px' };
 
 const steps = [
   ['Hold', 'Hold Fn and talk. The gold mark moves only while Halo is listening, and nothing is typed until you let go.'],
-  ['Let go', 'When you release the key, Halo types the text. With cleanup on, Halo removes fillers, repeated words and corrections you speak. Undo AI Edit in Dictations restores the original transcript.'],
-  ['Lands', 'Count off three or more items and cleanup sets them out as a list. In a terminal the text is pasted and Return is never pressed. If there is no text field, Halo copies the text so you can paste it. With history on, Halo also saves it to Dictations.'],
+  ['Let go', 'Halo types the text. With cleanup on, it removes fillers, repeated words and corrections you speak. The original is kept, so you can bring it back.'],
+  ['Done', 'Count off three or more items and they become a list. In a terminal the text is pasted and Return is never pressed. If there is no text field, Halo copies the text for you to paste.'],
 ];
 ---
-<Base title="Halo · Dictation that stays on your Mac" page="index" stage>
+<Base title="Halo · Say it once. Your Mac remembers." page="index" stage>
   <main>
+    <Icons />
     <section class="hero lydite" aria-labelledby="hero-title">
       <div class="frame hero-grid">
-        <h1 id="hero-title">Say it. <span>It’s typed.</span></h1>
-        <p class="lede">Hold a key and talk. Halo types clean text into the app you’re using, and your voice never leaves your Mac.</p>
+        <h1 id="hero-title">Say it once. <span>Your Mac remembers.</span></h1>
+        <p class="lede">Halo types what you say in any app, keeps your meetings and notes, and answers questions about them. <strong>Your voice never leaves your Mac.</strong></p>
         <div class="hero-act">
           <Download details badge />
-          <p class="see-how"><Link class="quiet" href="#dictation">See how it works</Link></p>
+          <p class="see-how"><Link class="quiet" href="#anywhere">See it work</Link></p>
         </div>
         <Hero client:visible={early} />
       </div>
     </section>
 
-    <ProofStrip />
-
-    <section class="band band-ground dictation dict-scene" id="dictation" aria-labelledby="dictation-title">
-      <div class="frame grid">
-        <div class="copy">
-          <h2 id="dictation-title">Hold Fn. Speak. Let go.</h2>
-          <p>Dictation works in the apps you already type in. Halo hears you on this Mac and types clean text where your cursor is.</p>
-          <div class="steps-wrap">
-            <ol class="steps">
-              {steps.map(([title, text], i) => (
-                <li class="step">
-                  <span class="step-num">{i + 1}</span>
-                  <div class="step-text">
-                    <div class="step-ink"><h3>{title}</h3><p>{text}</p></div>
-                    <div class="step-dim" aria-hidden="true"><p class="step-title">{title}</p><p>{text}</p></div>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            <span class="rail" aria-hidden="true"><span class="rail-marker"></span></span>
-          </div>
+    <section id="anywhere" tabindex="-1" class="band band-ground anywhere" aria-labelledby="anywhere-title">
+      <div class="frame">
+        <div class="section-head">
+          <h2 id="anywhere-title">There in whatever app you’re using.</h2>
+          <p>Hold the key and your words go where the cursor is. If there’s no text field, Halo copies them instead, and it never types into a password field.</p>
         </div>
-        <div class="dict-sticky">
-          <Plate class="dict-plate" caption="A spoken sentence with two fillers and a corrected day stays as it was said, with those words struck through, and the clean sentence is typed into a message after the key is released; the same text can land in a document, a terminal or Dictations.">
-            <Dictation client:visible={early} />
-          </Plate>
-        </div>
+        <Anywhere client:visible={early} />
+        <p class="scene-note">Sharing your screen? Press <kbd>⌃⇧⌘H</kbd> first to hide the notch and the bar. Halo does not hide them by itself.</p>
       </div>
     </section>
 
+    <Privacy />
+    <Tour />
+    <Calendar />
     <Brain />
-    <Everyday />
-    <Names />
-    <Leaves />
-    <Pipeline />
 
-    <section class="band band-sunken bar-section" aria-labelledby="bar-title">
-      <div class="frame">
-        <div class="section-head">
-          <h2 id="bar-title">Always within reach, never in your way.</h2>
-          <p>A small bar shows when Halo is listening, paused or writing, and leaves focus in the app you’re typing into. On a Mac with a notch, dictation can live around the notch instead.</p>
+    <section class="band band-ground dictation" id="dictation" tabindex="-1" aria-labelledby="dictation-title">
+      <div class="frame grid">
+        <div class="copy">
+          <h2 id="dictation-title">Hold Fn. Speak. Let go.</h2>
+          <ol class="steps">
+            {steps.map(([title, text], i) => <li class="step"><span class="step-num">{i + 1}</span><div><h3>{title}</h3><p>{text}</p></div></li>)}
+          </ol>
         </div>
-        <Plate class="stage-plate" caption="The floating bar shows listening and writing and then a sentence in a draft, then the same kind of dictation plays around the notch instead, and the bar ends paused.">
-          <BarNotch client:visible={early} />
+        <Plate class="dict-plate" caption="A spoken sentence with two fillers and a corrected day stays as it was said, with those words struck through, and the clean sentence is typed into a message after the key is released; the same text can land in a document, a terminal or Dictations.">
+          <Dictation client:visible={early} />
         </Plate>
       </div>
     </section>
 
+    <Names />
     <Benchmarks />
+    <Everyday />
     <Price />
     <Faq />
     <Closing />
   </main>
 </Base>
+<script>
+  import '../lib/page';
+</script>

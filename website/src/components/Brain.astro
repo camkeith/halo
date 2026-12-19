@@ -1,19 +1,11 @@
 ---
-// The second brain (redesign-website D21): one launch, told in the order it happened, along the same
-// rail the app's Timeline draws. A note, a call, the people behind it, and a question that brings all of
-// it back. Each chapter is one demonstration. What a standard build does not have yet carries
-// "Coming next" where it is shown (D20).
+// The second brain (redesign-website D21): what one library lets you do. A question that brings back a
+// call, a note and a dictation; then the people and the map, which a standard build does not have yet.
+// What is coming carries "Coming next" where it is shown (D20).
 import Plate from './Plate.astro';
 import Soon from './Soon.astro';
-import Notes from '../islands/Notes';
-import Meetings from '../islands/Meetings';
 import Graph from '../islands/Graph';
 import Ask from '../islands/Ask';
-// The app's own windows, rendered by its snapshot run with fixture data (redesign-website D10).
-import libraryLight from '../assets/app/library-light.webp?url';
-import libraryDark from '../assets/app/library-dark.webp?url';
-import quickLight from '../assets/app/quick-ask-light.webp?url';
-import quickDark from '../assets/app/quick-ask-dark.webp?url';
 
 const early = { rootMargin: '100% 0px' };
 const later = [
@@ -23,91 +15,37 @@ const later = [
   ['tools', 'Work done for you', 'Let Halo edit notes and use the tools you connect. Every change is recorded and can be undone.'],
 ] as const;
 ---
-<section id="brain" class="band band-ground brain" aria-labelledby="brain-title">
+<section id="brain" tabindex="-1" class="band band-sunken brain" aria-labelledby="brain-title">
   <div class="frame">
-    <div class="section-head brain-head">
-      <h2 id="brain-title">Then it remembers.</h2>
-      <p>What you say, write and hear goes into one encrypted library on your Mac, and Halo can answer questions from it. Here is one launch, from the first note to the last question.</p>
+    <div class="section-head">
+      <h2 id="brain-title">Ask what you decided last week.</h2>
+      <p>One question looks through your calls, notes and dictations. The answer is written by a model running on your Mac, and each number opens the exact words it came from.</p>
     </div>
-    <figure class="app-window">
-      <picture>
-        <source media="screen and (prefers-color-scheme: dark)" srcset={libraryDark} />
-        <img src={libraryLight} width="2100" height="1120" loading="lazy" decoding="async" alt="Halo’s library window. The sidebar lists Home, Notes, Meetings and Dictations, with folders and tags below. A timeline of today shows a note, two dictations and a meeting in order." />
-      </picture>
-      <figcaption>The library in Halo, with example content.</figcaption>
-    </figure>
+    <Plate class="ask-plate lydite" caption="A question is answered in three sentences with three numbered citations: a call, a note and a dictation. Choosing a number opens that source at the cited passage.">
+      <Ask client:visible={early} />
+    </Plate>
 
-    <ol class="story">
-      <li class="chapter">
-        <p class="chapter-when"><i class="rail-mark rail-note" aria-hidden="true"></i>Friday</p>
-        <div class="chapter-copy">
-          <h3>You write a note.</h3>
-          <p>Notes are plain Markdown. Link one to another and the link works both ways. Earlier versions are kept, so you can see what it said last week and bring it back.</p>
-          <p>Bring in a folder of Markdown you already have. Export your notes as plain files whenever you like.</p>
+    <div class="people-head">
+      <div>
+        <h3>The people in it. <Soon feature="people" /></h3>
+        <p>Every person and company gets a page: where they came up, the last time they did, and where they worked then.</p>
+      </div>
+      <div>
+        <h3>And how it connects. <Soon feature="graph" /></h3>
+        <p>Notes, calls and people on one map, with time as its depth. Move the date to see what you knew then.</p>
+      </div>
+    </div>
+    <Plate class="graph-plate lydite" caption="A map of notes, meetings, people and companies from September to December. As the date moves, items appear, people rise to the month they last came up in, and the panel lists the chosen item’s connections and where each was read.">
+      <Graph client:visible={early} />
+    </Plate>
+
+    <dl class="later">
+      {later.map(([feature, title, text]) => (
+        <div>
+          <dt>{title} <Soon feature={feature} /></dt>
+          <dd>{text}</dd>
         </div>
-        <Plate class="chapter-plate" caption="A link typed into a note settles and is listed under Outgoing links, beside the note’s backlinks, and the version history opens earlier wording.">
-          <Notes client:visible={early} />
-        </Plate>
-      </li>
-      <li class="chapter">
-        <p class="chapter-when"><i class="rail-mark rail-meeting" aria-hidden="true"></i>Monday</p>
-        <div class="chapter-copy">
-          <h3>You get on a call. No bot joins it.</h3>
-          <p>Press record, and Halo keeps your microphone and the call as two separate tracks. Captions appear as people talk, and the transcript is ready after you stop.</p>
-          <p>Play it back from any line. It all stays on your Mac. Tell people before you record; Halo reminds you.</p>
-        </div>
-        <Plate class="chapter-plate" caption="A call forms as live captions on two tracks, Me and Others; after it stops, the transcript is marked as made on this Mac and can be replayed from any turn.">
-          <Meetings client:visible={early} />
-        </Plate>
-      </li>
-      <li class="chapter chapter-wide">
-        <p class="chapter-when"><i class="rail-mark rail-person" aria-hidden="true"></i>Since September</p>
-        <div class="chapter-copy">
-          <div>
-            <h3>You can see who was there. <Soon feature="people" /></h3>
-            <p>Every person and company has a page: where they came up, the last time they did, and where they worked at the time.</p>
-          </div>
-          <div>
-            <h3>And how it all connects. <Soon feature="graph" /></h3>
-            <p>Notes, calls, people and companies on one map, with time as its depth. Move the date to see what you knew then.</p>
-          </div>
-        </div>
-        <Plate class="graph-plate lydite" caption="A map of notes, meetings, people and companies from September to December. As the date moves, items appear, people rise to the month they last came up in, and the panel lists the chosen item’s connections and where each was read.">
-          <Graph client:visible={early} />
-        </Plate>
-      </li>
-      <li class="chapter chapter-wide">
-        <p class="chapter-when"><i class="rail-mark rail-ask" aria-hidden="true"></i>Tuesday</p>
-        <div class="chapter-copy">
-          <div>
-            <h3>Then you ask.</h3>
-            <p>One question searches your notes, calls and dictations. A model on your Mac writes the answer and numbers its sources, and each number opens the exact passage.</p>
-          </div>
-          <div class="chapter-aside">
-            <p>Quick Ask opens over the app you’re in. Press <kbd>⌃⌘K</kbd>, ask, and go back to work. Best with 16 GB of memory or more.</p>
-          </div>
-        </div>
-        <Plate class="ask-plate lydite" caption="A question is answered in one sentence with three numbered citations: a call, a note and a dictation. Choosing a number opens that source at the cited passage.">
-          <Ask client:visible={early} />
-        </Plate>
-        <div class="ask-more">
-          <figure class="quick-ask">
-            <picture>
-              <source media="screen and (prefers-color-scheme: dark)" srcset={quickDark} />
-              <img src={quickLight} width="1280" height="1054" loading="lazy" decoding="async" alt="Halo’s Quick Ask panel. The question “What did I promise Dev about the release?” is answered with a numbered citation, above two cards for the dictations it came from, with a field below to ask again." />
-            </picture>
-            <figcaption>Quick Ask in Halo, with example content.</figcaption>
-          </figure>
-          <dl class="later">
-            {later.map(([feature, title, text]) => (
-              <div>
-                <dt>{title} <Soon feature={feature} /></dt>
-                <dd>{text}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </li>
-    </ol>
+      ))}
+    </dl>
   </div>
 </section>
