@@ -71,9 +71,9 @@ export const next = {
   tools: true, // an agent that edits and uses tools, with Undo: planned
 };
 
-// The model the Ask scene names in its hallmark: the app's default for a 32 GB Mac. When the recommended
-// models change, change it here, and check the sizes in components/Faq.astro ("3 to 21 GB").
-export const askModel = 'Qwen3.5-9B';
+// The model the Ask scene names in its hallmark: the app's default for a Mac with 32 GB or more. When the
+// recommended models change, change it here, and check the sizes in components/Faq.astro ("3 to 31 GB").
+export const askModel = 'Qwen4-35B-A3B';
 
 export const requirement = 'Apple silicon, macOS 26 or later';
 

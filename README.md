@@ -25,13 +25,13 @@ Halo 0.0.2 is on hold until the rest of the second brain is ready. People, Graph
   - Batch transcription for up to 15 seconds of speech and a sliding window for longer dictation, a key-down prewarm, and a scheduler that puts dictation ahead of background work on the Neural Engine.
   - An explicit language for every dictation: 25 European languages, plus Japanese and Mandarin. Only English, German, French, Spanish, Portuguese, Italian and Dutch are not marked beta; the other eighteen European languages, Japanese and Mandarin are marked beta. There is no automatic language detection.
   - Onboarding's Try it step feeds it a few seconds from the microphone, and a Debug launch argument feeds it audio from a file (see [Build from source](#build-from-source)). Settings remembers the dictation language between sessions.
-- A local language model service in `HaloLLM`, built on [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.31.4 and [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm) 3.31.4. Ask and meeting summaries use it; Command Mode will follow.
+- A local language model service in `HaloLLM`, built on [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.33.1 and [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm) at commit `3e079583`. Ask and meeting summaries use it; Command Mode will follow.
   - The default language models for each memory tier are pinned by commit and SHA-256. All three are MLX 4-bit and use Apache-2.0. See the table under [System requirements](#system-requirements).
   - Halo loads a model with its own loader: it checks the files first, reads only the tensors the text model needs, in small chunks that pause while you dictate, and keeps one main model in memory.
   - Before it loads or runs anything, it checks that the work fits in free memory. Interactive requests go ahead of background work, which is paused at the next step and resumed after. While you hold the dictation key, and for 1 s after your words land, the service starts no GPU work.
   - Under memory pressure it clears its cache and pauses background work; at critical pressure it cancels its work, unloads the model and exits, and loads the model again on the next request.
   - After a language model is downloaded, Halo checks on this Mac that it loads and answers correctly and measures its speed. Those results stay on this Mac and contain no text.
-  - A bundled catalog holds Halo's own lab results for the tier defaults (Ask and notes tests in `Evals/llm-gate/`), so Halo can name the best main model for each Mac.
+  - A bundled catalog holds Halo's own lab results for the language models it offers (Ask and notes tests in `Evals/llm-gate/`), so Halo can name the best main model for each Mac.
 - A model store: a registry that pins Parakeet Ultra (Core ML) and s1-mini (Q4_K_M GGUF) to a Hugging Face commit, a size and a SHA-256 for every file; downloads through [swift-huggingface](https://github.com/huggingface/swift-huggingface) 1.0.1 that resume after an interruption; a SHA-256 check of every file at download; at each launch a check of every installed model against a stamp of its last full SHA-256 check (size, inode and modification time), with a full SHA-256 only when the stamp is missing or no longer matches (Verify Now in Settings always hashes); and readiness tracking per model (missing, downloading, verifying, ready, failed). The registry also pins Parakeet v2 (Core ML, English) as an optional fallback. It is an unchecked checkbox, not part of the recommended download. It also pins Parakeet CTC 110M (Core ML, 103 MB, CC BY 4.0) for word boosting, which onboarding never offers; Settings › Dictionary and Settings › Models download it when you ask. The speech service uses Parakeet Ultra (and v2 when installed) for speech and s1-mini for cleanup. The registry also pins the three tier default language models, which are not part of onboarding. Language model downloads run one at a time and can be paused and resumed; thanks to the stamp, a 20 GB model is not hashed again at launch unless its files changed. Onboarding starts the download of Ultra and s1-mini with your consent; Debug builds also have launch arguments for it (see [Build from source](#build-from-source)).
 - First-run onboarding in its own window, with no account and no sign-in:
   - **Microphone** shows an hourglass that fills from the bottom with a slight wave as you speak. It names your input device and tells you whether to speak up, move back, or keep going (“Sounds good.”). It also tells you when a Bluetooth headset drops to call quality or when no microphone is connected.
@@ -148,7 +148,7 @@ Halo targets macOS 26.0 or later on Apple silicon.
 | macOS | 26.0 or later (26.2 or later recommended for assistant features). macOS 27 supported. |
 | Mac | Apple silicon (M1 or later). Intel Macs are not supported. |
 | Memory | 8 GB for dictation and meetings. 16 GB or more recommended for Ask. |
-| Disk | about 1.7 GB for speech and cleanup models; 3 to 21 GB more for an assistant model, depending on your Mac's memory. |
+| Disk | about 1.7 GB for speech and cleanup models; 3 to 31 GB more for an assistant model, depending on your Mac's memory. |
 
 Setup recommends speech and cleanup. Choose an assistant model separately in **Settings › Models** or **Get Model…** in Ask.
 
@@ -156,10 +156,11 @@ Setup recommends speech and cleanup. Choose an assistant model separately in **S
 |---|---|---|---|
 | 8 to under 16 GB | Parakeet Ultra (Core ML) | s1-mini | Qwen3.5-4B when enough memory is free |
 | 16 to under 24 GB | Parakeet Ultra | s1-mini | Qwen3.5-4B |
-| 24 to under 48 GB | Parakeet Ultra | s1-mini | Qwen3.5-9B |
-| 48 GB or more | Parakeet Ultra | s1-mini | Qwen3.6-35B-A3B-4bit |
+| 24 to under 32 GB | Parakeet Ultra | s1-mini | Qwen3.5-9B |
+| 32 to under 48 GB | Parakeet Ultra | s1-mini | Qwen4-35B-A3B, 3-bit |
+| 48 GB or more | Parakeet Ultra | s1-mini | Qwen4-35B-A3B, 4-bit |
 
-**48 GB and up.** The 0.0.2 baseline is the pinned MLX build of Qwen3.6-35B-A3B-4bit. `A3B` means about 3 billion parameters are active per token, and `4bit` is the weight quantization. The four text weight files take about 20.4 GB (19.0 GiB) on disk. Halo's whole-stack budget for a two-track meeting, dictation, and a single model pass is about 26.5 GB of unified memory, based on component measurements and the estimated model footprint at that context length. [Model catalog](App/Resources/ModelCatalog.json) · [Whole-stack budget](docs/research/gap-whole-stack-budget-min-hardware.md)
+**32 GB and up.** Both tiers use Qwen4-35B-A3B. `A3B` means about 3 billion parameters are active per token. At 48 GB and up Halo uses the 4-bit MLX build: 31.3 GB on disk, of which 19.7 GB stays in memory and 11.5 GB are lookup tables that Halo reads from the file as it needs them. At 32 GB it uses a build with 3-bit experts: 28.8 GB on disk, 16.4 GB in memory, and 18.6 GB at its peak with a 40,000-token prompt. Qwen3.6-35B-A3B, the earlier 48 GB model, can still be installed and an installed copy keeps working. [How the models were chosen](docs/research/16-model-selection.md#picks-of-2026-12-18) · [Model catalog](App/Resources/ModelCatalog.json) · [Whole-stack budget](docs/research/gap-whole-stack-budget-min-hardware.md)
 
 Models download when you choose them. About lists each model's license and attribution, including "S1-mini by Superwhisper" (Apache-2.0 with its naming term).
 
@@ -302,7 +303,7 @@ TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test
 TEST_RUNNER_HALO_GPU_TESTS=1 make test
 ```
 
-Maintainers rebuild the bundled language model catalog with `make catalog`. It builds with `-O`, runs Halo's gate (load, protocol, Ask and notes tests from `Evals/llm-gate/`, and the speed check) on every installed tier default through the Debug `HaloLLM` service, writes `App/Resources/ModelCatalog.json` and lints it. It takes minutes per model and uses the GPU, so run it on an otherwise idle Mac, never during a latency measurement and never in CI.
+Maintainers rebuild the bundled language model catalog with `make catalog`. It builds with `-O`, runs Halo's gate (load, protocol, Ask and notes tests from `Evals/llm-gate/`, and the speed check) on every installed language model Halo offers through the Debug `HaloLLM` service, writes `App/Resources/ModelCatalog.json` and lints it. It takes minutes per model and uses the GPU, so run it on an otherwise idle Mac, never during a latency measurement and never in CI.
 
 `make test` also includes a main-window capture test that needs an awake, unlocked GUI session (CI skips it). If your session cannot have one, skip that test locally:
 
@@ -346,7 +347,7 @@ Other targets:
 | `make format` | format Swift sources in place |
 | `make design` | regenerate the Swift design tokens and accent color from `Design/System/tokens.json` |
 | `make docs-check` | check that README.md and CLAUDE.md match the repository |
-| `make catalog` | maintainers: run Halo's language model gate on the installed tier defaults with an optimized build and rewrite the bundled catalog (Debug only, needs the models installed) |
+| `make catalog` | maintainers: run Halo's language model gate on the installed language models with an optimized build and rewrite the bundled catalog (Debug only, needs the models installed) |
 | `make bench-data` | download pinned public sets from huggingface.co and prepare local clips (network, opt-in) |
 | `make bench` | transcribe the selected prepared sets with installed models and score the run (opt-in) |
 | `make bench-check` | run offline scoring and publication checks on fixtures (CI) |
